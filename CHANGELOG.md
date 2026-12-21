@@ -295,11 +295,10 @@ artifacts built from `Cargo.lock` no longer contain them:
 
 ## [Bindings 3.0.0-rc.13 / core 0.9.0-rc.11 / uniffi 0.2.0-rc.11] - 2026-10-06
 
-> **Server dependency:** the `futopt.historical.daily()` `contractMonth`
-> param needs server support that this release ships ahead of. Against a
-> server without it, `contractMonth` has no effect (every contract month
-> comes back, and the response has no `contractMonth`) and a contract code
-> in the path is an error.
+> **Server dependency:** `futopt.historical.daily()` sends `contractMonth`
+> as documented on developer.fugle.tw. If every contract month comes back
+> and the response has no `contractMonth`, the parameter had no effect; a
+> contract code in the path is an error.
 
 ### Added
 
@@ -328,8 +327,8 @@ artifacts built from `Cargo.lock` no longer contain them:
   and `volume` are always present; `openPrice` / `highPrice` / `lowPrice` /
   `closePrice` / `change` / `changePercent` / `openInterest` /
   `settlementPrice` are `number | null` (null on untraded and spread rows);
-  `volumeSpread` is `?: number | null`, since option rows from older servers
-  omit the key. Rust already models these as `Option`; `volume_spread` now
+  `volumeSpread` is `?: number | null`, since some option rows may not have
+  the key. Rust already models these as `Option`; `volume_spread` now
   also has `#[serde(default)]`.
 - Docs: a contract code in the `futopt/historical` path (`TXFJ6`) is an
   HTTP 400, not a 404; use `product` + `contractMonth`.
@@ -467,8 +466,10 @@ artifacts built from `Cargo.lock` no longer contain them:
   once per client when a reconnect starts and kept until it succeeds (or
   `reconnect()` is called), so one
   client's waits still never get shorter and never exceed `max_delay`.
-  Which closes reconnect is unchanged; the docs now also name 1013, the
-  close code the server will send at the connection limit (1001 today).
+  Which closes reconnect is unchanged; the docs now also name 1013: the
+  server may end a connection at the limit either with
+  `Close(1001, "Maximum number of connections reached")` or with an
+  `error{1003}` then `Close(1013)`.
 
 ### Added
 
@@ -1576,7 +1577,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   - **Java**: the constructor is unchanged, and `null` for `enabled` now
     means the default instead of failing.
 - **All languages: Bollinger Bands no longer takes `stddev`, and the Rust
-  KDJ builder no longer has `period()`** (#166; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-server-never-read)).
+  KDJ builder no longer has `period()`** (#166; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-documentation-does-not-list)).
   Neither is a documented parameter: `stddev` had no effect, so every result
   used the default multiplier, and a lone KDJ `period` failed with HTTP 400.
   Nothing you get back changes; only calls that pass them stop compiling.
@@ -1587,7 +1588,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   - **C#, Go, Java, C++**: `GetBb` / `BbSync` / `bb_sync` drop the trailing
     `stddev` argument.
 - **All languages: the corporate-actions methods no longer take `date`**
-  (#168; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-server-never-read)).
+  (#168; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-documentation-does-not-list)).
   It is not a documented parameter of these endpoints: on `capital-changes`
   and `listing-applicants` it failed with HTTP 400, and on `dividends` it had
   no effect (the default range came back). Use `start_date` / `end_date`.
@@ -2216,10 +2217,9 @@ artifacts built from `Cargo.lock` no longer contain them:
   dropped by the SDK per `messageOverflow`, counted in
   `messagesDroppedTotal()` and reported on the error queue (#46).
 
-> **Server dependency:** the `futopt/historical` changes below need server
-> support for the new endpoint shape. Against a server without it,
-> `session=afterhours` has no effect and after-hours queries silently return
-> the regular session.
+> **Server dependency:** the `futopt/historical` changes below follow the
+> endpoints as documented on developer.fugle.tw. If an after-hours query
+> returns the regular session, `session=afterhours` had no effect.
 
 - **All languages**: `futopt.historical.daily()` takes a single `date`
   (Python `date=`) in place of `from` / `to`. The endpoint returns one trading
@@ -2909,9 +2909,8 @@ See [MIGRATION-0.8.md](MIGRATION-0.8.md).
 
 ## [Rust 0.7.3] - 2026-05-16
 
-Follow-up to 0.7.2: a deeper live-API sweep showed the futopt
-symbol-dependent endpoints were never decode-tested because the
-after-hours session value was wrong.
+Follow-up to 0.7.2: fixes the after-hours session value on two futopt
+endpoints.
 
 ### Fixed
 
@@ -2931,10 +2930,9 @@ after-hours session value was wrong.
 
 ## [Rust 0.7.2] - 2026-05-16
 
-Decode-correctness patch. A full live-API smoke sweep (every REST
-endpoint + every WS channel, new `core/examples/prod_smoke` harness)
-surfaced response models written against the API spec rather than real
-payloads. Several endpoints were **completely unusable** before this fix.
+Decode-correctness patch: response models now match the payloads the
+endpoints return. Several endpoints were **completely unusable** before
+this fix.
 
 ### Fixed
 

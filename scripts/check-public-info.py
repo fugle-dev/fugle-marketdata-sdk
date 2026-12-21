@@ -23,8 +23,10 @@ server's error text quoted verbatim.
 Rules
 -----
 host        a `*.fugle.tw` host other than the public ones (PUBLIC_HOSTS), or
-            a host in a URL whose first label ends in an environment suffix
-            (`-dev`, `-stg`, `-uat`, ...). Examples use `example.com`.
+            a host with a label ending in an environment suffix (`-dev`,
+            `-stg`, `-test`, ...), with or without a scheme; file names such
+            as `bench-dev.config.js` are not hosts. Examples use
+            `example.com`.
 mr          a GitLab merge-request reference (`!123`, `MR!123`,
             `some-repo!123`).
 xref        an issue reference into another repository (`some-repo #123`,
@@ -72,7 +74,10 @@ EXCLUDE = (
     re.compile(r"^scripts/(check-public-info|test_check_public_info)\.py$"),
 )
 
-ENV = r"(?:dev|develop|stg|stage|staging|uat|sit|qa)"
+# Environment suffixes. A host label may end in `-test`; prose such as
+# "verified in a test" is not an environment, so provenance leaves it out.
+HOST_ENV = r"(?:dev|develop|stg|stage|staging|uat|sit|qa|test)"
+PROV_ENV = r"(?:dev|develop|stg|stage|staging|uat|sit|qa)"
 
 # A file name, not a host: `bench-dev.config.js`.
 FILE_EXT = re.compile(r"\.(?:[cm]?[jt]s|jsx|tsx|json|md|ya?ml|toml|rs|py|txt)$", re.I)
@@ -83,7 +88,8 @@ NAME = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
 RULES: list[tuple[str, re.Pattern[str]]] = [
     ("host", re.compile(r"\b(?:[a-z0-9-]+\.)+fugle\.tw\b", re.I)),
     ("host", re.compile(
-        rf"(?<=//)[a-z0-9]+-{ENV}(?:\.[a-z0-9-]+)+(?=[:/\s`'\")]|$)", re.I)),
+        rf"(?<![\w.-])(?:[a-z0-9-]+\.)*[a-z0-9]+-{HOST_ENV}(?:\.[a-z0-9-]+)+(?![\w-])(?!\.\w)",
+        re.I)),
     ("mr", re.compile(r"(?:(?<![\w!])|(?<=MR))![0-9]{2,}\b")),
     ("mr", re.compile(rf"(?<![\w/-]){NAME}![0-9]+\b")),
     ("xref", re.compile(rf"(?<![\w/.-])({NAME}) ?#[0-9]+\b")),
@@ -93,7 +99,7 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
     ("plans", re.compile(r"\.claude/plans/|(?:^|[\s`'\"(/])\.planning/")),
     ("provenance", re.compile(
         r"\b(?:verified|measured|checked|recorded|captured|tested)\s+"
-        rf"(?:against|from|on|in)\s+(?:the\s+)?(?:\S+\s+)?(?:prod|production|{ENV})\b",
+        rf"(?:against|from|on|in)\s+(?:the\s+)?(?:\S+\s+)?(?:prod|production|{PROV_ENV})\b",
         re.I)),
     ("provenance", re.compile(r"(?<![\w-])(?<!--profile )(?<!--profile=)prod(?![\w-])", re.I)),
     ("message", re.compile(r"\bshould not exist\b")),

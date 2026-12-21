@@ -747,7 +747,7 @@ docs like `RestClient::get_json`.
 Every endpoint's full parameter set is reachable now (#202),
 through one params record per method; see [§20](#20-c-go-java-c-one-params-record-per-rest-method).
 
-## 18. Parameters the server never read
+## 18. Parameters the documentation does not list
 
 Three parameters every language offered are not documented parameters of
 their endpoints (#166, #168): passing them had no effect, or failed the call.

@@ -62,8 +62,8 @@ fn limit_close(ended_by_close: Option<mpsc::UnboundedSender<bool>>) -> AfterAuth
     }
 }
 
-/// The connection limit ended with `Close(1013)` (no reason), one of the two
-/// ways the server may refuse it.
+/// Only the `Close(1013)` (no reason) of the second way the server may refuse
+/// the connection limit, without the `error{1003}` before it.
 fn limit_close_1013(ended_by_close: Option<mpsc::UnboundedSender<bool>>) -> AfterAuth {
     AfterAuth::CloseInsteadOfAuth {
         frame: Some((1013, String::new())),
