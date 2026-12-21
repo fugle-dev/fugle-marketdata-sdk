@@ -54,6 +54,18 @@ pub struct ConnectionConfig {
     /// [`ConnectionConfigBuilder::message_overflow`] to override.
     pub message_overflow: MessageOverflow,
 
+    /// How long an unread message may wait in the queue. When a message
+    /// arrives, queued messages that have waited longer are dropped,
+    /// oldest first, counted and reported like overflow drops. Works with
+    /// every [`MessageOverflow`]; with [`MessageOverflow::Unbounded`] the
+    /// queue is bounded by time alone. Defaults to `None` (no limit). Use
+    /// [`ConnectionConfigBuilder::message_max_age`] to set it.
+    ///
+    /// Ages are checked only when a message arrives: once the server stops
+    /// sending, the messages still queued are delivered however long they
+    /// have waited.
+    pub message_max_age: Option<Duration>,
+
     /// How many unread lifecycle events the client's stream (`stream()` /
     /// `stream_receiver()`) holds, separately from messages. Defaults to
     /// [`DEFAULT_EVENT_BUFFER`]. Use [`ConnectionConfigBuilder::event_buffer`]
@@ -117,8 +129,19 @@ pub const DEFAULT_MESSAGE_BUFFER: usize = 4096;
 /// behind (#46).
 ///
 /// Whichever policy is in force, the network read loop never waits for the
-/// consumer: waiting would leave frames piling up on the server, which has
-/// no slow-reader handling of its own.
+/// consumer: waiting would leave frames piling up on the server, whose
+/// bounded per-connection send queue, once full, discards new messages
+/// without telling the client. Dropping here instead is counted and
+/// reported.
+///
+/// How far behind the consumer can fall:
+/// - `DropNewest`: up to `message_buffer` × the time to handle a message;
+///   the backlog keeps the oldest messages, so a consumer that stays slow
+///   stays that far behind.
+/// - `DropOldest`: up to `message_buffer` ÷ the arrival rate; the backlog
+///   keeps the newest messages.
+/// - With [`ConnectionConfig::message_max_age`] set, up to that age,
+///   whatever the policy.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MessageOverflow {
@@ -128,6 +151,15 @@ pub enum MessageOverflow {
     /// [`ConnectionEvent::MessagesDropped`](crate::websocket::ConnectionEvent::MessagesDropped).
     #[default]
     DropNewest,
+    /// Hold at most `message_buffer` unread messages and, while the queue is
+    /// full, discard the oldest unread message to make room for each new
+    /// one. Events are never discarded this way, and keep their order
+    /// relative to the messages. Every discarded message counts towards
+    /// `messages_dropped_total()`; the
+    /// [`ConnectionEvent::MessagesDropped`](crate::websocket::ConnectionEvent::MessagesDropped)
+    /// reporting it takes the place of a discarded message, so the consumer
+    /// reads it next.
+    DropOldest,
     /// Never discard: the queue grows for as long as the consumer lags, so
     /// memory is bounded only by how far behind the consumer falls.
     Unbounded,
@@ -199,6 +231,7 @@ impl fmt::Debug for ConnectionConfig {
             .field("tls", &self.tls)
             .field("message_buffer", &self.message_buffer)
             .field("message_overflow", &self.message_overflow)
+            .field("message_max_age", &self.message_max_age)
             .field("event_buffer", &self.event_buffer)
             .field("client_id", &self.client_id)
             .finish()
@@ -217,6 +250,7 @@ impl ConnectionConfig {
             tls: TlsConfig::default(),
             message_buffer: DEFAULT_MESSAGE_BUFFER,
             message_overflow: MessageOverflow::DropNewest,
+            message_max_age: None,
             event_buffer: DEFAULT_EVENT_BUFFER,
             client_id: None,
         }
@@ -225,7 +259,7 @@ impl ConnectionConfig {
     /// Capacity of the inbound message queue: `None` when unbounded.
     pub(crate) fn message_capacity(&self) -> Option<usize> {
         match self.message_overflow {
-            MessageOverflow::DropNewest => Some(self.message_buffer),
+            MessageOverflow::DropNewest | MessageOverflow::DropOldest => Some(self.message_buffer),
             MessageOverflow::Unbounded => None,
         }
     }
@@ -241,6 +275,7 @@ impl ConnectionConfig {
             tls: TlsConfig::default(),
             message_buffer: DEFAULT_MESSAGE_BUFFER,
             message_overflow: MessageOverflow::DropNewest,
+            message_max_age: None,
             event_buffer: DEFAULT_EVENT_BUFFER,
             client_id: None,
         }
@@ -308,6 +343,7 @@ pub struct ConnectionConfigBuilder {
     tls: TlsConfig,
     message_buffer: usize,
     message_overflow: MessageOverflow,
+    message_max_age: Option<Duration>,
     event_buffer: usize,
     client_id: Option<String>,
 }
@@ -374,6 +410,18 @@ impl ConnectionConfigBuilder {
     /// Defaults to [`MessageOverflow::DropNewest`].
     pub fn message_overflow(mut self, overflow: MessageOverflow) -> Self {
         self.message_overflow = overflow;
+        self
+    }
+
+    /// Drop unread messages that have waited longer than `max_age` (see
+    /// [`ConnectionConfig::message_max_age`]). Not set by default.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `max_age` is zero: every message would be dropped.
+    pub fn message_max_age(mut self, max_age: Duration) -> Self {
+        assert!(!max_age.is_zero(), "message_max_age must be greater than zero");
+        self.message_max_age = Some(max_age);
         self
     }
 
@@ -449,6 +497,7 @@ impl ConnectionConfigBuilder {
             tls: self.tls,
             message_buffer: self.message_buffer,
             message_overflow: self.message_overflow,
+            message_max_age: self.message_max_age,
             event_buffer: self.event_buffer,
             client_id: self.client_id,
         }
@@ -500,6 +549,26 @@ mod tests {
     fn builder_rejects_zero_auth_timeout() {
         let auth = AuthRequest::with_api_key("test-key");
         let _ = ConnectionConfig::builder("wss://example.com", auth).auth_timeout(Duration::ZERO);
+    }
+
+    #[test]
+    fn message_max_age_defaults_to_none_and_is_set_by_the_builder() {
+        let auth = AuthRequest::with_api_key("test-key");
+        assert_eq!(ConnectionConfig::new("wss://example.com", auth.clone()).message_max_age, None);
+        let config = ConnectionConfig::builder("wss://example.com", auth)
+            .message_overflow(MessageOverflow::DropOldest)
+            .message_max_age(Duration::from_millis(250))
+            .build();
+        assert_eq!(config.message_max_age, Some(Duration::from_millis(250)));
+        assert_eq!(config.message_capacity(), Some(DEFAULT_MESSAGE_BUFFER));
+        assert!(format!("{config:?}").contains("message_max_age: Some(250ms)"));
+    }
+
+    #[test]
+    #[should_panic(expected = "message_max_age must be greater than zero")]
+    fn builder_rejects_zero_message_max_age() {
+        let auth = AuthRequest::with_api_key("test-key");
+        let _ = ConnectionConfig::builder("wss://example.com", auth).message_max_age(Duration::ZERO);
     }
 
     #[test]

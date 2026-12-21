@@ -48,7 +48,7 @@ describe('the options argument itself', () => {
 describe('WebSocketClient: unknown keys', () => {
   const known =
     'apiKey, bearerToken, sdkToken, baseUrl, version, reconnect, healthCheck, tlsRootCertPem, ' +
-    'tlsAcceptInvalidCerts, messageOverflow, messageBuffer, authTimeoutMs';
+    'tlsAcceptInvalidCerts, messageOverflow, messageBuffer, authTimeoutMs, messageMaxAgeMs';
 
   test.each([
     [{ foo: 1 }, `unknown option 'foo' (known: ${known})`],
@@ -77,6 +77,7 @@ describe('WebSocketClient: unknown keys', () => {
       reconnect: { enabled: null, maxAttempts: null },
       messageOverflow: null,
       authTimeoutMs: null,
+      messageMaxAgeMs: null,
       version: { futopt: null },
     });
     expect(client.futopt.url).toBe('wss://api.fugle.tw/marketdata/v1.1/futopt/streaming');
@@ -96,6 +97,7 @@ describe('WebSocketClient: values of the wrong type', () => {
     [{ messageBuffer: 1.5 }, 'messageBuffer must be a non-negative integer, got number 1.5'],
     [{ messageBuffer: '10' }, 'messageBuffer must be a non-negative integer, got string'],
     [{ authTimeoutMs: '5000' }, `authTimeoutMs ${ms}, got string`],
+    [{ messageMaxAgeMs: '5000' }, `messageMaxAgeMs ${ms}, got string`],
     [{ reconnect: 'x' }, 'reconnect must be an object like { enabled: false }, got string'],
     [{ reconnect: new Map() }, 'reconnect must be an object like { enabled: false }, got object (Map)'],
     [{ healthCheck: new Date(0) }, 'healthCheck must be an object like { enabled: true }, got object (Date)'],
@@ -116,6 +118,10 @@ describe('WebSocketClient: values of the wrong type', () => {
   test.each([
     [{ authTimeoutMs: -1 }],
     [{ authTimeoutMs: NaN }],
+    [{ messageMaxAgeMs: 0 }],
+    [{ messageMaxAgeMs: -1 }],
+    [{ messageMaxAgeMs: NaN }],
+    [{ messageMaxAgeMs: Infinity }],
     [{ reconnect: { initialDelayMs: Infinity } }],
     [{ healthCheck: { heartbeatTimeoutMs: Infinity } }],
     [{ healthCheck: { heartbeatTimeoutMs: -1 } }],
@@ -126,7 +132,8 @@ describe('WebSocketClient: values of the wrong type', () => {
 
   test('values of the right type keep their own range errors', () => {
     expect(thrown(() => ws({ messageBuffer: 0 })).message).toBe('messageBuffer must be a positive integer');
-    expect(thrown(() => ws({ messageOverflow: 'x' })).message).toMatch(/^messageOverflow must be 'dropNewest' or 'unbounded'/);
+    expect(thrown(() => ws({ messageOverflow: 'x' })).message).toMatch(/^messageOverflow must be 'dropNewest', 'dropOldest' or 'unbounded', got/);
+    expect(thrown(() => ws({ messageMaxAgeMs: 0 })).message).toContain('messageMaxAgeMs must be greater than 0');
     expect(thrown(() => ws({ reconnect: { initialDelayMs: 1 } })).code).toBe(1004);
   });
 });
@@ -187,6 +194,7 @@ describe('RestClient', () => {
       messageOverflow: 'unbounded',
       messageBuffer: -1,
       authTimeoutMs: 5000,
+      messageMaxAgeMs: 250,
     };
     expect(() => new RestClient(shared)).not.toThrow();
   });

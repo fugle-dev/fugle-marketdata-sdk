@@ -127,14 +127,20 @@ pub trait WebSocketListener: Send + Sync {
     /// connection.
     fn on_reconnect_failed(&self, attempts: u32);
 
-    /// Called when messages were dropped because `on_message` fell behind
-    /// while the client's message queue held `buffer` unread messages
-    /// (`MessageOverflowRecord::DropNewest`).
+    /// Called when messages were dropped because `on_message` fell behind:
+    /// the client's message queue held `buffer` unread messages
+    /// (`MessageOverflowRecord::DropNewest` drops new ones,
+    /// `MessageOverflowRecord::DropOldest` the oldest unread ones), or unread
+    /// messages waited longer than `max_age_ms`.
     ///
     /// `count` is the number dropped since the previous call. The first drop
     /// on a connection is reported at once, later ones at most once per
-    /// second, and the rest before `on_disconnected`. The connection's total
-    /// is `WebSocketClient::messages_dropped_total()`.
+    /// second, and the rest before `on_disconnected`. Under `DropNewest` the
+    /// call comes after the messages that were queued before the drop; when
+    /// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
+    /// their place, so it is the next callback, and drops made while it is
+    /// still unread are added to its `count`. The connection's total is
+    /// `WebSocketClient::messages_dropped_total()`.
     fn on_messages_dropped(&self, count: u64);
 }
 
@@ -316,17 +322,26 @@ pub enum MessageOverflowRecord {
     DropNewest,
     /// Never drop: the queue grows while `on_message` lags.
     Unbounded,
+    /// Drop the oldest unread message to make room for each new one, and
+    /// report them through `on_messages_dropped`. Events are never dropped
+    /// this way.
+    DropOldest,
 }
 
 /// Message queue configuration record for FFI
 ///
-/// `buffer` is 0 for the default (4096).
+/// `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MessageQueueConfigRecord {
     /// What happens to new messages while `buffer` are unread
     pub overflow: MessageOverflowRecord,
     /// Unread messages held (default 4096; 0 means default)
     pub buffer: u32,
+    /// Unread messages that have waited longer than this many milliseconds
+    /// are dropped when the next message arrives, whatever `overflow` is
+    /// (0: no limit). Bindings validate their own setting and pass 0 only
+    /// when it is unset.
+    pub max_age_ms: u64,
 }
 
 impl MessageQueueConfigRecord {
@@ -334,7 +349,10 @@ impl MessageQueueConfigRecord {
         config.message_overflow = match self.overflow {
             MessageOverflowRecord::DropNewest => marketdata_core::MessageOverflow::DropNewest,
             MessageOverflowRecord::Unbounded => marketdata_core::MessageOverflow::Unbounded,
+            MessageOverflowRecord::DropOldest => marketdata_core::MessageOverflow::DropOldest,
         };
+        config.message_max_age =
+            (self.max_age_ms > 0).then(|| std::time::Duration::from_millis(self.max_age_ms));
         config.message_buffer = if self.buffer > 0 {
             self.buffer as usize
         } else {
@@ -1919,6 +1937,8 @@ mod tests {
         reconnecting_count: AtomicUsize,
         reconnect_failed_count: AtomicUsize,
         messages_dropped: AtomicUsize,
+        /// `raw` of the last `on_message`.
+        last_message: Mutex<Option<String>>,
         last_error: Mutex<Option<ErrorInfo>>,
         /// Lifecycle callbacks in delivery order.
         events: Mutex<Vec<String>>,
@@ -1961,6 +1981,7 @@ mod tests {
                 reconnecting_count: AtomicUsize::new(0),
                 reconnect_failed_count: AtomicUsize::new(0),
                 messages_dropped: AtomicUsize::new(0),
+                last_message: Mutex::new(None),
                 last_error: Mutex::new(None),
                 events: Mutex::new(Vec::new()),
                 record_messages: std::sync::atomic::AtomicBool::new(false),
@@ -2106,6 +2127,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
             }
             self.message_count.fetch_add(1, Ordering::SeqCst);
+            *self.last_message.lock().unwrap() = Some(message.raw.clone());
             if self.record_messages.load(Ordering::SeqCst) {
                 self.record(format!("message({})", message.event));
             }
@@ -2309,7 +2331,7 @@ mod tests {
         let client = slow_queue_client(
             &server,
             &listener,
-            MessageQueueConfigRecord { overflow: MessageOverflowRecord::DropNewest, buffer: 8 },
+            MessageQueueConfigRecord { overflow: MessageOverflowRecord::DropNewest, buffer: 8, max_age_ms: 0 },
         );
         assert_eq!(client.messages_dropped_total(), 0);
 
@@ -2329,13 +2351,58 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn slow_listener_with_drop_oldest_gets_the_last_message_sent() {
+        let server = MockWsServer::start().await;
+        let listener = Arc::new(TestListener::new());
+        let client = slow_queue_client(
+            &server,
+            &listener,
+            MessageQueueConfigRecord { overflow: MessageOverflowRecord::DropOldest, buffer: 8, max_age_ms: 0 },
+        );
+        client.connect_impl().await.expect("connect");
+        for i in 0..200 {
+            server
+                .inject_frame(marketdata_core::models::streaming::StreamMessage::Pong {
+                    state: Some(format!("p{i}")),
+                })
+                .await;
+        }
+        let last_sent = || {
+            listener.last_message.lock().unwrap().as_deref().is_some_and(|raw| raw.contains("\"p199\""))
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !last_sent() {
+            assert!(std::time::Instant::now() < deadline, "the last frame never arrived: {:?}", listener.events());
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        client.disconnect_impl().await;
+
+        let total = client.messages_dropped_total();
+        assert!(total > 0, "nothing dropped: {:?}", listener.events());
+        assert_eq!(listener.messages_dropped.load(Ordering::SeqCst) as u64, total);
+        assert_eq!(listener.message_count.load(Ordering::SeqCst) as u64 + total, 201);
+    }
+
+    #[test]
+    fn message_queue_record_maps_drop_oldest_and_max_age() {
+        let mut config = marketdata_core::ConnectionConfig::new("ws://localhost", marketdata_core::AuthRequest::with_api_key("k"));
+        MessageQueueConfigRecord { overflow: MessageOverflowRecord::DropOldest, buffer: 0, max_age_ms: 250 }
+            .apply(&mut config);
+        assert_eq!(config.message_overflow, marketdata_core::MessageOverflow::DropOldest);
+        assert_eq!(config.message_max_age, Some(std::time::Duration::from_millis(250)));
+        MessageQueueConfigRecord { overflow: MessageOverflowRecord::Unbounded, buffer: 0, max_age_ms: 0 }
+            .apply(&mut config);
+        assert_eq!(config.message_max_age, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn slow_listener_with_unbounded_gets_every_message() {
         let server = MockWsServer::start().await;
         let listener = Arc::new(TestListener::new());
         let client = slow_queue_client(
             &server,
             &listener,
-            MessageQueueConfigRecord { overflow: MessageOverflowRecord::Unbounded, buffer: 8 },
+            MessageQueueConfigRecord { overflow: MessageOverflowRecord::Unbounded, buffer: 8, max_age_ms: 0 },
         );
 
         burst_then_disconnect(&server, &client, &listener, 200).await;

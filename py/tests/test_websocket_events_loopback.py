@@ -485,9 +485,12 @@ def test_iterator_waits_without_holding_the_gil(product):
     "kwargs",
     [
         {"message_overflow": "dropNewest"},
+        {"message_overflow": "dropOldest"},
         {"message_overflow": ""},
         {"message_buffer": 0},
         {"message_buffer": -1},
+        {"message_max_age_ms": 0},
+        {"message_max_age_ms": -1},
     ],
 )
 def test_message_queue_settings_reject_bad_values(kwargs):
@@ -528,6 +531,30 @@ def test_messages_dropped_reports_add_up_to_the_count_after_disconnect():
     # readable after it.
     assert sum(dropped for dropped, _ in reports) == total
     assert reports[-1][1] == total
+
+
+@hard_timeout
+def test_drop_oldest_keeps_the_newest_messages():
+    # The server's last frame is the last one the slow callback receives, and
+    # the ones that made room for it are reported as dropped.
+    burst = 500
+    with LoopbackServer(burst_on_close=burst) as srv:
+        ws = _slow_flood_ws(srv, message_overflow="drop_oldest", message_buffer=16)
+        reports = []
+        data = []
+        ws.on("messages_dropped", lambda dropped, total: reports.append((dropped, total)))
+        ws.on("message", lambda msg: data.append(msg["data"]["i"]) if msg["event"] == "data" else None)
+        try:
+            ws.connect()
+            ws.disconnect()
+        finally:
+            disconnect_quietly(ws)
+
+    total = ws.messages_dropped_total()
+    assert total > 0
+    assert data[-1] == burst - 1
+    assert len(data) + total == burst
+    assert sum(dropped for dropped, _ in reports) == total
 
 
 @hard_timeout

@@ -3155,9 +3155,11 @@ export interface WebSocketClientOptions {
   /**
    * What happens while `messageBuffer` messages are unread: `'dropNewest'`
    * (default) drops new ones and reports them with `messagesDropped`;
-   * `'unbounded'` never drops, and memory grows while listeners lag.
+   * `'dropOldest'` drops the oldest unread one instead, so the newest
+   * messages are the ones kept; `'unbounded'` never drops, and memory
+   * grows while listeners lag.
    */
-  messageOverflow?: 'dropNewest' | 'unbounded'
+  messageOverflow?: 'dropNewest' | 'dropOldest' | 'unbounded'
   /**
    * Unread messages held before `messageOverflow` applies (default 4096).
    * Up to this many wait in the SDK, and up to this many more may be
@@ -3174,4 +3176,11 @@ export interface WebSocketClientOptions {
    * (code 3001). Must be greater than 0. The server itself allows 60 s.
    */
   authTimeoutMs?: number
+  /**
+   * Longest an unread message may wait, in milliseconds. When the next
+   * message arrives, unread ones older than this are dropped and
+   * reported with `messagesDropped`. Unset (default) means no limit.
+   * Must be greater than 0.
+   */
+  messageMaxAgeMs?: number
 }

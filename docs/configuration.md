@@ -536,21 +536,65 @@ using var client = new WebSocketClient(new WebSocketClientOptions
 
 Every client reads the socket on a thread of its own and queues what arrives
 for your code. When your code falls behind, the queue fills; what happens then
-is set by two options:
+is set by these options:
 
 | Option | Python | Node.js | C# | Go | Java | Rust | Default |
 |---|---|---|---|---|---|---|---|
 | Unread messages held | `message_buffer` | `messageBuffer` | `MessageBuffer` | `WithMessageBuffer(n)` | `messageBuffer(n)` | `message_buffer` | 4096 |
 | When it is full | `message_overflow` | `messageOverflow` | `MessageOverflow` | `WithMessageOverflow(...)` | `messageOverflow(...)` | `message_overflow` | drop newest |
+| Longest a message may wait | `message_max_age_ms` | `messageMaxAgeMs` | `MessageMaxAgeMs` | `WithMessageMaxAge(d)` | `messageMaxAge(Duration)` | `message_max_age` | no limit |
 
-With **drop newest** the queue keeps the messages it holds and discards new
-ones until your code catches up. Each drop is counted, and reported:
-`messages_dropped` / `messagesDropped` / `OnMessagesDropped` (the first drop
-at once, then at most once a second), and `messages_dropped_total()` /
-`messagesDroppedTotal` / `MessagesDroppedTotal` for the count on the current
-connection. With **unbounded** nothing is dropped and the queue grows as long
-as your code is behind: memory grows with it, and so does the delay between a
-trade and your code seeing it.
+The values of the second option:
+
+| | Python | Node.js | C# | Go | Java | Rust |
+|---|---|---|---|---|---|---|
+| drop newest | `"drop_newest"` | `'dropNewest'` | `DropNewest` | `MessageOverflowDropNewest` | `DROP_NEWEST` | `DropNewest` |
+| drop oldest | `"drop_oldest"` | `'dropOldest'` | `DropOldest` | `MessageOverflowDropOldest` | `DROP_OLDEST` | `DropOldest` |
+| unbounded | `"unbounded"` | `'unbounded'` | `Unbounded` | `MessageOverflowUnbounded` | `UNBOUNDED` | `Unbounded` |
+
+- With **drop newest** the queue keeps the messages it holds and discards new
+  ones until your code catches up.
+- With **drop oldest** the queue discards the oldest message it holds to make
+  room for each new one, so what your code reads next is as recent as the
+  queue allows. Lifecycle events are never discarded this way, and keep their
+  place among the messages.
+- With **unbounded** nothing is dropped for lack of room and the queue grows
+  as long as your code is behind: memory grows with it.
+- A **max age** drops, whatever the policy, the messages that have waited
+  longer than that when the next message arrives. With unbounded it bounds
+  the queue by time alone. The age is checked only when a message arrives:
+  once the server stops sending (after the close, say), the messages still
+  queued are delivered however long they have waited. Setting it to zero or
+  less is a configuration error.
+
+Each drop is counted, and reported: `messages_dropped` / `messagesDropped` /
+`OnMessagesDropped` (the first drop at once, then at most once a second), and
+`messages_dropped_total()` / `messagesDroppedTotal` / `MessagesDroppedTotal`
+for the count on the current connection. Under drop newest the report comes
+after the messages queued before the drop. When queued messages are dropped
+(drop oldest, max age) the report takes the place of the first of them, so
+your code receives it next, and later drops are added to it while it is
+unread. After a reconnect the queue may still hold messages of the previous
+connection: a report of dropping them can come before that connection's
+`disconnect` / `Disconnected`, while its total counts the current connection.
+
+### How far behind your code can fall
+
+| Policy | Delay between the server sending and your code seeing a message, while your code stays slow |
+|---|---|
+| drop newest | up to buffer × the time your code takes per message. The queue keeps old messages, so the delay does not shrink while your code stays slow |
+| drop oldest | up to buffer ÷ the rate messages arrive |
+| unbounded | no limit |
+| any, with a max age | up to the max age |
+
+Which to choose depends on the channel:
+
+- **books**, **aggregates**, **indices**: each message is a full snapshot, so
+  only the latest matters. Drop oldest, or a max age, keeps you current.
+- **candles**: drop oldest keeps you current, but a high or low reached in
+  the middle of a candle may only appear in a message that was dropped.
+- **trades**: each message is a trade of its own. To keep every one, use
+  unbounded, or watch each trade's `serial` for gaps.
 
 ### Where messages are dropped
 
@@ -571,7 +615,14 @@ moves the point where dropping starts:
 | Java `poll()` / `take()` | `queueCapacity(n)` (10000) | 14096 |
 
 The third column adds the two capacities; it is not a measured figure. Under
-unbounded every row drops nothing.
+unbounded without a max age every row drops nothing.
+
+The second buffer delays messages too, and neither drop oldest nor a max age
+reaches into it: a message waits there on top of its time in the core queue.
+With drop oldest or a max age set, Node.js and Python shrink theirs to at
+most 256 messages on their own, so the delay stays close to the bound you
+chose. Java's `queueCapacity` and Go's `WithChannelBuffer` are yours to set:
+keep them small when you rely on drop oldest or a max age.
 
 A slow handler is the usual cause: a database write in the callback, say.
 Keep handlers short and hand slow work to a queue or thread of your own, or

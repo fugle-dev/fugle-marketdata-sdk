@@ -2015,9 +2015,10 @@ class WebSocketClient:
         tls_ca_file: str | None = None,
         tls_root_cert_pem: bytes | None = None,
         tls_accept_invalid_certs: bool = False,
-        message_overflow: Literal["drop_newest", "unbounded"] | None = None,
+        message_overflow: Literal["drop_newest", "drop_oldest", "unbounded"] | None = None,
         message_buffer: int | None = None,
         auth_timeout_ms: int | None = None,
+        message_max_age_ms: int | None = None,
     ) -> None:
         """Create a new WebSocket client with authentication and configuration.
 
@@ -2048,8 +2049,10 @@ class WebSocketClient:
                 tls_ca_file for production. Emits UserWarning when set.
             message_overflow: What happens while message_buffer messages are
                 unread. "drop_newest" (default) drops new ones and reports
-                them through the "messages_dropped" callback; "unbounded"
-                never drops, and memory grows while you fall behind.
+                them through the "messages_dropped" callback; "drop_oldest"
+                drops the oldest unread message instead, so the newest ones
+                are kept; "unbounded" never drops, and memory grows while you
+                fall behind.
             message_buffer: Unread messages held before message_overflow
                 applies (default 4096; must be positive).
             auth_timeout_ms: How long the auth handshake may take once the
@@ -2058,6 +2061,11 @@ class WebSocketClient:
                 the first connect and to every reconnect; elapsing it fails
                 the attempt with TimeoutError (code 3001). Must be greater
                 than 0. The server itself allows 60 seconds.
+            message_max_age_ms: Longest an unread message may wait, in
+                milliseconds. When the next message arrives, unread ones
+                older than this are dropped and reported through the
+                "messages_dropped" callback. None (default) means no limit;
+                must be greater than 0.
 
         Raises:
             ConfigError: code 1004 if zero or multiple non-empty auth
@@ -2067,7 +2075,8 @@ class WebSocketClient:
                 version segment
             OSError: tls_ca_file path not readable
             ValueError: tls_root_cert_pem contents not a valid PEM certificate,
-                an unknown message_overflow, or a message_buffer below 1
+                an unknown message_overflow, a message_buffer below 1, or a
+                message_max_age_ms that is not greater than 0
 
         Example:
             ```python

@@ -3703,10 +3703,10 @@ static class _UniFFILib
         {
             var checksum =
                 _UniFFILib.uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped();
-            if (checksum != 34523)
+            if (checksum != 48758)
             {
                 throw new UniffiContractChecksumException(
-                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped` checksum `34523`, library returned `{checksum}`"
+                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped` checksum `48758`, library returned `{checksum}`"
                 );
             }
         }
@@ -9804,14 +9804,20 @@ public interface WebSocketListener
     void OnReconnectFailed(uint @attempts);
 
     /// <summary>
-    /// Called when messages were dropped because `on_message` fell behind
-    /// while the client's message queue held `buffer` unread messages
-    /// (`MessageOverflowRecord::DropNewest`).
+    /// Called when messages were dropped because `on_message` fell behind:
+    /// the client's message queue held `buffer` unread messages
+    /// (`MessageOverflowRecord::DropNewest` drops new ones,
+    /// `MessageOverflowRecord::DropOldest` the oldest unread ones), or unread
+    /// messages waited longer than `max_age_ms`.
     ///
     /// `count` is the number dropped since the previous call. The first drop
     /// on a connection is reported at once, later ones at most once per
-    /// second, and the rest before `on_disconnected`. The connection's total
-    /// is `WebSocketClient::messages_dropped_total()`.
+    /// second, and the rest before `on_disconnected`. Under `DropNewest` the
+    /// call comes after the messages that were queued before the drop; when
+    /// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
+    /// their place, so it is the next callback, and drops made while it is
+    /// still unread are added to its `count`. The connection's total is
+    /// `WebSocketClient::messages_dropped_total()`.
     /// </summary>
     void OnMessagesDropped(ulong @count);
 }
@@ -10131,14 +10137,20 @@ public class WebSocketListenerImpl : WebSocketListener, IDisposable
     }
 
     /// <summary>
-    /// Called when messages were dropped because `on_message` fell behind
-    /// while the client's message queue held `buffer` unread messages
-    /// (`MessageOverflowRecord::DropNewest`).
+    /// Called when messages were dropped because `on_message` fell behind:
+    /// the client's message queue held `buffer` unread messages
+    /// (`MessageOverflowRecord::DropNewest` drops new ones,
+    /// `MessageOverflowRecord::DropOldest` the oldest unread ones), or unread
+    /// messages waited longer than `max_age_ms`.
     ///
     /// `count` is the number dropped since the previous call. The first drop
     /// on a connection is reported at once, later ones at most once per
-    /// second, and the rest before `on_disconnected`. The connection's total
-    /// is `WebSocketClient::messages_dropped_total()`.
+    /// second, and the rest before `on_disconnected`. Under `DropNewest` the
+    /// call comes after the messages that were queued before the drop; when
+    /// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
+    /// their place, so it is the next callback, and drops made while it is
+    /// still unread are added to its `count`. The connection's total is
+    /// `WebSocketClient::messages_dropped_total()`.
     /// </summary>
     public void OnMessagesDropped(ulong @count)
     {
@@ -11443,13 +11455,19 @@ class FfiConverterTypeHealthCheckConfigRecord : FfiConverterRustBuffer<HealthChe
 /// <summary>
 /// Message queue configuration record for FFI
 ///
-/// `buffer` is 0 for the default (4096).
+/// `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
 /// </summary>
 /// <param name="overflow">
 /// What happens to new messages while `buffer` are unread
 /// </param>
 /// <param name="buffer">
 /// Unread messages held (default 4096; 0 means default)
+/// </param>
+/// <param name="max_age_ms">
+/// Unread messages that have waited longer than this many milliseconds
+/// are dropped when the next message arrives, whatever `overflow` is
+/// (0: no limit). Bindings validate their own setting and pass 0 only
+/// when it is unset.
 /// </param>
 public record MessageQueueConfigRecord(
     /// <summary>
@@ -11459,7 +11477,14 @@ public record MessageQueueConfigRecord(
     /// <summary>
     /// Unread messages held (default 4096; 0 means default)
     /// </summary>
-    uint @buffer
+    uint @buffer,
+    /// <summary>
+    /// Unread messages that have waited longer than this many milliseconds
+    /// are dropped when the next message arrives, whatever `overflow` is
+    /// (0: no limit). Bindings validate their own setting and pass 0 only
+    /// when it is unset.
+    /// </summary>
+    ulong @maxAgeMs
 ) { }
 
 class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQueueConfigRecord>
@@ -11471,7 +11496,8 @@ class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQ
     {
         return new MessageQueueConfigRecord(
             @overflow: FfiConverterTypeMessageOverflowRecord.INSTANCE.Read(stream),
-            @buffer: FfiConverterUInt32.INSTANCE.Read(stream)
+            @buffer: FfiConverterUInt32.INSTANCE.Read(stream),
+            @maxAgeMs: FfiConverterUInt64.INSTANCE.Read(stream)
         );
     }
 
@@ -11479,13 +11505,15 @@ class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQ
     {
         return 0
             + FfiConverterTypeMessageOverflowRecord.INSTANCE.AllocationSize(value.@overflow)
-            + FfiConverterUInt32.INSTANCE.AllocationSize(value.@buffer);
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.@buffer)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.@maxAgeMs);
     }
 
     public override void Write(MessageQueueConfigRecord value, BigEndianStream stream)
     {
         FfiConverterTypeMessageOverflowRecord.INSTANCE.Write(value.@overflow, stream);
         FfiConverterUInt32.INSTANCE.Write(value.@buffer, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.@maxAgeMs, stream);
     }
 }
 
@@ -13017,6 +13045,13 @@ public enum MessageOverflowRecord : int
     /// Never drop: the queue grows while `on_message` lags.
     /// </summary>
     Unbounded,
+
+    /// <summary>
+    /// Drop the oldest unread message to make room for each new one, and
+    /// report them through `on_messages_dropped`. Events are never dropped
+    /// this way.
+    /// </summary>
+    DropOldest,
 }
 
 class FfiConverterTypeMessageOverflowRecord : FfiConverterRustBuffer<MessageOverflowRecord>

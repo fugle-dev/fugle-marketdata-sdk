@@ -499,3 +499,56 @@ func TestReceiveModes_HandlerUsesClientAfterCloseDoesNotCrash(t *testing.T) {
 		t.Fatalf("OnError = code %d %q, want 3004 mentioning \"already been destroyed\"", got.Code, got.Message)
 	}
 }
+
+// slowListener is a callback-mode listener whose OnMessage is slower than the
+// server sends, remembering the raw frame of the last message it received.
+type slowListener struct {
+	mockListener
+	authenticated atomic.Int32
+	mu            sync.Mutex
+	lastRaw       string
+}
+
+func (l *slowListener) OnAuthenticated(dataJson *string) { l.authenticated.Add(1) }
+func (l *slowListener) OnMessage(message StreamMessage) {
+	time.Sleep(5 * time.Millisecond)
+	l.mu.Lock()
+	l.lastRaw = message.Raw
+	l.mu.Unlock()
+}
+func (l *slowListener) last() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lastRaw
+}
+
+// With DropOldest a slow reader loses the middle of a burst, not its end: the
+// last message it receives is the last frame the server sent.
+func TestReceiveModes_DropOldestKeepsTheLatestMessage(t *testing.T) {
+	srv := newAuthFrameServer(t)
+	listener := &slowListener{}
+	client, err := NewFugleWebSocketClient(
+		WithApiKey("the-key"), WithBaseUrl(srv.url()), WithListener(listener),
+		WithMessageBuffer(4), WithMessageOverflow(MessageOverflowDropOldest),
+	)
+	if err != nil {
+		t.Fatalf("NewFugleWebSocketClient: %v", err)
+	}
+	defer client.Close()
+	if err := client.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	waitUntil(t, func() bool { return listener.authenticated.Load() == 1 }, "OnAuthenticated not called")
+
+	const lastFrame = `{"event":"data","channel":"trades","symbol":"2330","id":"last","data":{"price":1}}`
+	for i := 0; i < 300; i++ {
+		srv.sendToAll(fmt.Sprintf(`{"event":"data","channel":"trades","symbol":"2330","id":"m%d","data":{"price":1}}`, i))
+	}
+	srv.sendToAll(lastFrame)
+
+	waitUntil(t, func() bool { return strings.Contains(listener.last(), `"id":"last"`) },
+		"the last frame the server sent never reached the listener")
+	if client.MessagesDroppedTotal() == 0 {
+		t.Fatal("no message dropped with a slow listener and a queue of 4")
+	}
+}

@@ -5,6 +5,9 @@
 //! - `MessageOverflow::DropNewest` holds exactly `message_buffer` messages,
 //!   counts every drop and reports them with `MessagesDropped`, and never
 //!   costs an event.
+//! - `MessageOverflow::DropOldest` keeps the newest `message_buffer`
+//!   messages and reports the drops in one `MessagesDropped`, in the place
+//!   of the first message dropped, so it is read before them.
 //! - `MessageOverflow::Unbounded` never drops.
 //! - A full queue does not stall the auth handshake of a reconnect.
 //! - The drop count covers the current connection: it survives the end of
@@ -233,6 +236,46 @@ async fn full_queue_drops_newest_reports_in_place_and_keeps_every_event() {
     assert_eq!(dropped.total(), 93);
 }
 
+/// What a full `DropOldest` queue of 8 holds after a 100-frame flood that
+/// nothing read: the report of the 93 frames dropped, in the place of the
+/// first (the server's `authenticated` frame), then the last 8 frames.
+fn drop_oldest_expected() -> Vec<String> {
+    let mut expected = vec![
+        "Connecting".to_string(),
+        "Connected".into(),
+        "Authenticated { data: Null, frame: \"{\\\"event\\\":\\\"authenticated\\\"}\" }".into(),
+        format!("{:?}", ConnectionEvent::MessagesDropped { dropped: 93, total: 93 }),
+    ];
+    expected.extend((92..100).map(|id| format!("m{id}")));
+    expected
+}
+
+#[tokio::test]
+async fn full_queue_drops_oldest_and_reports_ahead_of_the_newest() {
+    let server = common::spawn(common::AfterAuth::FloodData { count: 100 }).await;
+    let client = client_for(&server.url, |b| {
+        b.message_buffer(8).message_overflow(MessageOverflow::DropOldest)
+    });
+    client.connect().await.expect("connect");
+
+    let deadline = Instant::now() + WAIT;
+    while client.messages_dropped_total() < 93 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    client.disconnect().await.expect("disconnect");
+    assert_eq!(client.messages_dropped_total(), 93);
+    assert_eq!(client.events_dropped_total(), 0);
+
+    let mut seen = Seen::new(client.stream_receiver());
+    seen.pull();
+    let labels = seen.labels();
+    let expected = drop_oldest_expected();
+    assert_eq!(labels[..expected.len()], expected[..], "{labels:?}");
+    // Nothing left to report before `Disconnected`, which comes last.
+    assert_eq!(labels.len(), expected.len() + 1, "{labels:?}");
+    assert!(labels.last().expect("items").starts_with("Disconnected"), "{labels:?}");
+}
+
 #[tokio::test]
 async fn unbounded_queue_never_drops() {
     let server = common::spawn(common::AfterAuth::FloodData { count: 100 }).await;
@@ -405,5 +448,38 @@ async fn sync_client_drops_newest_and_reports_before_disconnected() {
     assert_eq!((messages(&items), dropped), (8, 93), "{labels:?}");
     let reports = drop_reports(&items);
     assert_eq!(reports.iter().map(|(dropped, _)| dropped).sum::<u64>(), 93, "{labels:?}");
+    assert!(labels.last().expect("items").starts_with("Disconnected"), "{labels:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sync_client_drops_oldest_and_reports_ahead_of_the_newest() {
+    let server = common::spawn(common::AfterAuth::FloodData { count: 100 }).await;
+    let (dropped, items) = tokio::task::spawn_blocking(move || {
+        let config = ConnectionConfig::builder(&server.url, AuthRequest::with_api_key("test-key"))
+            .message_buffer(8)
+            .message_overflow(MessageOverflow::DropOldest)
+            .build();
+        let client = marketdata_core::WebSocketClient::with_reconnection_config(
+            config,
+            ReconnectionConfig::disabled(),
+        );
+        client.connect().expect("connect");
+        let deadline = Instant::now() + WAIT;
+        while client.messages_dropped_total() < 93 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        client.disconnect().expect("disconnect");
+        let receiver = client.stream_receiver();
+        let items: Vec<_> = std::iter::from_fn(|| receiver.try_receive()).collect();
+        (client.messages_dropped_total(), items)
+    })
+    .await
+    .expect("sync client");
+
+    let labels: Vec<_> = items.iter().map(common::label).collect();
+    assert_eq!(dropped, 93, "{labels:?}");
+    let expected = drop_oldest_expected();
+    assert_eq!(labels[..expected.len()], expected[..], "{labels:?}");
+    assert_eq!(labels.len(), expected.len() + 1, "{labels:?}");
     assert!(labels.last().expect("items").starts_with("Disconnected"), "{labels:?}");
 }

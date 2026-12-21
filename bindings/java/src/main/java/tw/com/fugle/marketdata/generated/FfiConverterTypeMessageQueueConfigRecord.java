@@ -10,7 +10,8 @@ public enum FfiConverterTypeMessageQueueConfigRecord implements FfiConverterRust
   public MessageQueueConfigRecord read(ByteBuffer buf) {
     return new MessageQueueConfigRecord(
       FfiConverterTypeMessageOverflowRecord.INSTANCE.read(buf),
-      FfiConverterInteger.INSTANCE.read(buf)
+      FfiConverterInteger.INSTANCE.read(buf),
+      FfiConverterLong.INSTANCE.read(buf)
     );
   }
 
@@ -18,7 +19,8 @@ public enum FfiConverterTypeMessageQueueConfigRecord implements FfiConverterRust
   public long allocationSize(MessageQueueConfigRecord value) {
       return (
             FfiConverterTypeMessageOverflowRecord.INSTANCE.allocationSize(value.overflow()) +
-            FfiConverterInteger.INSTANCE.allocationSize(value.buffer())
+            FfiConverterInteger.INSTANCE.allocationSize(value.buffer()) +
+            FfiConverterLong.INSTANCE.allocationSize(value.maxAgeMs())
       );
   }
 
@@ -26,6 +28,7 @@ public enum FfiConverterTypeMessageQueueConfigRecord implements FfiConverterRust
   public void write(MessageQueueConfigRecord value, ByteBuffer buf) {
       FfiConverterTypeMessageOverflowRecord.INSTANCE.write(value.overflow(), buf);
       FfiConverterInteger.INSTANCE.write(value.buffer(), buf);
+      FfiConverterLong.INSTANCE.write(value.maxAgeMs(), buf);
   }
 }
 

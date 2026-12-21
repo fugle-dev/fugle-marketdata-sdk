@@ -8,8 +8,10 @@
 //! queued in is the order they are delivered in.
 //!
 //! Messages and events have separate capacities: messages are bounded by
-//! `message_buffer` under [`MessageOverflow::DropNewest`], events by
-//! `event_buffer`. A full message allowance never costs an event.
+//! `message_buffer` under [`MessageOverflow::DropNewest`] and
+//! [`MessageOverflow::DropOldest`], events by `event_buffer`. A full message
+//! allowance never costs an event. Each message is queued with the time it
+//! arrived, for `message_max_age`.
 //!
 //! Per connection, the lock also guards:
 //! - the window in which messages are accepted: opened together with
@@ -27,6 +29,7 @@
 //!   [`ReconnectConflictHandle`].
 //!
 //! [`MessageOverflow::DropNewest`]: crate::websocket::MessageOverflow::DropNewest
+//! [`MessageOverflow::DropOldest`]: crate::websocket::MessageOverflow::DropOldest
 
 use crate::metrics_compat::DropCounter;
 use crate::models::WebSocketMessage;
@@ -34,7 +37,9 @@ use crate::websocket::report_throttle::ReportThrottle;
 #[cfg(test)]
 use crate::websocket::report_throttle::REPORT_INTERVAL;
 use crate::websocket::stream::StreamItem;
-use crate::websocket::{ConnectionConfig, ConnectionEvent, ConnectionState, DisconnectIntent};
+use crate::websocket::{
+    ConnectionConfig, ConnectionEvent, ConnectionState, DisconnectIntent, MessageOverflow,
+};
 use std::collections::VecDeque;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
@@ -116,8 +121,24 @@ impl std::fmt::Debug for ReconnectConflictHandle {
     }
 }
 
+/// An item as queued. A message keeps the time it was queued, for
+/// `message_max_age`; consumers get the [`StreamItem`] without it.
+enum Queued {
+    Message(WebSocketMessage, Instant),
+    Event(ConnectionEvent),
+}
+
+impl Queued {
+    fn into_item(self) -> StreamItem {
+        match self {
+            Self::Message(message, _) => StreamItem::Message(message),
+            Self::Event(event) => StreamItem::Event(event),
+        }
+    }
+}
+
 struct State {
-    items: VecDeque<StreamItem>,
+    items: VecDeque<Queued>,
     /// Messages currently in `items`.
     messages: usize,
     /// Events currently in `items`.
@@ -156,6 +177,10 @@ struct Shared {
     available: Condvar,
     /// `None` means unbounded.
     message_capacity: Option<usize>,
+    /// What a message arriving at a full queue does.
+    overflow: MessageOverflow,
+    /// Queued messages older than this are dropped when a message arrives.
+    max_age: Option<Duration>,
     event_capacity: usize,
 }
 
@@ -192,6 +217,8 @@ pub(crate) fn stream(
         }),
         available: Condvar::new(),
         message_capacity: config.message_capacity(),
+        overflow: config.message_overflow,
+        max_age: config.message_max_age,
         event_capacity: config.event_buffer,
     });
     (
@@ -208,6 +235,9 @@ struct Outcome {
     queued: bool,
     dropped_event: Option<ConnectionEvent>,
     report: Option<(u64, u64)>,
+    /// Messages taken out of the queue to make room or for their age:
+    /// released outside the lock.
+    evicted: Vec<Queued>,
 }
 
 /// A connection's `Disconnected`, before it is queued.
@@ -286,19 +316,30 @@ impl StreamSender {
     }
 
     /// Queue a message of the open connection. Outside a connection's window
-    /// it is discarded uncounted; while the message allowance is full it is
-    /// dropped and counted. Queues a `MessagesDropped` right after it when
-    /// one is due: the first on this connection, or [`REPORT_INTERVAL`](crate::websocket::REPORT_INTERVAL)
+    /// it is discarded uncounted. Queued messages older than
+    /// `message_max_age` are dropped first; then, while the message
+    /// allowance is full, the new message is dropped (`DropNewest`) or the
+    /// oldest queued one (`DropOldest`), counted either way (see
+    /// [`push_message_locked`](Self::push_message_locked)). Queues a
+    /// `MessagesDropped` right after it when one is due: the first on this
+    /// connection, or [`REPORT_INTERVAL`](crate::websocket::REPORT_INTERVAL)
     /// after the previous one. Checking after successful pushes too reports
     /// the tail of a drop burst within the interval.
     pub(crate) fn push_message(&self, message: WebSocketMessage) {
+        self.push_message_at(message, Instant::now());
+    }
+
+    /// [`push_message`](Self::push_message) arriving at `now`: the one
+    /// reading of the clock serves the message's age and the report
+    /// throttle.
+    fn push_message_at(&self, message: WebSocketMessage, now: Instant) {
         let mut state = self.shared.lock();
         if !state.open {
             return;
         }
         let mut outcome = Outcome::default();
-        self.push_message_locked(&mut state, message, &mut outcome);
-        self.push_report(&mut state, false, &mut outcome);
+        self.push_message_locked(&mut state, message, now, &mut outcome);
+        self.push_report(&mut state, now, false, &mut outcome);
         self.finish(state, outcome);
     }
 
@@ -373,8 +414,9 @@ impl StreamSender {
         state.open = true;
         let frame = auth_frame(&frames);
         self.push_event(state, ConnectionEvent::Authenticated { data, frame }, outcome);
+        let now = Instant::now();
         for frame in frames {
-            self.push_message_locked(state, frame, outcome);
+            self.push_message_locked(state, frame, now, outcome);
         }
     }
 
@@ -402,8 +444,9 @@ impl StreamSender {
     ) {
         let frame = auth_frame(&frames);
         self.push_event(state, ConnectionEvent::Unauthenticated { message, data, frame }, outcome);
+        let now = Instant::now();
         for frame in frames {
-            self.push_message_locked(state, frame, outcome);
+            self.push_message_locked(state, frame, now, outcome);
         }
     }
 
@@ -679,7 +722,7 @@ impl StreamSender {
         state.disconnect_claimed = true;
         state.close_reported |= !disconnect.will_reconnect;
         state.open = false;
-        self.push_report(state, true, outcome);
+        self.push_report(state, Instant::now(), true, outcome);
         self.push_event(state, disconnect.event(), outcome);
     }
 
@@ -693,37 +736,112 @@ impl StreamSender {
             return;
         }
         state.events += 1;
-        state.items.push_back(StreamItem::Event(event));
+        state.items.push_back(Queued::Event(event));
         outcome.queued = true;
     }
 
+    /// Queue `message`, arriving at `now`, under `state`:
+    /// 1. while the first queued message has waited longer than
+    ///    `message_max_age`, drop it;
+    /// 2. if the message allowance is still full, drop `message`
+    ///    (`DropNewest`), or the first queued message (`DropOldest`) to make
+    ///    room for it.
+    ///
+    /// Events are never dropped here. A queued message dropped is reported
+    /// where it was (see [`evict`](Self::evict)); a new message dropped is
+    /// counted for the next report due.
     fn push_message_locked(
         &self,
         state: &mut State,
         message: WebSocketMessage,
+        now: Instant,
         outcome: &mut Outcome,
     ) {
         if !state.receiver_alive {
             return;
+        }
+        if let Some(max_age) = self.shared.max_age {
+            self.evict_expired(state, now, max_age, outcome);
         }
         let full = self
             .shared
             .message_capacity
             .is_some_and(|capacity| state.messages >= capacity);
         if full {
-            state.drop_reports.count();
-            state.messages_dropped.bump();
-            return;
+            let oldest = match self.shared.overflow {
+                MessageOverflow::DropOldest => first_message(&state.items, 0),
+                _ => None,
+            };
+            let Some(index) = oldest else {
+                state.drop_reports.count();
+                state.messages_dropped.bump();
+                return;
+            };
+            self.evict(state, index, now, outcome);
         }
         state.messages += 1;
-        state.items.push_back(StreamItem::Message(message));
+        state.items.push_back(Queued::Message(message, now));
         outcome.queued = true;
     }
 
-    /// Queue a `MessagesDropped` for the unreported drops if one is due
-    /// (`force`: regardless of the throttle).
-    fn push_report(&self, state: &mut State, force: bool, outcome: &mut Outcome) {
-        let Some(dropped) = state.drop_reports.take_due(Instant::now(), force) else {
+    /// Drop queued messages, oldest first, while they have waited longer
+    /// than `max_age` at `now`.
+    fn evict_expired(&self, state: &mut State, now: Instant, max_age: Duration, outcome: &mut Outcome) {
+        let mut from = 0;
+        while let Some(index) = first_message(&state.items, from) {
+            let Queued::Message(_, queued_at) = &state.items[index] else {
+                unreachable!("first_message finds messages");
+            };
+            if now.saturating_duration_since(*queued_at) <= max_age {
+                return;
+            }
+            from = self.evict(state, index, now, outcome);
+        }
+    }
+
+    /// Drop the queued message at `index`, counted, and report it in its
+    /// place, so the consumer learns of it when it reaches that point:
+    /// - right after a `MessagesDropped`, the drop is added to that report,
+    ///   even when another report would be due;
+    /// - otherwise, if a report is due, a `MessagesDropped` for the drops
+    ///   not reported yet takes the message's place (unless the event
+    ///   allowance is full, which loses it like any event);
+    /// - otherwise the drop is counted for the next report due.
+    ///
+    /// Returns where the next queued message can be looked for.
+    fn evict(&self, state: &mut State, index: usize, now: Instant, outcome: &mut Outcome) -> usize {
+        state.messages -= 1;
+        state.messages_dropped.bump();
+        let total = state.messages_dropped.load();
+        let previous = index.checked_sub(1).and_then(|i| state.items.get_mut(i));
+        if let Some(Queued::Event(ConnectionEvent::MessagesDropped { dropped, total: reported })) = previous {
+            *dropped += 1;
+            *reported = total;
+            outcome.evicted.extend(state.items.remove(index));
+            return index;
+        }
+        state.drop_reports.count();
+        let Some(dropped) = state.drop_reports.take_due(now, false) else {
+            outcome.evicted.extend(state.items.remove(index));
+            return index;
+        };
+        outcome.report = Some((dropped, total));
+        let report = ConnectionEvent::MessagesDropped { dropped, total };
+        if state.events >= self.shared.event_capacity {
+            state.events_dropped.bump();
+            outcome.dropped_event = Some(report);
+            outcome.evicted.extend(state.items.remove(index));
+            return index;
+        }
+        state.events += 1;
+        outcome.evicted.push(std::mem::replace(&mut state.items[index], Queued::Event(report)));
+        index + 1
+    }
+
+    /// Queue a `MessagesDropped` for the unreported drops if one is due at
+    /// `now` (`force`: regardless of the throttle).
+    fn push_report(&self, state: &mut State, now: Instant, force: bool, outcome: &mut Outcome) {
+        let Some(dropped) = state.drop_reports.take_due(now, force) else {
             return;
         };
         let total = state.messages_dropped.load();
@@ -739,6 +857,7 @@ impl StreamSender {
             None
         };
         drop(state);
+        drop(outcome.evicted);
         if outcome.queued {
             self.shared.available.notify_all();
             if let Some(waker) = waker {
@@ -750,7 +869,9 @@ impl StreamSender {
                 target: "fugle_marketdata::ws",
                 dropped = _dropped,
                 dropped_total = _total,
-                "message queue saturated; dropping frames (drop-newest)"
+                overflow = ?self.shared.overflow,
+                max_age = ?self.shared.max_age,
+                "consumer falling behind; dropping messages"
             );
         }
         if let Some(_event) = outcome.dropped_event {
@@ -761,6 +882,15 @@ impl StreamSender {
             );
         }
     }
+}
+
+/// Where the first message at or after `from` is in `items`.
+fn first_message(items: &VecDeque<Queued>, from: usize) -> Option<usize> {
+    items
+        .iter()
+        .skip(from)
+        .position(|item| matches!(item, Queued::Message(..)))
+        .map(|offset| from + offset)
 }
 
 /// Consumer end. Every method takes `&self`, so it can be shared between
@@ -786,10 +916,10 @@ impl QueueReceiver {
     fn pop(state: &mut State) -> Option<StreamItem> {
         let item = state.items.pop_front()?;
         match item {
-            StreamItem::Message(_) => state.messages -= 1,
-            StreamItem::Event(_) => state.events -= 1,
+            Queued::Message(..) => state.messages -= 1,
+            Queued::Event(_) => state.events -= 1,
         }
-        Some(item)
+        Some(item.into_item())
     }
 
     /// Next item without waiting.
@@ -1609,6 +1739,260 @@ mod tests {
                 format!("{:?}", ConnectionEvent::MessagesDropped { dropped: 1, total: 1 }),
             ]
         );
+    }
+
+    /// A fixture whose config `configure` finishes.
+    fn fixture_with(
+        configure: impl FnOnce(crate::websocket::ConnectionConfigBuilder) -> crate::websocket::ConnectionConfigBuilder,
+    ) -> Fixture {
+        let builder = ConnectionConfig::builder("ws://localhost", AuthRequest::with_api_key("k"));
+        let config = configure(builder).build();
+        let messages_dropped = counter("test_messages_dropped");
+        let events_dropped = counter("test_events_dropped");
+        let (tx, rx) = stream(&config, messages_dropped.clone(), events_dropped.clone());
+        Fixture {
+            tx,
+            rx,
+            messages_dropped,
+            events_dropped,
+        }
+    }
+
+    fn drop_oldest(message_buffer: usize, event_buffer: usize) -> Fixture {
+        fixture_with(|b| {
+            b.message_buffer(message_buffer)
+                .event_buffer(event_buffer)
+                .message_overflow(MessageOverflow::DropOldest)
+        })
+    }
+
+    fn report(dropped: u64, total: u64) -> String {
+        format!("{:?}", ConnectionEvent::MessagesDropped { dropped, total })
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The counts kept under the lock match what is queued.
+    fn assert_counts_match(f: &Fixture) {
+        let state = f.tx.shared.lock();
+        let messages = state.items.iter().filter(|i| matches!(i, Queued::Message(..))).count();
+        assert_eq!(state.messages, messages, "messages");
+        assert_eq!(state.events, state.items.len() - messages, "events");
+    }
+
+    #[test]
+    fn drop_oldest_keeps_the_newest_messages_and_reports_in_front_of_them() {
+        let f = drop_oldest(4, 8);
+        open(&f.tx);
+        drain(&f.rx);
+        let start = Instant::now();
+        for id in 0..10 {
+            f.tx.push_message_at(message(id), start);
+        }
+        assert_counts_match(&f);
+        // One report, in the place of the first message dropped, so it is
+        // read next; every later drop is added to it.
+        assert_eq!(f.messages_dropped.load(), 6);
+        // Still added to it once another report would be due.
+        f.tx.push_message_at(message(10), start + 2 * REPORT_INTERVAL);
+        assert_eq!(drain(&f.rx), vec![report(7, 7), "m7".into(), "m8".into(), "m9".into(), "m10".into()]);
+        assert_eq!(f.messages_dropped.load(), 7);
+        assert_counts_match(&f);
+    }
+
+    #[test]
+    fn drop_oldest_never_drops_events_and_keeps_their_order() {
+        let f = drop_oldest(2, 16);
+        open(&f.tx);
+        drain(&f.rx);
+        let start = Instant::now();
+        f.tx.emit(ConnectionEvent::Connecting);
+        f.tx.push_message_at(message(0), start);
+        f.tx.push_message_at(message(1), start);
+        f.tx.emit(ConnectionEvent::Connected);
+        // m0 goes; the first drop is reported in its place.
+        f.tx.push_message_at(message(2), start);
+        // m1 goes, right after that report: added to it.
+        f.tx.push_message_at(message(3), start);
+        // m2 goes, after `Connected`: counted, no report due yet.
+        f.tx.push_message_at(message(4), start);
+        assert_counts_match(&f);
+        // m3 goes once a report is due: it reports both.
+        f.tx.push_message_at(message(5), start + REPORT_INTERVAL);
+        assert_eq!(
+            drain(&f.rx),
+            vec![
+                "Connecting".to_string(),
+                report(2, 2),
+                "Connected".into(),
+                report(2, 4),
+                "m4".into(),
+                "m5".into(),
+            ]
+        );
+        assert_eq!(f.messages_dropped.load(), 4);
+    }
+
+    #[test]
+    fn a_message_older_than_max_age_is_dropped_when_the_next_arrives() {
+        let f = fixture_with(|b| {
+            b.message_overflow(MessageOverflow::Unbounded)
+                .message_max_age(Duration::from_millis(100))
+        });
+        open(&f.tx);
+        drain(&f.rx);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        f.tx.push_message_at(message(0), at(0));
+        f.tx.push_message_at(message(1), at(50));
+        f.tx.push_message_at(message(2), at(120)); // m0 is 120 ms old
+        assert_counts_match(&f);
+        f.tx.push_message_at(message(3), at(300)); // m1 and m2 too old
+        f.tx.push_message_at(message(4), at(400)); // m3 exactly 100 ms: kept
+        assert_eq!(drain(&f.rx), vec![report(3, 3), "m3".into(), "m4".into()]);
+        assert_eq!(f.messages_dropped.load(), 3);
+        assert_counts_match(&f);
+    }
+
+    #[test]
+    fn max_age_applies_before_drop_newest() {
+        let f = fixture_with(|b| b.message_buffer(2).message_max_age(Duration::from_millis(100)));
+        open(&f.tx);
+        drain(&f.rx);
+        let start = Instant::now();
+        f.tx.push_message_at(message(0), start);
+        f.tx.push_message_at(message(1), start);
+        f.tx.push_message_at(message(2), start); // full: m2 dropped, reported
+        // m0 and m1 are too old: they make room for m3, which is kept. No
+        // report is due within the interval; the disconnect reports them.
+        f.tx.push_message_at(message(3), start + Duration::from_millis(200));
+        assert_counts_match(&f);
+        f.tx.emit_disconnected(None, "bye".into(), DisconnectIntent::Network, true);
+        let items = drain(&f.rx);
+        assert_eq!(items[..3], [report(1, 1), "m3".into(), report(2, 3)]);
+        assert!(items[3].starts_with("Disconnected"), "{items:?}");
+        assert_eq!(f.messages_dropped.load(), 3);
+    }
+
+    #[test]
+    fn a_report_that_finds_the_event_allowance_full_is_lost_but_counted() {
+        // `Authenticated` fills the event allowance.
+        let f = drop_oldest(2, 1);
+        open(&f.tx);
+        let start = Instant::now();
+        for id in 0..3 {
+            f.tx.push_message_at(message(id), start);
+        }
+        assert_counts_match(&f);
+        assert_eq!((f.messages_dropped.load(), f.events_dropped.load()), (1, 1));
+        let items = drain(&f.rx);
+        assert_eq!(items[1..], strings(&["m1", "m2"]));
+    }
+
+    #[test]
+    fn drop_oldest_may_drop_a_message_of_the_previous_connection() {
+        let f = drop_oldest(2, 16);
+        open(&f.tx);
+        drain(&f.rx);
+        let start = Instant::now();
+        f.tx.push_message_at(message(0), start);
+        f.tx.push_message_at(message(1), start);
+        f.tx.emit_disconnected(None, "lost".into(), DisconnectIntent::Network, true);
+        f.tx.start_connection();
+        f.tx.authenticated(serde_json::Value::Null, Vec::new());
+        f.tx.push_message_at(message(2), start);
+        assert_counts_match(&f);
+        // The report takes m0's place, before the previous connection's
+        // `Disconnected`, and counts this connection's drops.
+        let items = drain(&f.rx);
+        assert_eq!(items[..2], [report(1, 1), "m1".to_string()]);
+        assert!(items[2].starts_with("Disconnected"), "{items:?}");
+        assert!(items[3].starts_with("Authenticated"), "{items:?}");
+        assert_eq!(items[4..], strings(&["m2"]));
+        assert_eq!(f.messages_dropped.load(), 1);
+    }
+
+    /// Small deterministic generator for the sequence test.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    #[test]
+    fn counts_and_reports_add_up_after_any_sequence() {
+        let configs: [(MessageOverflow, Option<u64>); 6] = [
+            (MessageOverflow::DropOldest, None),
+            (MessageOverflow::DropOldest, Some(30)),
+            (MessageOverflow::DropNewest, None),
+            (MessageOverflow::DropNewest, Some(30)),
+            (MessageOverflow::Unbounded, Some(30)),
+            (MessageOverflow::Unbounded, None),
+        ];
+        for (seed, (overflow, max_age)) in configs.into_iter().enumerate() {
+            let f = fixture_with(|b| {
+                let b = b.message_buffer(5).event_buffer(100_000).message_overflow(overflow);
+                match max_age {
+                    Some(ms) => b.message_max_age(Duration::from_millis(ms)),
+                    None => b,
+                }
+            });
+            let mut rng = Lcg(seed as u64 + 1);
+            let mut now = Instant::now();
+            let (mut next_id, mut pushed, mut dropped, mut reported) = (0u32, 0u64, 0u64, 0u64);
+            let mut received: Vec<u32> = Vec::new();
+            let read = |f: &Fixture, reported: &mut u64, received: &mut Vec<u32>| {
+                if let Ok(item) = f.rx.try_recv() {
+                    match item {
+                        StreamItem::Message(m) => received.push(m.id.unwrap_or_default().parse().unwrap()),
+                        StreamItem::Event(ConnectionEvent::MessagesDropped { dropped, .. }) => *reported += dropped,
+                        StreamItem::Event(_) => {}
+                    }
+                }
+            };
+            open(&f.tx);
+            for _ in 0..5_000 {
+                match rng.below(20) {
+                    0..=10 => {
+                        now += Duration::from_millis(rng.below(15));
+                        f.tx.push_message_at(message(next_id), now);
+                        next_id += 1;
+                        pushed += 1;
+                    }
+                    11..=17 => read(&f, &mut reported, &mut received),
+                    18 => f.tx.emit(ConnectionEvent::Connecting),
+                    _ => {
+                        f.tx.emit_disconnected(None, "lost".into(), DisconnectIntent::Network, true);
+                        dropped += f.messages_dropped.load();
+                        f.tx.start_connection();
+                        f.tx.authenticated(serde_json::Value::Null, Vec::new());
+                    }
+                }
+                assert_counts_match(&f);
+                if let Some(capacity) = f.tx.shared.message_capacity {
+                    assert!(f.tx.shared.lock().messages <= capacity);
+                }
+            }
+            f.tx.emit_disconnected(None, "bye".into(), DisconnectIntent::Network, false);
+            dropped += f.messages_dropped.load();
+            while !f.tx.shared.lock().items.is_empty() {
+                read(&f, &mut reported, &mut received);
+            }
+            let label = format!("{overflow:?} {max_age:?}");
+            assert_eq!(received.len() as u64 + dropped, pushed, "{label}");
+            assert_eq!(reported, dropped, "{label}");
+            assert!(received.windows(2).all(|w| w[0] < w[1]), "{label}: in order");
+            if overflow == MessageOverflow::Unbounded && max_age.is_none() {
+                assert_eq!(dropped, 0);
+            } else {
+                assert!(dropped > 0, "{label}: the sequence drops");
+            }
+        }
     }
 
     #[test]

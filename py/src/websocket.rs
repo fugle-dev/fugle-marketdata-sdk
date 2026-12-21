@@ -745,8 +745,14 @@ impl WebSocketClient {
     ///   - message_overflow: "drop_newest" (default) keeps at most
     ///     `message_buffer` unread messages and drops new ones meanwhile,
     ///     reporting them through the `messages_dropped` callback;
-    ///     "unbounded" never drops, and memory grows while you lag
+    ///     "drop_oldest" drops the oldest unread message instead, so the
+    ///     newest ones are kept; "unbounded" never drops, and memory grows
+    ///     while you lag
     ///   - message_buffer: unread messages held (default 4096)
+    ///   - message_max_age_ms: longest an unread message may wait, in
+    ///     milliseconds. When the next message arrives, unread ones older
+    ///     than this are dropped and reported through `messages_dropped`.
+    ///     None (default) means no limit. Must be > 0.
     ///   - auth_timeout_ms: how long the auth handshake may take once the
     ///     WebSocket is open, in milliseconds (default 10000). Applies to
     ///     the first connect and to every reconnect; elapsing it fails the
@@ -758,6 +764,8 @@ impl WebSocketClient {
     /// Raises:
     ///     ConfigError: code 1004 if zero or multiple auth methods provided,
     ///         or if auth_timeout_ms is not greater than 0
+    ///     ValueError: an unknown message_overflow, a message_buffer below 1,
+    ///         or a message_max_age_ms that is not greater than 0
     ///
     /// Example:
     ///     ```python
@@ -773,7 +781,7 @@ impl WebSocketClient {
     ///     ws = WebSocketClient(api_key="key", health_check=hc)
     ///     ```
     #[new]
-    #[pyo3(signature = (*, api_key=None, bearer_token=None, sdk_token=None, base_url=None, version=None, reconnect=None, health_check=None, tls_ca_file=None, tls_root_cert_pem=None, tls_accept_invalid_certs=false, message_overflow=None, message_buffer=None, auth_timeout_ms=None))]
+    #[pyo3(signature = (*, api_key=None, bearer_token=None, sdk_token=None, base_url=None, version=None, reconnect=None, health_check=None, tls_ca_file=None, tls_root_cert_pem=None, tls_accept_invalid_certs=false, message_overflow=None, message_buffer=None, auth_timeout_ms=None, message_max_age_ms=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         py: Python<'_>,
@@ -790,6 +798,7 @@ impl WebSocketClient {
         message_overflow: Option<String>,
         message_buffer: Option<i64>,
         auth_timeout_ms: Option<i64>,
+        message_max_age_ms: Option<i64>,
     ) -> PyResult<Self> {
         // Core requires exactly one non-blank credential (ConfigError, 1004)
         // and sends it in the auth frame field matching its kind (#91).
@@ -819,7 +828,7 @@ impl WebSocketClient {
         )?;
 
         let (stock_version, futopt_version) = parse_ws_versions(version)?;
-        let message_queue = MessageQueueSettings::parse(message_overflow.as_deref(), message_buffer)?;
+        let message_queue = MessageQueueSettings::parse(message_overflow.as_deref(), message_buffer, message_max_age_ms)?;
         // Core validates it (ConfigError, 1004): 0 or negative is refused.
         let auth_timeout = match auth_timeout_ms {
             None => marketdata_core::websocket::DEFAULT_AUTH_TIMEOUT,
@@ -1001,16 +1010,18 @@ impl WebSocketClient {
 struct MessageQueueSettings {
     overflow: marketdata_core::MessageOverflow,
     buffer: usize,
+    max_age: Option<Duration>,
 }
 
 impl MessageQueueSettings {
-    fn parse(overflow: Option<&str>, buffer: Option<i64>) -> PyResult<Self> {
+    fn parse(overflow: Option<&str>, buffer: Option<i64>, max_age_ms: Option<i64>) -> PyResult<Self> {
         let overflow = match overflow {
             None | Some("drop_newest") => marketdata_core::MessageOverflow::DropNewest,
+            Some("drop_oldest") => marketdata_core::MessageOverflow::DropOldest,
             Some("unbounded") => marketdata_core::MessageOverflow::Unbounded,
             Some(other) => {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "message_overflow must be \"drop_newest\" or \"unbounded\", got {other:?}"
+                    "message_overflow must be \"drop_newest\", \"drop_oldest\" or \"unbounded\", got {other:?}"
                 )))
             }
         };
@@ -1025,12 +1036,22 @@ impl MessageQueueSettings {
                 )))
             }
         };
-        Ok(Self { overflow, buffer })
+        let max_age = match max_age_ms {
+            None => None,
+            Some(ms) if ms > 0 => Some(Duration::from_millis(ms as u64)),
+            Some(ms) => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "message_max_age_ms must be greater than 0, got {ms}"
+                )))
+            }
+        };
+        Ok(Self { overflow, buffer, max_age })
     }
 
     fn apply(self, config: &mut marketdata_core::ConnectionConfig) {
         config.message_overflow = self.overflow;
         config.message_buffer = self.buffer;
+        config.message_max_age = self.max_age;
     }
 }
 
@@ -1389,11 +1410,25 @@ fn warn_timeout_ms_deprecated(py: Python<'_>, timeout_ms: Option<u64>) -> PyResu
     )
 }
 
-/// `messages()` iterators hold as many unread messages as core's queue.
+/// Cap on the handoff to `messages()` iterators when delivery must stay
+/// fresh (`message_overflow="drop_oldest"` or `message_max_age_ms` set). A
+/// deep second layer of waiting messages would add its own wait on top of the
+/// latency bound core's queue enforces, so it is kept shallow.
+const FRESH_HANDOFF_CAPACITY: usize = 256;
+
+/// `messages()` iterators hold as many unread messages as core's queue,
+/// except where freshness is the point (see [`FRESH_HANDOFF_CAPACITY`]).
 fn handoff_capacity(config: &marketdata_core::ConnectionConfig) -> Option<usize> {
-    match config.message_overflow {
-        marketdata_core::MessageOverflow::Unbounded => None,
-        _ => Some(config.message_buffer),
+    let fresh = config.message_max_age.is_some()
+        || config.message_overflow == marketdata_core::MessageOverflow::DropOldest;
+    let unbounded = config.message_overflow == marketdata_core::MessageOverflow::Unbounded;
+    match (fresh, unbounded) {
+        (false, true) => None,
+        (false, false) => Some(config.message_buffer),
+        // `message_buffer` does not bound an unbounded queue, so it says
+        // nothing about how deep the second layer may be.
+        (true, true) => Some(FRESH_HANDOFF_CAPACITY),
+        (true, false) => Some(config.message_buffer.min(FRESH_HANDOFF_CAPACITY)),
     }
 }
 
@@ -3619,7 +3654,7 @@ mod tests {
             ReconnectConfig::default(),
             HealthCheckConfig::default(),
             marketdata_core::TlsConfig::default(),
-            MessageQueueSettings::parse(None, None).unwrap(),
+            MessageQueueSettings::parse(None, None, None).unwrap(),
             marketdata_core::websocket::DEFAULT_AUTH_TIMEOUT,
             test_credentials(),
         );
@@ -3637,7 +3672,7 @@ mod tests {
             ReconnectConfig::default(),
             HealthCheckConfig::default(),
             marketdata_core::TlsConfig::default(),
-            MessageQueueSettings::parse(None, None).unwrap(),
+            MessageQueueSettings::parse(None, None, None).unwrap(),
             marketdata_core::websocket::DEFAULT_AUTH_TIMEOUT,
             test_credentials(),
         );
@@ -3647,15 +3682,60 @@ mod tests {
 
     #[test]
     fn message_queue_settings_parse_names_and_reject_bad_values() {
-        let default = MessageQueueSettings::parse(None, None).unwrap();
+        let default = MessageQueueSettings::parse(None, None, None).unwrap();
         assert_eq!(default.overflow, marketdata_core::MessageOverflow::DropNewest);
         assert_eq!(default.buffer, marketdata_core::websocket::DEFAULT_MESSAGE_BUFFER);
-        let unbounded = MessageQueueSettings::parse(Some("unbounded"), Some(16)).unwrap();
+        let unbounded = MessageQueueSettings::parse(Some("unbounded"), Some(16), None).unwrap();
         assert_eq!(unbounded.overflow, marketdata_core::MessageOverflow::Unbounded);
         assert_eq!(unbounded.buffer, 16);
-        assert!(MessageQueueSettings::parse(Some("dropNewest"), None).is_err());
-        assert!(MessageQueueSettings::parse(None, Some(0)).is_err());
-        assert!(MessageQueueSettings::parse(None, Some(-1)).is_err());
+        assert!(MessageQueueSettings::parse(Some("dropNewest"), None, None).is_err());
+        assert!(MessageQueueSettings::parse(None, Some(0), None).is_err());
+        assert!(MessageQueueSettings::parse(None, Some(-1), None).is_err());
+        let oldest = MessageQueueSettings::parse(Some("drop_oldest"), None, Some(250)).unwrap();
+        assert_eq!(oldest.overflow, marketdata_core::MessageOverflow::DropOldest);
+        assert_eq!(oldest.max_age, Some(Duration::from_millis(250)));
+        assert_eq!(default.max_age, None);
+        let err = MessageQueueSettings::parse(Some("x"), None, None).err().unwrap();
+        pyo3::Python::attach(|py| {
+            assert_eq!(
+                err.value(py).to_string(),
+                "message_overflow must be \"drop_newest\", \"drop_oldest\" or \"unbounded\", got \"x\""
+            );
+            for bad in [0, -5] {
+                let err = MessageQueueSettings::parse(None, None, Some(bad)).err().unwrap();
+                assert_eq!(
+                    err.value(py).to_string(),
+                    format!("message_max_age_ms must be greater than 0, got {bad}")
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn handoff_capacity_follows_overflow_and_max_age() {
+        use marketdata_core::MessageOverflow::{DropNewest, DropOldest, Unbounded};
+        let capacity = |overflow, buffer, max_age_ms: Option<u64>| {
+            let mut config = marketdata_core::ConnectionConfig::builder(
+                "wss://example.com",
+                marketdata_core::AuthRequest::with_api_key("k"),
+            )
+            .build();
+            MessageQueueSettings {
+                overflow,
+                buffer,
+                max_age: max_age_ms.map(Duration::from_millis),
+            }
+            .apply(&mut config);
+            handoff_capacity(&config)
+        };
+        assert_eq!(capacity(DropNewest, 4096, None), Some(4096));
+        assert_eq!(capacity(Unbounded, 4096, None), None);
+        assert_eq!(capacity(DropOldest, 4096, None), Some(256));
+        assert_eq!(capacity(DropOldest, 16, None), Some(16));
+        assert_eq!(capacity(DropNewest, 4096, Some(50)), Some(256));
+        assert_eq!(capacity(DropNewest, 16, Some(50)), Some(16));
+        assert_eq!(capacity(Unbounded, 4096, Some(50)), Some(256));
+        assert_eq!(capacity(Unbounded, 16, Some(50)), Some(256));
     }
 
     #[test]
@@ -3668,7 +3748,7 @@ mod tests {
             ReconnectConfig::default(),
             HealthCheckConfig::default(),
             marketdata_core::TlsConfig::default(),
-            MessageQueueSettings::parse(None, None).unwrap(),
+            MessageQueueSettings::parse(None, None, None).unwrap(),
             marketdata_core::websocket::DEFAULT_AUTH_TIMEOUT,
             test_credentials(),
         );

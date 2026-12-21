@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * Message queue configuration record for FFI
  *
- * `buffer` is 0 for the default (4096).
+ * `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
  */
 public class MessageQueueConfigRecord {
     /**
@@ -19,15 +19,25 @@ public class MessageQueueConfigRecord {
      * Unread messages held (default 4096; 0 means default)
      */
     private Integer buffer;
+    /**
+     * Unread messages that have waited longer than this many milliseconds
+     * are dropped when the next message arrives, whatever `overflow` is
+     * (0: no limit). Bindings validate their own setting and pass 0 only
+     * when it is unset.
+     */
+    private Long maxAgeMs;
 
     public MessageQueueConfigRecord(
         MessageOverflowRecord overflow, 
-        Integer buffer
+        Integer buffer, 
+        Long maxAgeMs
     ) {
         
         this.overflow = overflow;
         
         this.buffer = buffer;
+        
+        this.maxAgeMs = maxAgeMs;
     }
     
     public MessageOverflowRecord overflow() {
@@ -37,11 +47,18 @@ public class MessageQueueConfigRecord {
     public Integer buffer() {
         return this.buffer;
     }
+    
+    public Long maxAgeMs() {
+        return this.maxAgeMs;
+    }
     public void setOverflow(MessageOverflowRecord overflow) {
         this.overflow = overflow;
     }
     public void setBuffer(Integer buffer) {
         this.buffer = buffer;
+    }
+    public void setMaxAgeMs(Long maxAgeMs) {
+        this.maxAgeMs = maxAgeMs;
     }
 
     
@@ -53,7 +70,9 @@ public class MessageQueueConfigRecord {
             return (
               Objects.equals(overflow, t.overflow) && 
               
-              Objects.equals(buffer, t.buffer)
+              Objects.equals(buffer, t.buffer) && 
+              
+              Objects.equals(maxAgeMs, t.maxAgeMs)
               
             );
         };
@@ -62,7 +81,7 @@ public class MessageQueueConfigRecord {
 
     @Override
     public int hashCode() {
-        return Objects.hash(overflow, buffer);
+        return Objects.hash(overflow, buffer, maxAgeMs);
     }
 }
 

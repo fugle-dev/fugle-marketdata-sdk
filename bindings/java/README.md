@@ -312,8 +312,9 @@ FugleWebSocketClient.builder()
     .stock()                         // Use stock market
     .futopt()                        // Use futures/options market
     .queueCapacity(int capacity)     // Pull-mode BlockingQueue size (default: 10000)
-    .messageOverflow(MessageOverflow overflow)  // DROP_NEWEST (default) or UNBOUNDED
+    .messageOverflow(MessageOverflow overflow)  // DROP_NEWEST (default), DROP_OLDEST or UNBOUNDED
     .messageBuffer(int buffer)       // Unread messages before overflow applies (default: 4096)
+    .messageMaxAge(Duration maxAge)  // Drop messages unread for longer (default: no limit; >= 1 ms)
     .reconnect(ReconnectOptions options)  // Auto-reconnect tuning (default: on, unlimited attempts)
     .healthCheck(HealthCheckOptions options)  // Liveness detection tuning (default: on, 35s timeout)
     .build()
@@ -374,7 +375,13 @@ queue (shared by both callback and pull mode): with the default
 `DROP_NEWEST`, new messages are dropped once `messageBuffer` messages are
 unread, and `WebSocketListener.onMessagesDropped(count)` reports how many.
 `UNBOUNDED` never drops, at the cost of unbounded memory growth if the
-listener falls behind.
+listener falls behind. To stay close to the latest data instead,
+`DROP_OLDEST` drops the oldest unread message to make room for each new one,
+and `messageMaxAge` drops messages that have waited longer than that, with
+any overflow policy. Neither reaches the pull queue: in pull mode a message
+also waits there, up to `queueCapacity` deep, so keep it small when you rely
+on either. See
+[Receiving messages and backpressure](../../docs/configuration.md#receiving-messages-and-backpressure).
 
 In callback mode, an exception thrown by a listener method does not stop
 later events. It is reported to `onError` with code 3004 (`CALLBACK_FAILED`,
@@ -401,7 +408,7 @@ CompletableFuture<Void> disconnect()          // Disconnect from server
 boolean isConnected()                         // Check connection status
 boolean isClosed()                            // Check if client is closed
 String url()                                  // Resolved endpoint; throws code 1004 on an invalid baseUrl
-long messagesDroppedTotal()                   // Messages dropped this connection (DROP_NEWEST only)
+long messagesDroppedTotal()                   // Messages dropped this connection (not under UNBOUNDED without messageMaxAge)
 DisconnectInfo lastDisconnect()               // Last disconnect: code(), reason(), intent() (CLIENT / SERVER / NETWORK), willReconnect(); null before the first; throws FugleException after close() (read it after disconnect())
                                               // (disconnect() from a listener then connect() at once: the old connection's
                                               // last one can land after the new one's; for the state use isConnected())

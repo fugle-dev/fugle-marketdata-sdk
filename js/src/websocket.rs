@@ -995,8 +995,10 @@ pub struct WebSocketClientOptions {
     pub tls_accept_invalid_certs: Option<bool>,
     /// What happens while `messageBuffer` messages are unread: `'dropNewest'`
     /// (default) drops new ones and reports them with `messagesDropped`;
-    /// `'unbounded'` never drops, and memory grows while listeners lag.
-    #[napi(ts_type = "'dropNewest' | 'unbounded'")]
+    /// `'dropOldest'` drops the oldest unread one instead, so the newest
+    /// messages are the ones kept; `'unbounded'` never drops, and memory
+    /// grows while listeners lag.
+    #[napi(ts_type = "'dropNewest' | 'dropOldest' | 'unbounded'")]
     pub message_overflow: Option<String>,
     /// Unread messages held before `messageOverflow` applies (default 4096).
     /// Up to this many wait in the SDK, and up to this many more may be
@@ -1010,23 +1012,40 @@ pub struct WebSocketClientOptions {
     /// every reconnect; elapsing it fails the attempt with a `TimeoutError`
     /// (code 3001). Must be greater than 0. The server itself allows 60 s.
     pub auth_timeout_ms: Option<f64>,
+    /// Longest an unread message may wait, in milliseconds. When the next
+    /// message arrives, unread ones older than this are dropped and
+    /// reported with `messagesDropped`. Unset (default) means no limit.
+    /// Must be greater than 0.
+    pub message_max_age_ms: Option<f64>,
 }
+
+/// Cap on frames in flight to `message` listeners when delivery must stay
+/// fresh (`messageOverflow: 'dropOldest'` or `messageMaxAgeMs` set). A deep
+/// second layer of waiting frames would add its own wait on top of the
+/// latency bound the SDK's queue enforces, so it is kept shallow.
+const FRESH_IN_FLIGHT_LIMIT: usize = 256;
 
 /// `messageOverflow` / `messageBuffer` of a `WebSocketClient` (#46).
 #[derive(Clone, Copy)]
 struct MessageQueueSettings {
     overflow: marketdata_core::MessageOverflow,
     buffer: usize,
+    max_age: Option<Duration>,
 }
 
 impl MessageQueueSettings {
-    fn parse(overflow: Option<&str>, buffer: Option<u32>) -> napi::Result<Self> {
+    fn parse(
+        overflow: Option<&str>,
+        buffer: Option<u32>,
+        max_age: Option<Duration>,
+    ) -> napi::Result<Self> {
         let overflow = match overflow {
             None | Some("dropNewest") => marketdata_core::MessageOverflow::DropNewest,
+            Some("dropOldest") => marketdata_core::MessageOverflow::DropOldest,
             Some("unbounded") => marketdata_core::MessageOverflow::Unbounded,
             Some(other) => {
                 return Err(napi::Error::from_reason(format!(
-                    "messageOverflow must be 'dropNewest' or 'unbounded', got {other:?}"
+                    "messageOverflow must be 'dropNewest', 'dropOldest' or 'unbounded', got {other:?}"
                 )))
             }
         };
@@ -1039,19 +1058,27 @@ impl MessageQueueSettings {
             }
             Some(n) => n as usize,
         };
-        Ok(Self { overflow, buffer })
+        Ok(Self { overflow, buffer, max_age })
     }
 
     fn apply(self, config: &mut marketdata_core::ConnectionConfig) {
         config.message_overflow = self.overflow;
         config.message_buffer = self.buffer;
+        config.message_max_age = self.max_age;
     }
 
     /// Frames that may be in flight to `message` listeners at once.
     fn in_flight_limit(self) -> Option<usize> {
-        match self.overflow {
-            marketdata_core::MessageOverflow::Unbounded => None,
-            _ => Some(self.buffer),
+        let fresh = self.max_age.is_some()
+            || self.overflow == marketdata_core::MessageOverflow::DropOldest;
+        let unbounded = self.overflow == marketdata_core::MessageOverflow::Unbounded;
+        match (fresh, unbounded) {
+            (false, true) => None,
+            (false, false) => Some(self.buffer),
+            // `buffer` does not bound an unbounded queue, so it says nothing
+            // about how deep the second layer may be.
+            (true, true) => Some(FRESH_IN_FLIGHT_LIMIT),
+            (true, false) => Some(self.buffer.min(FRESH_IN_FLIGHT_LIMIT)),
         }
     }
 }
@@ -1818,9 +1845,25 @@ impl WebSocketClient {
         );
 
         let (stock_version, futopt_version) = parse_ws_versions(&options.version)?;
+        // Same rule as `authTimeoutMs`: below 1 ms is 0, which is refused.
+        let message_max_age = match options.message_max_age_ms {
+            None => None,
+            Some(ms) => match crate::options::millis(ms) {
+                0 => {
+                    return Err(crate::errors::to_napi_error(
+                        &env,
+                        marketdata_core::MarketDataError::ConfigError(
+                            "messageMaxAgeMs must be greater than 0".to_string(),
+                        ),
+                    ))
+                }
+                ms => Some(Duration::from_millis(ms)),
+            },
+        };
         let message_queue = MessageQueueSettings::parse(
             options.message_overflow.as_deref(),
             options.message_buffer,
+            message_max_age,
         )?;
         // Core validates it (ConfigError, 1004): 0 or negative is refused.
         let auth_timeout = match options.auth_timeout_ms {
@@ -3688,6 +3731,46 @@ fn fire_and_settle(
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    fn queue(
+        overflow: marketdata_core::MessageOverflow,
+        buffer: usize,
+        max_age_ms: Option<u64>,
+    ) -> MessageQueueSettings {
+        MessageQueueSettings { overflow, buffer, max_age: max_age_ms.map(Duration::from_millis) }
+    }
+
+    #[test]
+    fn in_flight_limit_follows_overflow_and_max_age() {
+        use marketdata_core::MessageOverflow::{DropNewest, DropOldest, Unbounded};
+        assert_eq!(queue(DropNewest, 4096, None).in_flight_limit(), Some(4096));
+        assert_eq!(queue(Unbounded, 4096, None).in_flight_limit(), None);
+        assert_eq!(queue(DropOldest, 4096, None).in_flight_limit(), Some(256));
+        assert_eq!(queue(DropOldest, 16, None).in_flight_limit(), Some(16));
+        assert_eq!(queue(DropNewest, 4096, Some(50)).in_flight_limit(), Some(256));
+        assert_eq!(queue(DropNewest, 16, Some(50)).in_flight_limit(), Some(16));
+        assert_eq!(queue(Unbounded, 4096, Some(50)).in_flight_limit(), Some(256));
+        assert_eq!(queue(Unbounded, 16, Some(50)).in_flight_limit(), Some(256));
+    }
+
+    #[test]
+    fn parse_accepts_drop_oldest_and_rejects_others() {
+        let parsed = MessageQueueSettings::parse(Some("dropOldest"), None, None).unwrap();
+        assert_eq!(parsed.overflow, marketdata_core::MessageOverflow::DropOldest);
+        let err = MessageQueueSettings::parse(Some("drop_oldest"), None, None).err().unwrap();
+        assert_eq!(
+            err.reason,
+            "messageOverflow must be 'dropNewest', 'dropOldest' or 'unbounded', got \"drop_oldest\""
+        );
+        let mut config = marketdata_core::ConnectionConfig::builder(
+            "wss://example.com",
+            marketdata_core::AuthRequest::with_api_key("k"),
+        )
+        .build();
+        queue(marketdata_core::MessageOverflow::DropOldest, 8, Some(5)).apply(&mut config);
+        assert_eq!(config.message_max_age, Some(Duration::from_millis(5)));
+        assert_eq!(config.message_buffer, 8);
+    }
 
     /// Whether `wait_for_room()` returns within `timeout`.
     fn room_within(in_flight: &Arc<InFlight>, timeout: Duration) -> mpsc::Receiver<()> {

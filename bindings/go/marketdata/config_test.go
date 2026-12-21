@@ -318,7 +318,7 @@ func TestMessageQueueDefaults(t *testing.T) {
 
 // Test 17: WithMessageOverflow accepts both DropNewest and Unbounded
 func TestWithMessageOverflowValues(t *testing.T) {
-	tests := []MessageOverflow{MessageOverflowDropNewest, MessageOverflowUnbounded}
+	tests := []MessageOverflow{MessageOverflowDropNewest, MessageOverflowUnbounded, MessageOverflowDropOldest}
 
 	for _, overflow := range tests {
 		cfg := &clientConfig{}
@@ -340,6 +340,38 @@ func TestWithMessageOverflowInvalid(t *testing.T) {
 	}
 	if cfg.messageOverflow != nil {
 		t.Fatal("expected messageOverflow to stay unset for an invalid policy")
+	}
+}
+
+// DropOldest is appended to the iota block, so the existing values keep theirs.
+func TestMessageOverflowValuesAreStable(t *testing.T) {
+	if MessageOverflowDropNewest != 0 || MessageOverflowUnbounded != 1 || MessageOverflowDropOldest != 2 {
+		t.Fatalf("overflow values changed: %d %d %d",
+			MessageOverflowDropNewest, MessageOverflowUnbounded, MessageOverflowDropOldest)
+	}
+}
+
+func TestWithMessageMaxAge(t *testing.T) {
+	cfg := &clientConfig{}
+	if cfg.messageMaxAgeMs != nil {
+		t.Fatal("messageMaxAgeMs must default to nil (no limit)")
+	}
+	if err := WithMessageMaxAge(1500 * time.Millisecond)(cfg); err != nil {
+		t.Fatalf("expected success, got error: %v", err)
+	}
+	if cfg.messageMaxAgeMs == nil || *cfg.messageMaxAgeMs != 1500 {
+		t.Fatalf("expected messageMaxAgeMs 1500, got %v", cfg.messageMaxAgeMs)
+	}
+}
+
+func TestWithMessageMaxAgeInvalid(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second, time.Millisecond - 1} {
+		cfg := &clientConfig{}
+		err := WithMessageMaxAge(d)(cfg)
+		requireConfigError(t, d.String(), err)
+		if cfg.messageMaxAgeMs != nil {
+			t.Fatalf("messageMaxAgeMs must stay unset for %v", d)
+		}
 	}
 }
 

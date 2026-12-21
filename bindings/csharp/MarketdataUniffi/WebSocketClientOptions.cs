@@ -112,6 +112,15 @@ namespace FugleMarketData
         /// Never drop: the queue keeps growing while <see cref="IWebSocketListener.OnMessage"/> lags.
         /// </summary>
         Unbounded,
+
+        /// <summary>
+        /// Drop the oldest unread message to make room for a new one, so
+        /// <see cref="IWebSocketListener.OnMessage"/> always catches up to the
+        /// latest messages. The drop report
+        /// (<see cref="IWebSocketListener.OnMessagesDropped"/>) takes the place
+        /// of the discarded message in the queue.
+        /// </summary>
+        DropOldest,
     }
 
     /// <summary>
@@ -179,6 +188,15 @@ namespace FugleMarketData
         public int? MessageBuffer { get; set; }
 
         /// <summary>
+        /// How long an unread message may wait in the client's message queue,
+        /// in milliseconds (optional; null means no limit). When the next
+        /// message arrives, unread messages older than this are dropped and
+        /// counted like any other drop. Works with every
+        /// <see cref="MessageOverflow"/> policy. Must be greater than 0 when set.
+        /// </summary>
+        public ulong? MessageMaxAgeMs { get; set; }
+
+        /// <summary>
         /// Streaming protocol version per endpoint (optional). If not
         /// provided, the server picks the latest version for both Stock and
         /// FutOpt.
@@ -210,6 +228,7 @@ namespace FugleMarketData
             Endpoint = Endpoint,
             MessageOverflow = MessageOverflow,
             MessageBuffer = MessageBuffer,
+            MessageMaxAgeMs = MessageMaxAgeMs,
             Versions = Versions?.Clone(),
             AuthTimeoutMs = AuthTimeoutMs,
         };

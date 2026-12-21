@@ -162,6 +162,7 @@ pub(crate) const WEBSOCKET_CLIENT_FIELDS: &[Field] = &[
     field("messageOverflow", Kind::Str),
     field("messageBuffer", Kind::U32),
     field("authTimeoutMs", Kind::Millis),
+    field("messageMaxAgeMs", Kind::Millis),
 ];
 
 /// `setCredentials(credentials)` on either client.
@@ -187,6 +188,7 @@ pub(crate) const REST_CLIENT_FIELDS: &[Field] = &[
     field("messageOverflow", Kind::Ignored),
     field("messageBuffer", Kind::Ignored),
     field("authTimeoutMs", Kind::Ignored),
+    field("messageMaxAgeMs", Kind::Ignored),
 ];
 
 /// Check a constructor's options object. `owner` starts every message
@@ -819,7 +821,7 @@ mod tests {
             err(ws(&[("foo", JsVal::Number(1.0))])),
             "WebSocketClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, \
              version, reconnect, healthCheck, tlsRootCertPem, tlsAcceptInvalidCerts, messageOverflow, \
-             messageBuffer, authTimeoutMs)"
+             messageBuffer, authTimeoutMs, messageMaxAgeMs)"
         );
         assert_eq!(
             err(ws(&[("reconnect", obj(&[("maxRetries", JsVal::Number(3.0))]))])),
@@ -895,6 +897,13 @@ mod tests {
         assert_eq!(
             err(ws(&[("authTimeoutMs", s("5000"))])),
             "WebSocketClient options: authTimeoutMs must be a number of milliseconds, got string"
+        );
+        for n in [-1.0, f64::NAN, f64::INFINITY, 0.5] {
+            assert!(ws(&[("messageMaxAgeMs", JsVal::Number(n))]).is_ok(), "{n}");
+        }
+        assert_eq!(
+            err(ws(&[("messageMaxAgeMs", s("5000"))])),
+            "WebSocketClient options: messageMaxAgeMs must be a number of milliseconds, got string"
         );
         assert_eq!(millis(-1.0), 0);
         assert_eq!(millis(f64::NAN), 0);

@@ -567,6 +567,7 @@ client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
     mkt.WithMessageOverflow(mkt.MessageOverflowUnbounded), // default: MessageOverflowDropNewest
     mkt.WithMessageBuffer(8192),                           // unread messages held; default 4096
+    // mkt.WithMessageMaxAge(2*time.Second),               // optional: drop messages unread for longer (>= 1ms)
 )
 ```
 
@@ -578,6 +579,13 @@ callback mode, and `MessagesDroppedTotal()` returns this
 connection's total (reset on each `Connect()`/reconnect, still readable
 after `Disconnect()`). `MessageOverflowUnbounded` never drops; memory grows for
 as long as the caller lags.
+
+To stay close to the latest data instead, `MessageOverflowDropOldest` drops
+the oldest unread message to make room for each new one, and
+`WithMessageMaxAge(d)` drops messages that have waited longer than `d`, with
+any overflow policy. Messages waiting in `Messages()` are not covered: keep
+`WithChannelBuffer` small when you rely on either. See
+[Receiving messages and backpressure](../../docs/configuration.md#receiving-messages-and-backpressure).
 
 `Errors()` holds 10 errors. When it is full the oldest error is dropped to
 make room for a new one, so a program that reads only `Messages()` keeps

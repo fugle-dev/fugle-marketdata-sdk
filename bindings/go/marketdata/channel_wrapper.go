@@ -230,9 +230,10 @@ func (l *channelListener) OnReconnectFailed(attempts uint32) {
 //
 // Reported when messages were dropped because Messages() fell behind while
 // the queue held its configured buffer of unread messages
-// (MessageOverflowDropNewest). Not terminal, so like OnError and
-// OnUnauthenticated it is forwarded on Errors() without closing the
-// channels; count is the number dropped since the previous report.
+// (MessageOverflowDropNewest, or MessageOverflowDropOldest, which drops the
+// oldest unread message instead) or WithMessageMaxAge elapsed. Not terminal,
+// so like OnError and OnUnauthenticated it is forwarded on Errors() without
+// closing the channels; count is the number dropped since the previous report.
 //
 // Unlike other errors it never waits for room on Errors(): a caller that
 // reads only Messages() keeps receiving, and the report is skipped.
@@ -455,7 +456,8 @@ func (sc *StreamingClient) URL() (string, error) {
 // MessagesDroppedTotal returns the number of messages dropped because the
 // reader fell behind — Messages() in channel mode, the listener's OnMessage in
 // callback mode — while the queue held its configured buffer of unread
-// messages (MessageOverflowDropNewest).
+// messages (MessageOverflowDropNewest or MessageOverflowDropOldest) or they
+// waited longer than WithMessageMaxAge.
 //
 // Counted from the start of the current connection (every Connect() or
 // reconnect restarts it); after disconnecting it still reads the last

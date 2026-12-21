@@ -17,7 +17,13 @@ public enum MessageOverflowRecord {
     /**
      * Never drop: the queue grows while `on_message` lags.
      */
-  UNBOUNDED;
+  UNBOUNDED,
+    /**
+     * Drop the oldest unread message to make room for each new one, and
+     * report them through `on_messages_dropped`. Events are never dropped
+     * this way.
+     */
+  DROP_OLDEST;
 }
 
 

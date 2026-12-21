@@ -609,8 +609,9 @@ completes.
 ```python
 ws = WebSocketClient(
     api_key="key",
-    message_overflow="drop_newest",  # default; or "unbounded"
+    message_overflow="drop_newest",  # default; or "drop_oldest", "unbounded"
     message_buffer=4096,             # unread messages held (default 4096)
+    message_max_age_ms=None,         # optional: drop messages unread for longer (> 0)
 )
 ws.stock.on("messages_dropped", lambda dropped, total: print(dropped, total))
 ws.stock.messages_dropped_total()    # this connection's drops; still readable after disconnect()
@@ -620,6 +621,14 @@ With `"drop_newest"`, while `message_buffer` messages are unread (your
 `message` callback or iterator is behind), new messages are dropped, counted
 and reported through `messages_dropped`. `"unbounded"` never drops; memory
 grows for as long as you lag.
+
+To stay close to the latest data instead, `"drop_oldest"` drops the oldest
+unread message to make room for each new one, and `message_max_age_ms` drops
+messages that have waited longer than that, with any `message_overflow`.
+With either set, a `messages()` iterator holds at most 256 messages of its
+own, so the bound holds. A `messages_dropped` for dropped queued messages
+arrives in their place, as the next callback. See
+[Receiving messages and backpressure](../docs/configuration.md#receiving-messages-and-backpressure).
 
 #### Channels
 

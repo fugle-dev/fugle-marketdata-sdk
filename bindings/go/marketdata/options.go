@@ -25,6 +25,7 @@ type clientConfig struct {
 	messageOverflow *MessageOverflow
 	messageBuffer   *uint32
 	authTimeoutMs   *uint64
+	messageMaxAgeMs *uint64
 	listener        WebSocketListener
 	channelBuffer   *int
 }
@@ -50,6 +51,11 @@ const (
 	// MessageOverflowUnbounded lets the queue grow without bound instead of
 	// dropping messages.
 	MessageOverflowUnbounded
+	// MessageOverflowDropOldest discards the oldest unread message to make
+	// room for a new one while the queue is full, so the reader always gets
+	// the latest messages. The drop report (OnMessagesDropped) takes the
+	// place of the discarded message in the queue.
+	MessageOverflowDropOldest
 )
 
 // WithApiKey sets API key authentication.
@@ -145,11 +151,12 @@ func WithoutHealthCheck() Option {
 }
 
 // WithMessageOverflow sets what happens to new WebSocket messages once the
-// message queue is full (default: MessageOverflowDropNewest).
+// message queue is full (default: MessageOverflowDropNewest; see
+// MessageOverflowDropOldest and MessageOverflowUnbounded for the others).
 func WithMessageOverflow(overflow MessageOverflow) Option {
 	return func(cfg *clientConfig) error {
 		switch overflow {
-		case MessageOverflowDropNewest, MessageOverflowUnbounded:
+		case MessageOverflowDropNewest, MessageOverflowUnbounded, MessageOverflowDropOldest:
 		default:
 			return configError("invalid message overflow policy")
 		}
@@ -184,6 +191,25 @@ func WithAuthTimeout(d time.Duration) Option {
 		}
 		ms := uint64(d / time.Millisecond)
 		cfg.authTimeoutMs = &ms
+		return nil
+	}
+}
+
+// WithMessageMaxAge sets how long an unread WebSocket message may wait in the
+// client's message queue (default: no limit). When the next message arrives,
+// unread messages older than d are dropped and counted like any other drop.
+// It works with every overflow policy, including MessageOverflowUnbounded.
+//
+// It only covers the client's message queue: messages already moved into
+// Messages() are not dropped, so keep WithChannelBuffer small when relying on
+// it. Must be at least one millisecond (core takes it in milliseconds).
+func WithMessageMaxAge(d time.Duration) Option {
+	return func(cfg *clientConfig) error {
+		if d < time.Millisecond {
+			return configError("message max age must be at least one millisecond")
+		}
+		ms := uint64(d / time.Millisecond)
+		cfg.messageMaxAgeMs = &ms
 		return nil
 	}
 }

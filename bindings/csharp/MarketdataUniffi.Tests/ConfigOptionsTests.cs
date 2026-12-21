@@ -461,6 +461,55 @@ public class ConfigOptionsTests
 
         Assert.IsNull(options.MessageOverflow);
         Assert.IsNull(options.MessageBuffer);
+        Assert.IsNull(options.MessageMaxAgeMs);
+    }
+
+    [TestMethod]
+    public void WebSocketClientOptions_MessageMaxAgeMs_Zero_ThrowsArgumentOutOfRangeException()
+    {
+        SkipIfNativeLibraryUnavailable();
+
+        var options = new FugleMarketData.WebSocketClientOptions
+        {
+            ApiKey = "test-api-key",
+            MessageMaxAgeMs = 0
+        };
+        var listener = new TestWebSocketListener();
+
+        var ex = Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+            new FugleMarketData.WebSocketClient(options, listener)
+        );
+
+        StringAssert.Contains(ex.ParamName, "MessageMaxAgeMs");
+    }
+
+    [TestMethod]
+    public void WebSocketClientOptions_AcceptsDropOldestOverflowAndMaxAge()
+    {
+        SkipIfNativeLibraryUnavailable();
+
+        var options = new FugleMarketData.WebSocketClientOptions
+        {
+            ApiKey = "test-api-key",
+            MessageOverflow = FugleMarketData.MessageOverflow.DropOldest,
+            MessageMaxAgeMs = 500
+        };
+        var listener = new TestWebSocketListener();
+
+        try
+        {
+            using var client = new FugleMarketData.WebSocketClient(options, listener);
+            Assert.IsNotNull(client);
+            Assert.AreEqual(0ul, client.MessagesDroppedTotal);
+        }
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        {
+            Assert.Fail("Should not reject valid message queue config");
+        }
+        catch
+        {
+            // Other exceptions (UniFFI errors) are acceptable
+        }
     }
 
     [TestMethod]
