@@ -18,13 +18,10 @@ behaviour is consistent across languages.
 | Python | `fugle-marketdata` | [PyPI](https://pypi.org/project/fugle-marketdata/) | Bindings 3.x | Supported | [py/README.md](py/README.md) |
 | Node.js | `@fugle/marketdata` | [npm](https://www.npmjs.com/package/@fugle/marketdata) | Bindings 3.x | Supported | [js/README.md](js/README.md) |
 | C# | `Fugle.MarketData` | [NuGet](https://www.nuget.org/packages/Fugle.MarketData) | UniFFI 1.x | Supported | [bindings/csharp/README.md](bindings/csharp/README.md) |
-| Go | `github.com/fugle-dev/fugle-marketdata-go` | Go modules | UniFFI 1.x | Supported¹ | [bindings/go/README.md](bindings/go/README.md) |
+| Go | `github.com/fugle-dev/fugle-marketdata-go` | Go modules | UniFFI 1.x | Supported | [bindings/go/README.md](bindings/go/README.md) |
 | C++ | tarball | [GitHub Releases](https://github.com/fugle-dev/fugle-marketdata-sdk/releases) | UniFFI 1.x | Experimental | [docs/INSTALL.md](docs/INSTALL.md#c-1) |
 | Rust | `fugle-marketdata` | [crates.io](https://crates.io/crates/fugle-marketdata) | Rust crates 0.9.x | Published | [rust/README.md](rust/README.md) |
 | Java | — | — | — | Not published | [bindings/java/README.md](bindings/java/README.md) |
-
-¹ The Go module's first pre-release is pending
-([#351](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/351)).
 
 The C++ API is sync-only; see [docs/INSTALL.md](docs/INSTALL.md#c-1).
 
