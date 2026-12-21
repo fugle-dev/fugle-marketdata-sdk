@@ -15,7 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from source now needs a C compiler (and, on some platforms, cmake or NASM, as
   described in the `aws-lc-sys` documentation). Users of prebuilt packages are
   not affected, apart from a larger native library (about +1.5 MB for
-  `libmarketdata_uniffi` on macOS arm64).
+  `libmarketdata_uniffi` on macOS arm64). TLS uses the process-default
+  `CryptoProvider` when the host program has installed one (for example a FIPS
+  build), and falls back to `aws-lc-rs` only when none is installed. The SDK no
+  longer installs a process default itself, so a host that calls
+  `install_default` after the SDK has started does not panic.
 
 ### Security
 

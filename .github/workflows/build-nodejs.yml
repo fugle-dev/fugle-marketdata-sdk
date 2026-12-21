@@ -59,8 +59,9 @@ jobs:
             arch: arm64
           # Linux targets link against glibc 2.17 with cargo-zigbuild, the
           # same baseline as the manylinux2014 wheels. napi-rs's own
-          # --use-napi-cross toolchain ships a GCC too old for ring's aarch64
-          # assembly ("ARM assembler must define __ARM_ARCH").
+          # --use-napi-cross toolchain ships a GCC too old for the aarch64
+          # assembly of C crypto code (historically ring's: "ARM assembler must
+          # define __ARM_ARCH").
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             node_file: marketdata-js.linux-x64-gnu.node

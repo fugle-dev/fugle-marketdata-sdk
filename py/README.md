@@ -873,7 +873,8 @@ if __name__ == "__main__":
 ## Requirements
 
 - Python 3.8+
-- Rust toolchain (for building from source)
+- Rust toolchain and a C compiler (for building from source; on some platforms
+  also cmake or NASM, as described in the `aws-lc-sys` documentation)
 - maturin (for development builds)
 
 ## License

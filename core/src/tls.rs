@@ -30,21 +30,19 @@ pub struct TlsConfig {
     pub accept_invalid_certs: bool,
 }
 
-static PROVIDER_INSTALLED: OnceLock<()> = OnceLock::new();
 static SYSTEM_ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
 static SYSTEM_ROOT_CERTS: OnceLock<Arc<Vec<CertificateDer<'static>>>> = OnceLock::new();
 
-/// The crypto provider used for every TLS config built by this crate (aws-lc-rs).
+/// The crypto provider used for every TLS config built by this crate.
+///
+/// Reuses the process-default `CryptoProvider` when the host program has
+/// installed one (for example a FIPS build); otherwise falls back to
+/// aws-lc-rs. The SDK never installs a process default itself, so a host that
+/// calls `CryptoProvider::install_default` after the SDK is unaffected.
 fn crypto_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
-}
-
-fn install_crypto_provider() {
-    PROVIDER_INSTALLED.get_or_init(|| {
-        // Best-effort: if another crate already installed one, this
-        // returns Err and we ignore it. First installer wins.
-        let _ = (*crypto_provider()).clone().install_default();
-    });
+    CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
 }
 
 /// OS trust store certificates, loaded once per process.
@@ -91,7 +89,8 @@ fn extra_root_certs(tls: &TlsConfig) -> Result<Vec<CertificateDer<'static>>, Mar
 /// Mirrors [`build_rustls_config`]: the OS trust store plus any extra root CA,
 /// or no verification at all when `accept_invalid_certs` is set. ureq 3 does
 /// not take a rustls `ClientConfig`, so the same policy is expressed through
-/// its own TLS settings, with the aws-lc-rs crypto provider passed explicitly.
+/// its own TLS settings, with the crypto provider (the host's process default,
+/// else aws-lc-rs) passed explicitly.
 ///
 /// # Errors
 /// Returns [`MarketDataError::ConfigError`] when the extra root CA PEM is
@@ -117,22 +116,22 @@ pub(crate) fn build_ureq_tls_config(tls: &TlsConfig) -> Result<ureq::tls::TlsCon
 /// Build a rustls [`ClientConfig`] honoring any custom root CA or
 /// `accept_invalid_certs` flag in `tls`. On default config this returns
 /// a config using the OS trust store loaded once into a process-wide
-/// `RootCertStore`. The WebSocket clients consume this `Arc<ClientConfig>`;
-/// the REST client uses [`build_ureq_tls_config`], which applies the same
-/// policy through ureq's own TLS settings.
+/// `RootCertStore`. The crypto provider is the host's process default when one
+/// is installed, else aws-lc-rs; this function never installs a default. The
+/// WebSocket clients consume this `Arc<ClientConfig>`; the REST client uses
+/// [`build_ureq_tls_config`], which applies the same policy through ureq's own
+/// TLS settings.
 ///
 /// # Errors
 /// Returns [`MarketDataError`] on parse, transport, protocol, deserialization,
 /// validation, or peer-initiated failures.
 pub fn build_rustls_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, MarketDataError> {
-    install_crypto_provider();
-
     if tls.accept_invalid_certs {
         // DangerousClientConfigBuilder lives inline on the builder since
         // rustls 0.23 (no feature flag required).
         let config = ClientConfig::builder_with_provider(crypto_provider())
             .with_safe_default_protocol_versions()
-            .map_err(|e| MarketDataError::ConfigError(format!("TLS protocol versions: {e}")))?
+            .map_err(|e| MarketDataError::ConfigError(format!("TLS crypto provider / protocol versions: {e}")))?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AlwaysTrustVerifier))
             .with_no_client_auth();
@@ -155,7 +154,7 @@ pub fn build_rustls_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, MarketD
 
     let config = ClientConfig::builder_with_provider(crypto_provider())
         .with_safe_default_protocol_versions()
-        .map_err(|e| MarketDataError::ConfigError(format!("TLS protocol versions: {e}")))?
+        .map_err(|e| MarketDataError::ConfigError(format!("TLS crypto provider / protocol versions: {e}")))?
         .with_root_certificates(store)
         .with_no_client_auth();
     Ok(Arc::new(config))
@@ -228,6 +227,26 @@ mod tests {
             ..Default::default()
         };
         let _ = build_rustls_config(&cfg).expect("should build");
+    }
+
+    // No test in this crate's unit-test binary installs a process default, so
+    // this is stable under parallel test execution.
+    #[test]
+    fn building_config_does_not_install_process_default() {
+        let _ = build_rustls_config(&TlsConfig::default()).expect("default should build");
+        let _ = build_rustls_config(&TlsConfig {
+            accept_invalid_certs: true,
+            ..Default::default()
+        })
+        .expect("insecure should build");
+        let _ = build_ureq_tls_config(&TlsConfig::default()).expect("ureq should build");
+        assert!(CryptoProvider::get_default().is_none());
+    }
+
+    #[test]
+    fn fallback_provider_is_aws_lc_rs_with_cipher_suites() {
+        let cfg = build_rustls_config(&TlsConfig::default()).expect("should build");
+        assert!(!cfg.crypto_provider().cipher_suites.is_empty());
     }
 
     #[test]
