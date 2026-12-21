@@ -122,7 +122,6 @@ artifacts built from `Cargo.lock` no longer contain them:
   job now runs in `bindings/go/marketdata` (it pointed at `bindings/go`, which
   has no `go.mod`) and builds the library with `--release`, where cgo links it.
 
-
 ## [Bindings 3.0.0-rc.14 / core 0.9.0-rc.12 / uniffi 0.2.0-rc.12] - 2026-10-07
 
 ### Added
