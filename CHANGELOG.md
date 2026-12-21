@@ -21,6 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer installs a process default itself, so a host that calls
   `install_default` after the SDK has started does not panic.
 
+### Fixed
+
+- **Go**: creating a WebSocket client could end the process with `fatal
+  error: invalid pointer found on stack`, and always did under `-race`,
+  `-msan`, `-asan` or `-gcflags=-d=checkptr` (`checkptr: pointer arithmetic
+  computed bad pointer value`). The generated code passed the listener's
+  handle (a small integer) to Rust as an `unsafe.Pointer`, which the runtime
+  rejects when it moves the goroutine's stack. It is now passed as
+  `uintptr_t`; the public API, the C ABI and the Rust side are unchanged.
+  REST clients were not affected (#340).
+
 ### Security
 
 Locked dependencies with published advisories are updated, so release

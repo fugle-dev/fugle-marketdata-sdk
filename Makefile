@@ -73,12 +73,15 @@ gen-csharp:
 # ============================================================
 
 # Generate Go bindings from UniFFI (library mode - proc-macro approach)
+# patch-go-bindings.py passes the WebSocketListener handle as an integer
+# (#340); drop it when uniffi is upgraded to 0.30+, see its header.
 gen-go:
 	cargo build -p marketdata-uniffi --release
 	mkdir -p bindings/go/marketdata
 	uniffi-bindgen-go --library $(UNIFFI_LIB) -o bindings/go/tmp/
 	mv bindings/go/tmp/marketdata_uniffi/* bindings/go/marketdata/
 	rmdir bindings/go/tmp/marketdata_uniffi bindings/go/tmp
+	python3 scripts/patch-go-bindings.py bindings/go/marketdata
 
 # ============================================================
 # Java Bindings (via UniFFI)

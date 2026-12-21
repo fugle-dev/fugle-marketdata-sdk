@@ -54,6 +54,10 @@ make gen-csharp gen-go   # committed; CI fails if these drift
 make gen-cpp gen-java
 ```
 
+Always generate Go through `make gen-go`: it runs `scripts/patch-go-bindings.py`
+on the generator's output, and calling `uniffi-bindgen-go` directly leaves out
+that fix (#340).
+
 ## Adding UniFFI Functions
 
 Keep the number of by-value `String`, `Vec` and record arguments small on

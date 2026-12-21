@@ -5486,11 +5486,11 @@ func (c FfiConverterWebSocketListener) Read(reader io.Reader) WebSocketListener 
 	return c.Lift(unsafe.Pointer(uintptr(readUint64(reader))))
 }
 
-func (c FfiConverterWebSocketListener) Lower(value WebSocketListener) unsafe.Pointer {
+func (c FfiConverterWebSocketListener) Lower(value WebSocketListener) C.uintptr_t {
 	// TODO: this is bad - all synchronization from ObjectRuntime.go is discarded here,
 	// because the pointer will be decremented immediately after this function returns,
 	// and someone will be left holding onto a non-locked pointer.
-	pointer := unsafe.Pointer(uintptr(c.handleMap.insert(value)))
+	pointer := C.uintptr_t(c.handleMap.insert(value))
 	return pointer
 
 }

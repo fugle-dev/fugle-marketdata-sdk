@@ -275,6 +275,9 @@ jobs:
       # fails. v0.10 calls the CSharpier 1.x CLI (`csharpier format`).
       - name: Install CSharpier
         run: dotnet tool install -g csharpier --version 1.3.0
+      # The script `make gen-go` runs on the generator's output (#340).
+      - name: Test patch-go-bindings.py
+        run: python3 scripts/test_patch_go_bindings.py
       - name: Generated bindings are up to date
         run: |
           make gen-csharp gen-go UNIFFI_LIB=target/release/libmarketdata_uniffi.so
@@ -426,6 +429,15 @@ jobs:
         env:
           CGO_ENABLED: '1'
         run: go test -short ./...
+
+      # checkptr rejects a non-pointer value held in a pointer type, the way
+      # the WebSocketListener handle used to be passed (#340). Without it
+      # that bug crashed only when a stack move hit the cgo call.
+      - name: Go tests (checkptr)
+        working-directory: bindings/go/marketdata
+        env:
+          CGO_ENABLED: '1'
+        run: go test -short -gcflags=-d=checkptr ./...
 
       # The benchmark implements WebSocketListener directly, so an interface
       # change breaks it; nothing else compiles it. It needs the compiled SDK

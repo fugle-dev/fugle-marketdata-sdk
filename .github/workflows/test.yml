@@ -288,6 +288,11 @@ jobs:
         working-directory: bindings/go
         run: go test -v -short ./...
 
+      # See ci.yml: checkptr catches a non-pointer passed as a pointer (#340).
+      - name: Run Go structural tests (checkptr)
+        working-directory: bindings/go
+        run: go test -v -short -gcflags=-d=checkptr ./...
+
       - name: Run Go integration tests (main branch only with API key)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         working-directory: bindings/go
