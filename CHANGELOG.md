@@ -51,8 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI: `smoke-real-api.yml`, started by hand, installs the Python, Node.js, C#
   and Go packages from their registries and runs one REST and one WebSocket
   check each against the real API with the `FUGLE_API_KEY` secret; the run
-  summary goes into the release PR (#353). `test.yml`, which overlapped
-  `ci.yml` and had been failing, is removed (#346).
+  summary goes into the release PR (#353). The key is a secret of the `smoke`
+  environment, which only `main` can use; `java.yml` no longer runs the Java
+  integration tests with it. `test.yml`, which overlapped `ci.yml` and had
+  been failing, is removed (#346).
 
 ## [Bindings 3.0.0-rc.16 / core 0.9.0-rc.13 / uniffi 0.2.0-rc.14] - 2026-12-22
 

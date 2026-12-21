@@ -147,6 +147,11 @@ func ws(key string, r map[string]any) {
 					return
 				}
 			case "error":
+				// After the subscription is confirmed a server error does not
+				// undo it: ignored, as the other three languages do.
+				if r["ws_subscribed"] == true {
+					continue
+				}
 				code := "?"
 				if msg.ErrorCode != nil {
 					code = fmt.Sprint(*msg.ErrorCode)

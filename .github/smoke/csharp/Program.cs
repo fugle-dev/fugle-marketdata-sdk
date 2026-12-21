@@ -76,11 +76,12 @@ result["ws_first_event"] = null;
 result["ws_data_ms"] = null;
 result["ws_error"] = null;
 var listener = new Listener();
-var ws = new WebSocketClient(
-    new WebSocketClientOptions { ApiKey = key, Reconnect = new ReconnectOptions { Enabled = false }, AuthTimeoutMs = 15000 },
-    listener);
+WebSocketClient? ws = null;
 try
 {
+    ws = new WebSocketClient(
+        new WebSocketClientOptions { ApiKey = key, Reconnect = new ReconnectOptions { Enabled = false }, AuthTimeoutMs = 15000 },
+        listener);
     await ws.ConnectAsync(); // completes once authenticated
     result["ws_auth"] = true;
     await ws.SubscribeAsync(Channel, Symbol);
@@ -111,8 +112,11 @@ catch (Exception ex)
 }
 finally
 {
-    try { await ws.DisconnectAsync(); } catch { /* already closed */ }
-    ws.Dispose();
+    if (ws != null)
+    {
+        try { await ws.DisconnectAsync(); } catch { /* already closed */ }
+        ws.Dispose();
+    }
 }
 result["ws_ok"] = (bool)result["ws_auth"]! && (bool)result["ws_subscribed"]!;
 

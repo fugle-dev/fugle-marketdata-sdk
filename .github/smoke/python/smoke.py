@@ -77,11 +77,12 @@ def ws(key):
             server_error.append(f"server error code={msg.get('code')}")
             subscribed.set()  # wake the waiter; the error is reported
 
-    client = WebSocketClient(api_key=key, reconnect=ReconnectConfig.disabled(),
-                             auth_timeout_ms=15000)
-    stock = client.stock
-    stock.on("message", on_message)
+    stock = None
     try:
+        client = WebSocketClient(api_key=key, reconnect=ReconnectConfig.disabled(),
+                                 auth_timeout_ms=15000)
+        stock = client.stock
+        stock.on("message", on_message)
         stock.connect()  # returns once authenticated, raises AuthError if rejected
         r["ws_auth"] = True
         stock.subscribe(CHANNEL, SYMBOL)
@@ -100,10 +101,11 @@ def ws(key):
     except Exception as exc:  # noqa: BLE001 - reported, not raised
         r["ws_error"] = describe(exc)
     finally:
-        try:
-            stock.disconnect()
-        except Exception:  # noqa: BLE001 - already closed
-            pass
+        if stock is not None:
+            try:
+                stock.disconnect()
+            except Exception:  # noqa: BLE001 - already closed
+                pass
     r["ws_ok"] = r["ws_auth"] and r["ws_subscribed"]
     return r
 
@@ -121,4 +123,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001 - no traceback: it may quote a response
+        print(f"smoke crashed: {describe(exc)}", file=sys.stderr)
+        sys.exit(1)

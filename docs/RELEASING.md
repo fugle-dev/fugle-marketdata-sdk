@@ -79,7 +79,7 @@ These require organization or registry admin access.
 | `NPM_TOKEN` secret | GitHub secrets | Granular automation token with publish rights on `@fugle`. Optional once trusted publishing covers every package. |
 | NuGet trusted publishing policy | nuget.org, your account → Trusted Publishing | Policy owner `Fugle` (organization), repository owner `fugle-dev`, repository `fugle-marketdata-sdk`, workflow `publish-nuget.yml`, environment blank. Its scope must allow pushing new packages until `Fugle.MarketData` exists. |
 | `NUGET_USER` secret | GitHub secrets | nuget.org username (profile name, not email) of the account that created the policy above |
-| `FUGLE_API_KEY` secret | GitHub secrets | A Fugle MarketData API key from [developer.fugle.tw](https://developer.fugle.tw). Used only by the manually started `smoke-real-api.yml`. |
+| `FUGLE_API_KEY` secret | GitHub settings, Environments → `smoke` | A Fugle MarketData API key from [developer.fugle.tw](https://developer.fugle.tw). A secret of the `smoke` environment, whose deployment branches are limited to `main`, not a repository secret: only `smoke-real-api.yml` as merged on `main` can read it. |
 | `GO_REPO_DEPLOY_KEY` secret | GitHub secrets | Private half of a deploy key that has write access to `fugle-dev/fugle-marketdata-go` |
 | crates.io trusted publisher | crates.io, each of `fugle-marketdata-core` and `fugle-marketdata`: Settings → Trusted Publishing | Owner `fugle-dev`, repository `fugle-marketdata-sdk`, workflow `release-rust.yml`, environment `release` |
 
@@ -253,12 +253,12 @@ has no effect on a tag push.
 8. Run **Smoke (real API)** against the published packages. It installs
    Python, Node.js, C# and Go from their registries and calls the real API
    with the `FUGLE_API_KEY` secret: one REST and one WebSocket check each.
-   Empty inputs take the npm `next` version and the UniFFI version released
-   with it. Paste the run summary into the next release PR; a stable release
-   needs one from the rc it promotes.
+   Empty inputs take the newer of the npm `latest` and `next` versions and
+   the UniFFI version released with it. Paste the run summary into the next
+   release PR; a stable release needs one from the rc it promotes.
 
    ```bash
-   gh workflow run smoke-real-api.yml                     # npm `next`
+   gh workflow run smoke-real-api.yml                     # newer of `latest` / `next`
    gh workflow run smoke-real-api.yml -f bindings_version=3.0.0-rc.16
    ```
 
