@@ -54,12 +54,13 @@ jobs:
           # they can allocate. Apple's clang toolchain on arm64 supports
           # targeting x86_64-apple-darwin natively (no emulation, just
           # linker flags), so we run both mac builds on a single
-          # macos-14 runner with explicit target triples. Same strategy
-          # build-nodejs.yml uses.
-          - os: macos-14
+          # macos-latest (Apple Silicon) runner with explicit target triples.
+          # Same strategy build-nodejs.yml uses. (macos-14 was retired:
+          # "The configuration 'macos-14-arm64-us-default' is not supported", #337.)
+          - os: macos-latest
             target: x86_64-apple-darwin
           # macOS Apple Silicon — native arm64 on the same runner pool
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
           # Windows x64
           - os: windows-latest

@@ -34,6 +34,8 @@ artifacts built from `Cargo.lock` no longer contain them:
 - CI: Python 3.8 jobs (`Python binding (3.8)` in `ci.yml`, and the 3.8 row
   of `test.yml`) run on `ubuntu-24.04`; `ubuntu-latest` (Ubuntu 26.04) has no
   Python 3.8 for `actions/setup-python` (#337).
+- CI: the macOS wheel builds in `build-python.yml` run on `macos-latest`;
+  GitHub no longer offers the `macos-14` runner (#337).
 
 ## [Bindings 3.0.0-rc.14 / core 0.9.0-rc.12 / uniffi 0.2.0-rc.12] - 2026-10-07
 
