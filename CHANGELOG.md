@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `uintptr_t`; the public API, the C ABI and the Rust side are unchanged.
   REST clients were not affected (#340).
 
+- Go (macOS): the darwin static libraries in the Go module are no longer
+  stripped (#343). Since the switch to `aws-lc-rs`, Apple `strip -S` corrupted
+  aws-lc's assembly objects, so `go build` failed to link on macOS
+  (`address=0x... not in any section`). The darwin archives are about 6 MB
+  larger as a result. The static-library build now links a Go consumer
+  against each darwin and Linux archive (and runs it where the runner can), so a
+  broken archive fails the build instead of reaching users.
+
 ### Security
 
 Locked dependencies with published advisories are updated, so release

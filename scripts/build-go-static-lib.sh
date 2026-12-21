@@ -9,7 +9,9 @@
 #   scripts/build-go-static-lib.sh aarch64-apple-darwin darwin_arm64 go-static/
 #
 # Produces:
-#   <out-root>/<goos_goarch>/libmarketdata_uniffi.a   (debug info stripped)
+#   <out-root>/<goos_goarch>/libmarketdata_uniffi.a   (debug info stripped on
+#                                                      Linux; kept on Darwin and
+#                                                      Windows, see below)
 #   <out-root>/<goos_goarch>/native-static-libs.txt   (system libs rustc says the
 #                                                      final link needs)
 #   <out-root>/<goos_goarch>/lib<name>.a              (any non-system import
@@ -18,8 +20,8 @@
 #
 # Environment:
 #   STRIP    Command used to drop debug info. Defaults to `strip -S` on macOS
-#            and `strip --strip-debug` elsewhere. Windows targets are not
-#            stripped unless STRIP is set explicitly.
+#            and `strip --strip-debug` elsewhere. Darwin and Windows targets
+#            are not stripped unless STRIP is set explicitly.
 #   NO_STRIP Set to 1 to keep debug info.
 #   MACOSX_DEPLOYMENT_TARGET  Defaults to 11.0 for Apple targets.
 #   CARGO_TARGET_DIR          Defaults to target/go-static.
@@ -62,6 +64,15 @@ if [[ "$TARGET" == *-windows-* && -z "${STRIP:-}" ]]; then
   # The windows-gnu archive embeds raw-dylib import members (e.g. ntdll.dll)
   # and section-less .dwo members that both GNU strip and llvm-objcopy reject.
   # With LTO it is already ~14 MB, so ship it unstripped.
+  NO_STRIP=1
+fi
+if [[ "$TARGET" == *-apple-darwin && -z "${STRIP:-}" ]]; then
+  # Apple `strip -S` corrupts the relocations of aws-lc's assembly objects
+  # (p256/p384/p521 scalar multiplication, bignum_kmul, ...): strip exits 0,
+  # but the consumer's `go build` then fails in ld with "address=0x... not in
+  # any section". Ship the archive unstripped (about +6 MB: 9.2 MB -> 15.4 MB
+  # on darwin_arm64). build-uniffi.yml links a Go consumer against the
+  # archive, so this kind of breakage fails the build rather than users.
   NO_STRIP=1
 fi
 if [[ -z "${STRIP:-}" ]]; then

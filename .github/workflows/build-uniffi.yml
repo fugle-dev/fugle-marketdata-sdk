@@ -266,6 +266,34 @@ jobs:
           AR_x86_64_pc_windows_gnu: ${{ matrix.mingw && 'x86_64-w64-mingw32-ar' || '' }}
         run: scripts/build-go-static-lib.sh ${{ matrix.target }} ${{ matrix.platform }} go-static
 
+      # Link (and, where the host can, run) a Go consumer against this
+      # platform's archive, so a broken archive fails here instead of in the
+      # user's `go build`. The build exits 0 even when the archive cannot be
+      # linked: Apple `strip -S` once corrupted aws-lc's assembly objects (#343).
+      # windows_amd64 is cross-built on Linux and is not smoke-tested.
+      - name: Setup Go
+        if: ${{ !matrix.mingw }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Smoke test Go module (${{ matrix.platform }})
+        if: ${{ !matrix.mingw }}
+        shell: bash
+        run: |
+          VERSION=$(grep -m1 '^version' uniffi/Cargo.toml | cut -d'"' -f2)
+          GO_PLATFORMS=${{ matrix.platform }} \
+            scripts/assemble-go-module.sh go-static "$RUNNER_TEMP/go-module" "$VERSION"
+          if [[ "${{ matrix.platform }}" == darwin_amd64 && "$(uname -m)" == arm64 ]]; then
+            # Cross-link on the arm64 runner; run under Rosetta only if present.
+            export GOARCH=amd64
+            if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              echo "::notice::Rosetta not available; darwin_amd64 consumer is linked but not run"
+              export SMOKE_LINK_ONLY=1
+            fi
+          fi
+          scripts/smoke-go-module.sh "$RUNNER_TEMP/go-module" "$VERSION"
+
       - name: Upload static library artifact
         uses: actions/upload-artifact@v4
         with:

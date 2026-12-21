@@ -8,6 +8,12 @@
 # Running it (not just building) matters: the generated bindings verify UniFFI
 # API checksums at init and panic if bindings/go/marketdata/marketdata_uniffi.go
 # is stale. The consumer must link the static archive, not a shared library.
+#
+# Environment:
+#   GOOS / GOARCH    Honoured by `go build`, e.g. GOARCH=amd64 on an arm64 Mac
+#                    to link the darwin_amd64 archive.
+#   SMOKE_LINK_ONLY  Set to 1 to build and check linking but not run the
+#                    consumer, for a target the host cannot execute.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -66,5 +72,9 @@ fi
 if grep -q marketdata_uniffi deps.txt; then
   echo "error: consumer is dynamically linked to marketdata_uniffi; expected static linking" >&2
   exit 1
+fi
+if [[ "${SMOKE_LINK_ONLY:-0}" == "1" ]]; then
+  echo "SMOKE_LINK_ONLY=1: consumer linked, not run"
+  exit 0
 fi
 env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH ./consumer
