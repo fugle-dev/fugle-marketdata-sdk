@@ -1,4 +1,4 @@
-"""FutOpt historical endpoints — URL shape per fugle-realtime #727.
+"""FutOpt historical endpoints — URL shape.
 
 Runs against a local HTTP server, so no API key or network is needed.
 """

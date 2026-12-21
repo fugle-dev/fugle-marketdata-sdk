@@ -138,7 +138,6 @@ public class FubonNeoCompatTests
     [TestMethod]
     public void AddedStringProperties_EmptyMeansNotSent()
     {
-        Assert.IsNull(new TickersRequest { Symbol = "" }.ToParams().symbol);
         Assert.IsNull(new CorporateActions.CorporateActionsRequest { Exchange = "" }.ToParams().exchange);
         Assert.IsNull(new HistoricalCandlesRequest { CallPut = "" }.ToParams().callPut);
     }
@@ -183,6 +182,7 @@ public class FubonNeoCompatTests
     public void IntradayTimeFrames_AreTheMinuteCount()
     {
         Assert.AreEqual("5", new IntradayCandlesRequest(timeFrame: IntradayTimeFrame.FiveMin).ToParams().timeframe);
+        Assert.AreEqual("3", new IntradayCandlesRequest(timeFrame: IntradayTimeFrame.ThreeMin).ToParams().timeframe);
         Assert.AreEqual("60", new FuOptIntraday.CandlesRequest(timeFrame: FuOptIntraday.CandlesTimeFrame.SixtyMin).ToParams().timeframe);
         Assert.IsNull(new IntradayCandlesRequest().ToParams().timeframe);
     }
@@ -251,10 +251,8 @@ public class FubonNeoCompatTests
         Assert.AreEqual("TPEx", p.exchange); // mixed case, as FubonNeo sent it
         Assert.IsNull(p.industry);           // "" is the default and means not sent
         Assert.IsNull(p.isNormal);
-        Assert.IsNull(p.symbol);
 
         Assert.AreEqual("24", new TickersRequest { Industry = "24" }.ToParams().industry);
-        Assert.AreEqual("2330", new TickersRequest { Symbol = "2330" }.ToParams().symbol);
     }
 
     [TestMethod]
@@ -520,12 +518,11 @@ public class FubonNeoCompatTests
         using var client = server.NewClient();
 
         await client.Stock.Intraday.Tickers(TickersType.OddLot,
-            new TickersRequest(MarketType.OTC, ExchangeType.TPEx, "24", isNormal: true, isAttention: true, isDisposition: true, isHalted: false)
-            { Symbol = "6488" }).ConfigureAwait(false);
+            new TickersRequest(MarketType.OTC, ExchangeType.TPEx, "24", isNormal: true, isAttention: true, isDisposition: true, isHalted: false)).ConfigureAwait(false);
 
         AssertRequest(server, "/stock/intraday/tickers",
             "type=ODDLOT", "exchange=TPEx", "market=OTC", "industry=24",
-            "isNormal=true", "isAttention=false", "isDisposition=false", "isHalted=false", "symbol=6488");
+            "isNormal=true", "isAttention=false", "isDisposition=false", "isHalted=false");
     }
 
     [TestMethod]

@@ -126,7 +126,7 @@ def test_the_accepted_list_names_every_spelling(client, server):
         client.stock.intraday.tickers("EQUITY", bogus=1)
     assert str(err.value).endswith(
         "Accepted: type, exchange, market, industry, is_normal, isNormal, is_attention, isAttention, "
-        "is_disposition, isDisposition, is_halted, isHalted, symbol"
+        "is_disposition, isDisposition, is_halted, isHalted"
     )
     with pytest.raises(TypeError) as err:
         client.stock.snapshot.quotes("TSE", bogus=1)

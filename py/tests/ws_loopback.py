@@ -58,13 +58,13 @@ BARE_AUTH_API_KEY = "bare-auth-key"
 # server refuses a connection over its limit (#292).
 LIMITED_API_KEY = "limited-key"
 LIMIT_CLOSE_REASON = "Maximum number of connections reached"
-# The limit Close of a server with fugle-realtime !640 (#300).
+# The limit Close of a server that closes with 1013 (#300).
 LIMITED_1013_API_KEY = "limited-1013-key"
 # `1001` with another reason: a restart, not the limit (#300).
 RESTARTING_API_KEY = "restarting-key"
 RESTART_CLOSE_REASON = "Server restarting"
-# `auth` answered with `error{1003}` then a Close: the limit as a server with
-# fugle-realtime !640 says it (Close 1013), and a failed validation, which has
+# `auth` answered with `error{1003}` then a Close: the limit as a server that
+# closes with 1013 says it, and a failed validation, which has
 # the same code and another message (Close without a code) (#300).
 LIMIT_ERROR_API_KEY = "limit-error-key"
 VALIDATION_ERROR_API_KEY = "validation-error-key"

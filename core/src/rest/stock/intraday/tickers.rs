@@ -16,7 +16,6 @@ pub struct TickersRequestBuilder<'a> {
     is_attention: Option<bool>,
     is_disposition: Option<bool>,
     is_halted: Option<bool>,
-    symbol: Option<String>,
 }
 
 impl<'a> TickersRequestBuilder<'a> {
@@ -31,7 +30,6 @@ impl<'a> TickersRequestBuilder<'a> {
             is_attention: None,
             is_disposition: None,
             is_halted: None,
-            symbol: None,
         }
     }
 
@@ -83,12 +81,6 @@ impl<'a> TickersRequestBuilder<'a> {
         self
     }
 
-    /// Restrict to the given symbols (comma-separated, e.g. "2330,2317")
-    pub fn symbol(mut self, symbol: &str) -> Self {
-        self.symbol = Some(symbol.to_string());
-        self
-    }
-
     /// Execute the request and return the tickers
     ///
     /// # Errors
@@ -130,9 +122,6 @@ impl<'a> TickersRequestBuilder<'a> {
         if let Some(is_halted) = self.is_halted {
             query_params.push(crate::rest::query_pair("isHalted", is_halted));
         }
-        if let Some(symbol) = &self.symbol {
-            query_params.push(crate::rest::query_pair("symbol", symbol));
-        }
 
         Ok(format!(
             "{}/stock/intraday/tickers?{}",
@@ -167,7 +156,7 @@ mod tests {
 
     #[test]
     fn test_tickers_envelope_is_passed_through() {
-        // Prod shape: object envelope, not a bare array. Earlier releases
+        // Response shape: object envelope, not a bare array. Earlier releases
         // unwrapped this to `Vec<Ticker>`, which dropped the sibling metadata
         // and diverged from the official SDK. The envelope now reaches the
         // caller untouched.
@@ -199,21 +188,20 @@ mod tests {
     }
 
     #[test]
-    fn test_tickers_url_includes_status_filters_and_symbol() {
+    fn test_tickers_url_includes_status_filters() {
         let client = RestClient::new(Auth::SdkToken("test".to_string()));
         let url = TickersRequestBuilder::new(&client)
             .typ("EQUITY")
             .is_attention(true)
             .is_disposition(false)
             .is_halted(true)
-            .symbol("2330,2317")
             .url()
             .unwrap();
         assert_eq!(
             url,
             format!(
                 "{}/stock/intraday/tickers?type=EQUITY&isAttention=true&isDisposition=false\
-                 &isHalted=true&symbol=2330%2C2317",
+                 &isHalted=true",
                 client.get_base_url()
             )
         );

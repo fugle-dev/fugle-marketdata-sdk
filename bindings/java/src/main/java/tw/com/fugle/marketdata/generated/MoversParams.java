@@ -14,7 +14,7 @@ import java.util.Objects;
  */
 public class MoversParams {
     /**
-     * `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+     * `type`: `ALLBUT0999` or `COMMONSTOCK`.
      */
     private String typeFilter;
     /**

@@ -18,7 +18,7 @@ public class MoverRequest : BaseRequest
     /// culture-invariantly (FubonNeo used the current culture).
     /// </summary>
     public decimal? Price { get; init; }
-    /// <summary><c>ALL</c>, <c>ALLBUT0999</c> or <c>COMMONSTOCK</c>. FubonNeo has no such property.</summary>
+    /// <summary><c>ALLBUT0999</c> or <c>COMMONSTOCK</c>. FubonNeo has no such property.</summary>
     public string? Type { get; init; } = default;
 
     internal MoversParams ToParams()

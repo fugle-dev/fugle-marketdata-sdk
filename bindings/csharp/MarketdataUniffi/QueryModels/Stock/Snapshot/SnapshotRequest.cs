@@ -14,7 +14,7 @@ public sealed class SnapshotRequest : BaseRequest
     {
         Type = type;
     }
-    /// <summary><c>ALL</c>, <c>ALLBUT0999</c> or <c>COMMONSTOCK</c>.</summary>
+    /// <summary><c>ALLBUT0999</c> or <c>COMMONSTOCK</c>.</summary>
     public string? Type { get; init; } = default;
 
     internal SnapshotParams ToParams() => new SnapshotParams(typeFilter: Type);

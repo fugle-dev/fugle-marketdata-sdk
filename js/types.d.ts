@@ -1155,7 +1155,7 @@ export interface SmaDataPoint {
 /**
  * SMA response from technical/sma/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: prod responses omit
+ * `type`/`exchange`/`market`/`timeframe` are optional: responses omit
  * them, returning only `symbol`/`period`/`data`.
  */
 export interface SmaResponse {
@@ -1186,7 +1186,7 @@ export interface RsiDataPoint {
 /**
  * RSI response from technical/rsi/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: prod responses omit
+ * `type`/`exchange`/`market`/`timeframe` are optional: responses omit
  * them, returning only `symbol`/`period`/`data`.
  */
 export interface RsiResponse {
@@ -1221,8 +1221,8 @@ export interface KdjDataPoint {
 /**
  * KDJ response from technical/kdj/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: prod omits them.
- * Prod also returns three independent periods (`rPeriod`/`kPeriod`/
+ * `type`/`exchange`/`market`/`timeframe` are optional: responses omit them.
+ * The response has three independent periods (`rPeriod`/`kPeriod`/
  * `dPeriod`), not a single `period`.
  */
 export interface KdjResponse {
@@ -1254,14 +1254,14 @@ export interface MacdDataPoint {
   macdLine: number;
   /** Signal line value (EMA of MACD) */
   signalLine: number;
-  /** Histogram value (MACD - Signal). Absent — prod does not return it. */
+  /** Histogram value (MACD - Signal). Absent: the API does not return it. */
   histogram?: number;
 }
 
 /**
  * MACD response from technical/macd/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: prod omits them.
+ * `type`/`exchange`/`market`/`timeframe` are optional: responses omit them.
  */
 export interface MacdResponse {
   /** Stock symbol */
@@ -1299,8 +1299,8 @@ export interface BbDataPoint {
 /**
  * Bollinger Bands response from technical/bb/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe`/`stddev` are optional: prod omits
- * them, returning only `symbol`/`period`/`data`.
+ * `type`/`exchange`/`market`/`timeframe`/`stddev` are optional: responses
+ * omit them, returning only `symbol`/`period`/`data`.
  */
 export interface BbResponse {
   /** Stock symbol */
@@ -1706,7 +1706,7 @@ export interface FutOptDailyResponse {
 // legacy `@fugle/marketdata` 1.x SDK and of the examples on developer.fugle.tw.
 // The path param (`symbol` or `market`) is taken out and every other key is
 // checked against the table of what the endpoint accepts (core's
-// `rest::params`, built from the server's DTOs) before it is sent under the
+// `rest::params`, built from the public API documentation) before it is sent under the
 // API's own name; an unknown key rejects with the accepted keys in the
 // message. Values are sent as given and checked by the server. At runtime the
 // snake_case forms (`is_trial`, `contract_month`) are accepted too; the types
@@ -1714,8 +1714,10 @@ export interface FutOptDailyResponse {
 
 type Timeframe = 'D' | 'W' | 'M' | '1' | '3' | '5' | '10' | '15' | '30' | '60';
 type IntradayTimeframe = '1' | '5' | '10' | '15' | '30' | '60';
-type SnapshotMarket = 'TSE' | 'OTC' | 'ESB' | 'TIB' | 'PSB';
-type SnapshotType = 'ALL' | 'ALLBUT0999' | 'COMMONSTOCK';
+/** `stock.intraday.candles` also takes 3-minute candles; futopt does not. */
+type StockIntradayTimeframe = '1' | '3' | '5' | '10' | '15' | '30' | '60';
+type SnapshotMarket = 'TSE' | 'OTC' | 'ESB' | 'TIB';
+type SnapshotType = 'ALLBUT0999' | 'COMMONSTOCK';
 
 /** The odd-lot switch of the single-symbol stock intraday endpoints. */
 interface RestStockIntradayOddLot {
@@ -1734,8 +1736,6 @@ export interface RestStockIntradayTickersParams {
   isAttention?: boolean;
   isDisposition?: boolean;
   isHalted?: boolean;
-  /** Comma-separated symbols to restrict the list to, e.g. "2330,2317" */
-  symbol?: string;
 }
 
 /** Params for `stock.intraday.ticker` */
@@ -1754,7 +1754,7 @@ export type StockIntradayQuoteParams = RestStockIntradayQuoteParams;
 /** Params for `stock.intraday.candles` */
 export interface RestStockIntradayCandlesParams extends RestStockIntradayOddLot {
   symbol: string;
-  timeframe?: IntradayTimeframe;
+  timeframe?: StockIntradayTimeframe;
   sort?: 'asc' | 'desc';
 }
 

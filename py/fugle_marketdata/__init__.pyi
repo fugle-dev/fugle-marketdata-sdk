@@ -501,7 +501,6 @@ class StockIntradayClient:
         is_attention: bool | None = None,
         is_disposition: bool | None = None,
         is_halted: bool | None = None,
-        symbol: str | None = None,
     ) -> dict[str, Any]:
         """Get batch ticker list for a security type.
 
@@ -514,7 +513,6 @@ class StockIntradayClient:
             is_attention: Only attention stocks (注意股)
             is_disposition: Only disposition stocks (處置股)
             is_halted: Only halted stocks
-            symbol: Comma-separated symbols to restrict the list to
 
         Returns:
             Response envelope: the query fields (``date``, ``type``, ``exchange``, ...) and ``data``, the list of ticker info dicts
@@ -573,7 +571,6 @@ class StockIntradayClient:
         is_attention: bool | None = None,
         is_disposition: bool | None = None,
         is_halted: bool | None = None,
-        symbol: str | None = None,
     ) -> dict[str, Any]:
         """Blocking version of `tickers()`."""
         ...
@@ -685,8 +682,8 @@ class StockSnapshotClient:
         """Get snapshot quotes for a market.
 
         Args:
-            market: Market code ("TSE", "OTC", "ESB", "TIB", "PSB")
-            type_filter: Type filter ("ALL", "ALLBUT0999", "COMMONSTOCK")
+            market: Market code ("TSE", "OTC", "ESB", "TIB")
+            type_filter: Type filter ("ALLBUT0999", "COMMONSTOCK")
 
         Returns:
             Market-wide quotes snapshot
@@ -717,7 +714,7 @@ class StockSnapshotClient:
         """Get top movers for a market.
 
         Args:
-            market: Market code ("TSE", "OTC", "ESB", "TIB", "PSB")
+            market: Market code ("TSE", "OTC", "ESB", "TIB")
             direction: Direction filter ("up" for gainers, "down" for losers)
             change: Change type ("percent" or "value")
             type_filter: Stock type filter, "ALLBUT0999" or "COMMONSTOCK" (sent as `type`)
@@ -750,7 +747,7 @@ class StockSnapshotClient:
         """Get most active stocks for a market.
 
         Args:
-            market: Market code ("TSE", "OTC", "ESB", "TIB", "PSB")
+            market: Market code ("TSE", "OTC", "ESB", "TIB")
             trade: Trade type ("volume" or "value")
             type_filter: Stock type filter, "ALLBUT0999" or "COMMONSTOCK" (sent as `type`)
 

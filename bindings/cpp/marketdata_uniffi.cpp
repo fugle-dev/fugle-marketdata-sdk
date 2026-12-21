@@ -3051,8 +3051,7 @@ StockTickersParams FfiConverterTypeStockTickersParams::read(RustStream &stream) 
         FfiConverterOptionalBool::read(stream),
         FfiConverterOptionalBool::read(stream),
         FfiConverterOptionalBool::read(stream),
-        FfiConverterOptionalBool::read(stream),
-        FfiConverterOptionalString::read(stream)
+        FfiConverterOptionalBool::read(stream)
     };
 }
 
@@ -3064,7 +3063,6 @@ void FfiConverterTypeStockTickersParams::write(RustStream &stream, const StockTi
     FfiConverterOptionalBool::write(stream, val.is_attention);
     FfiConverterOptionalBool::write(stream, val.is_disposition);
     FfiConverterOptionalBool::write(stream, val.is_halted);
-    FfiConverterOptionalString::write(stream, val.symbol);
 }
 
 uint64_t FfiConverterTypeStockTickersParams::allocation_size(const StockTickersParams &val) {
@@ -3076,8 +3074,7 @@ uint64_t FfiConverterTypeStockTickersParams::allocation_size(const StockTickersP
         FfiConverterOptionalBool::allocation_size(val.is_normal) +
         FfiConverterOptionalBool::allocation_size(val.is_attention) +
         FfiConverterOptionalBool::allocation_size(val.is_disposition) +
-        FfiConverterOptionalBool::allocation_size(val.is_halted) +
-        FfiConverterOptionalString::allocation_size(val.symbol);
+        FfiConverterOptionalBool::allocation_size(val.is_halted);
     
 }
 

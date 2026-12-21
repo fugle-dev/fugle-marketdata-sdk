@@ -14,7 +14,7 @@ public class StockTickersParams {
      */
     private String exchange;
     /**
-     * `TSE`, `OTC`, `ESB`, `TIB` or `PSB`.
+     * `TSE`, `OTC`, `ESB` or `TIB`.
      */
     private String market;
     /**
@@ -25,10 +25,6 @@ public class StockTickersParams {
     private Boolean isAttention;
     private Boolean isDisposition;
     private Boolean isHalted;
-    /**
-     * Symbol prefix.
-     */
-    private String symbol;
 
     public StockTickersParams(
         String exchange, 
@@ -37,8 +33,7 @@ public class StockTickersParams {
         Boolean isNormal, 
         Boolean isAttention, 
         Boolean isDisposition, 
-        Boolean isHalted, 
-        String symbol
+        Boolean isHalted
     ) {
         
         this.exchange = exchange;
@@ -54,8 +49,6 @@ public class StockTickersParams {
         this.isDisposition = isDisposition;
         
         this.isHalted = isHalted;
-        
-        this.symbol = symbol;
     }
     
     public String exchange() {
@@ -85,10 +78,6 @@ public class StockTickersParams {
     public Boolean isHalted() {
         return this.isHalted;
     }
-    
-    public String symbol() {
-        return this.symbol;
-    }
     public void setExchange(String exchange) {
         this.exchange = exchange;
     }
@@ -110,9 +99,6 @@ public class StockTickersParams {
     public void setIsHalted(Boolean isHalted) {
         this.isHalted = isHalted;
     }
-    public void setSymbol(String symbol) {
-        this.symbol = symbol;
-    }
 
     
     
@@ -133,9 +119,7 @@ public class StockTickersParams {
               
               Objects.equals(isDisposition, t.isDisposition) && 
               
-              Objects.equals(isHalted, t.isHalted) && 
-              
-              Objects.equals(symbol, t.symbol)
+              Objects.equals(isHalted, t.isHalted)
               
             );
         };
@@ -144,7 +128,7 @@ public class StockTickersParams {
 
     @Override
     public int hashCode() {
-        return Objects.hash(exchange, market, industry, isNormal, isAttention, isDisposition, isHalted, symbol);
+        return Objects.hash(exchange, market, industry, isNormal, isAttention, isDisposition, isHalted);
     }
 }
 

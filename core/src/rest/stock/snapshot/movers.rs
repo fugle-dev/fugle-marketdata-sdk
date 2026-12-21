@@ -40,7 +40,7 @@ impl<'a> MoversRequestBuilder<'a> {
 
     /// Set the market (required)
     ///
-    /// Valid values: "TSE", "OTC", "ESB", "TIB", "PSB"
+    /// Valid values: "TSE", "OTC", "ESB", "TIB"
     pub fn market(mut self, market: &str) -> Self {
         self.market = Some(market.to_string());
         self

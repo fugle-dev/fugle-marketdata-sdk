@@ -53,7 +53,7 @@ impl<'a> KdjRequestBuilder<'a> {
         self
     }
 
-    /// Set the RSV period (`rPeriod`). Prod requires `rPeriod`, `kPeriod`
+    /// Set the RSV period (`rPeriod`). The API requires `rPeriod`, `kPeriod`
     /// and `dPeriod` together.
     pub fn r_period(mut self, r_period: u32) -> Self {
         self.r_period = Some(r_period);

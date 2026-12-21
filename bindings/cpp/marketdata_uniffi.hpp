@@ -126,28 +126,6 @@ enum class WebSocketEndpoint;
 
 
 /**
- * What the client does with an inbound message while its queue already
- * holds `buffer` unread messages.
- */
-enum class MessageOverflowRecord: int32_t {
-    /**
-     * Drop new messages and report them through `on_messages_dropped`.
-     */
-    kDropNewest = 1,
-    /**
-     * Never drop: the queue grows while `on_message` lags.
-     */
-    kUnbounded = 2,
-    /**
-     * Drop the oldest unread message to make room for each new one, and
-     * report them through `on_messages_dropped`. Events are never dropped
-     * this way.
-     */
-    kDropOldest = 3
-};
-
-
-/**
  * Coarse-grained classification of the source of a [`MarketDataError`].
  *
  * Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
@@ -201,6 +179,28 @@ enum class DisconnectIntent: int32_t {
      * Transport error, EOF without a Close frame, or heartbeat timeout.
      */
     kNetwork = 3
+};
+
+
+/**
+ * What the client does with an inbound message while its queue already
+ * holds `buffer` unread messages.
+ */
+enum class MessageOverflowRecord: int32_t {
+    /**
+     * Drop new messages and report them through `on_messages_dropped`.
+     */
+    kDropNewest = 1,
+    /**
+     * Never drop: the queue grows while `on_message` lags.
+     */
+    kUnbounded = 2,
+    /**
+     * Drop the oldest unread message to make room for each new one, and
+     * report them through `on_messages_dropped`. Events are never dropped
+     * this way.
+     */
+    kDropOldest = 3
 };
 
 
@@ -1934,7 +1934,7 @@ struct HealthCheckConfigRecord {
  */
 struct MoversParams {
     /**
-     * `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+     * `type`: `ALLBUT0999` or `COMMONSTOCK`.
      */
     std::optional<std::string> type_filter = std::nullopt;
     /**
@@ -2024,7 +2024,7 @@ struct ReconnectConfigRecord {
  */
 struct SnapshotParams {
     /**
-     * `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+     * `type`: `ALLBUT0999` or `COMMONSTOCK`.
      */
     std::optional<std::string> type_filter = std::nullopt;
 };
@@ -2090,7 +2090,7 @@ struct StockTickersParams {
      */
     std::optional<std::string> exchange = std::nullopt;
     /**
-     * `TSE`, `OTC`, `ESB`, `TIB` or `PSB`.
+     * `TSE`, `OTC`, `ESB` or `TIB`.
      */
     std::optional<std::string> market = std::nullopt;
     /**
@@ -2101,10 +2101,6 @@ struct StockTickersParams {
     std::optional<bool> is_attention = std::nullopt;
     std::optional<bool> is_disposition = std::nullopt;
     std::optional<bool> is_halted = std::nullopt;
-    /**
-     * Symbol prefix.
-     */
-    std::optional<std::string> symbol = std::nullopt;
 };
 
 

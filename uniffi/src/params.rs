@@ -119,7 +119,7 @@ pub struct StockTickersParams {
     /// `TWSE` or `TPEx`.
     #[uniffi(default = None)]
     pub exchange: Option<String>,
-    /// `TSE`, `OTC`, `ESB`, `TIB` or `PSB`.
+    /// `TSE`, `OTC`, `ESB` or `TIB`.
     #[uniffi(default = None)]
     pub market: Option<String>,
     /// Industry code.
@@ -133,9 +133,6 @@ pub struct StockTickersParams {
     pub is_disposition: Option<bool>,
     #[uniffi(default = None)]
     pub is_halted: Option<bool>,
-    /// Symbol prefix.
-    #[uniffi(default = None)]
-    pub symbol: Option<String>,
 }
 
 impl QueryParams for StockTickersParams {
@@ -143,7 +140,6 @@ impl QueryParams for StockTickersParams {
         fields!(self;
             exchange: Str, market: Str, industry: Str,
             is_normal: Bool, is_attention: Bool, is_disposition: Bool, is_halted: Bool,
-            symbol: Str,
         )
     }
 }
@@ -238,7 +234,7 @@ impl QueryParams for StockHistoricalCandlesParams {
 /// Parameters for `stock/snapshot/quotes` and `actives`.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct SnapshotParams {
-    /// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+    /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     #[uniffi(default = None)]
     pub type_filter: Option<String>,
 }
@@ -256,7 +252,7 @@ impl QueryParams for SnapshotParams {
 /// config records, an unset field is `None`, not 0.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct MoversParams {
-    /// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+    /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     #[uniffi(default = None)]
     pub type_filter: Option<String>,
     /// Change greater than.
@@ -564,7 +560,6 @@ mod tests {
             is_attention: Some(false),
             is_disposition: Some(false),
             is_halted: Some(false),
-            symbol: s("23"),
         }
     }
 

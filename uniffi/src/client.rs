@@ -508,7 +508,7 @@ impl StockSnapshotClient {
 impl StockSnapshotClient {
     /// Get market-wide snapshot quotes (async)
     ///
-    /// market: TSE, OTC, ESB, TIB or PSB
+    /// market: TSE, OTC, ESB or TIB
     #[uniffi::method(default(params = None))]
     pub async fn get_quotes(
         &self,

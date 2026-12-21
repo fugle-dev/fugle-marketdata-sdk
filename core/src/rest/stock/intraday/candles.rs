@@ -32,7 +32,7 @@ impl<'a> CandlesRequestBuilder<'a> {
         self
     }
 
-    /// Set the timeframe (e.g., "1", "5", "10", "15", "30", "60")
+    /// Set the timeframe (e.g., "1", "3", "5", "10", "15", "30", "60")
     pub fn timeframe(mut self, timeframe: &str) -> Self {
         self.timeframe = Some(timeframe.to_string());
         self

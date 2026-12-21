@@ -364,13 +364,13 @@ their request.
 
 | Client | Methods (`Xxx` / `GetXxxAsync` → `Task<string>`, `GetXxx` → `string`) | Request (namespace under `FugleMarketData.QueryModels`) |
 |---|---|---|
-| `Stock.Intraday` | `Tickers(TickersType type = Equity, request?)` | `Stock.Intraday.TickersRequest` — Market, Exchange, Industry, IsNormal, IsAttention, IsDisposition, IsHalted, **Symbol** |
+| `Stock.Intraday` | `Tickers(TickersType type = Equity, request?)` | `Stock.Intraday.TickersRequest` — Market, Exchange, Industry, IsNormal, IsAttention, IsDisposition, IsHalted |
 | | `Ticker(symbol, request?)`, `Quote(symbol, request?)`, `Volume(symbol, request?)` (`GetVolumesAsync` / `GetVolumes`) | `TickerRequest` / `QuoteRequest` / `VolumeRequest` — `TickerType.OddLot` |
 | | `Candles(symbol, request?)` | `IntradayCandlesRequest` — odd lot, TimeFrame (unset: server default), **Sort** |
 | | `Trades(symbol, request?)` | `TradeRequest` — odd lot, Offset, Limit, **Sort**, **IsTrial** |
 | `Stock.Historical` (`History`) | `Candles(symbol, request?)` | `Stock.History.HistoryCandlesRequest` — From, To, TimeFrame, Fields, Adjusted, Sort |
 | | `Stats(symbol)` | — |
-| `Stock.Snapshot` | `Quotes(MarketType market = TSE, request?)`, `Actives(market, TradeType trade = Volume, request?)` | **`Stock.Snapshot.SnapshotRequest`** — Type (`ALL`, `ALLBUT0999`, `COMMONSTOCK`) |
+| `Stock.Snapshot` | `Quotes(MarketType market = TSE, request?)`, `Actives(market, TradeType trade = Volume, request?)` | **`Stock.Snapshot.SnapshotRequest`** — Type (`ALLBUT0999`, `COMMONSTOCK`) |
 | | `Movers(market, DirectionType direction = Up, ChangeType change = Percent, request?)` | `MoverRequest` — Operation + Price, **Type** |
 | `Stock.Technical` | `Sma` / `Rsi` / `Bb(symbol, request?)`, `Kdj(symbol, request?)`, `Macd(symbol, request?)` | `Stock.Technical.SmaRequest` … — Period(s), From, To, TimeFrame |
 | `Stock.CorporateActions` | `CapitalChanges(request?)`, `Dividends(request?)`, `ListingApplicants(request?)` | `Stock.CorporateActions.CorporateActionsRequest` — StartDate, EndDate, Sort, **Exchange** (not on `CapitalChanges`: code 1005) |

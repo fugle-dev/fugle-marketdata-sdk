@@ -3353,10 +3353,10 @@ static class _UniFFILib
         {
             var checksum =
                 _UniFFILib.uniffi_marketdata_uniffi_checksum_method_stocksnapshotclient_get_quotes();
-            if (checksum != 18220)
+            if (checksum != 24146)
             {
                 throw new UniffiContractChecksumException(
-                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_stocksnapshotclient_get_quotes` checksum `18220`, library returned `{checksum}`"
+                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_stocksnapshotclient_get_quotes` checksum `24146`, library returned `{checksum}`"
                 );
             }
         }
@@ -7661,7 +7661,7 @@ public interface IStockSnapshotClient
     /// <summary>
     /// Get market-wide snapshot quotes (async)
     ///
-    /// market: TSE, OTC, ESB, TIB or PSB
+    /// market: TSE, OTC, ESB or TIB
     /// </summary>
     /// <exception cref="MarketDataException"></exception>
     Task<string> GetQuotes(string @market, SnapshotParams? @params = null);
@@ -7930,7 +7930,7 @@ public class StockSnapshotClient : IStockSnapshotClient, IDisposable
     /// <summary>
     /// Get market-wide snapshot quotes (async)
     ///
-    /// market: TSE, OTC, ESB, TIB or PSB
+    /// market: TSE, OTC, ESB or TIB
     /// </summary>
     /// <exception cref="MarketDataException"></exception>
     public async Task<string> GetQuotes(string @market, SnapshotParams? @params = null)
@@ -11529,7 +11529,7 @@ class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQ
 /// config records, an unset field is `None`, not 0.
 /// </summary>
 /// <param name="type_filter">
-/// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+/// `type`: `ALLBUT0999` or `COMMONSTOCK`.
 /// </param>
 /// <param name="gt">
 /// Change greater than.
@@ -11548,7 +11548,7 @@ class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQ
 /// </param>
 public record MoversParams(
     /// <summary>
-    /// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+    /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     /// </summary>
     string? @typeFilter = null,
     /// <summary>
@@ -11783,11 +11783,11 @@ class FfiConverterTypeReconnectConfigRecord : FfiConverterRustBuffer<ReconnectCo
 /// Parameters for `stock/snapshot/quotes` and `actives`.
 /// </summary>
 /// <param name="type_filter">
-/// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+/// `type`: `ALLBUT0999` or `COMMONSTOCK`.
 /// </param>
 public record SnapshotParams(
     /// <summary>
-    /// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+    /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     /// </summary>
     string? @typeFilter = null
 ) { }
@@ -11966,13 +11966,10 @@ class FfiConverterTypeStockHistoricalCandlesParams
 /// `TWSE` or `TPEx`.
 /// </param>
 /// <param name="market">
-/// `TSE`, `OTC`, `ESB`, `TIB` or `PSB`.
+/// `TSE`, `OTC`, `ESB` or `TIB`.
 /// </param>
 /// <param name="industry">
 /// Industry code.
-/// </param>
-/// <param name="symbol">
-/// Symbol prefix.
 /// </param>
 public record StockTickersParams(
     /// <summary>
@@ -11980,7 +11977,7 @@ public record StockTickersParams(
     /// </summary>
     string? @exchange = null,
     /// <summary>
-    /// `TSE`, `OTC`, `ESB`, `TIB` or `PSB`.
+    /// `TSE`, `OTC`, `ESB` or `TIB`.
     /// </summary>
     string? @market = null,
     /// <summary>
@@ -11990,11 +11987,7 @@ public record StockTickersParams(
     bool? @isNormal = null,
     bool? @isAttention = null,
     bool? @isDisposition = null,
-    bool? @isHalted = null,
-    /// <summary>
-    /// Symbol prefix.
-    /// </summary>
-    string? @symbol = null
+    bool? @isHalted = null
 ) { }
 
 class FfiConverterTypeStockTickersParams : FfiConverterRustBuffer<StockTickersParams>
@@ -12011,8 +12004,7 @@ class FfiConverterTypeStockTickersParams : FfiConverterRustBuffer<StockTickersPa
             @isNormal: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
             @isAttention: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
             @isDisposition: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @isHalted: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @symbol: FfiConverterOptionalString.INSTANCE.Read(stream)
+            @isHalted: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
@@ -12025,8 +12017,7 @@ class FfiConverterTypeStockTickersParams : FfiConverterRustBuffer<StockTickersPa
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isNormal)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isAttention)
             + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isDisposition)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isHalted)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@symbol);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isHalted);
     }
 
     public override void Write(StockTickersParams value, BigEndianStream stream)
@@ -12038,7 +12029,6 @@ class FfiConverterTypeStockTickersParams : FfiConverterRustBuffer<StockTickersPa
         FfiConverterOptionalBoolean.INSTANCE.Write(value.@isAttention, stream);
         FfiConverterOptionalBoolean.INSTANCE.Write(value.@isDisposition, stream);
         FfiConverterOptionalBoolean.INSTANCE.Write(value.@isHalted, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@symbol, stream);
     }
 }
 

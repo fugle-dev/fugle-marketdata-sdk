@@ -10,7 +10,7 @@ import java.util.Objects;
  */
 public class SnapshotParams {
     /**
-     * `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+     * `type`: `ALLBUT0999` or `COMMONSTOCK`.
      */
     private String typeFilter;
 

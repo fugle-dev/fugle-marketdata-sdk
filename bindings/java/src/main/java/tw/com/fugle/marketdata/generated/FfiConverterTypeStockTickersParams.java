@@ -15,8 +15,7 @@ public enum FfiConverterTypeStockTickersParams implements FfiConverterRustBuffer
       FfiConverterOptionalBoolean.INSTANCE.read(buf),
       FfiConverterOptionalBoolean.INSTANCE.read(buf),
       FfiConverterOptionalBoolean.INSTANCE.read(buf),
-      FfiConverterOptionalBoolean.INSTANCE.read(buf),
-      FfiConverterOptionalString.INSTANCE.read(buf)
+      FfiConverterOptionalBoolean.INSTANCE.read(buf)
     );
   }
 
@@ -29,8 +28,7 @@ public enum FfiConverterTypeStockTickersParams implements FfiConverterRustBuffer
             FfiConverterOptionalBoolean.INSTANCE.allocationSize(value.isNormal()) +
             FfiConverterOptionalBoolean.INSTANCE.allocationSize(value.isAttention()) +
             FfiConverterOptionalBoolean.INSTANCE.allocationSize(value.isDisposition()) +
-            FfiConverterOptionalBoolean.INSTANCE.allocationSize(value.isHalted()) +
-            FfiConverterOptionalString.INSTANCE.allocationSize(value.symbol())
+            FfiConverterOptionalBoolean.INSTANCE.allocationSize(value.isHalted())
       );
   }
 
@@ -43,7 +41,6 @@ public enum FfiConverterTypeStockTickersParams implements FfiConverterRustBuffer
       FfiConverterOptionalBoolean.INSTANCE.write(value.isAttention(), buf);
       FfiConverterOptionalBoolean.INSTANCE.write(value.isDisposition(), buf);
       FfiConverterOptionalBoolean.INSTANCE.write(value.isHalted(), buf);
-      FfiConverterOptionalString.INSTANCE.write(value.symbol(), buf);
   }
 }
 

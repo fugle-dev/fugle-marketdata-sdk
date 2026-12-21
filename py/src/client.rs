@@ -971,7 +971,7 @@ impl StockIntradayClient {
     ///     ```python
     ///     tickers = await client.stock.intraday.tickers_async(type="EQUITY")
     ///     ```
-    #[pyo3(signature = (r#type, *, exchange=None, market=None, industry=None, is_normal=None, is_attention=None, is_disposition=None, is_halted=None, symbol=None, **_extra))]
+    #[pyo3(signature = (r#type, *, exchange=None, market=None, industry=None, is_normal=None, is_attention=None, is_disposition=None, is_halted=None, **_extra))]
     #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
     pub fn tickers_async<'py>(
         &self,
@@ -980,7 +980,7 @@ impl StockIntradayClient {
         exchange: Option<String>,
         market: Option<String>,
         industry: Option<String>,
-        is_normal: Option<bool>,is_attention: Option<bool>, is_disposition: Option<bool>, is_halted: Option<bool>, symbol: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_normal: Option<bool>,is_attention: Option<bool>, is_disposition: Option<bool>, is_halted: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.tickers", &_extra)?;
         let exchange = kw.take_string("exchange", exchange)?;
@@ -989,7 +989,6 @@ impl StockIntradayClient {
         let is_attention = kw.take("is_attention", is_attention)?;
         let is_disposition = kw.take("is_disposition", is_disposition)?;
         let is_halted = kw.take("is_halted", is_halted)?;
-        let symbol = kw.take_string("symbol", symbol)?;
         kw.finish()?;
         let client = self.inner.clone();
         future_into_py(py, async move {
@@ -1018,9 +1017,6 @@ impl StockIntradayClient {
                 if let Some(v) = is_halted {
                     builder = builder.is_halted(v);
                 }
-                if let Some(v) = &symbol {
-                    builder = builder.symbol(v);
-                }
                 builder.send()
             }).await
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
@@ -1037,7 +1033,7 @@ impl StockIntradayClient {
     }
 
     /// Sync sibling of `tickers()` for legacy fugle-marketdata callers.
-    #[pyo3(signature = (r#type, *, exchange=None, market=None, industry=None, is_normal=None, is_attention=None, is_disposition=None, is_halted=None, symbol=None, **_extra))]
+    #[pyo3(signature = (r#type, *, exchange=None, market=None, industry=None, is_normal=None, is_attention=None, is_disposition=None, is_halted=None, **_extra))]
     #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
     pub fn tickers(
         &self,
@@ -1046,7 +1042,7 @@ impl StockIntradayClient {
         exchange: Option<String>,
         market: Option<String>,
         industry: Option<String>,
-        is_normal: Option<bool>,is_attention: Option<bool>, is_disposition: Option<bool>, is_halted: Option<bool>, symbol: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_normal: Option<bool>,is_attention: Option<bool>, is_disposition: Option<bool>, is_halted: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.tickers", &_extra)?;
         let exchange = kw.take_string("exchange", exchange)?;
@@ -1055,7 +1051,6 @@ impl StockIntradayClient {
         let is_attention = kw.take("is_attention", is_attention)?;
         let is_disposition = kw.take("is_disposition", is_disposition)?;
         let is_halted = kw.take("is_halted", is_halted)?;
-        let symbol = kw.take_string("symbol", symbol)?;
         kw.finish()?;
         let inner = self.inner.clone();
         let result = py.detach(|| {
@@ -1082,9 +1077,6 @@ impl StockIntradayClient {
             }
             if let Some(v) = is_halted {
                 builder = builder.is_halted(v);
-            }
-            if let Some(v) = &symbol {
-                builder = builder.symbol(v);
             }
             builder.send()
         });
@@ -1307,8 +1299,8 @@ impl StockSnapshotClient {
     /// Get snapshot quotes for a market
     ///
     /// Args:
-    ///     market: Market code ("TSE", "OTC", "ESB", "TIB", "PSB")
-    ///     type_filter: Type filter ("ALL", "ALLBUT0999", "COMMONSTOCK")
+    ///     market: Market code ("TSE", "OTC", "ESB", "TIB")
+    ///     type_filter: Type filter ("ALLBUT0999", "COMMONSTOCK")
     ///
     /// Returns:
     ///     Awaitable[dict]: Market-wide quotes snapshot
@@ -1351,7 +1343,7 @@ impl StockSnapshotClient {
     /// Get top movers for a market
     ///
     /// Args:
-    ///     market: Market code ("TSE", "OTC", "ESB", "TIB", "PSB")
+    ///     market: Market code ("TSE", "OTC", "ESB", "TIB")
     ///     direction: Direction filter ("up" for gainers, "down" for losers)
     ///     change: Change type ("percent" or "value")
     ///
@@ -1426,7 +1418,7 @@ impl StockSnapshotClient {
     /// Get most active stocks for a market
     ///
     /// Args:
-    ///     market: Market code ("TSE", "OTC", "ESB", "TIB", "PSB")
+    ///     market: Market code ("TSE", "OTC", "ESB", "TIB")
     ///     trade: Trade type ("volume" or "value")
     ///     type_filter: Stock type filter, "ALLBUT0999" or "COMMONSTOCK" (sent as `type`)
     ///     gt: Only changes greater than this

@@ -79,8 +79,8 @@ const CASES = [
   // stock.snapshot
   ['stock.snapshot.quotes', (c) => c.stock.snapshot.quotes({ market: 'TSE', type: 'COMMONSTOCK' }),
     '/stock/snapshot/quotes/TSE', { type: 'COMMONSTOCK' }],
-  ['stock.snapshot.movers', (c) => c.stock.snapshot.movers({ market: 'TSE', direction: 'up', change: 'percent', type: 'ALL', gte: 5, lt: 9.5 }),
-    '/stock/snapshot/movers/TSE', { direction: 'up', change: 'percent', type: 'ALL', gte: '5', lt: '9.5' }],
+  ['stock.snapshot.movers', (c) => c.stock.snapshot.movers({ market: 'TSE', direction: 'up', change: 'percent', type: 'ALLBUT0999', gte: 5, lt: 9.5 }),
+    '/stock/snapshot/movers/TSE', { direction: 'up', change: 'percent', type: 'ALLBUT0999', gte: '5', lt: '9.5' }],
   ['stock.snapshot.actives', (c) => c.stock.snapshot.actives({ market: 'OTC', trade: 'value', type: 'ALLBUT0999' }),
     '/stock/snapshot/actives/OTC', { trade: 'value', type: 'ALLBUT0999' }],
 
@@ -156,7 +156,7 @@ describe('object params are sent under the API names', () => {
 
   test('a missing path param is rejected', async () => {
     await expect(ctx.client.stock.intraday.ticker({ type: 'oddlot' })).rejects.toThrow('`symbol` is required');
-    await expect(ctx.client.stock.snapshot.quotes({ type: 'ALL' })).rejects.toThrow('`market` is required');
+    await expect(ctx.client.stock.snapshot.quotes({ type: 'COMMONSTOCK' })).rejects.toThrow('`market` is required');
   });
 
   test('a nested object value is rejected', async () => {
@@ -181,6 +181,11 @@ describe('unknown keys are rejected', () => {
       "Invalid parameter 'prodcut': `futopt.intraday.tickers` does not accept `prodcut`; " +
         'accepted keys: type, exchange, session, product, contractType, isSpread'
     );
+  });
+
+  test('stock.intraday.tickers has no symbol filter (#368)', async () => {
+    const err = await rejection(ctx.client.stock.intraday.tickers({ type: 'EQUITY', symbol: '2330' }));
+    expect(err.message).toContain("Invalid parameter 'symbol'");
   });
 
   test('a near miss in case or underscores suggests the API name', async () => {
