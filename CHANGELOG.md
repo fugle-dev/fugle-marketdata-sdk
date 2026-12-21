@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Bindings 3.0.0-rc.16 / core 0.9.0-rc.13 / uniffi 0.2.0-rc.14] - 2026-12-22
+
 ### Breaking
 
 - **Go: `NewStreamingClient` and `NewStreamingClientWithEndpoint` are
@@ -33,6 +35,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/release-versions.py`.
 - **docs/INSTALL.md marks C++ as experimental** and states that Java is not
   published yet (#351).
+
+### Added
+
+- **The Go module is published**: this is the first release of
+  `github.com/fugle-dev/fugle-marketdata-go`, installed with
+  `CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go@v0.2.0-rc.14`
+  ([docs/INSTALL.md](docs/INSTALL.md)).
+
+### Documentation
+
+- **`MIGRATION.md` compares against 2.8.0 / 1.8.0**, the latest releases of the
+  old SDKs, rather than 2.7.0 / 1.7.0 (#358). It adds a table for the futopt
+  historical parameters those releases introduced (`product`, the deprecated
+  `symbol`, `contractMonth`, `session`, `strikePrice` / `callPut`), noting
+  that 3.0 rejects `daily` given both `product` and `symbol` (Python raises
+  `TypeError`, Node.js returns error 1005) where 2.8.0 / 1.8.0 used
+  `product`. The Go section shows how to replace `NewStreamingClient*` and
+  names the options `WithReconnect` / `WithHealthCheck` correctly, on the
+  WebSocket client.
+- **A repository `README.md`** (#359): what the SDK is, the release-candidate
+  status, each language's package, version track and support status, and an
+  index of the documentation.
+- **C#: `bindings/csharp/README.md` uses the real namespace and API** (#359).
+  The low-level namespace is `uniffi.marketdata_uniffi`, not
+  `MarketdataUniffi`; examples use `FugleMarketData` and qualify the
+  `RestClient`, `WebSocketClient` and `SubscribeOptions` names both
+  namespaces define (copied as they were, they failed with CS0104); the
+  nonexistent `GetSubscriptions()` is replaced by `QuerySubscriptionsAsync()`.
+  Requirements list .NET 8 or later, or any .NET Standard 2.0 runtime.
+- **`SECURITY.md` and [docs/support-policy.md](docs/support-policy.md)**
+  (#361): how to report a vulnerability privately, which versions receive
+  fixes, the minimum runtime of each language (Python 3.8, Node.js 18,
+  .NET Standard 2.0, Go 1.23.4 with cgo, Rust 1.88), the platform matrix,
+  when a minimum may rise, and how long 2.x / 1.x are maintained after
+  3.0.0.
+
+### Internal
+
+- **Release workflow: a registry is only published to when every build
+  succeeded, and the GitHub Release is only created when every enabled
+  registry was published** (#360). rc.15's run created a Release linking to
+  an npm version that a cancelled macOS build never published, after PyPI and
+  NuGet had already uploaded. `publish-ready` now waits for every build and
+  smoke test before any upload, and `release-gate` fails the run, naming the
+  registries, unless each enabled registry's publish job succeeded.
+  Rehearsals can test the gate with the `simulate_skipped_publish` input.
+  [docs/RELEASING.md](docs/RELEASING.md#finishing-a-partial-release) covers
+  finishing a partial release.
 
 ## [Bindings 3.0.0-rc.15 / core 0.9.0-rc.13 / uniffi 0.2.0-rc.13] - 2026-12-21
 
