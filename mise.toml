@@ -1,0 +1,29 @@
+# Development toolchain, pinned to the versions .github/workflows/ci.yml uses.
+# When a version changes in ci.yml, change it here too (and the other way
+# round). Setup and test commands: docs/DEVELOPMENT.md.
+#
+# Rust is not managed here: CI uses `stable`, and the MSRV (1.88) is the
+# `rust-version` in core/Cargo.toml. Install it with rustup.
+
+[tools]
+# ci.yml `uniffi` job: setup-go `go-version: '1.23'`.
+go = "1.23"
+# ci.yml `uniffi` job: setup-dotnet 6.0.x, 8.0.x and 10.0.x. All versions
+# install into one shared DOTNET_ROOT, and without a global.json `dotnet` picks
+# the highest SDK (10, which the net10.0 target needs), whatever the order
+# here. Tests run on net8.0; the 6.0 runtime is for the net6 smoke test.
+dotnet = ["10", "8", "6"]
+# ci.yml `nodejs` job: setup-node `node-version: '22'`.
+node = "22"
+# ci.yml `python` job: matrix ['3.8', '3.12']. Only 3.12 is pinned; CI covers
+# 3.8. To test 3.8 locally, use uv and a separate virtualenv: see
+# docs/DEVELOPMENT.md.
+python = "3.12"
+# ci.yml `uniffi` job: setup-java temurin 21.
+java = "temurin-21"
+
+[env]
+# `maturin develop` needs a virtualenv. mise creates py/.venv on first use and
+# activates it inside this repo, in shells that run `mise activate` (not when
+# only the shims are on PATH).
+_.python.venv = { path = "py/.venv", create = true }

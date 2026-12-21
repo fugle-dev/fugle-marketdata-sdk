@@ -161,6 +161,16 @@ artifacts built from `Cargo.lock` no longer contain them:
   instead of only when a stack move happens to hit it (#340). `test.yml`'s Go
   job now runs in `bindings/go/marketdata` (it pointed at `bindings/go`, which
   has no `go.mod`) and builds the library with `--release`, where cgo links it.
+- **`mise.toml` pins the development toolchain to the CI versions** (#335):
+  Go 1.23, .NET SDK 10 / 8 / 6, Node.js 22, Python 3.12 and Java 21, plus a
+  `py/.venv` virtualenv for `maturin develop`. Rust stays with rustup.
+  [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers setup, each binding's test
+  command, the C# native library path, and running the Go tests under
+  `-race` and checkptr.
+- **`make test-go` builds the native library first** (#335); before, it failed
+  at link time when `target/release` had none. **`make test-python` runs the
+  same tests as CI and fails when they fail** (#335): it no longer runs the
+  integration tests and benchmarks, or reports success after a failure.
 
 ## [Bindings 3.0.0-rc.14 / core 0.9.0-rc.12 / uniffi 0.2.0-rc.12] - 2026-10-07
 
