@@ -39,7 +39,10 @@ counts and exits 1 instead of leaving the bug in place silently.
 """
 from __future__ import annotations
 
+import contextlib
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULT_DIR = "bindings/go/marketdata"
@@ -102,9 +105,32 @@ def patch(directory: Path) -> list[str]:
     if errors:
         return errors
 
-    go_path.write_text(go, encoding="utf-8")
-    h_path.write_text(h, encoding="utf-8")
+    write_both({go_path: go, h_path: h})
     return []
+
+
+def write_both(contents: dict[Path, str]) -> None:
+    """Write each file to a temp file beside it, then move them all into place.
+
+    os.replace runs only after every temp file is written, so a failure while
+    writing (disk full, permissions) replaces nothing and cannot leave a
+    patched .go next to an unpatched .h.
+    """
+    staged: dict[Path, str] = {}
+    try:
+        for path, text in contents.items():
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+            staged[path] = tmp
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+    except BaseException:
+        for tmp in staged.values():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp)
+        raise
+    for path, tmp in staged.items():
+        os.replace(tmp, path)
 
 
 def main(argv: list[str]) -> int:

@@ -51,6 +51,11 @@ artifacts built from `Cargo.lock` no longer contain them:
   Python 3.8 for `actions/setup-python` (#337).
 - CI: the macOS wheel builds in `build-python.yml` run on `macos-latest`;
   GitHub no longer offers the `macos-14` runner (#337).
+- CI: the Go tests also run with `-gcflags=-d=checkptr` in `ci.yml` and
+  `test.yml`, which rejects a non-pointer passed as a pointer on every run
+  instead of only when a stack move happens to hit it (#340). `test.yml`'s Go
+  job now runs in `bindings/go/marketdata` (it pointed at `bindings/go`, which
+  has no `go.mod`) and builds the library with `--release`, where cgo links it.
 
 ## [Bindings 3.0.0-rc.14 / core 0.9.0-rc.12 / uniffi 0.2.0-rc.12] - 2026-10-07
 

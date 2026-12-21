@@ -17,6 +17,7 @@ import io
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name("patch-go-bindings.py")
@@ -89,6 +90,7 @@ class PatchTest(unittest.TestCase):
     def test_count_mismatch_fails_and_writes_nothing(self) -> None:
         cases = {
             "header has fewer listener params": (go_source(3), h_source(2), "expected 3 `void* listener,`"),
+            "header has more listener params": (go_source(2), h_source(3), "expected 2 `void* listener,`"),
             "no Lower call": (go_source(0), h_source(0), "expected at least 1"),
             "Lower body changed": (
                 go_source(1).replace("unsafe.Pointer(uintptr(c.handleMap.insert(value)))", "c.handleMap.insert(value)"),
@@ -104,6 +106,25 @@ class PatchTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(message, err)
                 self.assertEqual(self.read(), (go, h))
+
+    def test_write_failure_replaces_nothing(self) -> None:
+        go, h = go_source(2), h_source(2)
+        self.write(go, h)
+        real_mkstemp = pgb.tempfile.mkstemp
+        calls = 0
+
+        def mkstemp(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("disk full")
+            return real_mkstemp(*args, **kwargs)
+
+        with unittest.mock.patch.object(pgb.tempfile, "mkstemp", mkstemp):
+            with self.assertRaises(OSError):
+                pgb.patch(self.dir)
+        self.assertEqual(self.read(), (go, h))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted([pgb.GO_FILE, pgb.H_FILE]))
 
     def test_already_patched_fails(self) -> None:
         self.write(go_source(2), h_source(2))

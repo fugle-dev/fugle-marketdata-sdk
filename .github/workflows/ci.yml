@@ -93,6 +93,8 @@ jobs:
           node-version: '22'
       - run: pip install pyyaml==6.0.3
       - run: python3 scripts/test_check_ci_coverage.py
+      # The script `make gen-go` runs on uniffi-bindgen-go's output (#340).
+      - run: python3 scripts/test_patch_go_bindings.py
       - run: python3 scripts/check-ci-coverage.py
       # Each published package ships copies of the root license files: crates
       # package only their own directory, and neither PEP 639 nor npm `files`
@@ -275,9 +277,6 @@ jobs:
       # fails. v0.10 calls the CSharpier 1.x CLI (`csharpier format`).
       - name: Install CSharpier
         run: dotnet tool install -g csharpier --version 1.3.0
-      # The script `make gen-go` runs on the generator's output (#340).
-      - name: Test patch-go-bindings.py
-        run: python3 scripts/test_patch_go_bindings.py
       - name: Generated bindings are up to date
         run: |
           make gen-csharp gen-go UNIFFI_LIB=target/release/libmarketdata_uniffi.so
