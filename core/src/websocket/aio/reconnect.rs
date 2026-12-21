@@ -246,6 +246,8 @@ pub(crate) async fn try_reconnect(
                 // Try to connect and authenticate. A shutdown drops the
                 // attempt where it stands; `disconnect()` reports the
                 // stopped reconnect itself (#98).
+                #[cfg(test)]
+                waiters.reconnect_attempts.fetch_add(1, Ordering::SeqCst);
                 let connected = tokio::select! {
                     // Read per attempt: a credential set during the
                     // backoff is the one sent (#322).
