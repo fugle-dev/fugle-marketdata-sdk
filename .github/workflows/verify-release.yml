@@ -102,10 +102,24 @@ jobs:
             [[ "$GOT" == "$PY_VERSION" ]] || { echo "::error::pip install fugle-marketdata resolves to $GOT, not the stable release $PY_VERSION"; exit 1; }
           else
             GOT=$(default_version)
-            # pip vendors packaging, so this needs nothing installed.
-            if python -c 'import sys; from pip._vendor.packaging.version import Version; sys.exit(0 if Version(sys.argv[1]).is_prerelease else 1)' "$GOT"; then
-              echo "::error::pip install fugle-marketdata without --pre resolves to the pre-release $GOT"; exit 1
-            fi
+            # pip vendors packaging, so this needs nothing installed. Exit 0 = a
+            # pre-release, 1 = a release, 2 = could not tell (no or invalid version).
+            rc=0
+            python -c '
+          import sys
+          try:
+              from pip._vendor.packaging.version import Version
+              pre = Version(sys.argv[1]).is_prerelease
+          except Exception as e:  # an uncaught error would also exit 1
+              print(e, file=sys.stderr)
+              sys.exit(2)
+          sys.exit(0 if pre else 1)
+          ' "$GOT" || rc=$?
+            case "$rc" in
+              0) echo "::error::pip install fugle-marketdata without --pre resolves to the pre-release $GOT"; exit 1 ;;
+              1) ;;
+              *) echo "::error::could not tell whether '$GOT' is a pre-release (exit $rc)"; exit 1 ;;
+            esac
           fi
           echo "OK: pip install fugle-marketdata resolves to $GOT ($CHANNEL release $PY_VERSION)"
 

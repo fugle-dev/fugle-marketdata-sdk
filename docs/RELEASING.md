@@ -301,23 +301,31 @@ the next version. Do not delete or move the tag.
 | NuGet | nuget.org → `Fugle.MarketData` → Manage → Listing → unlist 1.0.0 | No longer offered by search or a version-less `dotnet add package`; existing references still restore. |
 | Go | Add a `retract` directive to **this repository's** `bindings/go/marketdata/go.mod` and release it through the pipeline as the next UniFFI version (see below) | `go get ...@latest` skips the retracted version; the module proxy keeps serving it to anyone who pins it. |
 | crates.io | `cargo yank --version 0.9.0 fugle-marketdata` (and `fugle-marketdata-core`) | New lockfiles skip it; existing ones keep it. A requirement such as `fugle-marketdata = "0.9"` does not match the `0.9.0-rc.N` pre-releases, so new resolutions fail until 0.9.1 is published. Reversible with `--undo`. |
-| GitHub Release | `gh release edit v3.0.0 --prerelease` | Stops showing as the latest release. GitHub then marks the newest remaining non-pre-release Release as latest, which is a 2.x-era Release (or none), not the last rc. |
+| GitHub Release | `gh release edit v3.0.0 --prerelease` | Stops showing as the latest release. Every other Release in this repository is a pre-release, so none can take its place: the repository has no latest release until the next stable one. |
 
 Go needs the pipeline rather than a manual edit of `fugle-dev/fugle-marketdata-go`.
 `publish-go.yml` copies `bindings/go/marketdata/go.mod` into the module
 (`scripts/assemble-go-module.sh`) and syncs it with `rsync --delete`, so a
 `retract` added by hand there is overwritten by the next release, and a tag
 pushed by hand there collides with the version the pipeline publishes next.
-The retraction is only seen once it is in a newer version:
+The retraction is only seen once it is in a newer version, and a UniFFI
+version is only released by a `v*` bindings tag that equals the bindings
+version. `v3.0.0` already exists, so the bindings track has to move too:
 
 - **With a fix**: add `retract v1.0.0 // <reason>` to
-  `bindings/go/marketdata/go.mod` in the fix PR, which bumps UniFFI to 1.0.1;
-  the release publishes the fix and the retraction together.
-- **Without a fix yet**: bump UniFFI to 1.0.1 anyway and add the
-  self-retracting form `retract [v1.0.0, v1.0.1] // <reason>`, then release it
-  through the pipeline as usual. `@latest` then resolves to the last version
-  before 1.0.0. NuGet and the C++ tarballs receive 1.0.1 as well (same code as
-  1.0.0); unlist it on NuGet too.
+  `bindings/go/marketdata/go.mod` in the fix PR, which bumps UniFFI to 1.0.1
+  and the bindings to the next version (3.0.1 when the Python and Node.js
+  fix is ready to be the default again, otherwise `3.0.1-rc.1`); the release
+  publishes the fix and the retraction together.
+- **Without a fix yet**: bump UniFFI to 1.0.1 anyway, add the
+  self-retracting form `retract [v1.0.0, v1.0.1] // <reason>`, and bump the
+  bindings to a **release candidate** such as `3.0.1-rc.1`, then tag
+  `v3.0.1-rc.1` and release through the pipeline as usual. Do not bump the
+  bindings to a stable 3.0.1: it would go to npm `latest` and the PyPI
+  default and undo the npm and PyPI rollback above. A stable UniFFI version
+  with a bindings rc is allowed (see [Rules](#rules)). `@latest` then resolves
+  to the last Go version before 1.0.0. NuGet and the C++ tarballs receive
+  1.0.1 as well (same code as 1.0.0); unlist it on NuGet too.
 
 ## Finishing a partial release
 
