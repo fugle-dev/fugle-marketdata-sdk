@@ -20,7 +20,7 @@ on:
 
 jobs:
   build:
-    name: Build wheel (${{ matrix.os }}-${{ matrix.target }}${{ startsWith(matrix.manylinux, 'musllinux') && '-musl' || '' }})
+    name: Build wheel (${{ matrix.os }}-${{ matrix.target }}${{ startsWith(matrix.manylinux, 'musllinux') && '-musl' || '' }}${{ matrix.also_target && format(' + {0}', matrix.also_target) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -48,20 +48,18 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64
             manylinux: musllinux_1_2
-          # macOS Intel — cross-compiled on Apple Silicon runner. The
-          # dedicated `macos-13` Intel runner pool is scarce in GitHub's
-          # hosted fleet and sporadically auto-cancels queued jobs before
-          # they can allocate. Apple's clang toolchain on arm64 supports
-          # targeting x86_64-apple-darwin natively (no emulation, just
-          # linker flags), so we run both mac builds on a single
-          # macos-latest (Apple Silicon) runner with explicit target triples.
-          # Same strategy build-nodejs.yml uses. (macos-14 was retired:
-          # "The configuration 'macos-14-arm64-us-default' is not supported", #337.)
-          - os: macos-latest
-            target: x86_64-apple-darwin
-          # macOS Apple Silicon — native arm64 on the same runner pool
+          # macOS — both wheels from one macos-latest (Apple Silicon) job:
+          # arm64 natively, then Intel as `also_target`, cross-compiled
+          # with explicit target triples (Apple's clang targets
+          # x86_64-apple-darwin without emulation). One job instead of two,
+          # because macOS arm64 hosted runners are scarce and a queued job
+          # is sometimes cancelled before it gets a machine (#364). The
+          # dedicated `macos-13` Intel pool had the same problem, and
+          # macos-14 was retired ("The configuration
+          # 'macos-14-arm64-us-default' is not supported", #337).
           - os: macos-latest
             target: aarch64-apple-darwin
+            also_target: x86_64-apple-darwin
           # Windows x64
           - os: windows-latest
             target: x64
@@ -122,6 +120,15 @@ jobs:
           manylinux: ${{ matrix.manylinux || 'auto' }}
           args: --release -m py/Cargo.toml --out dist
 
+      # Second target of a row that builds two (macOS). Its own out dir keeps
+      # the two wheels in their own artifacts.
+      - name: Build wheels (${{ matrix.also_target }})
+        if: matrix.also_target
+        uses: PyO3/maturin-action@v1.51.0
+        with:
+          target: ${{ matrix.also_target }}
+          args: --release -m py/Cargo.toml --out dist-also
+
       # Regression guard — if the Linux wheel ever ships without the
       # expected ABI tag, fail the build loudly. Historically this was
       # silently `linux_x86_64` (glibc-locked to the build host), which
@@ -144,4 +151,14 @@ jobs:
         with:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}${{ startsWith(matrix.manylinux, 'musllinux') && '-musl' || '' }}
           path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Upload wheel artifacts (${{ matrix.also_target }})
+        if: matrix.also_target
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}-${{ matrix.also_target }}
+          path: dist-also/*.whl
+          if-no-files-found: error
           retention-days: 5

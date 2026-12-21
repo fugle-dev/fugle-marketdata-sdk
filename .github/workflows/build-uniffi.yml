@@ -24,10 +24,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # MACOS: macOS arm64 hosted runners are scarce and a queued job is
+  # sometimes cancelled before it gets a machine (#364), so each matrix below
+  # builds both Apple targets in one macos-latest (Apple Silicon) job: the
+  # row's `target` natively and `also_target` cross-compiled, each uploaded
+  # under its own per-target artifact name.
+  #
   # Default-feature matrix — always runs, powers C#/Java/Go publish paths
   # and the Go internal tarball. Produces uniffi-default-<target> artifacts.
   build:
-    name: Build UniFFI default (${{ matrix.target }})
+    name: Build UniFFI default (${{ matrix.target }}${{ matrix.also_target && format(' + {0}', matrix.also_target) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -41,14 +47,12 @@ jobs:
             target: aarch64-unknown-linux-gnu
             lib: libmarketdata_uniffi.so
             rid: linux-arm64
+          # One macOS job builds both targets (see MACOS note above `build`).
           - os: macos-latest
             target: aarch64-apple-darwin
+            also_target: x86_64-apple-darwin
             lib: libmarketdata_uniffi.dylib
             rid: osx-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            lib: libmarketdata_uniffi.dylib
-            rid: osx-x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             lib: marketdata_uniffi.dll
@@ -62,7 +66,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.also_target && format(',{0}', matrix.also_target) || '' }}
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -81,7 +85,9 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild --release -p marketdata-uniffi --target ${{ matrix.target }}.2.17
           else
-            cargo build --release -p marketdata-uniffi --target ${{ matrix.target }}
+            for target in ${{ matrix.target }} ${{ matrix.also_target }}; do
+              cargo build --release -p marketdata-uniffi --target "$target"
+            done
           fi
 
       # Linux libraries are linked against glibc 2.17 (same baseline as the
@@ -101,6 +107,16 @@ jobs:
         with:
           name: uniffi-default-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Upload native library artifact (${{ matrix.also_target }})
+        if: matrix.also_target
+        uses: actions/upload-artifact@v4
+        with:
+          name: uniffi-default-${{ matrix.also_target }}
+          path: target/${{ matrix.also_target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
           retention-days: 5
 
   # cpp-feature matrix — only runs on internal release channel. Produces
@@ -110,7 +126,7 @@ jobs:
   # Separate rust-cache shared-key avoids thrashing against the default build
   # (feature flags invalidate cargo incremental artifacts).
   build-cpp:
-    name: Build UniFFI cpp (${{ matrix.target }})
+    name: Build UniFFI cpp (${{ matrix.target }}${{ matrix.also_target && format(' + {0}', matrix.also_target) || '' }})
     if: ${{ inputs.include_cpp }}
     strategy:
       fail-fast: false
@@ -124,14 +140,12 @@ jobs:
             target: aarch64-unknown-linux-gnu
             lib: libmarketdata_uniffi.so
             rid: linux-arm64
+          # One macOS job builds both targets (see MACOS note above `build`).
           - os: macos-latest
             target: aarch64-apple-darwin
+            also_target: x86_64-apple-darwin
             lib: libmarketdata_uniffi.dylib
             rid: osx-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            lib: libmarketdata_uniffi.dylib
-            rid: osx-x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             lib: marketdata_uniffi.dll
@@ -145,7 +159,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.also_target && format(',{0}', matrix.also_target) || '' }}
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -164,7 +178,9 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild --release -p marketdata-uniffi --features cpp --target ${{ matrix.target }}.2.17
           else
-            cargo build --release -p marketdata-uniffi --features cpp --target ${{ matrix.target }}
+            for target in ${{ matrix.target }} ${{ matrix.also_target }}; do
+              cargo build --release -p marketdata-uniffi --features cpp --target "$target"
+            done
           fi
 
       # Linux libraries are linked against glibc 2.17 (same baseline as the
@@ -184,6 +200,16 @@ jobs:
         with:
           name: uniffi-cpp-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Upload native library artifact (${{ matrix.also_target }})
+        if: matrix.also_target
+        uses: actions/upload-artifact@v4
+        with:
+          name: uniffi-cpp-${{ matrix.also_target }}
+          path: target/${{ matrix.also_target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
           retention-days: 5
 
       # Generate C++ headers once — output is platform-independent.
@@ -213,17 +239,17 @@ jobs:
   # (target/go-static); sharing a job or cache with the cdylib build would
   # rebuild every dependency twice.
   build-go-static:
-    name: Build Go static lib (${{ matrix.platform }})
+    name: Build Go static lib (${{ matrix.platform }}${{ matrix.also_platform && format(' + {0}', matrix.also_platform) || '' }})
     strategy:
       fail-fast: false
       matrix:
         include:
+          # One macOS job builds both targets (see MACOS note above `build`).
           - os: macos-latest
             target: aarch64-apple-darwin
             platform: darwin_arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            platform: darwin_amd64
+            also_target: x86_64-apple-darwin
+            also_platform: darwin_amd64
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             platform: linux_amd64
@@ -245,13 +271,14 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.also_target && format(',{0}', matrix.also_target) || '' }}
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target/go-static"
-          shared-key: go-static-${{ matrix.target }}
+          # The macOS row caches both Apple targets under one key.
+          shared-key: go-static-${{ matrix.also_target && 'apple-darwin' || matrix.target }}
 
       - name: Install mingw-w64 (Windows cross build)
         if: matrix.mingw
@@ -264,7 +291,11 @@ jobs:
         env:
           CC_x86_64_pc_windows_gnu: ${{ matrix.mingw && 'x86_64-w64-mingw32-gcc' || '' }}
           AR_x86_64_pc_windows_gnu: ${{ matrix.mingw && 'x86_64-w64-mingw32-ar' || '' }}
-        run: scripts/build-go-static-lib.sh ${{ matrix.target }} ${{ matrix.platform }} go-static
+        run: |
+          scripts/build-go-static-lib.sh ${{ matrix.target }} ${{ matrix.platform }} go-static
+          if [[ -n "${{ matrix.also_target }}" ]]; then
+            scripts/build-go-static-lib.sh ${{ matrix.also_target }} ${{ matrix.also_platform }} go-static
+          fi
 
       # Link (and, where the host can, run) a Go consumer against this
       # platform's archive, so a broken archive fails here instead of in the
@@ -277,28 +308,43 @@ jobs:
         with:
           go-version: '1.23'
 
-      - name: Smoke test Go module (${{ matrix.platform }})
+      - name: Smoke test Go module (${{ matrix.platform }}${{ matrix.also_platform && format(' {0}', matrix.also_platform) || '' }})
         if: ${{ !matrix.mingw }}
         shell: bash
         run: |
           VERSION=$(grep -m1 '^version' uniffi/Cargo.toml | cut -d'"' -f2)
-          GO_PLATFORMS=${{ matrix.platform }} \
-            scripts/assemble-go-module.sh go-static "$RUNNER_TEMP/go-module" "$VERSION"
-          if [[ "${{ matrix.platform }}" == darwin_amd64 && "$(uname -m)" == arm64 ]]; then
-            # Cross-link on the arm64 runner; run under Rosetta only if present.
-            export GOARCH=amd64
-            if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-              echo "::notice::Rosetta not available; darwin_amd64 consumer is linked but not run"
-              export SMOKE_LINK_ONLY=1
-            fi
-          fi
-          scripts/smoke-go-module.sh "$RUNNER_TEMP/go-module" "$VERSION"
+          for platform in ${{ matrix.platform }} ${{ matrix.also_platform }}; do
+            # Subshell: GOARCH / SMOKE_LINK_ONLY stay with this platform.
+            (
+              module="$RUNNER_TEMP/go-module-$platform"
+              GO_PLATFORMS=$platform \
+                scripts/assemble-go-module.sh go-static "$module" "$VERSION"
+              if [[ "$platform" == darwin_amd64 && "$(uname -m)" == arm64 ]]; then
+                # Cross-link on the arm64 runner; run under Rosetta only if present.
+                export GOARCH=amd64
+                if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+                  echo "::notice::Rosetta not available; darwin_amd64 consumer is linked but not run"
+                  export SMOKE_LINK_ONLY=1
+                fi
+              fi
+              scripts/smoke-go-module.sh "$module" "$VERSION"
+            )
+          done
 
       - name: Upload static library artifact
         uses: actions/upload-artifact@v4
         with:
           name: uniffi-go-static-${{ matrix.platform }}
           path: go-static/${{ matrix.platform }}/
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Upload static library artifact (${{ matrix.also_platform }})
+        if: matrix.also_platform
+        uses: actions/upload-artifact@v4
+        with:
+          name: uniffi-go-static-${{ matrix.also_platform }}
+          path: go-static/${{ matrix.also_platform }}/
           if-no-files-found: error
           retention-days: 5
 

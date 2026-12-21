@@ -49,14 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            node_file: marketdata-js.darwin-x64.node
-            arch: x86_64
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            node_file: marketdata-js.darwin-arm64.node
-            arch: arm64
+          # The two macOS targets are built by `build-macos` below.
           # Linux targets link against glibc 2.17 with cargo-zigbuild, the
           # same baseline as the manylinux2014 wheels. napi-rs's own
           # --use-napi-cross toolchain ships a GCC too old for the aarch64
@@ -180,9 +173,83 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Both macOS targets on one runner: macOS arm64 hosted runners are scarce
+  # and a queued job is sometimes cancelled before it gets a machine (#364).
+  # The runner is Apple Silicon; x86_64 is cross-compiled, as it was when each
+  # target had its own job. Artifact names match the `build` matrix.
+  build-macos:
+    name: Build (aarch64-apple-darwin, x86_64-apple-darwin)
+    needs: version
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: nodejs-release-apple-darwin
+
+      - name: Install npm dependencies
+        working-directory: js
+        run: npm ci
+
+      - name: Build native addons (napi)
+        working-directory: js
+        shell: bash
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            npx napi build -p marketdata-js --platform --release --target "$target"
+          done
+
+      - name: Verify addons
+        working-directory: js
+        shell: bash
+        run: |
+          ls -la ./*.node
+          count=$(find . -maxdepth 1 -name '*.node' | wc -l | tr -d ' ')
+          [[ "$count" == "2" ]] || { echo "::error::expected two .node files, found $count"; exit 1; }
+          for pair in marketdata-js.darwin-arm64.node:arm64 marketdata-js.darwin-x64.node:x86_64; do
+            node_file=${pair%%:*}
+            arch=${pair##*:}
+            [[ -f "$node_file" ]] || { echo "::error::expected $node_file"; exit 1; }
+            # Exact match: `file` output starts with the file name, which
+            # itself contains "arm64".
+            archs=$(lipo -archs "$node_file")
+            echo "$node_file: $archs"
+            [[ "$archs" == "$arch" ]] || { echo "::error::expected $arch binary in $node_file, got $archs"; exit 1; }
+          done
+
+      - name: Upload artifact (aarch64-apple-darwin)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bindings-aarch64-apple-darwin
+          path: js/marketdata-js.darwin-arm64.node
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload artifact (x86_64-apple-darwin)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bindings-x86_64-apple-darwin
+          path: js/marketdata-js.darwin-x64.node
+          if-no-files-found: error
+          retention-days: 7
+
   summary:
     name: Build Summary
-    needs: [build, version]
+    needs: [build, build-macos, version]
     runs-on: ubuntu-latest
     if: always()
 
@@ -197,8 +264,8 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Platform | Target | Status |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|--------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| macOS x64 | x86_64-apple-darwin | ${{ needs.build.result == 'success' && 'Success' || 'Failed' }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| macOS ARM64 | aarch64-apple-darwin | ${{ needs.build.result == 'success' && 'Success' || 'Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| macOS x64 | x86_64-apple-darwin | ${{ needs.build-macos.result == 'success' && 'Success' || 'Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| macOS ARM64 | aarch64-apple-darwin | ${{ needs.build-macos.result == 'success' && 'Success' || 'Failed' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Linux x64 | x86_64-unknown-linux-gnu | ${{ needs.build.result == 'success' && 'Success' || 'Failed' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Linux ARM64 | aarch64-unknown-linux-gnu | ${{ needs.build.result == 'success' && 'Success' || 'Failed' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Linux x64 (musl) | x86_64-unknown-linux-musl | ${{ needs.build.result == 'success' && 'Success' || 'Failed' }} |" >> $GITHUB_STEP_SUMMARY
