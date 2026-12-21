@@ -113,8 +113,12 @@ build-java: gen-java
 # ============================================================
 test: test-python test-nodejs test-csharp
 
+# Needs a virtualenv with maturin and pytest (see docs/DEVELOPMENT.md). Same
+# selection as ci.yml: integration tests need an API key and are left out.
 test-python:
-	cd py && maturin develop && python -m pytest tests/ -v || echo "Python tests not yet configured"
+	cd py && maturin develop && \
+		python -m pytest -v -k "not integration" tests \
+			--ignore=tests/benchmarks --ignore=tests/test_performance.py
 
 test-nodejs:
 	cd js && npm test || echo "Node.js tests not yet configured"
@@ -128,7 +132,10 @@ test-csharp:
 		LD_LIBRARY_PATH="$(CURDIR)/target/release" DYLD_LIBRARY_PATH="$(CURDIR)/target/release" \
 		dotnet test MarketdataUniffi.Tests --filter "Category!=Integration&TestCategory!=Integration"
 
+# cgo links against target/release; without the library the build fails at
+# link time.
 test-go:
+	cargo build --release -p marketdata-uniffi
 	cd bindings/go/marketdata && CGO_ENABLED=1 go test -v -short .
 
 test-java:
