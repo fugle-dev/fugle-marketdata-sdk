@@ -67,13 +67,17 @@ function slowListener(ms, onFrame) {
 describe('messageOverflow options', () => {
   test.each([
     [{ messageOverflow: 'drop_newest' }],
+    [{ messageOverflow: 'drop_oldest' }],
     [{ messageOverflow: '' }],
+    [{ messageMaxAgeMs: 0 }],
     [{ messageBuffer: 0 }],
   ])('rejects %p', (options) => {
     expect(() => new WebSocketClient({ apiKey: 'k', ...options })).toThrow();
   });
 
-  test('accepts both policies', () => {
+  test('accepts every policy and a max age', () => {
+    expect(() => new WebSocketClient({ apiKey: 'k', messageOverflow: 'dropOldest', messageBuffer: 1 })).not.toThrow();
+    expect(() => new WebSocketClient({ apiKey: 'k', messageMaxAgeMs: 100 })).not.toThrow();
     expect(() => new WebSocketClient({ apiKey: 'k', messageOverflow: 'dropNewest', messageBuffer: 1 })).not.toThrow();
     expect(() => new WebSocketClient({ apiKey: 'k', messageOverflow: 'unbounded' })).not.toThrow();
   });
@@ -129,6 +133,16 @@ describe.each(['stock', 'futopt'])('%s message backpressure (#46)', (product) =>
     expect(data.length + total).toBe(BURST);
     expect(reports.reduce((sum, r) => sum + r.dropped, 0)).toBe(total);
     expect(reports[reports.length - 1].total).toBe(total);
+  }, 30000);
+
+  test('dropOldest keeps the newest frames: the last one sent is the last delivered', async () => {
+    const { data, reports } = await run({ messageOverflow: 'dropOldest', messageBuffer: 16 }, 20);
+
+    const total = ws.messagesDroppedTotal;
+    expect(total).toBeGreaterThan(0);
+    expect(data.length + total).toBe(BURST);
+    expect(data[data.length - 1]).toBe(BURST - 1);
+    expect(reports.reduce((sum, r) => sum + r.dropped, 0)).toBe(total);
   }, 30000);
 
   test('unbounded delivers every frame to a slow listener', async () => {

@@ -485,6 +485,7 @@ def test_iterator_waits_without_holding_the_gil(product):
     "kwargs",
     [
         {"message_overflow": "dropNewest"},
+        {"message_overflow": "dropOldest"},
         {"message_overflow": ""},
         {"message_buffer": 0},
         {"message_buffer": -1},
@@ -495,6 +496,17 @@ def test_message_queue_settings_reject_bad_values(kwargs):
 
     with pytest.raises(ValueError):
         WebSocketClient(api_key="k", **kwargs)
+
+
+@pytest.mark.parametrize("max_age_ms", [0, -1])
+def test_message_max_age_below_one_raises_config_error(max_age_ms):
+    """Like auth_timeout_ms: a ConfigError, code 1004, not a ValueError."""
+    from fugle_marketdata import ConfigError, WebSocketClient
+
+    with pytest.raises(ConfigError) as exc_info:
+        WebSocketClient(api_key="k", message_max_age_ms=max_age_ms)
+    assert exc_info.value.code == 1004
+    assert "message_max_age_ms must be greater than 0" in str(exc_info.value)
 
 
 def _slow_flood_ws(srv, **kwargs):
@@ -528,6 +540,30 @@ def test_messages_dropped_reports_add_up_to_the_count_after_disconnect():
     # readable after it.
     assert sum(dropped for dropped, _ in reports) == total
     assert reports[-1][1] == total
+
+
+@hard_timeout
+def test_drop_oldest_keeps_the_newest_messages():
+    # The server's last frame is the last one the slow callback receives, and
+    # the ones that made room for it are reported as dropped.
+    burst = 500
+    with LoopbackServer(burst_on_close=burst) as srv:
+        ws = _slow_flood_ws(srv, message_overflow="drop_oldest", message_buffer=16)
+        reports = []
+        data = []
+        ws.on("messages_dropped", lambda dropped, total: reports.append((dropped, total)))
+        ws.on("message", lambda msg: data.append(msg["data"]["i"]) if msg["event"] == "data" else None)
+        try:
+            ws.connect()
+            ws.disconnect()
+        finally:
+            disconnect_quietly(ws)
+
+    total = ws.messages_dropped_total()
+    assert total > 0
+    assert data[-1] == burst - 1
+    assert len(data) + total == burst
+    assert sum(dropped for dropped, _ in reports) == total
 
 
 @hard_timeout

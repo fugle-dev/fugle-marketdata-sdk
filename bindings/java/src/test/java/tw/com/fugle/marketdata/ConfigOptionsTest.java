@@ -457,6 +457,51 @@ public class ConfigOptionsTest {
     }
 
     @Test
+    @DisplayName("WebSocketClient builder accepts DROP_OLDEST and messageMaxAge without error")
+    void testWebSocketWithDropOldestAndMaxAge() {
+        NativeLibrary.assumeAvailable();
+
+        try (FugleWebSocketClient client = FugleWebSocketClient.builder()
+                .apiKey("test-api-key")
+                .stock()
+                .messageOverflow(MessageOverflow.DROP_OLDEST)
+                .messageMaxAge(java.time.Duration.ofMillis(1500))
+                .build()) {
+            assertNotNull(client);
+        }
+    }
+
+    @Test
+    @DisplayName("WebSocketClient builder clamps a huge messageMaxAge instead of throwing")
+    void testWebSocketClampsHugeMessageMaxAge() {
+        NativeLibrary.assumeAvailable();
+
+        try (FugleWebSocketClient client = FugleWebSocketClient.builder()
+                .apiKey("test-api-key")
+                .stock()
+                .messageMaxAge(java.time.Duration.ofSeconds(Long.MAX_VALUE))
+                .build()) {
+            assertNotNull(client);
+        }
+    }
+
+    @Test
+    @DisplayName("WebSocketClient builder rejects invalid messageMaxAge")
+    void testWebSocketRejectsInvalidMessageMaxAge() {
+        for (java.time.Duration bad : new java.time.Duration[] {
+                null,
+                java.time.Duration.ZERO,
+                java.time.Duration.ofMillis(-5),
+                java.time.Duration.ofNanos(999_999)}) {
+            IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->
+                FugleWebSocketClient.builder().messageMaxAge(bad)
+            );
+            assertTrue(exception.getMessage().contains("messageMaxAge"));
+        }
+        assertNotNull(FugleWebSocketClient.builder().messageMaxAge(java.time.Duration.ofMillis(1)));
+    }
+
+    @Test
     @DisplayName("WebSocketClient builder rejects messageBuffer(0)")
     void testWebSocketMessageBufferRejectsZero() {
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->

@@ -129,18 +129,28 @@ func NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error) {
 	reconnectRecord := cfg.reconnectRecord()
 	healthCheckRecord := cfg.healthCheckRecord()
 	var messageQueueRecord *MessageQueueConfigRecord
-	if cfg.messageOverflow != nil || cfg.messageBuffer != nil {
+	if cfg.messageOverflow != nil || cfg.messageBuffer != nil || cfg.messageMaxAgeMs != nil {
 		overflow := MessageOverflowRecordDropNewest
-		if cfg.messageOverflow != nil && *cfg.messageOverflow == MessageOverflowUnbounded {
-			overflow = MessageOverflowRecordUnbounded
+		if cfg.messageOverflow != nil {
+			switch *cfg.messageOverflow {
+			case MessageOverflowUnbounded:
+				overflow = MessageOverflowRecordUnbounded
+			case MessageOverflowDropOldest:
+				overflow = MessageOverflowRecordDropOldest
+			}
 		}
 		var buffer uint32
 		if cfg.messageBuffer != nil {
 			buffer = *cfg.messageBuffer
 		}
+		var maxAgeMs uint64
+		if cfg.messageMaxAgeMs != nil {
+			maxAgeMs = *cfg.messageMaxAgeMs
+		}
 		messageQueueRecord = &MessageQueueConfigRecord{
 			Overflow: overflow,
 			Buffer:   buffer,
+			MaxAgeMs: maxAgeMs,
 		}
 	}
 

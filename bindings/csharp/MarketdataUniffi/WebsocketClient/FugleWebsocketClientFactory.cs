@@ -93,12 +93,14 @@ namespace FugleMarketData.WebsocketClient
         /// every later access throws that same exception: create a new factory
         /// with correct options. <see cref="WebSocketClientOptions.MessageOverflow"/> defaults to
         /// DropNewest; to drop no message set <see cref="MessageOverflow.Unbounded"/>
-        /// (memory is then unbounded while <c>OnMessage</c> lags).
+        /// (memory is then unbounded while <c>OnMessage</c> lags), or, to stay
+        /// close to the latest data, <see cref="MessageOverflow.DropOldest"/>
+        /// and <see cref="WebSocketClientOptions.MessageMaxAgeMs"/>.
         /// </remarks>
         /// <param name="options">Full client options, copied at this call</param>
         /// <exception cref="ArgumentNullException">If options is null</exception>
         /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given</exception>
-        /// <exception cref="ArgumentOutOfRangeException">If MessageBuffer or AuthTimeoutMs is set to a value that is not greater than 0</exception>
+        /// <exception cref="ArgumentOutOfRangeException">If MessageBuffer, MessageMaxAgeMs or AuthTimeoutMs is set to a value that is not greater than 0</exception>
         /// <example>
         /// <code>
         /// using var factory = FugleWebsocketClientFactory.Create(new WebSocketClientOptions

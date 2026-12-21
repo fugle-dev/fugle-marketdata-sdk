@@ -12,9 +12,14 @@
 //!
 //! - Messages follow [`MessageOverflow`](crate::websocket::MessageOverflow):
 //!   under the default `DropNewest` at most `message_buffer` unread messages
-//!   are held, new ones are dropped while that many are, counted by
+//!   are held, new ones are dropped while that many are (#46); under
+//!   `DropOldest` the oldest unread message is dropped instead, to make room
+//!   for each new one. With
+//!   [`message_max_age`](crate::websocket::ConnectionConfig::message_max_age)
+//!   set, unread messages older than that are dropped as well, whatever the
+//!   policy, when the next message arrives. Every drop is counted by
 //!   `messages_dropped_total()` and reported with
-//!   [`MessagesDropped`](ConnectionEvent::MessagesDropped) (#46).
+//!   [`MessagesDropped`](ConnectionEvent::MessagesDropped) (guarantee 6).
 //! - At most `event_buffer` (default
 //!   [`DEFAULT_EVENT_BUFFER`](crate::websocket::DEFAULT_EVENT_BUFFER)) unread
 //!   events are held; further events are dropped and counted by
@@ -102,12 +107,30 @@
 //! 5. `Error` is diagnostic and may accompany `Disconnected` (a transport
 //!    error emits both, `Error` first).
 //! 6. [`MessagesDropped`](ConnectionEvent::MessagesDropped) is diagnostic and
-//!    leaves the state unchanged. It appears only between a connection's
-//!    `Authenticated` and its `Disconnected`, right after the message whose
-//!    push found a report due: the first drop is reported at once, later ones
-//!    at most once per second, and the rest right before `Disconnected`. Like
-//!    any event it is lost if the event allowance is full;
-//!    `messages_dropped_total()` is the authoritative count.
+//!    leaves the state unchanged. The first drop on a connection is reported
+//!    at once, later ones at most once per second, and the rest right before
+//!    `Disconnected`. Where the report appears depends on which message was
+//!    dropped:
+//!    - a new message (`DropNewest`): right after the message whose push
+//!      found the report due, between the connection's `Authenticated` and
+//!      its `Disconnected`;
+//!    - a queued message (`DropOldest`, `message_max_age`): in the place of
+//!      the message dropped, so the consumer reads it where that message
+//!      would have been. A drop right after an unread `MessagesDropped` of
+//!      the same connection is added to it (its `dropped` and `total` grow)
+//!      instead of making another. The message dropped may belong to an
+//!      earlier connection — after a reconnect, its unread messages are
+//!      still queued — so the report can come before that connection's
+//!      `Disconnected`, while it counts the drops of the current
+//!      connection; a report of the earlier connection right before it is
+//!      left as it was.
+//!
+//!    Reports of both kinds can be queued at once (`DropNewest` with a
+//!    `message_max_age`), so they are not read in the order they were made
+//!    and `total` need not grow from one to the next. Within a report,
+//!    `dropped` never exceeds `total`. Like any event a report is lost if
+//!    the event allowance is full; `messages_dropped_total()` is the
+//!    authoritative count.
 //! 7. [`ConnectionEvent`] and [`StreamItem`](crate::websocket::StreamItem)
 //!    are `#[non_exhaustive]`: matches need a `_` arm, and a new diagnostic
 //!    variant may be added in a minor release.
@@ -358,23 +381,35 @@ pub enum ConnectionEvent {
         /// Wall-clock interval that elapsed since the last inbound frame.
         elapsed: Duration,
     },
-    /// Inbound messages were dropped because the message queue was full
-    /// (the consumer fell behind under
-    /// [`MessageOverflow::DropNewest`](crate::websocket::MessageOverflow::DropNewest)).
+    /// Inbound messages were dropped because the consumer fell behind: the
+    /// message queue was full under
+    /// [`MessageOverflow::DropNewest`](crate::websocket::MessageOverflow::DropNewest)
+    /// or [`MessageOverflow::DropOldest`](crate::websocket::MessageOverflow::DropOldest),
+    /// or messages waited longer than
+    /// [`message_max_age`](crate::websocket::ConnectionConfig::message_max_age).
     /// Diagnostic: the connection stays up.
     ///
     /// Throttled: the first drop on a connection is reported at once, later
     /// ones at most once per second, and any drops not yet reported are
-    /// reported right before that connection's `Disconnected`. Messages
+    /// reported right before that connection's `Disconnected`. A report of
+    /// queued messages dropped (`DropOldest`, `message_max_age`) takes the
+    /// place of the first of them, and later drops of the same connection
+    /// right after it are added to it while it is unread; see the module's
+    /// [delivery guarantees](self#delivery-guarantees), item 6. Messages
     /// arriving after the connection was reported closed are discarded
     /// without being counted.
     /// `messages_dropped_total()` is the authoritative count.
     MessagesDropped {
-        /// Messages dropped since the previous `MessagesDropped`.
+        /// Messages dropped since the previous `MessagesDropped` of this
+        /// connection, at most `total`.
         dropped: u64,
         /// Messages dropped on this connection so far: counted from the
         /// start of its `connect()` (or reconnect), like
-        /// `messages_dropped_total()`.
+        /// `messages_dropped_total()`. Reports are not always read in the
+        /// order they were made: under `DropNewest` with a `message_max_age`,
+        /// a report of messages dropped for their age takes their place,
+        /// ahead of a report of new messages dropped earlier at the tail, so
+        /// `total` need not grow from one report to the next.
         total: u64,
     },
     /// Error occurred. Diagnostic: a transport error emits both `Error` and

@@ -207,6 +207,75 @@ async fn sync_client_server_close_delivers_every_message_before_disconnected() {
     assert_eq!(outside, ["Connecting", "Connected"], "{labels:?}");
 }
 
+/// A `DropOldest` queue of 8 after a 500-frame flood that nothing read
+/// until the server closed: the report of the 493 frames dropped takes the
+/// place of the first, inside the connection, then the last 8 frames, then
+/// the close.
+fn assert_drop_oldest_order(items: &[StreamItem]) {
+    let labels = labels(items);
+    assert_eq!(&labels[..2], ["Connecting", "Connected"], "{labels:?}");
+    assert!(is_event(&items[2], authenticated), "{labels:?}");
+    assert_eq!(
+        labels[3],
+        format!("{:?}", ConnectionEvent::MessagesDropped { dropped: 493, total: 493 }),
+        "{labels:?}"
+    );
+    let newest: Vec<_> = (492..500).map(|i| format!("m{i}")).collect();
+    assert_eq!(labels[4..12], newest[..], "{labels:?}");
+    assert_eq!(labels.len(), 13, "{labels:?}");
+    assert!(is_event(&items[12], disconnected), "{labels:?}");
+}
+
+fn drop_oldest_config(url: String) -> ConnectionConfig {
+    ConnectionConfig::builder(url, AuthRequest::with_api_key("k"))
+        .message_buffer(8)
+        .message_overflow(marketdata_core::MessageOverflow::DropOldest)
+        .build()
+}
+
+#[tokio::test]
+async fn drop_oldest_reports_in_place_inside_the_connection() {
+    let server = common::spawn(common::AfterAuth::FloodDataThenClose { count: 500, code: 1001 }).await;
+    let client = WebSocketClient::with_reconnection_config(
+        drop_oldest_config(server.url.clone()),
+        ReconnectionConfig::disabled(),
+    );
+    let rx = client.stream_receiver();
+    client.connect().await.expect("connect");
+    let deadline = Instant::now() + WAIT;
+    while client.messages_dropped_total() < 493 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let items = tokio::task::spawn_blocking(move || {
+        read_until(&rx, |items| items.last().is_some_and(|i| is_event(i, disconnected)))
+    })
+    .await
+    .expect("reader");
+    assert_drop_oldest_order(&items);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sync_client_drop_oldest_reports_in_place_inside_the_connection() {
+    let server = common::spawn(common::AfterAuth::FloodDataThenClose { count: 500, code: 1001 }).await;
+    let items = tokio::task::spawn_blocking(move || {
+        let client = marketdata_core::WebSocketClient::with_reconnection_config(
+            drop_oldest_config(server.url.clone()),
+            ReconnectionConfig::disabled(),
+        );
+        let rx = client.stream_receiver();
+        client.connect().expect("connect");
+        let deadline = Instant::now() + WAIT;
+        while client.messages_dropped_total() < 493 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        read_until(&rx, |items| items.last().is_some_and(|i| is_event(i, disconnected)))
+    })
+    .await
+    .expect("sync client");
+    assert_drop_oldest_order(&items);
+}
+
 // The sync client authenticates, reconnects and force-closes through code of
 // its own (`sync::client::connect`, `owner_thread::reconnect_and_authenticate`,
 // `sync::client::force_close`), so each async case above has a sync twin.

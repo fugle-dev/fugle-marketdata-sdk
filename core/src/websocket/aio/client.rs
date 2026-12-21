@@ -61,8 +61,8 @@ pub struct WebSocketClient {
     stream_rx: Arc<std::sync::Mutex<Option<QueueReceiver>>>,
     /// Cached `StreamReceiver`, created by the first `stream_receiver()` call.
     stream_receiver: Arc<std::sync::Mutex<Option<Arc<StreamReceiver>>>>,
-    /// Counter incremented every time the stream's message allowance is
-    /// full and a frame is dropped (drop-newest policy).
+    /// Counter incremented every time a message is dropped because the
+    /// consumer fell behind (`message_overflow`, `message_max_age`).
     /// Exposed via [`Self::messages_dropped_total`]. Mirrors to the
     /// `metrics` recorder under counter
     /// [`crate::metrics_compat::COUNTER_MESSAGES_DROPPED`] when the
@@ -200,12 +200,14 @@ impl WebSocketClient {
         }
     }
 
-    /// Number of inbound messages dropped because the message queue was
-    /// full, counted from the start of the current connection.
+    /// Number of inbound messages dropped because the consumer fell behind,
+    /// counted from the start of the current connection.
     ///
-    /// Frames are dropped under the **drop-newest** backpressure policy:
-    /// when `message_buffer` is full, new arrivals are discarded rather
-    /// than blocking the network read loop. A non-zero value here usually
+    /// Frames are dropped rather than blocking the network read loop: when
+    /// `message_buffer` is full, new arrivals are discarded under
+    /// `MessageOverflow::DropNewest` (the default) and the oldest unread
+    /// ones under `MessageOverflow::DropOldest`; with `message_max_age` set,
+    /// unread messages older than that are discarded too. A non-zero value here usually
     /// indicates the downstream consumer (your `stream()` /
     /// `stream_receiver()` reader) is too slow or stalled.
     ///

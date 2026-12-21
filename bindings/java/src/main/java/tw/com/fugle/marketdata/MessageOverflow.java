@@ -17,5 +17,17 @@ public enum MessageOverflow {
     /**
      * Never drop: the queue grows while the listener falls behind.
      */
-    UNBOUNDED;
+    UNBOUNDED,
+
+    /**
+     * Drop the oldest unread message to make room for a new one, so the
+     * listener always catches up to the latest messages. The
+     * {@code onMessagesDropped(count)} report takes the place of the
+     * discarded message in the queue.
+     *
+     * <p>In pull mode a message also waits in the {@code queueCapacity} queue,
+     * which this policy does not cover: keep {@code queueCapacity} small when
+     * relying on it.
+     */
+    DROP_OLDEST;
 }

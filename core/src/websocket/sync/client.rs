@@ -539,11 +539,14 @@ impl WebSocketClient {
         self.shared.subscriptions.count()
     }
 
-    /// Number of inbound messages dropped because the message queue was
-    /// full, counted from the start of the current connection.
+    /// Number of inbound messages dropped because the consumer fell behind,
+    /// counted from the start of the current connection.
     ///
-    /// Drop-newest backpressure: when the message buffer is full, new
-    /// arrivals are discarded rather than blocking the read thread. A
+    /// Messages are dropped rather than blocking the read thread: when the
+    /// message buffer is full, new arrivals under `MessageOverflow::DropNewest`
+    /// (the default) and the oldest unread ones under
+    /// `MessageOverflow::DropOldest`; with `message_max_age` set, unread
+    /// messages older than that as well. A
     /// non-zero value usually indicates the consumer (`stream_receiver()`
     /// reader) is too slow or stalled.
     ///

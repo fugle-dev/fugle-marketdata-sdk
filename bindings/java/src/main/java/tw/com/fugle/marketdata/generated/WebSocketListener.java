@@ -113,14 +113,20 @@ public interface WebSocketListener {
     public void onReconnectFailed(Integer attempts);
     
     /**
-     * Called when messages were dropped because `on_message` fell behind
-     * while the client's message queue held `buffer` unread messages
-     * (`MessageOverflowRecord::DropNewest`).
+     * Called when messages were dropped because `on_message` fell behind:
+     * the client's message queue held `buffer` unread messages
+     * (`MessageOverflowRecord::DropNewest` drops new ones,
+     * `MessageOverflowRecord::DropOldest` the oldest unread ones), or unread
+     * messages waited longer than `max_age_ms`.
      *
      * `count` is the number dropped since the previous call. The first drop
      * on a connection is reported at once, later ones at most once per
-     * second, and the rest before `on_disconnected`. The connection's total
-     * is `WebSocketClient::messages_dropped_total()`.
+     * second, and the rest before `on_disconnected`. Under `DropNewest` the
+     * call comes after the messages that were queued before the drop; when
+     * unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
+     * their place, so it is the next callback, and drops on the same
+     * connection made while it is still unread are added to its `count`.
+     * The connection's total is `WebSocketClient::messages_dropped_total()`.
      */
     public void onMessagesDropped(Long count);
     

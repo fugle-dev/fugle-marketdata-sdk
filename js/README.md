@@ -274,8 +274,9 @@ for the trade-offs and the server cost of short probe intervals.
 ```javascript
 const ws = new WebSocketClient({
   apiKey: 'your-key',
-  messageOverflow: 'dropNewest', // default; or 'unbounded'
+  messageOverflow: 'dropNewest', // default; or 'dropOldest', 'unbounded'
   messageBuffer: 4096,           // unread messages held (default 4096)
+  messageMaxAgeMs: 2000,         // optional: drop messages unread for longer (> 0)
 });
 
 ws.stock.on('messagesDropped', ({ dropped, total }) => {
@@ -291,6 +292,14 @@ beyond that are dropped, counted and reported through `messagesDropped` (at
 most once per second, and before `disconnect`). Events queued behind those
 frames wait too, since the SDK keeps messages and events in order.
 `'unbounded'` never drops; memory grows for as long as listeners lag.
+
+To stay close to the latest data instead, `'dropOldest'` drops the oldest
+unread message to make room for each new one, and `messageMaxAgeMs` drops
+messages that have waited longer than that, with any `messageOverflow`. With
+either set, at most 256 frames wait for `message` listeners on top of the
+queue, so the bound holds. A `messagesDropped` for dropped queued messages
+arrives in their place, as the next event. See
+[Receiving messages and backpressure](../docs/configuration.md#receiving-messages-and-backpressure).
 
 While a listener keeps delivery held up, events can be lost too: the SDK holds
 up to 1024 unread events (connection events, errors and `messagesDropped`
@@ -438,8 +447,9 @@ interface WebSocketClientOptions {
   version?: { stock?: 'v1.0'; futopt?: 'v1.0' | 'v1.1' }; // Per-product streaming version (default: latest)
   reconnect?: ReconnectOptions;        // Reconnection configuration (optional)
   healthCheck?: HealthCheckOptions;    // Health check configuration (optional)
-  messageOverflow?: 'dropNewest' | 'unbounded'; // While messageBuffer are unread (default 'dropNewest')
+  messageOverflow?: 'dropNewest' | 'dropOldest' | 'unbounded'; // While messageBuffer are unread (default 'dropNewest')
   messageBuffer?: number;              // Unread messages held (default 4096)
+  messageMaxAgeMs?: number;            // Drop messages unread for longer, in ms (default: no limit; > 0)
   authTimeoutMs?: number;              // Auth handshake limit in ms (default 10000; > 0)
   tlsRootCertPem?: Uint8Array;         // Extra root CA, PEM bytes (a Buffer works)
   tlsAcceptInvalidCerts?: boolean;     // Disable TLS verification (dev only)

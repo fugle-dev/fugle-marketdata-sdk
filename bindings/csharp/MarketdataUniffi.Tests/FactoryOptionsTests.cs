@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using FugleMarketData;
 using FugleMarketData.WebsocketClient;
@@ -92,6 +93,37 @@ public class FactoryOptionsTests
     {
         Assert.AreEqual(0ul, await FloodAndCountDropped(MessageOverflow.Unbounded));
         Assert.IsTrue(await FloodAndCountDropped(MessageOverflow.DropNewest) > 0);
+    }
+
+    [TestMethod]
+    public async Task Create_DropOldest_SlowListenerEndsOnTheLastFrame()
+    {
+        using var server = new WebSocketLoopbackServer();
+        using var factory = FugleWebsocketClientFactory.Create(new WebSocketClientOptions
+        {
+            ApiKey = "k",
+            BaseUrl = server.Url,
+            MessageOverflow = MessageOverflow.DropOldest,
+            MessageBuffer = 4,
+        });
+        string? last = null;
+        factory.Stock.OnMessage = raw =>
+        {
+            System.Threading.Thread.Sleep(5);
+            last = raw;
+        };
+        await factory.Stock.Connect().WaitAsync(Timeout);
+        for (var i = 0; i < 300; i++)
+            await server.SendToAll($"{{\"event\":\"data\",\"data\":{{\"symbol\":\"2330\"}},\"channel\":\"trades\",\"id\":\"m{i}\"}}");
+        const string lastFrame = "{\"event\":\"data\",\"data\":{\"symbol\":\"2330\"},\"channel\":\"trades\",\"id\":\"last\"}";
+        await server.SendToAll(lastFrame);
+
+        var deadline = DateTime.UtcNow + Timeout;
+        while (!(Volatile.Read(ref last)?.Contains("\"id\":\"last\"") ?? false) && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+        Assert.IsTrue(Volatile.Read(ref last)?.Contains("\"id\":\"last\"") ?? false, "the last frame the server sent never reached OnMessage");
+        Assert.IsTrue(factory.Stock.Inner.MessagesDroppedTotal > 0, "a slow listener with a queue of 4 must drop messages");
+        await factory.Stock.Disconnect().WaitAsync(Timeout);
     }
 
     private static async Task<ulong> FloodAndCountDropped(MessageOverflow overflow)
@@ -201,6 +233,13 @@ public class FactoryOptionsTests
     {
         Assert.ThrowsException<ArgumentOutOfRangeException>(
             () => FugleWebsocketClientFactory.Create(new WebSocketClientOptions { ApiKey = "k", MessageBuffer = 0 }));
+    }
+
+    [TestMethod]
+    public void Create_ZeroMessageMaxAge_ThrowsAtCreate()
+    {
+        Assert.ThrowsException<ArgumentOutOfRangeException>(
+            () => FugleWebsocketClientFactory.Create(new WebSocketClientOptions { ApiKey = "k", MessageMaxAgeMs = 0 }));
     }
 
     [TestMethod]

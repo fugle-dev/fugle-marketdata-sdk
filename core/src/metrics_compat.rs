@@ -113,7 +113,7 @@ pub(crate) fn describe_drop_counters() {
         ::metrics::describe_counter!(
             COUNTER_MESSAGES_DROPPED,
             ::metrics::Unit::Count,
-            "Inbound messages dropped because the consumer's stream held `message_buffer` unread messages."
+            "Inbound messages dropped because the consumer fell behind (`message_overflow`, `message_max_age`)."
         );
         ::metrics::describe_counter!(
             COUNTER_EVENTS_DROPPED,

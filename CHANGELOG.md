@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WithMessageOverflow`, `WithMessageBuffer` and `WithAuthTimeout` returned a
   plain error that `ErrorInfoOf` could not read; they now return the
   `ConfigError` the constructor documents, with the same message.
+- **The generated `MessageQueueConfigRecord` gains `max_age_ms`, and
+  `MessageOverflowRecord` gains `DropOldest`** (#336). Code that builds the
+  record itself (C++, or the generated C# / Java / Go types used directly)
+  must set `max_age_ms` (0: no limit). The language wrappers fill it in.
+  Rust: `ConnectionConfig` has a new public field, `message_max_age`; a
+  struct literal must set it (`None`), the builder and `ConnectionConfig::new`
+  need no change.
 
 ### Changed
 
@@ -43,6 +50,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `install_default` after the SDK has started does not panic.
 
 ### Added
+
+- **A latency bound for the WebSocket message queue: drop oldest, and a
+  max age** (#336). Both optional; the default stays drop newest with no
+  age limit.
+  - `DropOldest` (Python `"drop_oldest"`, Node.js `'dropOldest'`, C#
+    `MessageOverflow.DropOldest`, Go `MessageOverflowDropOldest`, Java
+    `MessageOverflow.DROP_OLDEST`, Rust `MessageOverflow::DropOldest`): a
+    full queue drops its oldest unread message to make room for each new
+    one, so a slow consumer falls at most buffer ÷ arrival rate behind
+    instead of staying buffer × handling time behind. Lifecycle events are
+    never dropped this way.
+  - A max age (Python `message_max_age_ms`, Node.js `messageMaxAgeMs`, C#
+    `MessageMaxAgeMs`, Go `WithMessageMaxAge(d)`, Java
+    `messageMaxAge(Duration)`, Rust `message_max_age`): unread messages that
+    have waited longer are dropped when the next message arrives, with any
+    overflow policy. Zero or less is a configuration error (code 1004 in
+    Python (`ConfigError`), Node.js and Go; `ArgumentOutOfRangeException`
+    in C#; `IllegalArgumentException` in Java).
+  - Drops of queued messages are reported with the existing
+    `MessagesDropped` / `messages_dropped` / `messagesDropped` /
+    `OnMessagesDropped`, in the place of the first message dropped, so the
+    consumer receives it next; drops on the same connection made while it
+    is unread are added to it. Drop newest reports as before.
+  - With either set, Node.js `message` listeners and Python's `messages()`
+    iterator hold at most 256 messages on their side, so their own buffer
+    does not add to the delay. Java's `queueCapacity` is left as set.
 
 - **Go: `WithChannelBuffer(n)`** (#333) sets how many messages `Messages()`
   holds (default 100, as before); `NewFugleWebSocketClient` used a fixed
@@ -98,11 +131,18 @@ artifacts built from `Cargo.lock` no longer contain them:
 
 ### Documentation
 
-- **[Receiving messages and backpressure](docs/configuration.md#receiving-messages-and-backpressure)**
-  (#333): which layer drops messages, where each language's threshold
-  actually is (Node.js `message` listeners and Python's `messages()` iterator
-  drop at about twice `message_buffer`), and why a client takes callbacks or
-  an iterator / channel, not both.
+- **`MIGRATION.md` no longer says 2.x / 1.x never dropped messages** (#336).
+  A callback that fell behind left the backlog in TCP buffers and on the
+  server, which drops new messages once its per-connection send queue is
+  full, without telling the client; 3.0 drops in the client instead, counted
+  and reported.
+- **[Receiving messages and backpressure](docs/configuration.md#receiving-messages-and-backpressure)**:
+  which layer drops messages, where each language's threshold actually is
+  (Node.js `message` listeners and Python's `messages()` iterator drop at
+  about twice `message_buffer`), and why a client takes callbacks or an
+  iterator / channel, not both (#333); how far behind each policy lets a
+  consumer fall, which policy suits which channel, and how the second
+  buffer adds to the delay (#336).
 - **Python: `messages()` says it receives nothing while a `message` or
   `raw_message` callback is registered** (#333).
 - **C#: the FubonNeo migration table** covers the handler thread, dropped

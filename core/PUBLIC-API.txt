@@ -3921,6 +3921,7 @@ pub fn marketdata_core::websocket::channels::parse_stream_message(&str) -> core:
 pub mod marketdata_core::websocket::config
 #[non_exhaustive] pub enum marketdata_core::websocket::config::MessageOverflow
 pub marketdata_core::websocket::config::MessageOverflow::DropNewest
+pub marketdata_core::websocket::config::MessageOverflow::DropOldest
 pub marketdata_core::websocket::config::MessageOverflow::Unbounded
 impl core::clone::Clone for marketdata_core::websocket::config::MessageOverflow
 pub fn marketdata_core::websocket::config::MessageOverflow::clone(&self) -> marketdata_core::websocket::config::MessageOverflow
@@ -3947,6 +3948,7 @@ pub marketdata_core::websocket::config::ConnectionConfig::client_id: core::optio
 pub marketdata_core::websocket::config::ConnectionConfig::connect_timeout: core::time::Duration
 pub marketdata_core::websocket::config::ConnectionConfig::event_buffer: usize
 pub marketdata_core::websocket::config::ConnectionConfig::message_buffer: usize
+pub marketdata_core::websocket::config::ConnectionConfig::message_max_age: core::option::Option<core::time::Duration>
 pub marketdata_core::websocket::config::ConnectionConfig::message_overflow: marketdata_core::websocket::config::MessageOverflow
 pub marketdata_core::websocket::config::ConnectionConfig::read_timeout: core::time::Duration
 pub marketdata_core::websocket::config::ConnectionConfig::tls: marketdata_core::tls::TlsConfig
@@ -3977,6 +3979,7 @@ pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::connect_time
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::event_buffer(self, usize) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::maybe_client_id(self, core::option::Option<impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::message_buffer(self, usize) -> Self
+pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::message_max_age(self, core::time::Duration) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::message_overflow(self, marketdata_core::websocket::config::MessageOverflow) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::read_timeout(self, core::time::Duration) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::tls(self, marketdata_core::tls::TlsConfig) -> Self
@@ -4624,6 +4627,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::ver
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::version::FutOptVersion
 #[non_exhaustive] pub enum marketdata_core::websocket::MessageOverflow
 pub marketdata_core::websocket::MessageOverflow::DropNewest
+pub marketdata_core::websocket::MessageOverflow::DropOldest
 pub marketdata_core::websocket::MessageOverflow::Unbounded
 impl core::clone::Clone for marketdata_core::websocket::config::MessageOverflow
 pub fn marketdata_core::websocket::config::MessageOverflow::clone(&self) -> marketdata_core::websocket::config::MessageOverflow
@@ -4705,6 +4709,7 @@ pub marketdata_core::websocket::ConnectionConfig::client_id: core::option::Optio
 pub marketdata_core::websocket::ConnectionConfig::connect_timeout: core::time::Duration
 pub marketdata_core::websocket::ConnectionConfig::event_buffer: usize
 pub marketdata_core::websocket::ConnectionConfig::message_buffer: usize
+pub marketdata_core::websocket::ConnectionConfig::message_max_age: core::option::Option<core::time::Duration>
 pub marketdata_core::websocket::ConnectionConfig::message_overflow: marketdata_core::websocket::config::MessageOverflow
 pub marketdata_core::websocket::ConnectionConfig::read_timeout: core::time::Duration
 pub marketdata_core::websocket::ConnectionConfig::tls: marketdata_core::tls::TlsConfig
@@ -4735,6 +4740,7 @@ pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::connect_time
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::event_buffer(self, usize) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::maybe_client_id(self, core::option::Option<impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::message_buffer(self, usize) -> Self
+pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::message_max_age(self, core::time::Duration) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::message_overflow(self, marketdata_core::websocket::config::MessageOverflow) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::read_timeout(self, core::time::Duration) -> Self
 pub fn marketdata_core::websocket::config::ConnectionConfigBuilder::tls(self, marketdata_core::tls::TlsConfig) -> Self
@@ -5412,6 +5418,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::errors::Marke
 impl !core::panic::unwind_safe::UnwindSafe for marketdata_core::errors::MarketDataError
 #[non_exhaustive] pub enum marketdata_core::MessageOverflow
 pub marketdata_core::MessageOverflow::DropNewest
+pub marketdata_core::MessageOverflow::DropOldest
 pub marketdata_core::MessageOverflow::Unbounded
 impl core::clone::Clone for marketdata_core::websocket::config::MessageOverflow
 pub fn marketdata_core::websocket::config::MessageOverflow::clone(&self) -> marketdata_core::websocket::config::MessageOverflow
@@ -5753,6 +5760,7 @@ pub marketdata_core::ConnectionConfig::client_id: core::option::Option<alloc::st
 pub marketdata_core::ConnectionConfig::connect_timeout: core::time::Duration
 pub marketdata_core::ConnectionConfig::event_buffer: usize
 pub marketdata_core::ConnectionConfig::message_buffer: usize
+pub marketdata_core::ConnectionConfig::message_max_age: core::option::Option<core::time::Duration>
 pub marketdata_core::ConnectionConfig::message_overflow: marketdata_core::websocket::config::MessageOverflow
 pub marketdata_core::ConnectionConfig::read_timeout: core::time::Duration
 pub marketdata_core::ConnectionConfig::tls: marketdata_core::tls::TlsConfig

@@ -37,6 +37,17 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — message queue latency bound: `DropOldest` and `message_max_age` (#336)
+
+- `+` `MessageOverflow::DropOldest` — a full queue drops its oldest unread
+  message instead of the new one. `MessageOverflow` is `#[non_exhaustive]`,
+  so the variant is additive.
+- `+` `ConnectionConfig::message_max_age: Option<Duration>` and
+  `ConnectionConfigBuilder::message_max_age(Duration)` — unread messages
+  older than this are dropped when the next one arrives. Default `None`. A
+  new public field: code building `ConnectionConfig` with a struct literal
+  must add it.
+
 ### Unreleased — futopt historical candles echo the option queried (sdk-core #443)
 
 - `+` `FutOptHistoricalCandlesResponse::{strike_price, call_put}` — an

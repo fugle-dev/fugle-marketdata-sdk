@@ -101,8 +101,10 @@ namespace FugleMarketData
 
         /// <summary>
         /// Called when messages were dropped because <see cref="OnMessage"/> fell
-        /// behind while the client's message queue was full
-        /// (<see cref="MessageOverflow.DropNewest"/>).
+        /// behind: the client's message queue was full
+        /// (<see cref="MessageOverflow.DropNewest"/> drops the new message,
+        /// <see cref="MessageOverflow.DropOldest"/> the oldest) or they waited
+        /// longer than <see cref="WebSocketClientOptions.MessageMaxAgeMs"/>.
         ///
         /// Note: this library multi-targets netstandard2.0, which does not
         /// support default interface implementations, so this method has no
@@ -349,6 +351,7 @@ namespace FugleMarketData
 
         /// <summary>
         /// The local checks on <see cref="WebSocketClientOptions.MessageBuffer"/>
+        /// <see cref="WebSocketClientOptions.MessageMaxAgeMs"/>
         /// and <see cref="WebSocketClientOptions.AuthTimeoutMs"/>, shared with
         /// the factory so it can refuse them at Create time.
         /// </summary>
@@ -356,6 +359,10 @@ namespace FugleMarketData
         {
             if (options.MessageBuffer.HasValue && options.MessageBuffer.Value <= 0)
                 throw new ArgumentOutOfRangeException(nameof(options.MessageBuffer), options.MessageBuffer, "MessageBuffer must be greater than 0 when set");
+            // 0 would read as "no limit" across the FFI boundary, so it is
+            // refused here rather than silently ignored.
+            if (options.MessageMaxAgeMs.HasValue && options.MessageMaxAgeMs.Value == 0)
+                throw new ArgumentOutOfRangeException(nameof(options.MessageMaxAgeMs), options.MessageMaxAgeMs, "MessageMaxAgeMs must be greater than 0 when set");
             // 0 would read as "use default" across the FFI boundary, so it is
             // refused here rather than silently ignored.
             if (options.AuthTimeoutMs.HasValue && options.AuthTimeoutMs.Value == 0)
@@ -373,7 +380,7 @@ namespace FugleMarketData
         /// <param name="listener">Listener to receive WebSocket events</param>
         /// <exception cref="ArgumentNullException">If options or listener is null</exception>
         /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided</exception>
-        /// <exception cref="ArgumentOutOfRangeException">If <see cref="WebSocketClientOptions.MessageBuffer"/> or <see cref="WebSocketClientOptions.AuthTimeoutMs"/> is set to a value that is not greater than 0</exception>
+        /// <exception cref="ArgumentOutOfRangeException">If <see cref="WebSocketClientOptions.MessageBuffer"/>, <see cref="WebSocketClientOptions.MessageMaxAgeMs"/> or <see cref="WebSocketClientOptions.AuthTimeoutMs"/> is set to a value that is not greater than 0</exception>
         public WebSocketClient(WebSocketClientOptions options, IWebSocketListener listener)
         {
             if (options == null)
@@ -400,18 +407,20 @@ namespace FugleMarketData
             var versionRecord = ToStreamingVersionRecord(options.Versions);
 
             uniffi.marketdata_uniffi.MessageQueueConfigRecord? messageQueueRecord = null;
-            if (options.MessageOverflow != null || options.MessageBuffer != null)
+            if (options.MessageOverflow != null || options.MessageBuffer != null || options.MessageMaxAgeMs != null)
             {
                 var overflowRecord = options.MessageOverflow switch
                 {
                     MessageOverflow.DropNewest or null => uniffi.marketdata_uniffi.MessageOverflowRecord.DropNewest,
                     MessageOverflow.Unbounded => uniffi.marketdata_uniffi.MessageOverflowRecord.Unbounded,
+                    MessageOverflow.DropOldest => uniffi.marketdata_uniffi.MessageOverflowRecord.DropOldest,
                     _ => throw new ArgumentOutOfRangeException(nameof(options.MessageOverflow))
                 };
 
                 messageQueueRecord = new uniffi.marketdata_uniffi.MessageQueueConfigRecord(
                     overflow: overflowRecord,
-                    buffer: (uint)(options.MessageBuffer ?? 0)
+                    buffer: (uint)(options.MessageBuffer ?? 0),
+                    maxAgeMs: options.MessageMaxAgeMs ?? 0
                 );
             }
 
@@ -579,8 +588,10 @@ namespace FugleMarketData
         public string Url => _inner.Url();
 
         /// <summary>
-        /// Messages dropped because they arrived while the message queue was
-        /// full (<see cref="MessageOverflow.DropNewest"/>).
+        /// Messages dropped because the message queue was full
+        /// (<see cref="MessageOverflow.DropNewest"/> drops the new message,
+        /// <see cref="MessageOverflow.DropOldest"/> the oldest unread one) or
+        /// they waited longer than <see cref="WebSocketClientOptions.MessageMaxAgeMs"/>.
         /// Counted from the start of the current connection (every connect or
         /// reconnect restarts it); after <see cref="DisconnectAsync"/> it still
         /// reads the last connection's count. 0 before the first connect.

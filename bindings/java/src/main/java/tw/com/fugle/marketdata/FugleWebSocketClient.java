@@ -213,7 +213,9 @@ public class FugleWebSocketClient implements AutoCloseable {
 
     /**
      * Messages dropped this connection because the message queue held
-     * {@code messageBuffer} unread messages ({@link MessageOverflow#DROP_NEWEST}).
+     * {@code messageBuffer} unread messages ({@link MessageOverflow#DROP_NEWEST}
+     * drops the new message, {@link MessageOverflow#DROP_OLDEST} the oldest
+     * unread one) or they waited longer than {@code messageMaxAge}.
      *
      * <p>Counted from the start of the current connection (every {@link #connect()}
      * or reconnect restarts it); after {@link #disconnect()} it still reads the
@@ -590,6 +592,7 @@ public class FugleWebSocketClient implements AutoCloseable {
         private HealthCheckOptions healthCheckOptions;
         private MessageOverflow messageOverflow;
         private Integer messageBuffer;
+        private Long messageMaxAgeMs;
 
         private Builder() {}
 
@@ -671,6 +674,10 @@ public class FugleWebSocketClient implements AutoCloseable {
          *
          * <p>Default: 10000
          * <p>Only used when no listener is provided.
+         * <p>In pull mode a message waits in this queue after the SDK's own
+         * message queue, and {@link MessageOverflow#DROP_OLDEST} and
+         * {@link #messageMaxAge} do not cover it: keep it small when relying
+         * on either.
          */
         public Builder queueCapacity(int capacity) {
             this.queueCapacity = capacity;
@@ -732,6 +739,38 @@ public class FugleWebSocketClient implements AutoCloseable {
         }
 
         /**
+         * Set how long an unread message may wait in the SDK's message queue.
+         * When the next message arrives, unread messages older than this are
+         * dropped and counted like any other drop. Works with every
+         * {@link MessageOverflow} policy.
+         *
+         * <p>Default: no limit.
+         *
+         * <p>It does not cover the pull queue: in pull mode a message also
+         * waits in the {@code queueCapacity} queue, so keep that small when
+         * relying on a max age.
+         *
+         * @param maxAge At least 1 millisecond (core takes milliseconds); a
+         *     duration beyond {@code Long.MAX_VALUE} milliseconds is clamped
+         *     to {@code Long.MAX_VALUE} (effectively no limit)
+         * @return This builder for chaining
+         * @throws IllegalArgumentException if maxAge is null or shorter than 1 ms
+         */
+        public Builder messageMaxAge(java.time.Duration maxAge) {
+            if (maxAge == null || maxAge.compareTo(java.time.Duration.ofMillis(1)) < 0) {
+                throw new IllegalArgumentException("messageMaxAge must be at least 1 ms");
+            }
+            long ms;
+            try {
+                ms = maxAge.toMillis();
+            } catch (ArithmeticException overflow) {
+                ms = Long.MAX_VALUE;
+            }
+            this.messageMaxAgeMs = ms;
+            return this;
+        }
+
+        /**
          * Build the FugleWebSocketClient.
          *
          * @throws FugleException with code 1004 if not exactly one non-empty
@@ -763,16 +802,17 @@ public class FugleWebSocketClient implements AutoCloseable {
             ReconnectConfigRecord reconnectRecord = toReconnectRecord(reconnectOptions);
             HealthCheckConfigRecord healthCheckRecord = toHealthCheckRecord(healthCheckOptions);
 
-            // Unset overflow/buffer both mean "use the core defaults"
+            // Unset overflow/buffer/max age all mean "use the core defaults"
             // (DropNewest, 4096), so leave the whole record null then.
             MessageQueueConfigRecord messageQueueRecord = null;
-            if (messageOverflow != null || messageBuffer != null) {
+            if (messageOverflow != null || messageBuffer != null || messageMaxAgeMs != null) {
                 MessageOverflowRecord overflowRecord = messageOverflow != null
                     ? MessageOverflowRecord.valueOf(messageOverflow.name())
                     : MessageOverflowRecord.DROP_NEWEST;
                 messageQueueRecord = new MessageQueueConfigRecord(
                     overflowRecord,
-                    messageBuffer != null ? messageBuffer : 0
+                    messageBuffer != null ? messageBuffer : 0,
+                    messageMaxAgeMs != null ? messageMaxAgeMs : 0L
                 );
             }
 

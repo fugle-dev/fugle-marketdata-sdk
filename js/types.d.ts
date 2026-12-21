@@ -815,7 +815,8 @@ export interface WebSocketReconnectEvent {
 
 /**
  * Argument of the `messagesDropped` event: messages dropped because
- * `messageBuffer` were unread (`messageOverflow: 'dropNewest'`).
+ * `messageBuffer` were unread (`'dropNewest'` drops the new one,
+ * `'dropOldest'` the oldest) or waited longer than `messageMaxAgeMs`.
  */
 export interface WebSocketMessagesDroppedEvent {
   /** Messages dropped since the previous `messagesDropped` */

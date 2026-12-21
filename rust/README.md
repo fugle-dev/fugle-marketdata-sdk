@@ -531,7 +531,10 @@ are dropped, counted by `messages_dropped_total()` and reported with
 `ConnectionEvent::MessagesDropped` (at most once per second). Tune the cap
 with `ConnectionConfig::builder(...).message_buffer(N)`, or never drop with
 `.message_overflow(MessageOverflow::Unbounded)` if you accept the queue
-growing while your consumer lags.
+growing while your consumer lags. To stay close to the latest data instead,
+drop the oldest unread message with `.message_overflow(MessageOverflow::DropOldest)`,
+or bound how long a message may wait with `.message_max_age(Duration)`; see
+[Receiving messages and backpressure](../docs/configuration.md#receiving-messages-and-backpressure).
 
 ## Error Handling
 

@@ -191,6 +191,14 @@ public class WebSocketClientTest {
     }
 
     @Test
+    @DisplayName("Builder has messageMaxAge() method")
+    void builderHasMessageMaxAgeMethod() throws NoSuchMethodException {
+        Method method = FugleWebSocketClient.Builder.class.getMethod("messageMaxAge", java.time.Duration.class);
+        assertNotNull(method);
+        assertEquals(FugleWebSocketClient.Builder.class, method.getReturnType());
+    }
+
+    @Test
     @DisplayName("FugleWebSocketClient has messagesDroppedTotal() method")
     void hasMessagesDroppedTotalMethod() throws NoSuchMethodException {
         Method method = FugleWebSocketClient.class.getMethod("messagesDroppedTotal");

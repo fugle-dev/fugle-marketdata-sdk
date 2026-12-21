@@ -2015,9 +2015,10 @@ class WebSocketClient:
         tls_ca_file: str | None = None,
         tls_root_cert_pem: bytes | None = None,
         tls_accept_invalid_certs: bool = False,
-        message_overflow: Literal["drop_newest", "unbounded"] | None = None,
+        message_overflow: Literal["drop_newest", "drop_oldest", "unbounded"] | None = None,
         message_buffer: int | None = None,
         auth_timeout_ms: int | None = None,
+        message_max_age_ms: int | None = None,
     ) -> None:
         """Create a new WebSocket client with authentication and configuration.
 
@@ -2048,8 +2049,10 @@ class WebSocketClient:
                 tls_ca_file for production. Emits UserWarning when set.
             message_overflow: What happens while message_buffer messages are
                 unread. "drop_newest" (default) drops new ones and reports
-                them through the "messages_dropped" callback; "unbounded"
-                never drops, and memory grows while you fall behind.
+                them through the "messages_dropped" callback; "drop_oldest"
+                drops the oldest unread message instead, so the newest ones
+                are kept; "unbounded" never drops, and memory grows while you
+                fall behind.
             message_buffer: Unread messages held before message_overflow
                 applies (default 4096; must be positive).
             auth_timeout_ms: How long the auth handshake may take once the
@@ -2058,11 +2061,17 @@ class WebSocketClient:
                 the first connect and to every reconnect; elapsing it fails
                 the attempt with TimeoutError (code 3001). Must be greater
                 than 0. The server itself allows 60 seconds.
+            message_max_age_ms: Longest an unread message may wait, in
+                milliseconds. When the next message arrives, unread ones
+                older than this are dropped and reported through the
+                "messages_dropped" callback. None (default) means no limit;
+                must be greater than 0.
 
         Raises:
             ConfigError: code 1004 if zero or multiple non-empty auth
                 methods are given (empty or whitespace-only values count as
-                not given), or if auth_timeout_ms is not greater than 0
+                not given), or if auth_timeout_ms or message_max_age_ms is not
+                greater than 0
             TypeError: both TLS cert options set, or a base_url carrying a
                 version segment
             OSError: tls_ca_file path not readable
@@ -2292,7 +2301,8 @@ class StockWebSocketClient:
         ...
 
     def messages_dropped_total(self) -> int:
-        """Messages dropped because message_buffer were unread.
+        """Messages dropped: the buffer was full (drop_newest drops the new one,
+        drop_oldest the oldest) or they waited longer than message_max_age_ms.
 
         Counted from the start of the current connection (every connect() or
         reconnect restarts it); after disconnect() it still reads the last
@@ -2492,7 +2502,8 @@ class StockWebSocketClient:
           - "reconnect" / "reconnecting": Called with the attempt number when reconnecting
           - "error": Called with a WebSocketError instance when an error occurs
           - "messages_dropped": Called with (dropped, total) when messages were
-            dropped because you fell behind: dropped since the previous call,
+            dropped because you fell behind (buffer full or older than
+            message_max_age_ms): dropped since the previous call,
             and on the connection so far. At most once per second, and once
             more before "disconnect".
 
@@ -2704,7 +2715,8 @@ class FutOptWebSocketClient:
         ...
 
     def messages_dropped_total(self) -> int:
-        """Messages dropped because message_buffer were unread.
+        """Messages dropped: the buffer was full (drop_newest drops the new one,
+        drop_oldest the oldest) or they waited longer than message_max_age_ms.
 
         Counted from the start of the current connection (every connect() or
         reconnect restarts it); after disconnect() it still reads the last

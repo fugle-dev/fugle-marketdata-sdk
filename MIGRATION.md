@@ -47,7 +47,7 @@ modification.
 | 1. Auto-reconnect is on | Your own `disconnect()` + `connect()` recovery code loops with it; keep one ([§5](#5-auto-reconnect-is-on-by-default)) | Same; a `disconnect` handler that only calls `connect()` keeps working ([§5](#5-auto-reconnect-is-on-by-default), [§11](#11-node-websocket-connect-rejects-while-already-connected-and-waits-during-a-reconnect)) |
 | 2. Errors look different | `str(e)` is just the message; a missing credential raises `ConfigError`, not `TypeError` ([§6](#6-python-exception-hierarchy-is-finer-grained), [§20](#20-python-smaller-differences-from-2x)) | REST rejects on HTTP 4xx/5xx instead of resolving the error body ([§8](#8-node-rest-rejects-on-http-errors-instead-of-resolving-the-error-body)) |
 | 3. Messages | The `message` callback gets a `dict`; `raw_message` gets the `str` ([§3](#3-python-websocket-message-event-delivers-a-parsed-dict)) | Unchanged strings, but a slow listener now loses messages past 4096 unread ([defaults](#defaults-that-changed)) |
-| 4. Slow callbacks drop data | Callbacks share one thread; one that blocks makes the queue overflow ([§15](#15-python-websocket-callbacks-run-one-at-a-time-on-one-thread)) | See row 3: `messageOverflow: 'unbounded'` restores 1.x's never-drop |
+| 4. Slow callbacks drop data | Callbacks share one thread; one that blocks makes the queue overflow ([§15](#15-python-websocket-callbacks-run-one-at-a-time-on-one-thread)) | See row 3: `messageOverflow: 'unbounded'` drops nothing in the SDK (1.x did not drop either, but a listener that fell behind left the backlog on the server, which drops what does not fit, without telling the client) |
 | 5. Health check | `HealthCheckConfig` keeps its name, not its fields; detection is on by default ([drop-in table](#drop-in-compatible-no-changes-needed)) | `healthCheck.pingInterval` / `maxMissedPongs` are ignored with a warning; detection is on by default |
 
 Every other difference is below: the drop-in table lists what keeps working,
@@ -122,7 +122,7 @@ Code that passes none of these options gets different behaviour:
 |---|---|---|---|
 | Auto-reconnect | none | on, no attempt limit, 1 s doubling to 60 s ([§5](#5-auto-reconnect-is-on-by-default)) | `ReconnectConfig.disabled()` / `reconnect: { enabled: false }` |
 | Health check | off (2.x / 1.x pinged only when enabled) | on: no inbound frame for 35 s closes the connection, then auto-reconnect | `HealthCheckConfig(enabled=False)` / `healthCheck: { enabled: false }` |
-| Unread message queue | none, nothing dropped (2.x ran callbacks on the socket's reader thread; 1.x: plain `EventEmitter`) | `drop_newest` / `'dropNewest'`: past 4096 unread messages new ones are dropped and reported with `messages_dropped` / `messagesDropped`. Python callbacks drop at 4096; Node `message` listeners and Python's `messages()` iterator hold up to `message_buffer` more on their side first, so they drop at about 8192 ([details](docs/configuration.md#receiving-messages-and-backpressure)) | `message_overflow="unbounded"` / `messageOverflow: 'unbounded'` |
+| Unread message queue | none in the client (2.x ran callbacks on the socket's reader thread; 1.x: plain `EventEmitter`). Nothing was dropped there, but a callback that fell behind left the backlog in TCP buffers and on the server, which drops new messages once its per-connection send queue is full, without telling the client | `drop_newest` / `'dropNewest'`: past 4096 unread messages new ones are dropped in the client, counted, and reported with `messages_dropped` / `messagesDropped`. `drop_oldest` / `'dropOldest'` and a max age (`message_max_age_ms` / `messageMaxAgeMs`) bound how far behind you fall instead. Python callbacks drop at 4096; Node `message` listeners and Python's `messages()` iterator hold up to `message_buffer` more on their side first, so they drop at about 8192 ([details](docs/configuration.md#receiving-messages-and-backpressure)) | `message_overflow="unbounded"` / `messageOverflow: 'unbounded'` keeps everything in the client |
 | Auth timeout | Python 5 s (`Exception('authentication timeout')`); Node none (`connect()` could stay pending) | 10 s, then `TimeoutError` / an `Error` with code 3001 | Python `auth_timeout_ms=5000`; Node cannot turn it off, raise `authTimeoutMs` |
 | REST request timeout | none | 30 s for each phase: connect, send, wait for the response, read the body ([§7](#7-rest-has-a-default-request-timeout)) | — |
 
@@ -792,8 +792,12 @@ holds up every later event and message of that client until it returns.
 While it blocks, messages from the server wait in a queue of
 `message_buffer` messages (default 4096). With the default
 `message_overflow="drop_newest"`, once that queue is full new messages are
-**dropped**. 2.x was single-threaded too, but a blocked callback only
-delayed data; here it loses data. The common 2.x pattern of sleeping and
+**dropped**. 2.x was single-threaded too, and ran callbacks on the
+socket's reader thread: a blocked callback stopped reading, so data piled up
+in TCP buffers and on the server, and once the server's per-connection send
+queue was full the server dropped new messages without telling the client.
+3.0 keeps reading and drops in the client instead, where each drop is
+counted and reported. The common 2.x pattern of sleeping and
 retrying inside a `disconnect` callback is exactly this case: with
 auto-reconnect on (§5) the SDK is back and receiving within seconds, and
 everything past the queue's size is dropped while your callback sleeps.
@@ -808,7 +812,9 @@ ws.stock.on("messages_dropped", lambda dropped, total: log.warning("dropped %d (
 Keep callbacks short: hand slow work to your own thread or queue, consume
 messages with `ws.stock.messages()` instead of a `message` callback, and
 leave reconnecting to the SDK (§5). `message_overflow="unbounded"` never
-drops, at the cost of memory that grows for as long as you lag.
+drops, at the cost of memory that grows for as long as you lag;
+`message_overflow="drop_oldest"` or `message_max_age_ms` keep you close to
+the latest data instead ([details](docs/configuration.md#receiving-messages-and-backpressure)).
 
 #### 16. Python `subscribed` data can be a list
 

@@ -450,7 +450,7 @@ public interface IWebSocketListener
     void OnError(ErrorInfo error);                // code, sourceKind, message, ...
     void OnReconnecting(uint attempt);
     void OnReconnectFailed(uint attempts);        // terminal: attempts exhausted, or credentials rejected
-    void OnMessagesDropped(ulong count);          // messages dropped since the last call (DropNewest overflow)
+    void OnMessagesDropped(ulong count);          // messages dropped since the last call (overflow or max age)
 }
 ```
 
@@ -611,8 +611,9 @@ newest ones once `OnMessage` falls behind, reporting the drop count via
 var options = new WebSocketClientOptions
 {
     ApiKey = "your-api-key",
-    MessageOverflow = MessageOverflow.DropNewest,  // or MessageOverflow.Unbounded
+    MessageOverflow = MessageOverflow.DropNewest,  // or DropOldest, Unbounded
     MessageBuffer = 8192,                          // null = default (4096); must be > 0
+    MessageMaxAgeMs = null,                        // null = no limit; must be > 0 when set
 };
 using var ws = new WebSocketClient(options, listener);
 
@@ -623,6 +624,13 @@ Console.WriteLine(ws.MessagesDroppedTotal);
 `MessageOverflow.Unbounded` never drops messages; the queue keeps growing
 while `OnMessage` lags, so only use it when the listener is guaranteed to
 keep up.
+
+To stay close to the latest data instead, `MessageOverflow.DropOldest` drops
+the oldest unread message to make room for each new one, and
+`MessageMaxAgeMs` drops messages that have waited longer than that, with any
+overflow policy. `OnMessagesDropped` for dropped queued messages comes in
+their place, as the next callback. See
+[Receiving messages and backpressure](../../docs/configuration.md#receiving-messages-and-backpressure).
 
 #### Streaming protocol version
 

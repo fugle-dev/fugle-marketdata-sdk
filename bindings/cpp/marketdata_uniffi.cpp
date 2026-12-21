@@ -198,7 +198,7 @@ void ensure_initialized() {
     if (uniffi_marketdata_uniffi_checksum_method_websocketclient_measure_latency_sync() != 46118) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
-    if (uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total() != 28793) {
+    if (uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total() != 50764) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
     if (uniffi_marketdata_uniffi_checksum_method_websocketclient_ping_sync() != 15532) {
@@ -246,7 +246,7 @@ void ensure_initialized() {
     if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_reconnect_failed() != 51040) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
-    if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped() != 34523) {
+    if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped() != 431) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
     if (uniffi_marketdata_uniffi_checksum_constructor_websocketclient_new() != 36225) {
@@ -2701,20 +2701,23 @@ RustBuffer FfiConverterTypeMessageQueueConfigRecord::lower(const MessageQueueCon
 MessageQueueConfigRecord FfiConverterTypeMessageQueueConfigRecord::read(RustStream &stream) {
     return {
         FfiConverterMessageOverflowRecord::read(stream),
-        FfiConverterUInt32::read(stream)
+        FfiConverterUInt32::read(stream),
+        FfiConverterUInt64::read(stream)
     };
 }
 
 void FfiConverterTypeMessageQueueConfigRecord::write(RustStream &stream, const MessageQueueConfigRecord &val) {
     FfiConverterMessageOverflowRecord::write(stream, val.overflow);
     FfiConverterUInt32::write(stream, val.buffer);
+    FfiConverterUInt64::write(stream, val.max_age_ms);
 }
 
 uint64_t FfiConverterTypeMessageQueueConfigRecord::allocation_size(const MessageQueueConfigRecord &val) {
     
     return 
         FfiConverterMessageOverflowRecord::allocation_size(val.overflow) +
-        FfiConverterUInt32::allocation_size(val.buffer);
+        FfiConverterUInt32::allocation_size(val.buffer) +
+        FfiConverterUInt64::allocation_size(val.max_age_ms);
     
 }
 
@@ -3846,6 +3849,9 @@ MessageOverflowRecord FfiConverterMessageOverflowRecord::read(RustStream &stream
     case 2:
         return MessageOverflowRecord::kUnbounded;
         
+    case 3:
+        return MessageOverflowRecord::kDropOldest;
+        
     default:
         throw std::runtime_error("No matching MessageOverflowRecord variant");
     }
@@ -3860,6 +3866,10 @@ void FfiConverterMessageOverflowRecord::write(RustStream &stream, const MessageO
         
     case MessageOverflowRecord::kUnbounded:
         stream << static_cast<int32_t>(2);
+        break;
+        
+    case MessageOverflowRecord::kDropOldest:
+        stream << static_cast<int32_t>(3);
         break;
         
     default:
