@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   since `factory.Stock` / `factory.FutureOption` pick it. `SetCredentials`
   on the factory keeps those options: it used to rebuild its template from
   the credential, base URL and versions alone.
-- **Go: a panic in a `WithListener` handler is recovered and logged** (#333)
+- **Go: a panic in a `WithListener` handler is recovered and reported to `OnError` as code 3004 CALLBACK_FAILED, at most once a second (an `OnError` that panics is logged)** (#333)
   instead of ending the process; that event is lost and later events are
   delivered. `Close()` called from two places at once (for example a handler
   and the main goroutine) no longer deadlocks: the second call returns at

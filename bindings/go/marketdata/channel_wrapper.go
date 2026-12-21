@@ -305,24 +305,25 @@ func NewStreamingClientWithEndpoint(apiKey string, endpoint WebSocketEndpoint, b
 // messages: create a new client to stream again.
 //
 // Callback mode (WithListener): Disconnect() keeps the client, so Connect()
-// works again after it. Only Close() ends it: afterwards Connect() fails with
-// ClientClosed (code 2010).
+// works again after it. Only Close() ends it.
+//
+// In both modes, once Close() has been called (or is in progress) Connect()
+// fails with ClientClosed (code 2010).
 //
 // Do not call Connect() and Close() at the same time from different
 // goroutines: Close() may release the client while Connect() is using it.
 func (sc *StreamingClient) Connect() error {
-	if sc.listenerMode {
-		sc.mu.RLock()
-		closed := sc.closed || sc.closing
-		sc.mu.RUnlock()
-		if closed {
-			return NewMarketDataErrorClientClosed(ErrorInfo{
-				Code:       2010,
-				SourceKind: ErrorSourceKindClient,
-				Message:    "Client closed: create a new client to connect again",
-			})
-		}
-	} else if sc.channel.isClosed() {
+	sc.mu.RLock()
+	closed := sc.closed || sc.closing
+	sc.mu.RUnlock()
+	if closed {
+		return NewMarketDataErrorClientClosed(ErrorInfo{
+			Code:       2010,
+			SourceKind: ErrorSourceKindClient,
+			Message:    "Client closed: create a new client to connect again",
+		})
+	}
+	if !sc.listenerMode && sc.channel.isClosed() {
 		return NewMarketDataErrorClientClosed(ErrorInfo{
 			Code:       2010,
 			SourceKind: ErrorSourceKindClient,
@@ -475,6 +476,13 @@ func (sc *StreamingClient) MessagesDroppedTotal() uint64 {
 // this is where to find why. After Close() it returns the record Close() kept
 // (intent DisconnectIntentClient if it was connected), or nil if there was
 // none.
+//
+// Called from a listener handler, Close() does not make LastDisconnect()
+// reflect that disconnect: Close() stores the record before the Disconnected
+// event is handled. A caller that returned early from Close() because another
+// Close() was in progress must wait for that first Close() to finish before
+// it can rely on reading the record Close() kept; until then other methods
+// may succeed or panic.
 func (sc *StreamingClient) LastDisconnect() *DisconnectInfo {
 	sc.mu.RLock()
 	defer sc.mu.RUnlock()
@@ -542,6 +550,12 @@ func (sc *StreamingClient) Disconnect() {
 // call returns nil at once without waiting for it, so calling Close() from a
 // listener handler does not deadlock. After it, only LastDisconnect(),
 // Close(), and draining Messages()/Errors() may be called.
+//
+// A call that returned early because a Close() was already in progress must
+// wait for the first Close() to finish before relying on its result: until
+// then other methods may succeed or panic. Called from a listener handler,
+// the LastDisconnect() record does not include that disconnect, since Close()
+// stores it before the Disconnected event is handled.
 func (sc *StreamingClient) Close() error {
 	sc.mu.Lock()
 	if sc.closing {

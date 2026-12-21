@@ -271,16 +271,97 @@ func TestReceiveModes_ConcurrentErrorSendersDoNotBlockOrPanic(t *testing.T) {
 	within(t, "concurrent senders", wg.Wait)
 }
 
-// panickyListener panics in OnMessage and counts the other events.
+// panickyListener panics in OnMessage, counts the other events and records
+// the errors it is handed.
 type panickyListener struct {
 	mockListener
 	connected atomic.Int32
+	mu        sync.Mutex
+	errs      []ErrorInfo
 }
 
 func (l *panickyListener) OnConnected()                    { l.connected.Add(1) }
 func (l *panickyListener) OnMessage(message StreamMessage) { panic("boom from handler") }
+func (l *panickyListener) OnError(info ErrorInfo) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errs = append(l.errs, info)
+}
+func (l *panickyListener) errors() []ErrorInfo {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]ErrorInfo(nil), l.errs...)
+}
+
+// fakeClock is a monotonic clock the test moves by hand.
+type fakeClock struct{ now atomic.Int64 }
+
+func (c *fakeClock) read() time.Duration     { return time.Duration(c.now.Load()) }
+func (c *fakeClock) advance(d time.Duration) { c.now.Add(int64(d)) }
 
 func TestGuardedListener_RecoversPanic(t *testing.T) {
+	clock := &fakeClock{}
+	p := &panickyListener{}
+	g := &guardedListener{l: p, throttle: newReportThrottleWithClock(clock.read)}
+
+	// 100 panics with the clock standing still: only the first is reported.
+	for i := 0; i < 100; i++ {
+		g.OnMessage(StreamMessage{})
+	}
+	errs := p.errors()
+	if len(errs) != 1 {
+		t.Fatalf("got %d OnError reports for 100 panics within 1s, want 1", len(errs))
+	}
+	first := errs[0]
+	if first.Code != 3004 || first.SourceKind != ErrorSourceKindClient {
+		t.Fatalf("report = code %d kind %v, want 3004 / Client", first.Code, first.SourceKind)
+	}
+	for _, want := range []string{"OnMessage", "boom from handler", "(1 in the last 1s)"} {
+		if !strings.Contains(first.Message, want) {
+			t.Fatalf("message %q lacks %q", first.Message, want)
+		}
+	}
+
+	// Other methods keep being forwarded after a panic.
+	g.OnConnected()
+	if p.connected.Load() != 1 {
+		t.Fatalf("OnConnected forwarded %d times after a panic, want 1", p.connected.Load())
+	}
+
+	// Just short of the interval: still suppressed.
+	clock.advance(reportInterval - time.Nanosecond)
+	g.OnMessage(StreamMessage{})
+	if n := len(p.errors()); n != 1 {
+		t.Fatalf("got %d reports before the interval elapsed, want 1", n)
+	}
+
+	// After the interval the next panic is reported. count is the number of
+	// panics this report covers: the 99 suppressed ones, the 1 just before
+	// and this one itself.
+	clock.advance(time.Nanosecond)
+	g.OnMessage(StreamMessage{})
+	errs = p.errors()
+	if len(errs) != 2 {
+		t.Fatalf("got %d reports after the interval, want 2", len(errs))
+	}
+	if !strings.Contains(errs[1].Message, "(101 in the last 1s)") {
+		t.Fatalf("second report %q should cover 101 panics", errs[1].Message)
+	}
+}
+
+// panickyErrorListener panics in OnError as well as OnMessage.
+type panickyErrorListener struct {
+	mockListener
+	onError atomic.Int32
+}
+
+func (l *panickyErrorListener) OnMessage(message StreamMessage) { panic("boom from handler") }
+func (l *panickyErrorListener) OnError(info ErrorInfo) {
+	l.onError.Add(1)
+	panic("boom from OnError")
+}
+
+func TestGuardedListener_PanickingOnErrorIsLogged(t *testing.T) {
 	var buf bytes.Buffer
 	var mu sync.Mutex
 	oldOut, oldFlags := log.Writer(), log.Flags()
@@ -291,18 +372,25 @@ func TestGuardedListener_RecoversPanic(t *testing.T) {
 	}))
 	defer func() { log.SetOutput(oldOut); log.SetFlags(oldFlags) }()
 
-	p := &panickyListener{}
-	g := &guardedListener{l: p}
+	p := &panickyErrorListener{}
+	g := &guardedListener{l: p, throttle: newReportThrottleWithClock((&fakeClock{}).read)}
+
+	// A panic in OnMessage is reported to OnError, which panics: logged.
 	g.OnMessage(StreamMessage{})
-	g.OnConnected()
-	if p.connected.Load() != 1 {
-		t.Fatalf("OnConnected forwarded %d times after a panic, want 1", p.connected.Load())
+	// A panic coming from the guard's own OnError is logged, not re-reported.
+	g.OnError(ErrorInfo{Message: "x"})
+
+	if n := p.onError.Load(); n != 2 {
+		t.Fatalf("OnError called %d times, want 2 (one report, one direct)", n)
 	}
 	mu.Lock()
 	out := buf.String()
 	mu.Unlock()
-	if !strings.Contains(out, "OnMessage") || !strings.Contains(out, "boom from handler") {
-		t.Fatalf("log does not name the method and panic value: %q", out)
+	if strings.Count(out, "listener OnError panicked: boom from OnError") != 2 {
+		t.Fatalf("log should hold two OnError panic lines: %q", out)
+	}
+	if strings.Contains(out, "goroutine ") {
+		t.Fatalf("log should not carry a stack: %q", out)
 	}
 }
 
@@ -340,6 +428,7 @@ func TestReceiveModes_CloseFromHandlerWhileMainClosesDoesNotDeadlock(t *testing.
 	waitUntil(t, func() bool { return l.authenticated.Load() == 1 }, "OnAuthenticated not called")
 	within(t, "Close", func() { _ = client.Close() })
 	within(t, "second Close", func() { _ = client.Close() })
+	waitUntil(t, func() bool { return l.disconnected.Load() >= 1 }, "OnDisconnected not called")
 }
 
 // afterCloseListener closes the client in OnAuthenticated and then uses it in
@@ -348,6 +437,14 @@ type afterCloseListener struct {
 	mockListener
 	client       atomic.Pointer[StreamingClient]
 	disconnected atomic.Int32
+	mu           sync.Mutex
+	errs         []ErrorInfo
+}
+
+func (l *afterCloseListener) OnError(info ErrorInfo) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errs = append(l.errs, info)
 }
 
 func (l *afterCloseListener) OnAuthenticated(dataJson *string) {
@@ -375,4 +472,15 @@ func TestReceiveModes_HandlerUsesClientAfterCloseDoesNotCrash(t *testing.T) {
 	}
 	waitUntil(t, func() bool { return l.disconnected.Load() >= 1 }, "OnDisconnected not called")
 	within(t, "Close", func() { _ = client.Close() })
+	waitUntil(t, func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return len(l.errs) >= 1
+	}, "OnError not called for the panic after Close")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	got := l.errs[0]
+	if got.Code != 3004 || !strings.Contains(got.Message, "already been destroyed") {
+		t.Fatalf("OnError = code %d %q, want 3004 mentioning \"already been destroyed\"", got.Code, got.Message)
+	}
 }

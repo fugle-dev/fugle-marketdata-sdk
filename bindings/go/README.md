@@ -604,17 +604,22 @@ client, err := mkt.NewFugleWebSocketClient(
 ```
 
 - The handlers run on SDK threads, and may be called from more than one at
-  once (a reconnect, or a `Connect()` right after a `Disconnect()` from a
-  handler, can overlap the previous connection's last events), so make them
+  once (a `Connect()` right after a `Disconnect()` from a handler, or retried
+  right after a failed one, can overlap the previous connection's last
+  events), so make them
   safe for concurrent use and do not block. When they are too slow, core drops
   messages according to `WithMessageBuffer` and `WithMessageOverflow` and
   counts them (`MessagesDroppedTotal()`).
 - To end the connection from a handler use `Disconnect()`. `Close()` works
   too, but afterwards the same handler may still receive that connection's
   final `OnDisconnected`, where only `LastDisconnect()` and `Close()` may be
-  used. A second or concurrent `Close()` returns at once.
-- A panic in a handler is recovered by the SDK and logged; that event is
-  lost and later events are delivered as usual.
+  used. A second or concurrent `Close()` returns at once. When `Close()` is
+  called from a handler, `LastDisconnect()` does not reflect that disconnect,
+  because `Close()` stores the record before the `Disconnected` event is
+  handled.
+- A panic in a handler is recovered by the SDK and reported to `OnError` as
+  code 3004 CALLBACK_FAILED, at most once a second (an `OnError` that panics
+  is logged); that event is lost and later events are delivered as usual.
 - `Disconnect()` keeps the client: `Connect()` works again afterwards.
 - After `Close()`, `Connect()` fails with ClientClosed (code 2010).
 - A typed nil listener (`(*T)(nil)`) is not detected.

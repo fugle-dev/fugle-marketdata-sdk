@@ -194,8 +194,8 @@ func WithAuthTimeout(d time.Duration) Option {
 // 1004), as is a nil l.
 //
 // l runs on SDK threads, and may be called from more than one at once (a
-// reconnect, or a Connect() right after a Disconnect() from a handler, can
-// overlap the previous connection's last events), so make it safe for
+// Connect() right after a Disconnect() from a handler, or retried right
+// after a failed one, can overlap the previous connection's last events), so make it safe for
 // concurrent use and do not block. When handlers are too slow, core drops
 // messages according to WithMessageBuffer and WithMessageOverflow and counts
 // them (MessagesDroppedTotal).
@@ -204,8 +204,9 @@ func WithAuthTimeout(d time.Duration) Option {
 // but afterwards the same handler may still receive that connection's final
 // OnDisconnected, where only LastDisconnect() and Close() may be used.
 //
-// A panic in a handler is recovered by the SDK and logged; that event is
-// lost and later events are delivered as usual.
+// A panic in a handler is recovered by the SDK and reported to OnError as
+// code 3004 CALLBACK_FAILED, at most once a second (an OnError that panics is
+// logged); that event is lost and later events are delivered as usual.
 //
 // Only an untyped nil is caught: a typed nil such as (*T)(nil) is not.
 func WithListener(l WebSocketListener) Option {
