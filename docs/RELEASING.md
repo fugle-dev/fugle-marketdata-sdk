@@ -245,7 +245,10 @@ has no effect on a tag push.
    constructs a client. It also checks the default channels: npm `latest`
    (stable) or `next` (release candidate, which must not be on `latest`), and
    what a plain `pip install fugle-marketdata` resolves to (the stable
-   version, or for a release candidate anything but it).
+   version, or for a release candidate no pre-release at all). For a stable
+   version, both "is the default" checks only hold for the **latest** stable
+   release: verifying an older one by hand (`-f tag=v3.0.0` after 3.0.1 is out)
+   fails them, and that failure is expected.
 
 ## Releasing a stable version
 
@@ -260,6 +263,9 @@ python3 scripts/release-versions.py bump --bindings 3.0.0 --uniffi 1.0.0 --rust 
 The same version PR also changes the wording that only fits a pre-release.
 None of these are version slots, so neither `bump` nor `check` touches them:
 
+- `README.md` (repo root): the **Status** note that 3.0 is in the
+  release-candidate phase and that `pip install` / `npm install` give 2.x /
+  1.x.
 - `py/pyproject.toml`: classifier `Development Status :: 5 - Production/Stable`.
 - `py/README.md`, `js/README.md`, `bindings/csharp/README.md`: the install
   lines that need `--pre`, `@next` or `--prerelease`.
@@ -274,6 +280,14 @@ Rehearse on a throwaway branch before the version PR merges (see
 [Rehearsing a stable release](#rehearsing-a-stable-release)). Tag `v3.0.0`
 after it merges, and `rust-v0.9.0` for the crates.
 
+After the release, by hand: the npm `next` dist-tag still points at the last
+rc, so `npm install @fugle/marketdata@next` would install something older than
+`latest`. Move it to the stable version, or remove it until the next rc:
+
+```bash
+npm dist-tag add @fugle/marketdata@3.0.0 next   # or: npm dist-tag rm @fugle/marketdata next
+```
+
 ### Rolling back a stable release
 
 A published version number can never be reused on PyPI, npm or crates.io,
@@ -285,9 +299,25 @@ the next version. Do not delete or move the tag.
 | npm | `npm dist-tag add @fugle/marketdata@1.8.0 latest` (the last 1.x; check `npm view @fugle/marketdata versions`), optionally `npm deprecate @fugle/marketdata@3.0.0 "<reason>"` | `npm install @fugle/marketdata` gets 1.x again; `@3.0.0` still installs. Only the main package needs it: the platform packages are pinned by it. |
 | PyPI | pypi.org → `fugle-marketdata` → Manage → Releases → 3.0.0 → Options → Yank, with a reason | `pip install fugle-marketdata` resolves to 2.8.x again; `==3.0.0` still installs, with a warning. |
 | NuGet | nuget.org → `Fugle.MarketData` → Manage → Listing → unlist 1.0.0 | No longer offered by search or a version-less `dotnet add package`; existing references still restore. |
-| Go | In `fugle-dev/fugle-marketdata-go`, add `retract v1.0.0 // <reason>` to `go.mod` and tag a new version (`v1.0.1`) | `go get ...@latest` skips v1.0.0; the module proxy keeps serving it to anyone who pins it. |
-| crates.io | `cargo yank --version 0.9.0 fugle-marketdata` (and `fugle-marketdata-core`) | New lockfiles skip it; existing ones keep it. Reversible with `--undo`. |
-| GitHub Release | `gh release edit v3.0.0 --prerelease` | Stops showing as the latest release. |
+| Go | Add a `retract` directive to **this repository's** `bindings/go/marketdata/go.mod` and release it through the pipeline as the next UniFFI version (see below) | `go get ...@latest` skips the retracted version; the module proxy keeps serving it to anyone who pins it. |
+| crates.io | `cargo yank --version 0.9.0 fugle-marketdata` (and `fugle-marketdata-core`) | New lockfiles skip it; existing ones keep it. A requirement such as `fugle-marketdata = "0.9"` does not match the `0.9.0-rc.N` pre-releases, so new resolutions fail until 0.9.1 is published. Reversible with `--undo`. |
+| GitHub Release | `gh release edit v3.0.0 --prerelease` | Stops showing as the latest release. GitHub then marks the newest remaining non-pre-release Release as latest, which is a 2.x-era Release (or none), not the last rc. |
+
+Go needs the pipeline rather than a manual edit of `fugle-dev/fugle-marketdata-go`.
+`publish-go.yml` copies `bindings/go/marketdata/go.mod` into the module
+(`scripts/assemble-go-module.sh`) and syncs it with `rsync --delete`, so a
+`retract` added by hand there is overwritten by the next release, and a tag
+pushed by hand there collides with the version the pipeline publishes next.
+The retraction is only seen once it is in a newer version:
+
+- **With a fix**: add `retract v1.0.0 // <reason>` to
+  `bindings/go/marketdata/go.mod` in the fix PR, which bumps UniFFI to 1.0.1;
+  the release publishes the fix and the retraction together.
+- **Without a fix yet**: bump UniFFI to 1.0.1 anyway and add the
+  self-retracting form `retract [v1.0.0, v1.0.1] // <reason>`, then release it
+  through the pipeline as usual. `@latest` then resolves to the last version
+  before 1.0.0. NuGet and the C++ tarballs receive 1.0.1 as well (same code as
+  1.0.0); unlist it on NuGet too.
 
 ## Finishing a partial release
 

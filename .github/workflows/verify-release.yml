@@ -78,7 +78,10 @@ jobs:
           exit 1
 
       # What `pip install fugle-marketdata` picks with no version and no --pre:
-      # a stable release must be the default, a release candidate never.
+      # a stable release must be the default, and while a release candidate is
+      # out the default must not be any pre-release. The stable assertion only
+      # holds for the latest stable release: re-verifying an older one by hand
+      # (after a newer stable is out) fails here, as expected.
       - name: Check default resolution
         if: matrix.os == 'ubuntu-latest'
         shell: bash
@@ -99,7 +102,10 @@ jobs:
             [[ "$GOT" == "$PY_VERSION" ]] || { echo "::error::pip install fugle-marketdata resolves to $GOT, not the stable release $PY_VERSION"; exit 1; }
           else
             GOT=$(default_version)
-            [[ "$GOT" != "$PY_VERSION" ]] || { echo "::error::pip install fugle-marketdata without --pre resolves to the prerelease $PY_VERSION"; exit 1; }
+            # pip vendors packaging, so this needs nothing installed.
+            if python -c 'import sys; from pip._vendor.packaging.version import Version; sys.exit(0 if Version(sys.argv[1]).is_prerelease else 1)' "$GOT"; then
+              echo "::error::pip install fugle-marketdata without --pre resolves to the pre-release $GOT"; exit 1
+            fi
           fi
           echo "OK: pip install fugle-marketdata resolves to $GOT ($CHANNEL release $PY_VERSION)"
 
@@ -173,7 +179,9 @@ jobs:
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
           # `latest` for a stable release, `next` for a release candidate, as resolved
-          # by scripts/release-versions.py and used by the publish job.
+          # by scripts/release-versions.py and used by the publish job. Like the
+          # PyPI default check, this only holds for the newest version on that tag:
+          # re-verifying an older release by hand fails here, as expected.
           EXPECTED_TAG: ${{ needs.resolve.outputs.npm_tag }}
         run: |
           # The registry's metadata cache can lag several minutes behind a

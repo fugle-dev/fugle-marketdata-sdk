@@ -13,6 +13,7 @@ ROOT at it, so nothing here touches the real tree.
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import importlib.util
 import io
 import json
@@ -765,6 +766,46 @@ class TestAgainstRealRepo(unittest.TestCase):
                 text = (workflows / name).read_text()
                 self.assertIn(f"=~ {rv.RELEASABLE.pattern} ]]", text)
                 self.assertNotIn("-rc\\.[0-9]+$", text)  # the rc-only guard is gone
+
+    def test_npm_guard_maps_rc_to_next_and_stable_to_latest(self):
+        """The npm guard's own channel rule, which must agree with resolve's npm_tag."""
+        guard = (ROOT / ".github/workflows/publish-nodejs.yml").read_text()
+        self.assertIn('if [[ "$VERSION" == *-rc.* ]]; then EXPECTED=next; else EXPECTED=latest; fi', guard)
+        self.assertIn('[[ "$NPM_TAG" == "$EXPECTED" ]]', guard)
+
+
+class TestNpmChannelAgreement(Case):
+    """publish-nodejs.yml picks the dist-tag with the glob `*-rc.*`; resolve picks it with `"-" in bindings`.
+
+    The two only disagree on alpha and beta versions, which never reach the npm
+    guard: RELEASABLE refuses them and resolve fails before any publish job runs.
+    """
+
+    NPM_GLOB = "*-rc.*"
+
+    def test_glob_and_resolve_agree_on_every_publishable_version(self):
+        for version in ("3.0.0", "3.0.0-rc.16", "3.0.1-rc.1", "10.20.30"):
+            with self.subTest(version=version):
+                self.assertTrue(rv.RELEASABLE.match(version))
+                write_repo(self.root, version, RUST, UNIFFI)
+                code, out = self.run_cli("resolve", "--tag", f"v{version}")
+                self.assertEqual(code, 0, out)
+                expected = "next" if fnmatch.fnmatchcase(version, self.NPM_GLOB) else "latest"
+                self.assertIn(f"npm_tag={expected}\n", out)
+
+    def test_alpha_and_beta_are_stopped_before_the_npm_guard(self):
+        for version in ("3.0.0-alpha.1", "3.0.0-beta.2"):
+            with self.subTest(version=version):
+                # where the two rules would disagree ...
+                self.assertFalse(fnmatch.fnmatchcase(version, self.NPM_GLOB))
+                self.assertIn("-", version)
+                # ... resolve refuses the version, so no publish job runs
+                self.assertFalse(rv.RELEASABLE.match(version))
+                write_repo(self.root, version, RUST, UNIFFI)
+                code, out = self.run_cli("resolve", "--tag", f"v{version}")
+                self.assertEqual(code, 1)
+                self.assertIn("may not be published", out)
+                self.assertNotIn("npm_tag=", out)
 
 
 if __name__ == "__main__":
