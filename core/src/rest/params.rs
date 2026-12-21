@@ -6,14 +6,14 @@
 //!
 //! The source of truth is Fugle's public API documentation
 //! (developer.fugle.tw); keys it does not list are not in the table. To find
-//! drift, compare the table with fugle-realtime's OpenAPI specification,
-//! leaving out the items marked `x-internal`. The tests in this module keep
-//! the builders and the table in step.
+//! drift, compare the table with that documentation. The tests in this module
+//! keep the builders and the table in step.
 //!
 //! **Keys only, never values.** Accepted values differ between endpoints
 //! (`type=oddlot` is case-sensitive, `session` is `afterhours` on the
-//! single-contract endpoints and `AFTERHOURS` on the lists), so copying them
-//! here would only drift. A bad value gets the server's own error.
+//! single-contract endpoints and `AFTERHOURS` on the lists; see each endpoint
+//! on developer.fugle.tw), so copying them here would only drift. A bad value
+//! gets the server's own error.
 //!
 //! Hidden from the docs and the public-API baseline like
 //! [`RestClient::get_json`](crate::rest::RestClient::get_json): it serves the

@@ -1667,7 +1667,7 @@ export interface FutOptDailyData {
   volume: number;
   /**
    * Spread rows: volume traded against single legs (do not add to `volume`).
-   * Null on outright rows; option rows from older servers omit the key.
+   * Null on outright rows; some option rows may not have the key.
    */
   volumeSpread?: number | null;
   /** Open interest (total outstanding contracts); null on spread rows */

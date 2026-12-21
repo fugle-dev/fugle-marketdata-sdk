@@ -2823,12 +2823,12 @@ mod tests {
 
         let custom = client_for_url(
             WebSocketEndpoint::FutOpt,
-            Some("wss://staging.fugle.tw/marketdata"),
+            Some("wss://staging.example.com/marketdata"),
             Some(StreamingVersionRecord { stock: None, futopt: Some("v1.0".to_string()) }),
         );
         assert_eq!(
             custom.url().unwrap(),
-            "wss://staging.fugle.tw/marketdata/v1.0/futopt/streaming"
+            "wss://staging.example.com/marketdata/v1.0/futopt/streaming"
         );
     }
 
@@ -2842,7 +2842,7 @@ mod tests {
             Some(StreamingVersionRecord { stock: None, futopt: Some("v9.9".to_string()) }),
         );
         let bad_base =
-            client_for_url(WebSocketEndpoint::Stock, Some("wss://staging.fugle.tw/marketdata/v1.0"), None);
+            client_for_url(WebSocketEndpoint::Stock, Some("wss://staging.example.com/marketdata/v1.0"), None);
         for client in [bad_version, bad_base] {
             match client.url() {
                 Err(MarketDataError::ConfigError { info, .. }) => {
@@ -2858,7 +2858,7 @@ mod tests {
     #[test]
     fn versioned_base_url_hint_names_the_version_option() {
         let client =
-            client_for_url(WebSocketEndpoint::FutOpt, Some("wss://staging.fugle.tw/marketdata/v1.0"), None);
+            client_for_url(WebSocketEndpoint::FutOpt, Some("wss://staging.example.com/marketdata/v1.0"), None);
         match client.url() {
             Err(MarketDataError::ConfigError { info, .. }) => {
                 assert!(info.message.contains("base_url must not include"), "{info:?}");

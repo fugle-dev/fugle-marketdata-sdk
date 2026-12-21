@@ -376,7 +376,7 @@ object, the call shape of the 1.x SDK: the path param (`symbol`, or `market`
 for `stock.snapshot.*`) goes into the path and every other key is a query
 parameter, under the API's own name (`isTrial`, `contractMonth`,
 `type: 'oddlot'`). The keys are checked against the endpoint's parameter
-list (core's `rest::params`, built from the server's request definitions)
+list (core's `rest::params`, built from developer.fugle.tw)
 before the request is sent:
 
 ```javascript

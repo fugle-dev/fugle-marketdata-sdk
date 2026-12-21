@@ -623,7 +623,7 @@ public class FugleWebSocketClient implements AutoCloseable {
         /**
          * Set custom base URL for WebSocket endpoint.
          *
-         * @param baseUrl Custom base URL (e.g., "wss://custom.ws.fugle.tw")
+         * @param baseUrl Custom base URL (e.g., "wss://custom.example.com")
          * @return This builder for chaining
          */
         public Builder baseUrl(String baseUrl) {

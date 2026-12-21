@@ -2,10 +2,10 @@
  * A Close frame in place of the auth answer is reported with its code and
  * reason (#292).
  *
- * The server refuses a connection over its limit with
- * `Close(1001, "Maximum number of connections reached")` (`Close(1013)` on
- * newer servers); the error used to say only "Stream closed
- * during authentication". The limit has its own code, 2012; a `1001` with
+ * The server may refuse a connection over its limit either way:
+ * `Close(1001, "Maximum number of connections reached")`, or an
+ * `error{1003}` then `Close(1013)`. The error used to say only "Stream
+ * closed during authentication". The limit has its own code, 2012; a `1001` with
  * another reason (a restart) stays 2001 (#300).
  */
 

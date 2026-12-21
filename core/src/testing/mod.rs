@@ -116,8 +116,8 @@ pub struct MockWsServer {
     auth_received: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
 }
 
-/// How the mock treats `ping` requests. Like the Fugle server
-/// (`streaming.gateway.ts`), it answers each with
+/// How the mock treats `ping` requests. Like the Fugle server, it answers
+/// each with
 /// `{"event":"pong","data":{"time":…,"state":…}}`, echoing `state`.
 #[derive(Default)]
 struct PingControl {

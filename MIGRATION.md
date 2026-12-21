@@ -162,7 +162,7 @@ arguments (`quote_async`, `etf_holdings_async`, `daily_async`, ...).
 
 Legacy Python passes everything as kwargs and forwards extra `**params` to
 the query string verbatim. This SDK names every query parameter of every
-endpoint (the list comes from the server's request definitions) and accepts
+endpoint (the list follows developer.fugle.tw) and accepts
 each one under three spellings: the API's own name as the legacy SDK and
 developer.fugle.tw use it (`isTrial`, `contractType`, `from` / `to`,
 `type="oddlot"`, `session="afterhours"`), the legacy `from_` alias for the
@@ -543,18 +543,17 @@ ws.stock.subscribe(channel="trades", symbol="2330")
 
 #### 10. FutOpt historical: `session` replaces `afterhours`, and the path is a product
 
-`futopt/historical/daily` and `futopt/historical/candles` changed on the
-server side (fugle-realtime #727), and this SDK follows the new contract:
+`futopt/historical/daily` and `futopt/historical/candles` changed, and this
+SDK follows the endpoints as documented on developer.fugle.tw:
 
 - The path takes a three-letter **product** code (`TXF`, `TXO`), not a
-  contract. A contract code (`TXFJ6`, `TXO47700J6`, `TXFH6/I6`) is an HTTP
-  400 whose message points at `product` + `contractMonth`; any other unknown
-  product is a 404. Pick the contract with `contractMonth`: `YYYYMM`, or
+  contract. A contract code (`TXFJ6`, `TXO47700J6`, `TXFH6/I6`) in the path
+  is an error. Pick the contract with `contractMonth`: `YYYYMM`, or
   `1!` / `2!` / `3!` for the front / next / third month (`candles` defaults
   to `1!`).
 - The after-hours session is `session: 'afterhours'`. The legacy
-  `afterhours: true` is no longer honoured by the server: it silently
-  returns the regular session.
+  `afterhours: true` has no effect: it silently returns the regular
+  session.
 - `daily` returns one trading day (`date`, default today) with a row per
   listed contract: every futures month and spread, or an option's whole
   chain. `contractMonth` narrows it to one month (`YYYYMM`, `YYYYMMW2`, a

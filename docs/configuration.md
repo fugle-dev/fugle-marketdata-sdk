@@ -76,10 +76,11 @@ code 2010. A token that expires is replaced with `set_credentials` /
 `disconnect()` or reconnect disabled; the server closing with code 1000
 (normal closure); and the server rejecting the credentials on a live
 connection — an `error` frame with code 1000 followed by a Close without a
-code. Closes with 1001 (server restart, no auth request within 60 s, and
-today the connection limit), 1013 (the connection limit once the server
-change for it ships), 1006, 1008, no code, or any code the SDK does not know
-all reconnect. An auth-phase `error` with any other code (1011 auth service
+code. Closes with 1001 (server restart, no auth request within 60 s), 1008,
+1006, no code, or any code the SDK does not know all reconnect, as does the
+connection limit, which the server may end either with
+`Close(1001, "Maximum number of connections reached")` or with an
+`error{1003}` then `Close(1013)`. An auth-phase `error` with any other code (1011 auth service
 unavailable, 1004 no auth request received, 1003 failed validation; 1003
 with the connection-limit message is below) is not a rejection: it is
 reported as an `error` (code 2001) and the reconnect goes on.

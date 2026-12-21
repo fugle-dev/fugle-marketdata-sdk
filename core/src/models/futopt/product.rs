@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Accept `endSession` as a JSON number, a numeric string (prod sends `"1"`),
+/// Accept `endSession` as a JSON number, a numeric string (the server sends `"1"`),
 /// null, or an empty string. Anything else is a hard error.
 fn de_opt_i32_flexible<'de, D>(deserializer: D) -> Result<Option<i32>, D::Error>
 where
@@ -56,7 +56,7 @@ where
 /// let product: Product = serde_json::from_str(json).unwrap();
 /// assert_eq!(product.symbol, "TX");
 /// assert_eq!(product.contract_type.as_deref(), Some("I"));
-/// // prod sends endSession as a string — accepted as i32
+/// // the server sends endSession as a string — accepted as i32
 /// assert_eq!(product.end_session, Some(1));
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -124,7 +124,7 @@ pub struct Product {
     #[serde(rename = "marketCloseGroup")]
     pub market_close_group: Option<i32>,
 
-    /// End session number. Prod sends this as a **string** (`"1"`), older
+    /// End session number. The server sends this as a **string** (`"1"`), older
     /// fixtures used an int — `de_opt_i32_flexible` accepts both.
     #[serde(rename = "endSession", default, deserialize_with = "de_opt_i32_flexible")]
     pub end_session: Option<i32>,
@@ -280,12 +280,12 @@ mod tests {
 
     #[test]
     fn test_product_end_session_string_and_edge_cases() {
-        // Prod wire form: string "1".
+        // Wire form: string "1".
         let p: Product =
             serde_json::from_str(r#"{"symbol":"BRF","endSession":"1"}"#).unwrap();
         assert_eq!(p.end_session, Some(1));
 
-        // Empty string -> None (prod uses "" for some fields).
+        // Empty string -> None (the server uses "" for some fields).
         let p: Product =
             serde_json::from_str(r#"{"symbol":"X","endSession":""}"#).unwrap();
         assert_eq!(p.end_session, None);

@@ -10,10 +10,9 @@
 //! - `Single(s)`   serializes as `{"symbol": "s"}`
 //! - `Many(vec)`   serializes as `{"symbols": ["s1", "s2", ...]}`
 //!
-//! The Fugle server gateway natively handles both forms (see
-//! `stock.gateway.ts:13`), returning a single ACK object for `Single` and
-//! an ACK array for `Many`. A `Many` batch is therefore a real 1-frame-in
-//! / 1-ACK-out round-trip, not an N-frame loop.
+//! The Fugle server handles both forms, returning a single ACK object for
+//! `Single` and an ACK array for `Many`. A `Many` batch is therefore a real
+//! 1-frame-in / 1-ACK-out round-trip, not an N-frame loop.
 //!
 //! # Normalization & deduplication
 //!

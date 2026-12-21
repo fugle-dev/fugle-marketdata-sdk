@@ -6,9 +6,9 @@
  *     export FUGLE_API_KEY='your-key'
  *     node ws_stream.js trades:2330 trades:2317 candles:2330
  *
- *     # Point at a custom WebSocket base URL (e.g. dev environment) so you
- *     # can kill it to exercise the health-check timeout / reconnect path:
- *     node ws_stream.js --url wss://api-dev.fugle.tw/marketdata/v1.0 trades:2330
+ *     # Point at a WebSocket server you run yourself (e.g. a local mock) so
+ *     # you can kill it to exercise the health-check timeout / reconnect path:
+ *     node ws_stream.js --url ws://localhost:8080/marketdata trades:2330
  *
  * Press Enter to exit gracefully.
  *
@@ -69,7 +69,7 @@ function parseArgs(argv) {
 function printHelp() {
   console.log('Usage: node ws_stream.js [--url BASE_URL] channel:symbol [channel:symbol ...]');
   console.log('  e.g. node ws_stream.js trades:2330 candles:2330');
-  console.log('  e.g. node ws_stream.js --url wss://api-dev.fugle.tw/marketdata/v1.0 trades:2330');
+  console.log('  e.g. node ws_stream.js --url ws://localhost:8080/marketdata trades:2330');
 }
 
 // ---------------------------------------------------------------------------

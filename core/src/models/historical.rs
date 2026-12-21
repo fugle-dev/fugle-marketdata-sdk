@@ -52,7 +52,7 @@ pub struct StatsResponse {
 
     /// Price change percentage.
     ///
-    /// Optional: the prod `historical/stats` response does not include this
+    /// Optional: the `historical/stats` response does not include this
     /// key (only `change` is sent). Kept for forward-compat / other markets.
     #[serde(rename = "changePercent", default)]
     pub change_percent: Option<f64>,
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn test_stats_response_omits_change_percent() {
-        // Real prod payload: no `changePercent` key at all.
+        // Server payload: no `changePercent` key at all.
         let json = r#"{
             "date": "2026-04-16", "type": "EQUITY", "exchange": "TWSE",
             "market": "TSE", "symbol": "2330", "name": "台積電",

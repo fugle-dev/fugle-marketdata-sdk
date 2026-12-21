@@ -65,13 +65,11 @@ pub const DEFAULT_HEARTBEAT_TIMEOUT_MS: u64 = 35_000;
 /// Absolute floor for [`HealthCheckConfig::heartbeat_timeout`]. This is
 /// a sanity floor, **not** a "safe value" — values below the actual
 /// server heartbeat period (currently 30s) will cause repeated false
-/// disconnects. Settings under 35s only make sense in tests, or once
-/// the server supports negotiated heartbeat interval (Phase 2.3 in the
-/// SDK roadmap; see `WEBSOCKET-SERVER-RECOMMENDATIONS.md`).
+/// disconnects. Settings under 35s only make sense in tests.
 pub const MIN_HEARTBEAT_TIMEOUT_MS: u64 = 5_000;
 
 /// Default silence before a probe is sent (probe mode): the Fugle server's
-/// 30s heartbeat period (`@Cron('*/30 * * * * *')`). A punctual heartbeat
+/// 30s heartbeat period. A punctual heartbeat
 /// keeps the silence below it, so with this default a ping is sent only when
 /// the heartbeat is late — and detection stays at 30s + 5s, the same as the
 /// passive default.

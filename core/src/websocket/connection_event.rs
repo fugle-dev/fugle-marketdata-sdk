@@ -582,9 +582,9 @@ mod tests {
         assert!(!will_reconnect_after(&mgr(true), Network, close(None, Some(1000)), false));
 
         // Codes the server sends: 1001 (maintenance restart, no auth
-        // request, and today the connection limit), 1013 (the connection
-        // limit once fugle-realtime !640 is deployed, after `error{1003}`),
-        // 1008 (too many auth messages).
+        // request), 1008 (too many auth messages), and for the connection
+        // limit either 1001 with the limit reason or `error{1003}` then
+        // 1013.
         assert!(will_reconnect_after(&mgr(true), Server, plain(Some(1001)), false));
         assert!(will_reconnect_after(&mgr(true), Server, close(Some(1013), Some(1003)), false));
         assert!(will_reconnect_after(&mgr(true), Server, plain(Some(1008)), false));

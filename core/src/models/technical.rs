@@ -20,17 +20,17 @@ use serde::{Deserialize, Serialize};
 pub struct SmaResponse {
     /// Stock symbol
     pub symbol: String,
-    /// Security type (e.g., "EQUITY"). Optional — prod technical responses
+    /// Security type (e.g., "EQUITY"). Optional — technical responses
     /// omit it (only `symbol`, `period`/params and `data` are returned).
     #[serde(rename = "type", default)]
     pub data_type: Option<String>,
-    /// Exchange code (e.g., "TWSE"). Optional — omitted by prod.
+    /// Exchange code (e.g., "TWSE"). Optional — omitted by the server.
     #[serde(default)]
     pub exchange: Option<String>,
-    /// Market (e.g., "TSE"). Optional — omitted by prod.
+    /// Market (e.g., "TSE"). Optional — omitted by the server.
     #[serde(default)]
     pub market: Option<String>,
-    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by prod.
+    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by the server.
     #[serde(default)]
     pub timeframe: Option<String>,
     /// SMA period used for calculation
@@ -61,17 +61,17 @@ pub struct SmaDataPoint {
 pub struct RsiResponse {
     /// Stock symbol
     pub symbol: String,
-    /// Security type (e.g., "EQUITY"). Optional — prod technical responses
+    /// Security type (e.g., "EQUITY"). Optional — technical responses
     /// omit it (only `symbol`, `period`/params and `data` are returned).
     #[serde(rename = "type", default)]
     pub data_type: Option<String>,
-    /// Exchange code (e.g., "TWSE"). Optional — omitted by prod.
+    /// Exchange code (e.g., "TWSE"). Optional — omitted by the server.
     #[serde(default)]
     pub exchange: Option<String>,
-    /// Market (e.g., "TSE"). Optional — omitted by prod.
+    /// Market (e.g., "TSE"). Optional — omitted by the server.
     #[serde(default)]
     pub market: Option<String>,
-    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by prod.
+    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by the server.
     #[serde(default)]
     pub timeframe: Option<String>,
     /// RSI period used for calculation
@@ -102,20 +102,20 @@ pub struct RsiDataPoint {
 pub struct KdjResponse {
     /// Stock symbol
     pub symbol: String,
-    /// Security type (e.g., "EQUITY"). Optional — prod technical responses
+    /// Security type (e.g., "EQUITY"). Optional — technical responses
     /// omit it (only `symbol`, `period`/params and `data` are returned).
     #[serde(rename = "type", default)]
     pub data_type: Option<String>,
-    /// Exchange code (e.g., "TWSE"). Optional — omitted by prod.
+    /// Exchange code (e.g., "TWSE"). Optional — omitted by the server.
     #[serde(default)]
     pub exchange: Option<String>,
-    /// Market (e.g., "TSE"). Optional — omitted by prod.
+    /// Market (e.g., "TSE"). Optional — omitted by the server.
     #[serde(default)]
     pub market: Option<String>,
-    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by prod.
+    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by the server.
     #[serde(default)]
     pub timeframe: Option<String>,
-    /// RSV period (`rPeriod`). Prod returns this, not a single `period`.
+    /// RSV period (`rPeriod`). The server returns this, not a single `period`.
     #[serde(rename = "rPeriod", default)]
     pub r_period: Option<u32>,
     /// K smoothing period (`kPeriod`).
@@ -154,17 +154,17 @@ pub struct KdjDataPoint {
 pub struct MacdResponse {
     /// Stock symbol
     pub symbol: String,
-    /// Security type (e.g., "EQUITY"). Optional — prod technical responses
+    /// Security type (e.g., "EQUITY"). Optional — technical responses
     /// omit it (only `symbol`, `period`/params and `data` are returned).
     #[serde(rename = "type", default)]
     pub data_type: Option<String>,
-    /// Exchange code (e.g., "TWSE"). Optional — omitted by prod.
+    /// Exchange code (e.g., "TWSE"). Optional — omitted by the server.
     #[serde(default)]
     pub exchange: Option<String>,
-    /// Market (e.g., "TSE"). Optional — omitted by prod.
+    /// Market (e.g., "TSE"). Optional — omitted by the server.
     #[serde(default)]
     pub market: Option<String>,
-    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by prod.
+    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by the server.
     #[serde(default)]
     pub timeframe: Option<String>,
     /// Fast EMA period (typically 12)
@@ -184,13 +184,13 @@ pub struct MacdResponse {
 pub struct MacdDataPoint {
     /// Date of the data point (YYYY-MM-DD)
     pub date: String,
-    /// MACD line value (fast EMA - slow EMA). Prod wire key: `macdLine`.
+    /// MACD line value (fast EMA - slow EMA). Wire key: `macdLine`.
     #[serde(rename = "macdLine")]
     pub macd: f64,
-    /// Signal line value (EMA of MACD). Prod wire key: `signalLine`.
+    /// Signal line value (EMA of MACD). Wire key: `signalLine`.
     #[serde(rename = "signalLine")]
     pub signal_value: f64,
-    /// Histogram value (MACD - Signal). Optional — prod does not return it.
+    /// Histogram value (MACD - Signal). Optional — the server does not return it.
     #[serde(default)]
     pub histogram: Option<f64>,
 }
@@ -206,22 +206,22 @@ pub struct MacdDataPoint {
 pub struct BbResponse {
     /// Stock symbol
     pub symbol: String,
-    /// Security type (e.g., "EQUITY"). Optional — prod technical responses
+    /// Security type (e.g., "EQUITY"). Optional — technical responses
     /// omit it (only `symbol`, `period`/params and `data` are returned).
     #[serde(rename = "type", default)]
     pub data_type: Option<String>,
-    /// Exchange code (e.g., "TWSE"). Optional — omitted by prod.
+    /// Exchange code (e.g., "TWSE"). Optional — omitted by the server.
     #[serde(default)]
     pub exchange: Option<String>,
-    /// Market (e.g., "TSE"). Optional — omitted by prod.
+    /// Market (e.g., "TSE"). Optional — omitted by the server.
     #[serde(default)]
     pub market: Option<String>,
-    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by prod.
+    /// Timeframe of the data (e.g., "D", "W", "M"). Optional — omitted by the server.
     #[serde(default)]
     pub timeframe: Option<String>,
     /// Period used for SMA calculation
     pub period: u32,
-    /// Standard deviation multiplier used. Optional — prod omits it (only
+    /// Standard deviation multiplier used. Optional — the server omits it (only
     /// `symbol`/`period`/`data` are returned).
     #[serde(default)]
     pub stddev: Option<f64>,
@@ -272,8 +272,8 @@ mod tests {
     }
 
     #[test]
-    fn test_sma_response_prod_shape() {
-        // Real prod payload: only symbol/period/data.
+    fn test_sma_response_shape() {
+        // Server payload: only symbol/period/data.
         let json = r#"{"symbol":"2330","period":20,
             "data":[{"date":"2026-04-16","sma":1895.0}]}"#;
         let r: SmaResponse = serde_json::from_str(json).unwrap();
@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn test_kdj_response_deserialization() {
-        // Real prod shape: rPeriod/kPeriod/dPeriod, no type/exchange/etc.
+        // Server shape: rPeriod/kPeriod/dPeriod, no type/exchange/etc.
         let json = r#"{
             "symbol": "2330",
             "rPeriod": 9,
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn test_macd_response_deserialization() {
-        // Real prod shape: macdLine/signalLine, no histogram, no type.
+        // Server shape: macdLine/signalLine, no histogram, no type.
         let json = r#"{
             "symbol": "2330",
             "fast": 12,
@@ -381,8 +381,8 @@ mod tests {
     }
 
     #[test]
-    fn test_bb_response_prod_shape() {
-        // Real prod payload: only symbol/period/data — no stddev/type/etc.
+    fn test_bb_response_shape() {
+        // Server payload: only symbol/period/data — no stddev/type/etc.
         let json = r#"{"symbol":"2330","period":20,
             "data":[{"date":"2026-04-16","upper":2092.4,"middle":1895.0,"lower":1697.6}]}"#;
         let r: BbResponse = serde_json::from_str(json).unwrap();

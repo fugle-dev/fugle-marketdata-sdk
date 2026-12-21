@@ -3,12 +3,10 @@
 Status: **decided** — 2026-05-15
 
 After Rust 0.3.0 introduced the redis-rs-style sync default and gated the
-async client behind `tokio-comp`, the [plan][plan] left open whether each
+async client behind `tokio-comp`, it was left open whether each
 FFI binding should switch to the sync core to drop their tokio dependency.
 
 This document is the per-binding evaluation that closes that question.
-
-[plan]: ../.claude/plans/rust-redis-rs-effervescent-wren.md
 
 ## Outcome
 

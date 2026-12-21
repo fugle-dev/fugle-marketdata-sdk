@@ -1,8 +1,8 @@
 //! FutOpt historical data models - matches Fugle futopt/historical/* responses
 //!
-//! Shapes follow the API gateway's `futopt/historical` entities (fugle-realtime
-//! #727): both endpoints are keyed by **product** (`TXF`), not by contract, and
-//! echo the `session` they were queried for.
+//! Both `futopt/historical` endpoints are keyed by **product** (`TXF`), not by
+//! contract, and echo the `session` they were queried for (see
+//! developer.fugle.tw).
 
 use serde::{Deserialize, Serialize};
 
@@ -244,8 +244,8 @@ pub struct FutOptDailyData {
     pub volume: Option<u64>,
 
     /// Spread rows: volume traded against single legs; not to be added to
-    /// `volume`. `None` on outright rows. Option rows from servers before
-    /// fugle-realtime filled it in omit the key, hence `default`.
+    /// `volume`. `None` on outright rows. Option rows may omit the key, hence
+    /// `default`.
     #[serde(rename = "volumeSpread", default)]
     pub volume_spread: Option<u64>,
 
@@ -308,8 +308,8 @@ mod tests {
 
     #[test]
     fn test_futopt_historical_candles_option_echo() {
-        // Recorded from standby (2026-10-07): an option query echoes the
-        // strike and side at the top level; a futures query has neither.
+        // An option query echoes the strike and side at the top level; a
+        // futures query has neither.
         let json = r#"{"product":"TXO","contractMonth":"202610W1","exchange":"TAIFEX","session":"REGULAR","timeframe":"D","sort":"desc","strikePrice":42800,"callPut":"PUT","data":[]}"#;
         let response: FutOptHistoricalCandlesResponse = serde_json::from_str(json).unwrap();
         assert_eq!(response.strike_price, Some(42800.0));
@@ -383,10 +383,9 @@ mod tests {
     }
 
     #[test]
-    fn test_futopt_daily_standby_shape() {
-        // Recorded from the #727 gateway (api-dev, 2026-09-16), trimmed to a
-        // futures row, a spread row and an options row. Prices are integers
-        // on the wire and many fields are null.
+    fn test_futopt_daily_response_shape() {
+        // A response trimmed to a futures row, a spread row and an options
+        // row. Prices are integers on the wire and many fields are null.
         let json = r#"{"date":"2026-09-16","product":"TXF","exchange":"TAIFEX","session":"REGULAR","data":[
             {"callPut":null,"contractMonth":"202609","strikePrice":null,"change":167,"changePercent":0.37,"closePrice":45759,"exchange":"TAIFEX","highPrice":46093,"lowPrice":45518,"openInterest":9684,"openPrice":45534,"settlementPrice":0,"volume":28491,"volumeSpread":null},
             {"contractMonth":"202609/202610","callPut":null,"strikePrice":null,"change":null,"changePercent":null,"closePrice":231,"exchange":"TAIFEX","highPrice":272,"lowPrice":144,"openInterest":null,"openPrice":155,"settlementPrice":null,"volume":1946,"volumeSpread":6980},
@@ -403,9 +402,9 @@ mod tests {
     }
 
     #[test]
-    fn test_futopt_historical_candles_standby_shape() {
-        // Recorded from the #727 gateway (api-dev, 2026-09-16): an intraday
-        // timeframe dates bars with a full timestamp and `fields` trims prices.
+    fn test_futopt_historical_candles_response_shape() {
+        // An intraday timeframe dates bars with a full timestamp and `fields`
+        // trims prices.
         let json = r#"{"product":"TXF","contractMonth":"1!","exchange":"TAIFEX","session":"REGULAR","timeframe":"5","sort":"desc","data":[
             {"date":"2026-09-16T13:25:00.000+08:00","contractMonth":"202609","open":45759,"close":45759,"volume":610,"average":45759.21,"transaction":249}
         ]}"#;
@@ -454,8 +453,8 @@ mod tests {
 
     #[test]
     fn test_futopt_daily_option_row_without_volume_spread() {
-        // Recorded from standby (2026-10-02, daily/TXO): option rows carry no
-        // `volumeSpread` key at all, and an untraded row has null prices.
+        // daily/TXO: option rows carry no `volumeSpread` key at all, and an
+        // untraded row has null prices.
         let json = r#"{"date":"2026-10-02","product":"TXO","exchange":"TAIFEX","session":"REGULAR","data":[
             {"callPut":"CALL","contractMonth":"202610W1","strikePrice":42800,"change":null,"changePercent":null,"closePrice":null,"exchange":"TAIFEX","highPrice":null,"lowPrice":null,"openInterest":0,"openPrice":null,"settlementPrice":5560,"volume":0}
         ]}"#;

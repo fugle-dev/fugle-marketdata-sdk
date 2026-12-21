@@ -1,6 +1,6 @@
-//! Prod-environment smoke sweep.
+//! Live-API smoke sweep.
 //!
-//! Hits every REST endpoint + every WebSocket channel against **production**,
+//! Hits every REST endpoint + every WebSocket channel against the Fugle API,
 //! fully deserialising each response, and emits one JSON record per probe to
 //! stdout. Surfaces decode landmines (server sends a field in a shape the Rust
 //! type can't accept — e.g. `endSession: "1"` vs `Option<i32>`) so they can be
@@ -13,18 +13,19 @@
 //! | Variable | Auth header | Where it comes from |
 //! |---|---|---|
 //! | `FUGLE_API_KEY` | `X-API-KEY` | a Fugle developer API key |
-//! | `FUGLE_SDK_TOKEN` | `X-SDK-TOKEN` | a realtime token exchanged by a broker SDK (e.g. `fubon_neo`'s `exchange_realtime_token()`) |
+//! | `FUGLE_SDK_TOKEN` | `X-SDK-TOKEN` | a realtime token exchanged by a broker SDK |
 //!
 //! `FUGLE_API_KEY` wins if both are set.
 //!
-//! Two optional overrides point the sweep at a non-public deployment. Both
-//! take **host and path prefix only** — no version segment, which the SDK
-//! appends itself.
+//! Two optional overrides point the sweep at another deployment, which you
+//! set yourself. Both take **host and path prefix only** — no version
+//! segment, which the SDK appends itself. Unset, the sweep uses the SDK's
+//! defaults (`https://api.fugle.tw/marketdata`, `wss://api.fugle.tw/marketdata`).
 //!
 //! | Variable | Redirects |
 //! |---|---|
-//! | `FUGLE_REST_BASE_URL` | the REST half (e.g. `https://api-dev.fugle.tw/marketdata`) |
-//! | `FUGLE_WS_BASE_URL` | the streaming half (a broker SDK token is usually not accepted by the public gateway) |
+//! | `FUGLE_REST_BASE_URL` | the REST half (e.g. `https://api.example.com/marketdata`) |
+//! | `FUGLE_WS_BASE_URL` | the streaming half (a broker-issued SDK token is usually only accepted by that broker's streaming host) |
 //!
 //! `FUGLE_FUTOPT_SYMBOL` overrides contract discovery — comma-separated, and
 //! continuous aliases work (`TXF1!,MXF1!`). The alias always resolves to the
@@ -32,17 +33,17 @@
 //!
 //! # Run
 //! ```bash
-//! export FUGLE_API_KEY="your-prod-key"
+//! export FUGLE_API_KEY="your-api-key"
 //! cargo run -p fugle-marketdata-core --example prod_smoke --features tokio-comp \
 //!   | tee report.jsonl
 //! # triage failures:
 //! jq -c 'select(.outcome != "Pass" and .outcome != "NoData")' report.jsonl
 //! ```
 //!
-//! With a broker token (Fubon Speed mode):
+//! With a broker token:
 //! ```bash
-//! export FUGLE_SDK_TOKEN="$(...exchange_realtime_token...)"
-//! export FUGLE_WS_BASE_URL="wss://express.fugle.tw/marketdata"
+//! export FUGLE_SDK_TOKEN="your-broker-token"
+//! export FUGLE_WS_BASE_URL="wss://ws.example.com/marketdata"
 //! cargo run -p fugle-marketdata-core --example prod_smoke --features tokio-comp
 //! ```
 //!
@@ -118,9 +119,8 @@ impl Credential {
 
 /// Build the REST client, honouring `FUGLE_REST_BASE_URL`.
 ///
-/// Staging and broker-specific deployments serve a different host — Fubon's
-/// dev build points at `https://api-dev.fugle.tw/marketdata`. Host and path
-/// prefix only; the SDK appends the version.
+/// Other deployments serve a different host. Host and path prefix only; the
+/// SDK appends the version.
 ///
 /// Uses `try_base_url` rather than `base_url` so a bad prefix is reported here
 /// instead of surfacing identically on all 30 probes.
@@ -135,10 +135,8 @@ fn rest_client(credential: &Credential) -> Result<RestClient, MarketDataError> {
 /// Build the two streaming configs, honouring `FUGLE_WS_BASE_URL`.
 ///
 /// A broker-issued SDK token is generally scoped to that broker's streaming
-/// gateway rather than the public one — Fubon's Speed mode serves
-/// `wss://express.fugle.tw/marketdata`, Normal mode
-/// `wss://fubon-api.fugle.tw/marketdata`. Both are host+prefix, which is
-/// exactly what 0.8.0's `base_url` takes.
+/// host rather than the default one. Set the host+prefix, which is exactly
+/// what 0.8.0's `base_url` takes.
 fn ws_configs(
     credential: &Credential,
 ) -> Result<(ConnectionConfig, ConnectionConfig), MarketDataError> {
@@ -364,7 +362,7 @@ async fn main() {
         .stock().technical().sma().symbol("2330").period(20).send());
     rest_probe!("rest stock/technical/rsi 2330", |c: &RestClient| c
         .stock().technical().rsi().symbol("2330").period(14).send());
-    // kdj: prod requires rPeriod/kPeriod/dPeriod (0.7.2 added setters).
+    // kdj: the API takes rPeriod/kPeriod/dPeriod (0.7.2 added setters).
     rest_probe!("rest stock/technical/kdj 2330", |c: &RestClient| c
         .stock().technical().kdj().symbol("2330")
         .r_period(9).k_period(3).d_period(3).send());

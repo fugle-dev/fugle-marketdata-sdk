@@ -133,7 +133,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Set custom base URL for API endpoint.
          *
-         * @param baseUrl Custom base URL (e.g., "https://custom.api.fugle.tw")
+         * @param baseUrl Custom base URL (e.g., "https://custom.example.com")
          * @return This builder for chaining
          */
         public Builder baseUrl(String baseUrl) {
