@@ -34,6 +34,8 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       python_version: ${{ steps.v.outputs.python_version }}
       uniffi_version: ${{ steps.v.outputs.uniffi_version }}
+      channel: ${{ steps.v.outputs.channel }}
+      npm_tag: ${{ steps.v.outputs.npm_tag }}
     steps:
       - id: t
         run: echo "tag=${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}" >> "$GITHUB_OUTPUT"
@@ -74,6 +76,52 @@ jobs:
             echo "Attempt $i failed, retrying in 30s"; sleep 30
           done
           exit 1
+
+      # What `pip install fugle-marketdata` picks with no version and no --pre:
+      # a stable release must be the default, and while a release candidate is
+      # out the default must not be any pre-release. The stable assertion only
+      # holds for the latest stable release: re-verifying an older one by hand
+      # (after a newer stable is out) fails here, as expected.
+      - name: Check default resolution
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        env:
+          PY_VERSION: ${{ needs.resolve.outputs.python_version }}
+          CHANNEL: ${{ needs.resolve.outputs.channel }}
+        run: |
+          default_version() {
+            pip install --dry-run --no-deps --ignore-installed --no-cache-dir --quiet --report - fugle-marketdata \
+              | python -c 'import json,sys; print(json.load(sys.stdin)["install"][0]["metadata"]["version"])'
+          }
+          if [[ "$CHANNEL" == "stable" ]]; then
+            # The index can lag behind the upload; wait for it to list the new version.
+            for i in $(seq 1 20); do
+              GOT=$(default_version) && [[ "$GOT" == "$PY_VERSION" ]] && break
+              echo "pip resolves fugle-marketdata to ${GOT:-nothing} (attempt $i), retrying in 30s"; sleep 30
+            done
+            [[ "$GOT" == "$PY_VERSION" ]] || { echo "::error::pip install fugle-marketdata resolves to $GOT, not the stable release $PY_VERSION"; exit 1; }
+          else
+            GOT=$(default_version)
+            # pip vendors packaging, so this needs nothing installed. Exit 0 = a
+            # pre-release, 1 = a release, 2 = could not tell (no or invalid version).
+            rc=0
+            python -c '
+          import sys
+          try:
+              from pip._vendor.packaging.version import Version
+              pre = Version(sys.argv[1]).is_prerelease
+          except Exception as e:  # an uncaught error would also exit 1
+              print(e, file=sys.stderr)
+              sys.exit(2)
+          sys.exit(0 if pre else 1)
+          ' "$GOT" || rc=$?
+            case "$rc" in
+              0) echo "::error::pip install fugle-marketdata without --pre resolves to the pre-release $GOT"; exit 1 ;;
+              1) ;;
+              *) echo "::error::could not tell whether '$GOT' is a pre-release (exit $rc)"; exit 1 ;;
+            esac
+          fi
+          echo "OK: pip install fugle-marketdata resolves to $GOT ($CHANNEL release $PY_VERSION)"
 
       - name: Import and construct clients
         shell: bash
@@ -144,8 +192,12 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          # `latest` for a stable release, `next` for a release candidate, as resolved
+          # by scripts/release-versions.py and used by the publish job. Like the
+          # PyPI default check, this only holds for the newest version on that tag:
+          # re-verifying an older release by hand fails here, as expected.
+          EXPECTED_TAG: ${{ needs.resolve.outputs.npm_tag }}
         run: |
-          EXPECTED_TAG=$([[ "$VERSION" == *-* ]] && echo next || echo latest)
           # The registry's metadata cache can lag several minutes behind a
           # publish, so wait for the new dist-tag before judging it.
           for i in $(seq 1 20); do

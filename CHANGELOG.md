@@ -32,6 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and C# `IntradayTimeFrame.ThreeMin`. Futopt intraday candles are
   unchanged.
 
+### Changed
+
+- **The release pipeline can publish stable versions** (#350). Release
+  candidates are published exactly as before (npm `next`, pip needs
+  `--pre`), and no version changes. `X.Y.Z` is now accepted next to
+  `X.Y.Z-rc.N` by `scripts/release-versions.py` (`bump`, `resolve`, and
+  `require-releasable`, which replaces `require-rc`) and by the npm, NuGet,
+  Go and Java publish guards; alpha and beta versions are still refused, and
+  `bump` refuses a version lower than the current one. npm requires
+  release candidates on `next` and stable versions on `latest`. Verify
+  Release checks the npm dist-tag that `resolve` names, and what a plain
+  `pip install fugle-marketdata` resolves to. `docs/RELEASING.md` describes
+  a stable release, its stable-path rehearsal and how to roll one back.
+
 ## [Bindings 3.0.0-rc.16 / core 0.9.0-rc.13 / uniffi 0.2.0-rc.14] - 2026-12-22
 
 ### Breaking

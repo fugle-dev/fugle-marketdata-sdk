@@ -20,8 +20,9 @@ Usage
 
     scripts/release-versions.py bump [--bindings V] [--rust V] [--uniffi V] [--dry-run]
         Rewrite the manifests (and the docs with a fixed version slot) for
-        the given tracks. V is an explicit version (3.0.0-rc.5) or the literal
-        `rc`, meaning "current rc number + 1". Tracks not given are untouched.
+        the given tracks. V is an explicit version (3.0.0-rc.5, 3.0.0) or the
+        literal `rc`, meaning "current rc number + 1". Tracks not given are
+        untouched. A version lower than the current one is refused.
         Generated files (js/index.js, Cargo.lock, js/package-lock.json) are
         never edited; the command ends with the list of commands that
         regenerate them. Afterwards re-reads the manifests and docs the way
@@ -34,8 +35,8 @@ Usage
         Prints (and optionally appends to $GITHUB_OUTPUT) the values the
         release workflow needs.
 
-    scripts/release-versions.py require-rc --track rust
-        Fail unless the given track's version is a release candidate.
+    scripts/release-versions.py require-releasable --track rust
+        Fail unless the given track's version may be published (see below).
 
     scripts/release-versions.py inputs
         Print every repo file `check` reads, one per line. A workflow that
@@ -45,11 +46,14 @@ Usage
 The tag names a *bindings* release. Rust crates are tagged `rust-vX.Y.Z` and
 released by .github/workflows/release-rust.yml; see docs/RELEASING.md.
 
-Release policy: only release candidates (`X.Y.Z-rc.N`) may be published, on
-every registry. `resolve` enforces this for the bindings and UniFFI tracks,
-`require-rc` for the Rust track, and `bump` refuses to write a non-rc version.
-There is deliberately no flag to bypass it; publishing a stable version
-requires changing RC_ONLY below in a reviewed PR.
+Release policy: only stable versions (`X.Y.Z`) and release candidates
+(`X.Y.Z-rc.N`) may be published, on every registry; alpha and beta versions
+are not. `resolve` enforces this for the bindings and UniFFI tracks,
+`require-releasable` for the Rust track, and `bump` refuses to write anything
+else. The publish workflows repeat the check with the same pattern
+(RELEASABLE below; scripts/test_release_versions.py keeps them in step).
+A release candidate goes to the prerelease channel of every registry (npm
+`next`), a stable version to the default one (npm `latest`).
 
 Principle for the file lists below: what the tool can locate structurally it
 rewrites itself; what a generator produces it only checks and tells you how to
@@ -66,9 +70,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Publishing policy: release candidates only. See the module docstring.
-RC_ONLY = True
 RC = re.compile(r"^(\d+\.\d+\.\d+)-rc\.(\d+)$")
+# Publishing policy: stable or release candidate. See the module docstring.
+# The publish workflows guard with this exact pattern.
+RELEASABLE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$")
 
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$")
 PEP440_PRE = {"alpha": "a", "beta": "b", "rc": "rc"}
@@ -145,15 +150,21 @@ def check(versions: dict[str, dict[str, str]]) -> list[str]:
     return errors
 
 
-def rc_errors(versions: dict[str, dict[str, str]], tracks: list[str]) -> list[str]:
-    if not RC_ONLY:
-        return []
+def releasable_errors(versions: dict[str, dict[str, str]], tracks: list[str]) -> list[str]:
     return [
-        f"[{t}] {TRACK_REF[t]} = {versions[t][TRACK_REF[t]]!r} is not a release candidate (X.Y.Z-rc.N). "
-        "Only release candidates may be published."
+        f"[{t}] {TRACK_REF[t]} = {versions[t][TRACK_REF[t]]!r} may not be published. "
+        "Only stable versions (X.Y.Z) and release candidates (X.Y.Z-rc.N) are published."
         for t in tracks
-        if not RC.match(versions[t][TRACK_REF[t]])
+        if not RELEASABLE.match(versions[t][TRACK_REF[t]])
     ]
+
+
+def precedence(v: str) -> tuple:
+    """SemVer precedence key for a SEMVER-matching version: a pre-release sorts below its release."""
+    m = SEMVER.match(v)
+    order = {"alpha": 0, "beta": 1, "rc": 2}
+    pre = (order[m.group(4)], int(m.group(5))) if m.group(4) else (3, 0)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), *pre)
 
 
 def track_versions(versions: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -420,11 +431,13 @@ def next_version(track: str, current: str, requested: str) -> str:
         return f"{m.group(1)}-rc.{int(m.group(2)) + 1}"
     if not SEMVER.match(requested):
         raise ValueError(f"[{track}] {requested!r} is not a supported SemVer version (X.Y.Z or X.Y.Z-{{alpha,beta,rc}}.N)")
-    if RC_ONLY and not RC.match(requested):
+    if not RELEASABLE.match(requested):
         raise ValueError(
-            f"[{track}] {requested!r} is not a release candidate (X.Y.Z-rc.N). "
-            "Only release candidates may be published; bump refuses to write anything else."
+            f"[{track}] {requested!r} may not be published. Only stable versions (X.Y.Z) and "
+            "release candidates (X.Y.Z-rc.N) are; bump refuses to write anything else."
         )
+    if SEMVER.match(current) and precedence(requested) < precedence(current):
+        raise ValueError(f"[{track}] {requested!r} is lower than the current version {current!r}")
     return requested
 
 
@@ -566,7 +579,7 @@ def main() -> int:
     r = sub.add_parser("resolve")
     r.add_argument("--tag", required=True)
     r.add_argument("--github-output")
-    rc = sub.add_parser("require-rc")
+    rc = sub.add_parser("require-releasable")
     rc.add_argument("--track", required=True, choices=list(TRACKS), action="append")
     sub.add_parser("inputs")
     args = ap.parse_args()
@@ -585,16 +598,16 @@ def main() -> int:
     if args.cmd == "check":
         print("All version tracks are internally consistent.")
         return 0
-    if args.cmd == "require-rc":
-        rc_errs = rc_errors(versions, args.track)
-        for e in rc_errs:
+    if args.cmd == "require-releasable":
+        policy_errs = releasable_errors(versions, args.track)
+        for e in policy_errs:
             print(f"::error::{e}")
-        return 1 if rc_errs else 0
+        return 1 if policy_errs else 0
 
-    rc_errs = rc_errors(versions, ["bindings", "uniffi"])
-    for e in rc_errs:
+    policy_errs = releasable_errors(versions, ["bindings", "uniffi"])
+    for e in policy_errs:
         print(f"::error::{e}")
-    if rc_errs:
+    if policy_errs:
         return 1
 
     bindings = versions["bindings"]["js/package.json"]
