@@ -6,9 +6,9 @@ below; CI runs it on every pull request.
 
 | Track | Manifests (must agree) | Published as | Tag |
 |---|---|---|---|
-| Bindings | `js/package.json`, `[workspace.package]` in `Cargo.toml`, `py/pyproject.toml` (PEP 440 spelling) | PyPI `fugle-marketdata`, npm `@fugle/marketdata` | `vX.Y.Z-rc.N` |
+| Bindings | `js/package.json`, `[workspace.package]` in `Cargo.toml`, `py/pyproject.toml` (PEP 440 spelling) | PyPI `fugle-marketdata`, npm `@fugle/marketdata` | `vX.Y.Z` or `vX.Y.Z-rc.N` |
 | UniFFI | `uniffi/Cargo.toml`, `<Version>` in the `.csproj`, the Gradle `projectVersion` default | NuGet `Fugle.MarketData`, Go `github.com/fugle-dev/fugle-marketdata-go`, C++ tarballs | none of its own |
-| Rust crates | `core/Cargo.toml`, `rust/Cargo.toml`, the `marketdata-core` alias in `Cargo.toml` | crates.io `fugle-marketdata-core`, `fugle-marketdata` | `rust-vX.Y.Z-rc.N` |
+| Rust crates | `core/Cargo.toml`, `rust/Cargo.toml`, the `marketdata-core` alias in `Cargo.toml` | crates.io `fugle-marketdata-core`, `fugle-marketdata` | `rust-vX.Y.Z` or `rust-vX.Y.Z-rc.N` |
 
 ```bash
 python3 scripts/release-versions.py check
@@ -31,11 +31,13 @@ edited by the script; it only tells you which generator to run.
 
 ## Rules
 
-- **Only release candidates (`X.Y.Z-rc.N`) may be published, on every
-  registry.** `scripts/release-versions.py` rejects any other bindings, UniFFI
-  or Rust version before anything is built, and each publish workflow checks
-  again. There is no flag to bypass this; a stable release needs a reviewed
-  change to `RC_ONLY` in that script and to the publish workflow guards.
+- **Only stable versions (`X.Y.Z`) and release candidates (`X.Y.Z-rc.N`) may
+  be published, on every registry.** Alpha and beta versions may not.
+  `scripts/release-versions.py` rejects any other bindings, UniFFI or Rust
+  version before anything is built (`bump` refuses to write one, and also
+  refuses a version lower than the current one), and each publish workflow
+  checks again with the same pattern (`RELEASABLE` in the script; its tests
+  fail if a workflow's copy drifts).
 
 - A `v*` tag releases the **bindings** track and must equal the bindings
   version. The Release workflow rejects anything else.
@@ -46,8 +48,12 @@ edited by the script; it only tells you which generator to run.
 - Pre-releases use `-rc.N`. They are published to the real registries on
   channels users never get by default: pip needs `--pre`, npm uses the `next`
   dist-tag, NuGet needs `--prerelease`, Go needs an explicit version.
+- Stable versions go to the default channel of every registry: pip and NuGet
+  pick them without flags, npm puts them on `latest`, Go on `@latest`, and
+  the GitHub Release is marked as the latest release.
 - The npm workflow refuses to put a pre-release on `latest` or a stable
-  version on `next`.
+  version on `next`. The channel follows the **bindings** version; the UniFFI
+  version may be stable while the bindings version is an rc, or the reverse.
 - Each registry is opt-in through a repository variable (Settings → Secrets
   and variables → Actions → Variables): `PUBLISH_PYPI`, `PUBLISH_NPM`,
   `PUBLISH_NUGET`, `PUBLISH_GO` and `PUBLISH_JAVA`, each set to `true`. A tag
@@ -143,6 +149,35 @@ Nothing is published, no tag is needed, and no GitHub Release is created. The
 **Rehearsal summary** job fails if any step would have failed. Registry
 credentials are not needed for a rehearsal.
 
+A rehearsal resolves the version currently in the manifests, so on `main`
+during the release-candidate phase it rehearses an rc.
+
+### Rehearsing a stable release
+
+To exercise the stable path (`channel=stable`, npm `latest`, the publish
+guards with `3.0.0` / `1.0.0`, `require-releasable` for the crates) before
+the version PR merges, rehearse on a throwaway branch that is never merged
+and never tagged:
+
+```bash
+git switch -c rehearsal/stable origin/main
+python3 scripts/release-versions.py bump --bindings 3.0.0 --uniffi 1.0.0 --rust 0.9.0
+(cd js && npm run build:debug && npm install --package-lock-only)
+cargo update --workspace
+python3 scripts/release-versions.py check
+git commit -am "chore: stable release rehearsal (do not merge)"
+git push -u origin rehearsal/stable
+gh workflow run release.yml --ref rehearsal/stable
+gh workflow run release-rust.yml --ref rehearsal/stable
+# when both are green
+git push origin --delete rehearsal/stable
+```
+
+Check the **Resolve versions** summary (`3.0.0 (stable)`, npm tag `latest`)
+and that **Publish to npm** ran `npm publish --dry-run --tag latest`. A
+rehearsal cannot cover what only a real release does: moving `latest`,
+marking the GitHub Release as latest, and Verify Release.
+
 To check that the release gate still holds back the GitHub Release when an
 enabled registry was not published, skip one registry's publish job:
 
@@ -171,8 +206,9 @@ has no effect on a tag push.
    This rewrites the nine manifests plus `docs/INSTALL.md`,
    `bindings/go/README.md` and the title line of `MIGRATION-0.9.md`, verifies
    them the way `check` does, and restores every file if anything disagrees.
-   Only release-candidate versions are accepted. A full `check` fails until
-   step 2 is done; that is expected.
+   Only stable and release-candidate versions are accepted. A full `check`
+   fails until step 2 is done; that is expected. For a stable release, see
+   [Releasing a stable version](#releasing-a-stable-version) first.
 2. Regenerate the files the script deliberately does not touch, in the order
    it prints at the end:
 
@@ -206,8 +242,52 @@ has no effect on a tag push.
 6. If the run is red, see [Finishing a partial release](#finishing-a-partial-release).
 7. **Verify Release** starts automatically once the Release run succeeds. It
    installs each package from its registry on Linux, macOS and Windows and
-   constructs a client. It also checks that the npm pre-release did not land
-   on `latest`.
+   constructs a client. It also checks the default channels: npm `latest`
+   (stable) or `next` (release candidate, which must not be on `latest`), and
+   what a plain `pip install fugle-marketdata` resolves to (the stable
+   version, or for a release candidate anything but it).
+
+## Releasing a stable version
+
+The steps are the ones above, with explicit versions instead of `rc`. For
+3.0 (decided in #301) that is:
+
+```bash
+python3 scripts/release-versions.py bump --bindings 3.0.0 --uniffi 1.0.0 --rust 0.9.0 --dry-run
+python3 scripts/release-versions.py bump --bindings 3.0.0 --uniffi 1.0.0 --rust 0.9.0
+```
+
+The same version PR also changes the wording that only fits a pre-release.
+None of these are version slots, so neither `bump` nor `check` touches them:
+
+- `py/pyproject.toml`: classifier `Development Status :: 5 - Production/Stable`.
+- `py/README.md`, `js/README.md`, `bindings/csharp/README.md`: the install
+  lines that need `--pre`, `@next` or `--prerelease`.
+- `docs/INSTALL.md`: the "Pre-release install" column, the paragraphs about
+  pre-releases, and "pip installs 2.x instead of 3.x" (missing `--pre`).
+- `uniffi/Cargo.toml`: the `(EXPERIMENTAL)` description and the
+  `[package.metadata]` alpha status, and the comment about its 0.x track.
+  C++ stays experimental in its own docs.
+- `SECURITY.md`: the supported-versions note that fixes ship in the next rc.
+
+Rehearse on a throwaway branch before the version PR merges (see
+[Rehearsing a stable release](#rehearsing-a-stable-release)). Tag `v3.0.0`
+after it merges, and `rust-v0.9.0` for the crates.
+
+### Rolling back a stable release
+
+A published version number can never be reused on PyPI, npm or crates.io,
+so a bad stable release is withdrawn from the default channel and fixed by
+the next version. Do not delete or move the tag.
+
+| Registry | Withdraw the default | Effect |
+|---|---|---|
+| npm | `npm dist-tag add @fugle/marketdata@1.8.0 latest` (the last 1.x; check `npm view @fugle/marketdata versions`), optionally `npm deprecate @fugle/marketdata@3.0.0 "<reason>"` | `npm install @fugle/marketdata` gets 1.x again; `@3.0.0` still installs. Only the main package needs it: the platform packages are pinned by it. |
+| PyPI | pypi.org → `fugle-marketdata` → Manage → Releases → 3.0.0 → Options → Yank, with a reason | `pip install fugle-marketdata` resolves to 2.8.x again; `==3.0.0` still installs, with a warning. |
+| NuGet | nuget.org → `Fugle.MarketData` → Manage → Listing → unlist 1.0.0 | No longer offered by search or a version-less `dotnet add package`; existing references still restore. |
+| Go | In `fugle-dev/fugle-marketdata-go`, add `retract v1.0.0 // <reason>` to `go.mod` and tag a new version (`v1.0.1`) | `go get ...@latest` skips v1.0.0; the module proxy keeps serving it to anyone who pins it. |
+| crates.io | `cargo yank --version 0.9.0 fugle-marketdata` (and `fugle-marketdata-core`) | New lockfiles skip it; existing ones keep it. Reversible with `--undo`. |
+| GitHub Release | `gh release edit v3.0.0 --prerelease` | Stops showing as the latest release. |
 
 ## Finishing a partial release
 

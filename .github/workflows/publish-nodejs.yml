@@ -85,15 +85,19 @@ jobs:
           fi
           echo "Publishing over OIDC; no token auth line in $npmrc."
 
-      # Release policy: only release candidates (X.Y.Z-rc.N) may be published. See scripts/release-versions.py.
-      # Release candidates go to `next` only, never `latest`.
+      # Release policy: only stable versions (X.Y.Z) and release candidates (X.Y.Z-rc.N) may be published.
+      # Same pattern as RELEASABLE in scripts/release-versions.py. A release candidate goes to `next`
+      # only, never `latest`; a stable version to `latest` only. Runs in a dry run too.
       - name: Guard version and dist-tag
+        env:
+          NPM_TAG: ${{ inputs.npm_tag }}
         run: |
           VERSION=$(node -p "require('./js/package.json').version")
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]] \
-            || { echo "::error::$VERSION is not a release candidate; only X.Y.Z-rc.N may be published"; exit 1; }
-          [[ "${{ inputs.npm_tag }}" == "next" ]] \
-            || { echo "::error::Release candidates are published to the next dist-tag only, not ${{ inputs.npm_tag }}"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] \
+            || { echo "::error::$VERSION is neither a stable version (X.Y.Z) nor a release candidate (X.Y.Z-rc.N); it may not be published"; exit 1; }
+          if [[ "$VERSION" == *-rc.* ]]; then EXPECTED=next; else EXPECTED=latest; fi
+          [[ "$NPM_TAG" == "$EXPECTED" ]] \
+            || { echo "::error::$VERSION is published to the $EXPECTED dist-tag only, not $NPM_TAG"; exit 1; }
 
       - name: Download binding artifacts
         uses: actions/download-artifact@v4

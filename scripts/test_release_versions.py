@@ -24,6 +24,7 @@ import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name("release-versions.py")
+ROOT = SCRIPT.parent.parent
 spec = importlib.util.spec_from_file_location("release_versions", SCRIPT)
 rv = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = rv  # dataclasses resolve annotations through sys.modules
@@ -188,11 +189,28 @@ class TestNextVersion(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not an rc"):
             rv.next_version("bindings", "3.0.0", "rc")
 
-    def test_rc_only_rejects_stable_and_other_prereleases(self):
-        self.assertTrue(rv.RC_ONLY)
-        for bad in ("3.0.0", "3.0.0-beta.1"):
-            with self.assertRaisesRegex(ValueError, "not a release candidate"):
+    def test_stable_versions_are_accepted(self):
+        self.assertEqual(rv.next_version("bindings", "3.0.0-rc.16", "3.0.0"), "3.0.0")
+        self.assertEqual(rv.next_version("rust", "0.9.0-rc.13", "0.9.0"), "0.9.0")
+        # the UniFFI track leaves 0.x for its first stable release
+        self.assertEqual(rv.next_version("uniffi", "0.2.0-rc.14", "1.0.0"), "1.0.0")
+        # and after a stable release, the next line starts with an rc again
+        self.assertEqual(rv.next_version("bindings", "3.0.0", "3.0.1-rc.1"), "3.0.1-rc.1")
+        self.assertEqual(rv.next_version("bindings", "3.0.0", "3.1.0"), "3.1.0")
+
+    def test_alpha_and_beta_are_not_publishable(self):
+        for bad in ("3.0.0-beta.1", "3.0.0-alpha.2"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "may not be published"):
                 rv.next_version("bindings", "3.0.0-rc.4", bad)
+
+    def test_lower_version_is_rejected(self):
+        for current, requested in (("3.0.0", "3.0.0-rc.17"), ("3.0.0-rc.4", "3.0.0-rc.3"), ("0.2.0-rc.3", "0.1.0")):
+            with self.subTest(current=current, requested=requested), self.assertRaisesRegex(ValueError, "lower than the current"):
+                rv.next_version("bindings", current, requested)
+
+    def test_precedence(self):
+        order = ["0.2.0-rc.14", "1.0.0-alpha.1", "1.0.0-beta.1", "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0", "1.0.1-rc.1", "1.10.0"]
+        self.assertEqual(sorted(reversed(order), key=rv.precedence), order)
 
     def test_garbage_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "not a supported SemVer"):
@@ -294,6 +312,86 @@ class TestCheck(Case):
         code, out = self.run_cli("resolve", "--tag", f"v{BINDINGS}")
         self.assertEqual(code, 1)
         self.assertIn("npm run build:debug", out)
+
+
+class TestResolve(Case):
+    """The values release.yml and verify-release.yml branch on: rc -> prerelease/next, stable -> stable/latest."""
+
+    def resolve(self, tag: str) -> tuple[int, str, dict[str, str]]:
+        gh_out = self.root / "github_output"
+        code, out = self.run_cli("resolve", "--tag", tag, "--github-output", str(gh_out))
+        values = dict(line.split("=", 1) for line in gh_out.read_text().splitlines()) if gh_out.exists() else {}
+        return code, out, values
+
+    def test_release_candidate_goes_to_the_prerelease_channel(self):
+        write_repo(self.root)
+        code, out, values = self.resolve(f"refs/tags/v{BINDINGS}")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            values,
+            {
+                "version": BINDINGS,
+                "python_version": "3.0.0rc4",
+                "uniffi_version": UNIFFI,
+                "rust_version": RUST,
+                "channel": "prerelease",
+                "npm_tag": "next",
+            },
+        )
+
+    def test_stable_release_goes_to_the_default_channel(self):
+        write_repo(self.root, "3.0.0", "0.9.0", "1.0.0")
+        code, out, values = self.resolve("v3.0.0")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            values,
+            {
+                "version": "3.0.0",
+                "python_version": "3.0.0",
+                "uniffi_version": "1.0.0",
+                "rust_version": "0.9.0",
+                "channel": "stable",
+                "npm_tag": "latest",
+            },
+        )
+
+    def test_channel_follows_the_bindings_track(self):
+        # A bindings rc may ship an already-stable UniFFI version, and the reverse.
+        for bindings, uniffi, channel in (("3.0.1-rc.1", "1.0.0", "prerelease"), ("3.0.1", "1.0.1-rc.1", "stable")):
+            with self.subTest(bindings=bindings, uniffi=uniffi):
+                write_repo(self.root, bindings, RUST, uniffi)
+                code, out, values = self.resolve(f"v{bindings}")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(values["channel"], channel)
+                (self.root / "github_output").unlink()
+
+    def test_tag_must_equal_the_bindings_version(self):
+        write_repo(self.root, "3.0.0", "0.9.0", "1.0.0")
+        code, out, values = self.resolve("v3.0.0-rc.16")
+        self.assertEqual(code, 1)
+        self.assertIn("does not match the bindings version 3.0.0", out)
+        self.assertEqual(values, {})
+
+    def test_beta_is_not_publishable(self):
+        for bindings, uniffi, track in (("3.0.0-beta.1", UNIFFI, "bindings"), (BINDINGS, "1.0.0-beta.1", "uniffi")):
+            with self.subTest(track=track):
+                write_repo(self.root, bindings, RUST, uniffi)
+                code, out, values = self.resolve(f"v{bindings}")
+                self.assertEqual(code, 1)
+                self.assertIn(f"[{track}]", out)
+                self.assertIn("may not be published", out)
+                self.assertEqual(values, {})
+
+
+class TestRequireReleasable(Case):
+    def test_rust_track(self):
+        for rust, expected in (("0.9.0-rc.3", 0), ("0.9.0", 0), ("0.9.0-beta.1", 1)):
+            with self.subTest(rust=rust):
+                write_repo(self.root, rust=rust)
+                code, out = self.run_cli("require-releasable", "--track", "rust")
+                self.assertEqual(code, expected, out)
+                if expected:
+                    self.assertIn("[rust] core/Cargo.toml = '0.9.0-beta.1' may not be published", out)
 
 
 class TestMigrationHistory(Case):
@@ -432,13 +530,73 @@ class TestBump(Case):
         self.assertIn("3.0.0rc4 -> 3.0.0rc5", out)
         self.assertIn("Dry run: nothing written.", out)
 
-    def test_rc_only_refuses_stable_before_touching_anything(self):
+    def test_refuses_beta_before_touching_anything(self):
         write_repo(self.root)
         before = snapshot(self.root)
-        code, out = self.run_cli("bump", "--bindings", "3.0.0", "--uniffi", "rc")
+        code, out = self.run_cli("bump", "--bindings", "rc", "--uniffi", "0.3.0-beta.1")
         self.assertEqual(code, 1)
-        self.assertIn("'3.0.0' is not a release candidate", out)
+        self.assertIn("'0.3.0-beta.1' may not be published", out)
         self.assertEqual(snapshot(self.root), before)
+
+    def test_refuses_lower_version_before_touching_anything(self):
+        write_repo(self.root, "3.0.0", "0.9.0", "1.0.0")
+        before = snapshot(self.root)
+        code, out = self.run_cli("bump", "--bindings", "3.0.0-rc.17")
+        self.assertEqual(code, 1)
+        self.assertIn("'3.0.0-rc.17' is lower than the current version '3.0.0'", out)
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_rc_keyword_after_a_stable_release_needs_an_explicit_version(self):
+        write_repo(self.root, "3.0.0", "0.9.0", "1.0.0")
+        code, out = self.run_cli("bump", "--bindings", "rc")
+        self.assertEqual(code, 1)
+        self.assertIn("is not an rc; pass an explicit version", out)
+        code, out = self.run_cli("bump", "--bindings", "3.0.1-rc.1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.versions()["bindings"], "3.0.1-rc.1")
+
+    def test_stable_release_all_tracks(self):
+        """rc -> stable for every track, with the UniFFI track's jump to 1.0.0; then check and resolve."""
+        write_repo(self.root)
+        code, out = self.run_cli("bump", "--bindings", "3.0.0", "--rust", "0.9.0", "--uniffi", "1.0.0")
+        self.assertEqual(code, 0, out)
+        self.assertIn("uniffi    0.2.0-rc.3 -> 1.0.0", out)
+        self.assertEqual(self.versions(), {"bindings": "3.0.0", "rust": "0.9.0", "uniffi": "1.0.0"})
+        self.assertEqual(rv.check(rv.collect()), [])
+        self.assertEqual(rv.toml("py/pyproject.toml")["project"]["version"], "3.0.0")
+        self.assertIn("<Version>1.0.0</Version>", rv.read("bindings/csharp/MarketdataUniffi/MarketdataUniffi.csproj"))
+        self.assertIn('getOrElse("1.0.0")', rv.read("bindings/java/build.gradle.kts"))
+        # docs carry the stable spellings, with nothing left of the rc
+        install = rv.read("docs/INSTALL.md")
+        self.assertIn("| Bindings | Python, Node.js | `3.0.0` (PyPI spells it `3.0.0`) |", install)
+        self.assertIn("| UniFFI | C#, Go, C++ | `1.0.0` |", install)
+        self.assertIn("| Rust crates | Rust | `0.9.0` |", install)
+        self.assertEqual(install.count("fugle-marketdata==3.0.0`"), 1)  # the prose mention keeps its backtick
+        self.assertIn('fugle-marketdata==3.0.0"', install)
+        self.assertIn("go get github.com/fugle-dev/fugle-marketdata-go@v1.0.0\n", install)
+        self.assertIn("\nVERSION=1.0.0\n", install)
+        self.assertIn("\nTAG=v3.0.0     # the bindings release", install)
+        self.assertNotIn("rc", install.replace("bindings release", ""))
+        migration = rv.read("MIGRATION-0.9.md")
+        self.assertEqual(migration.split("\n", 1)[0], "# Migrating to 0.9.0 (bindings 3.0.0, uniffi 1.0.0)")
+        self.assertIn("3.0.0-rc.1 to rc.4 dropped all of these", migration)  # history untouched
+        go_readme = rv.read("bindings/go/README.md")
+        self.assertIn("fugle-marketdata-go@v1.0.0\n", go_readme)
+        self.assertIn("/tmp/go-module 1.0.0\n", go_readme)
+
+        # Regenerate the generated files as the printed next steps would.
+        (self.root / "js/index.js").write_text(index_js("3.0.0"))
+        (self.root / "js/package-lock.json").write_text(
+            json.dumps({"name": "@fugle/marketdata", "version": "3.0.0", "packages": {"": {"version": "3.0.0"}}})
+        )
+        (self.root / "Cargo.lock").write_text(cargo_lock("3.0.0", "0.9.0", "1.0.0"))
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 0, out)
+        code, out = self.run_cli("resolve", "--tag", "v3.0.0")
+        self.assertEqual(code, 0, out)
+        self.assertIn("channel=stable\nnpm_tag=latest", out)
+        code, out = self.run_cli("require-releasable", "--track", "rust")
+        self.assertEqual(code, 0, out)
 
     def test_refuses_when_manifests_already_disagree(self):
         write_repo(self.root)
@@ -586,6 +744,27 @@ class TestAgainstRealRepo(unittest.TestCase):
         for slot in rv.DOC_SLOTS:
             with self.subTest(slot=slot.label):
                 self.assertTrue(rv.slot_values(rv.read(slot.path), slot), f"{slot.label} no longer matches {slot.path}")
+
+    def test_stable_release_bump_plan(self):
+        """The 3.0 GA versions (#301) can be planned against the real tree; nothing is written."""
+        current = rv.track_versions(rv.collect())
+        targets = {"bindings": "3.0.0", "rust": "0.9.0", "uniffi": "1.0.0"}
+        for track, version in targets.items():
+            self.assertEqual(rv.next_version(track, current[track], version), version)
+        texts, edits = rv.plan_edits(targets, current)
+        self.assertEqual({e.new for e in edits}, {"3.0.0", "0.9.0", "1.0.0"})
+        for slot in rv.MANIFEST_SLOTS + rv.DOC_SLOTS:
+            with self.subTest(slot=slot.label):
+                self.assertEqual(set(rv.slot_values(texts[slot.path], slot)), {slot.expected(targets)})
+
+    def test_publish_workflows_guard_with_the_same_pattern(self):
+        """The publish workflows repeat RELEASABLE in bash; a stale copy would let them disagree with resolve."""
+        workflows = ROOT / ".github/workflows"
+        for name in ("publish-nodejs.yml", "publish-nuget.yml", "publish-go.yml", "publish-java.yml"):
+            with self.subTest(workflow=name):
+                text = (workflows / name).read_text()
+                self.assertIn(f"=~ {rv.RELEASABLE.pattern} ]]", text)
+                self.assertNotIn("-rc\\.[0-9]+$", text)  # the rc-only guard is gone
 
 
 if __name__ == "__main__":

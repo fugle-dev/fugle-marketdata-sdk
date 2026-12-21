@@ -34,6 +34,8 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       python_version: ${{ steps.v.outputs.python_version }}
       uniffi_version: ${{ steps.v.outputs.uniffi_version }}
+      channel: ${{ steps.v.outputs.channel }}
+      npm_tag: ${{ steps.v.outputs.npm_tag }}
     steps:
       - id: t
         run: echo "tag=${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}" >> "$GITHUB_OUTPUT"
@@ -74,6 +76,32 @@ jobs:
             echo "Attempt $i failed, retrying in 30s"; sleep 30
           done
           exit 1
+
+      # What `pip install fugle-marketdata` picks with no version and no --pre:
+      # a stable release must be the default, a release candidate never.
+      - name: Check default resolution
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        env:
+          PY_VERSION: ${{ needs.resolve.outputs.python_version }}
+          CHANNEL: ${{ needs.resolve.outputs.channel }}
+        run: |
+          default_version() {
+            pip install --dry-run --no-deps --ignore-installed --no-cache-dir --quiet --report - fugle-marketdata \
+              | python -c 'import json,sys; print(json.load(sys.stdin)["install"][0]["metadata"]["version"])'
+          }
+          if [[ "$CHANNEL" == "stable" ]]; then
+            # The index can lag behind the upload; wait for it to list the new version.
+            for i in $(seq 1 20); do
+              GOT=$(default_version) && [[ "$GOT" == "$PY_VERSION" ]] && break
+              echo "pip resolves fugle-marketdata to ${GOT:-nothing} (attempt $i), retrying in 30s"; sleep 30
+            done
+            [[ "$GOT" == "$PY_VERSION" ]] || { echo "::error::pip install fugle-marketdata resolves to $GOT, not the stable release $PY_VERSION"; exit 1; }
+          else
+            GOT=$(default_version)
+            [[ "$GOT" != "$PY_VERSION" ]] || { echo "::error::pip install fugle-marketdata without --pre resolves to the prerelease $PY_VERSION"; exit 1; }
+          fi
+          echo "OK: pip install fugle-marketdata resolves to $GOT ($CHANNEL release $PY_VERSION)"
 
       - name: Import and construct clients
         shell: bash
@@ -144,8 +172,10 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          # `latest` for a stable release, `next` for a release candidate, as resolved
+          # by scripts/release-versions.py and used by the publish job.
+          EXPECTED_TAG: ${{ needs.resolve.outputs.npm_tag }}
         run: |
-          EXPECTED_TAG=$([[ "$VERSION" == *-* ]] && echo next || echo latest)
           # The registry's metadata cache can lag several minutes behind a
           # publish, so wait for the new dist-tag before judging it.
           for i in $(seq 1 20); do
