@@ -25,20 +25,20 @@ use tungstenite::protocol::CloseFrame;
 pub(crate) const AUTH_REJECTED_CODE: i32 = 1000;
 
 /// The server's auth-phase `error` code an account at its connection limit
-/// is refused with, before the Close [`CONNECTION_LIMIT_CLOSE_CODE`]
-/// (fugle-realtime !640). The server also uses `1003` for any failed request
-/// validation (an empty API key, say), so only `1003` with the message
+/// is refused with, before the Close [`CONNECTION_LIMIT_CLOSE_CODE`]. The
+/// server also uses `1003` for any failed request validation (an empty API
+/// key, say), so only `1003` with the message
 /// [`CONNECTION_LIMIT_MESSAGE`] is [`MarketDataError::ConnectionLimit`]
 /// (#300).
 const CONNECTION_LIMIT_ERROR_CODE: i32 = 1003;
 
 /// The Close code (`1013`, Try Again Later) the server ends a connection
-/// over the limit with, after `error{1003}` (fugle-realtime !640).
+/// over the limit with, after `error{1003}`.
 const CONNECTION_LIMIT_CLOSE_CODE: u16 = 1013;
 
 /// The server's wording for the connection limit: the message of its
-/// `error{1003}` (fugle-realtime !640) and, before that change, the reason
-/// of its `Close(1001)`. Neither code alone means the limit — `1003` is any
+/// `error{1003}` and, on an older server, the reason of its `Close(1001)`.
+/// Neither code alone means the limit — `1003` is any
 /// failed validation, `1001` also a restart or a missing auth request — so
 /// this text is what tells them apart.
 const CONNECTION_LIMIT_MESSAGE: &str = "Maximum number of connections reached";
@@ -52,8 +52,8 @@ pub(crate) const AUTH_FAILED_CLOSE_TIMEOUT: Duration = Duration::from_millis(500
 /// The error for a stream that closed before the auth handshake reached an
 /// outcome. A Close frame's code and reason are part of the message (#292).
 /// A connection refused for the account's connection limit — `Close(1013)`,
-/// or `Close(1001, "Maximum number of connections reached")` from a server
-/// without fugle-realtime !640 — is [`MarketDataError::ConnectionLimit`]
+/// or `Close(1001, "Maximum number of connections reached")` from an older
+/// server — is [`MarketDataError::ConnectionLimit`]
 /// (#300); any other is `ConnectionError`. Shared by the async and sync
 /// clients.
 ///
@@ -616,7 +616,7 @@ mod tests {
     }
 
     /// `error{1003}` with the limit message is the server's connection-limit
-    /// refusal (fugle-realtime !640): a failure of the attempt like the codes
+    /// refusal: a failure of the attempt like the codes
     /// above, reported as `ConnectionLimit` (#300). `1003` with any other
     /// message is a failed validation, `ConnectionError`.
     #[test]

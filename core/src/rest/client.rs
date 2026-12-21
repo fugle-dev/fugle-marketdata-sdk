@@ -951,9 +951,9 @@ mod tests {
         assert!(!msg.contains("base_url"), "{msg}");
         assert!(msg.ends_with("'https://api.fugle.tw/marketdata'."), "{msg}");
         let ok = RestClient::new(Auth::SdkToken("t".to_string()))
-            .try_base_url_worded("https://staging.fugle.tw/marketdata", NODE_WORDING)
+            .try_base_url_worded("https://staging.example.com/marketdata", NODE_WORDING)
             .unwrap();
-        assert_eq!(ok.resolved_base_url(), "https://staging.fugle.tw/marketdata/v1.0");
+        assert_eq!(ok.resolved_base_url(), "https://staging.example.com/marketdata/v1.0");
     }
 
     #[test]
@@ -975,11 +975,11 @@ mod tests {
     #[test]
     fn test_try_base_url_accepts_host_prefix() {
         let client = RestClient::new(Auth::SdkToken("t".to_string()))
-            .try_base_url("https://staging.fugle.tw/marketdata")
+            .try_base_url("https://staging.example.com/marketdata")
             .expect("host + prefix is the accepted form");
         assert_eq!(
             client.resolved_base_url(),
-            "https://staging.fugle.tw/marketdata/v1.0"
+            "https://staging.example.com/marketdata/v1.0"
         );
     }
 

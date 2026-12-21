@@ -27,9 +27,9 @@ public class WebSocketUrlTest {
         try (FugleWebSocketClient client = FugleWebSocketClient.builder()
                 .apiKey("the-key")
                 .futopt()
-                .baseUrl("wss://staging.fugle.tw/marketdata")
+                .baseUrl("wss://staging.example.com/marketdata")
                 .build()) {
-            assertEquals("wss://staging.fugle.tw/marketdata/v1.1/futopt/streaming", client.url());
+            assertEquals("wss://staging.example.com/marketdata/v1.1/futopt/streaming", client.url());
         }
     }
 
@@ -39,7 +39,7 @@ public class WebSocketUrlTest {
 
         try (FugleWebSocketClient client = FugleWebSocketClient.builder()
                 .apiKey("the-key")
-                .baseUrl("wss://staging.fugle.tw/marketdata/v1.0")
+                .baseUrl("wss://staging.example.com/marketdata/v1.0")
                 .build()) {
             FugleException e = assertThrows(FugleException.class, client::url);
             assertEquals(Integer.valueOf(1004), e.getCode());

@@ -34,10 +34,10 @@ public class WebSocketUrlTests
         using var client = Client(new FugleMarketData.WebSocketClientOptions
         {
             Endpoint = FugleMarketData.WebSocketEndpoint.FutOpt,
-            BaseUrl = "wss://staging.fugle.tw/marketdata",
+            BaseUrl = "wss://staging.example.com/marketdata",
             Versions = new FugleMarketData.WebsocketClient.WebsocketVersionOptions { FutOpt = "v1.0" },
         });
-        Assert.AreEqual("wss://staging.fugle.tw/marketdata/v1.0/futopt/streaming", client.Url);
+        Assert.AreEqual("wss://staging.example.com/marketdata/v1.0/futopt/streaming", client.Url);
     }
 
     [TestMethod]
@@ -45,7 +45,7 @@ public class WebSocketUrlTests
     {
         using var client = Client(new FugleMarketData.WebSocketClientOptions
         {
-            BaseUrl = "wss://staging.fugle.tw/marketdata/v1.0",
+            BaseUrl = "wss://staging.example.com/marketdata/v1.0",
         });
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(() => client.Url);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);

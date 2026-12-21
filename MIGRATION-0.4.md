@@ -215,7 +215,7 @@ let futopt = WebSocketClient::new(factory.futopt().build());
 
 // Custom base (staging / proxy / mock server) — both endpoints share it:
 let factory = WebSocketFactory::new(AuthRequest::with_api_key("k"))
-    .base_url("wss://staging.fugle.tw/marketdata");
+    .base_url("wss://staging.example.com/marketdata");
 let stock = WebSocketClient::new(factory.stock().build());
 ```
 

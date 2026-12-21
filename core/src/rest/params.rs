@@ -6,9 +6,8 @@
 //!
 //! The source of truth is Fugle's public API documentation
 //! (developer.fugle.tw); keys it does not list are not in the table. To find
-//! drift, compare the table with fugle-realtime's OpenAPI specification,
-//! leaving out the items marked `x-internal`. The tests in this module keep
-//! the builders and the table in step.
+//! drift, compare the table with that documentation. The tests in this module
+//! keep the builders and the table in step.
 //!
 //! **Keys only, never values.** Accepted values differ between endpoints
 //! (`type=oddlot` is case-sensitive, `session` is `afterhours` on the

@@ -282,7 +282,7 @@ artifacts built from `Cargo.lock` no longer contain them:
 
 - **Rust, Node types**: `FutOptHistoricalCandlesResponse` gains optional
   `strikePrice` / `callPut`. An option query on `futopt.historical.candles()`
-  (`strikePrice` + `callPut`, fugle-realtime #727) echoes them at the top
+  (`strikePrice` + `callPut`) echoes them at the top
   level; futures responses have neither. The request side already took both
   in every binding (Node `RestFutOptHistoricalCandlesParams`, Python
   `strike_price` / `call_put`, UniFFI `FutOptHistoricalCandlesParams`, C#
@@ -296,11 +296,10 @@ artifacts built from `Cargo.lock` no longer contain them:
 ## [Bindings 3.0.0-rc.13 / core 0.9.0-rc.11 / uniffi 0.2.0-rc.11] - 2026-10-06
 
 > **Server dependency:** the `futopt.historical.daily()` `contractMonth`
-> param follows fugle-realtime #897 / #727 (MR !722, !725, !726, !735),
-> which this release ships ahead of. Until those are live in production, the
-> production server ignores `contractMonth` (every contract month comes
-> back, and the response has no `contractMonth`) and answers a contract code
-> in the path with 404 rather than 400.
+> param needs server support that this release ships ahead of. Against a
+> server without it, `contractMonth` has no effect (every contract month
+> comes back, and the response has no `contractMonth`) and a contract code
+> in the path is an error.
 
 ### Added
 
@@ -325,7 +324,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   `product` (C# `GetDaily` / `DailySync`, Go `GetDaily` / `DailySync`, Java
   `getDaily` / `dailySync`, C++ `daily_sync`) (C#'s FubonNeo-style `FutOpt.Historical.Daily(symbol, …)` keeps
   its name).
-- **Node types**: `FutOptDailyData` follows the standby payload. `exchange`
+- **Node types**: `FutOptDailyData` follows the server payload. `exchange`
   and `volume` are always present; `openPrice` / `highPrice` / `lowPrice` /
   `closePrice` / `change` / `changePercent` / `openInterest` /
   `settlementPrice` are `number | null` (null on untraded and spread rows);
@@ -1516,7 +1515,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   error names the method, the nearest accepted spelling when there is one,
   and every accepted keyword. As for Node below, only
   `stock.corporate_actions.capital_changes` / `listing_applicants` already
-  failed on an unknown keyword (their backend answers 400); every other
+  failed on an unknown keyword; every other
   method used to succeed with the wrong data. Every extra keyword is now resolved through
   core's table of the server's parameters, so the spellings the 2.x SDK and
   developer.fugle.tw use work as they did before 3.0: the API's names
@@ -1534,14 +1533,14 @@ artifacts built from `Cargo.lock` no longer contain them:
   default to `None` instead of `False`; `True` / `False` mean what they did.
 - **Node: the object form of every REST method rejects a key the endpoint
   does not accept** (#164; [migration guide §17](MIGRATION-0.9.md#17-rest-query-parameters-checked-against-the-servers-table)).
-  Keys are checked against core's table of the
-  server's DTOs before the request is sent; an unknown key rejects with
+  Keys are checked against core's table of the endpoint's documented
+  parameters before the request is sent; an unknown key rejects with
   `code` 1005 (`sourceKind: 'client'`) and a message that names the
   endpoint, a "did you mean" when the key differs only in case or
   underscores, and the accepted keys. Values are still sent as given. For
   `stock.corporateActions.capitalChanges` / `listingApplicants` the call
-  failed already, because their backend answers 400 to any unknown key; the
-  rejection is now the client's (code 1005, `status: null`) instead of the
+  failed already on any unknown key; the rejection is now the client's
+  (code 1005, `status: null`) instead of the
   server's (code 2003, `status: 400`), with a clearer message. Every other
   endpoint used to forward the key and the server ignored it, so a typo
   (`isTrail`, `oddlot`, `prodcut`) silently returned the unfiltered data; it
@@ -1588,9 +1587,10 @@ artifacts built from `Cargo.lock` no longer contain them:
   - **C#, Go, Java, C++**: `GetBb` / `BbSync` / `bb_sync` drop the trailing
     `stddev` argument.
 - **All languages: the corporate-actions methods no longer take `date`**
-  (#168; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-server-never-read)). Measured against prod: `capital-changes` and `listing-applicants`
-  answer `?date=` with 400 `property date should not exist`, and `dividends`
-  ignores it and returns the default range. Use `start_date` / `end_date`.
+  (#168; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-server-never-read)).
+  It is not a parameter of these endpoints: on `capital-changes` and
+  `listing-applicants` it made the call fail with HTTP 400, and on `dividends`
+  it had no effect (the default range came back). Use `start_date` / `end_date`.
   - **Rust**: `CapitalChangesRequestBuilder::date`, `DividendsRequestBuilder::date`
     and `ListingApplicantsRequestBuilder::date` are removed.
   - **Python**: `capital_changes()` / `dividends()` / `listing_applicants()`
@@ -2216,10 +2216,10 @@ artifacts built from `Cargo.lock` no longer contain them:
   dropped by the SDK per `messageOverflow`, counted in
   `messagesDroppedTotal()` and reported on the error queue (#46).
 
-> **Release order:** the `futopt/historical` changes below follow
-> fugle-realtime #727. Publish this release only after #727 is live in
-> production; against the old server, `session=afterhours` is ignored and
-> after-hours queries silently return the regular session.
+> **Release order:** the `futopt/historical` changes below need server
+> support for the new endpoint shape. Against a server without it,
+> `session=afterhours` has no effect and after-hours queries silently return
+> the regular session.
 
 - **All languages**: `futopt.historical.daily()` takes a single `date`
   (Python `date=`) in place of `from` / `to`. The endpoint returns one trading
@@ -2234,7 +2234,7 @@ artifacts built from `Cargo.lock` no longer contain them:
 - **All languages**: `futopt.historical.*` after-hours now sends
   `session=afterhours` instead of `afterHours=true`, which the server ignored.
 - **Rust**: `FutOptHistoricalCandlesResponse`, `FutOptHistoricalCandle`,
-  `FutOptDailyResponse` and `FutOptDailyData` follow the #727 response shape:
+  `FutOptDailyResponse` and `FutOptDailyData` follow the new response shape:
   `product` replaces `symbol`, `session` / `contractMonth` are added, candle
   prices are optional (the `fields` param selects them), and daily rows are
   per contract month with `openPrice` / `highPrice` / … / `volumeSpread`.
@@ -2410,8 +2410,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   extra params, was truncated, or made the URL invalid — e.g.
   `industry = "24&type=ETF"` overrode `type`. Ordinary values are
   unaffected; on the wire a comma is now `%2C`, a space `+` and `!` `%21`
-  (`contractMonth=1%21`), all of which the server decodes (checked against
-  api-dev).
+  (`contractMonth=1%21`), the standard form-urlencoded encoding.
 - **All languages**: `stock.snapshot.{quotes,movers,actives}` percent-encode
   the `market` path segment, as every other path param already was.
 - **Node**: calling WebSocket `connect()` again on a client that was already
@@ -2889,9 +2888,7 @@ See [MIGRATION-0.8.md](MIGRATION-0.8.md).
   symbol in the path. The encoder reproduces `encodeURIComponent`'s reserved
   set exactly, so a symbol encodes identically here and in the Node SDK.
 
-  Measured caveat: the live gateway currently *tolerates* an unencoded
-  slash — encoded and unencoded requests return identical responses. So
-  this is correctness-by-spec and protection against any symbol containing
+  This is correctness-by-spec and protection against any symbol containing
   reserved characters, not the repair of an observed outage.
 
 ### Notes
@@ -2910,7 +2907,7 @@ See [MIGRATION-0.8.md](MIGRATION-0.8.md).
 
 ## [Rust 0.7.3] - 2026-05-16
 
-Follow-up to 0.7.2: a deeper prod sweep showed the futopt
+Follow-up to 0.7.2: a deeper live-API sweep showed the futopt
 symbol-dependent endpoints were never decode-tested because the
 after-hours session value was wrong.
 
@@ -2918,12 +2915,10 @@ after-hours session value was wrong.
 
 - **`futopt/intraday/tickers` & `futopt/intraday/products`**:
   `after_hours()` emitted `session=afterhours`, but these two endpoints
-  require the **uppercase** `session=AFTERHOURS` — lowercase is silently
-  accepted and returns **zero rows**. So `.after_hours()` on tickers/
-  products appeared to "work" while always yielding an empty list. Now
-  emit `AFTERHOURS`. (quote/ticker/candles/trades/volumes correctly keep
-  lowercase `afterhours` — the server is genuinely inconsistent across
-  endpoints; verified against prod.)
+  take the **uppercase** `session=AFTERHOURS`. So `.after_hours()` on
+  tickers/products appeared to "work" while always yielding an empty list.
+  Now emit `AFTERHOURS`. (quote/ticker/candles/trades/volumes correctly keep
+  lowercase `afterhours`: the value differs between endpoints.)
 
 ### Changed
 
@@ -2934,7 +2929,7 @@ after-hours session value was wrong.
 
 ## [Rust 0.7.2] - 2026-05-16
 
-Decode-correctness patch. A full prod-environment smoke sweep (every REST
+Decode-correctness patch. A full live-API smoke sweep (every REST
 endpoint + every WS channel, new `core/examples/prod_smoke` harness)
 surfaced response models written against the API spec rather than real
 payloads. Several endpoints were **completely unusable** before this fix.
@@ -2943,23 +2938,23 @@ payloads. Several endpoints were **completely unusable** before this fix.
 
 - **`stock/intraday/tickers` & `futopt/intraday/tickers`**: `send()`
   deserialised the body straight into `Vec<Ticker>` / `Vec<FutOptTicker>`,
-  but prod wraps the list in an envelope object
+  but the server wraps the list in an envelope object
   (`{date,type,exchange,data:[…]}`). Every call failed with
   `invalid type: map, expected a sequence`. Now decodes the envelope and
   returns `.data`. **Both endpoints were 100% broken.**
 - **`futopt/intraday/products`**: `Product.end_session` was `Option<i32>`
-  but prod sends it as the string `"1"`. New `de_opt_i32_flexible`
+  but the server sends it as the string `"1"`. New `de_opt_i32_flexible`
   deserializer accepts a JSON int, a numeric string, `null`, or `""`.
 - **`stock/historical/stats`**: `StatsResponse.change_percent` was a
-  required `f64`; prod never sends `changePercent`. Now `Option<f64>`.
+  required `f64`; the server never sends `changePercent`. Now `Option<f64>`.
 - **`stock/technical/{sma,rsi,kdj,macd,bb}`**: responses required
-  `type`/`exchange`/`market`/`timeframe`; prod returns none of them. All
+  `type`/`exchange`/`market`/`timeframe`; the server returns none of them. All
   four are now `Option`.
 - **`stock/technical/macd`**: data points expected `macd`/`signal`/
-  `histogram`; prod sends `macdLine`/`signalLine` and no histogram.
+  `histogram`; the server sends `macdLine`/`signalLine` and no histogram.
   Renamed via serde; `histogram` is now `Option<f64>`.
 - **`stock/technical/kdj`**: `KdjResponse` expected a single `period`;
-  prod returns `rPeriod`/`kPeriod`/`dPeriod`. Response fields corrected.
+  the server returns `rPeriod`/`kPeriod`/`dPeriod`. Response fields corrected.
 
 ### Added
 
@@ -3083,7 +3078,7 @@ shift. See `MIGRATION-0.6.md` for the full migration recipe.
   injected `/v1.0`; 0.6.0 does not. Code that worked in 0.5.x compiles
   against 0.6.0 but produces a 404 on first connect because the URL
   lacks `/v1.0`. Aligns with OpenAI / Stripe / AWS / Anthropic SDK
-  conventions. **READ `MIGRATION-0.6.md` §1 BEFORE UPGRADING PROD.**
+  conventions. **READ `MIGRATION-0.6.md` §1 BEFORE UPGRADING IN PRODUCTION.**
 
 ### Breaking — type-level (compile error)
 
@@ -3471,9 +3466,9 @@ internal wire type. User code should not construct it directly.
 `StockSubscription::new(Channel::Trades, vec!["A", "B", "C"])` sends one frame
 with `{"symbols": ["A","B","C"]}`, gets one ACK array back, and registers N
 internal rows in `SubscriptionManager` (one local key per symbol). Previously
-each symbol was a separate frame — the Fugle server gateway natively handles
-both wire shapes (`stock.gateway.ts:13` and `futopt.gateway.ts:58`) so the
-batch path is a real 1-frame-in / 1-ACK-out round-trip, not an N-frame loop.
+each symbol was a separate frame — the Fugle server natively handles
+both wire shapes so the batch path is a real 1-frame-in / 1-ACK-out
+round-trip, not an N-frame loop.
 
 ### Added — async-friendly receive APIs
 
@@ -3576,7 +3571,7 @@ configured `heartbeat_timeout` (default 35s).
 - `AuthRequest.heartbeat_interval_ms` — wire-only optional field
   (`heartbeatIntervalMs` in JSON) for future client-requested heartbeat
   interval negotiation. Not exposed via builder method until server-side
-  honoring lands; see `WEBSOCKET-SERVER-RECOMMENDATIONS.md`.
+  honoring lands.
 
 #### Changed
 

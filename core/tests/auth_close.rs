@@ -62,7 +62,7 @@ fn limit_close(ended_by_close: Option<mpsc::UnboundedSender<bool>>) -> AfterAuth
     }
 }
 
-/// The limit Close of a server with fugle-realtime !640 (`1013`, no reason).
+/// The limit Close of a current server (`1013`, no reason).
 fn limit_close_1013(ended_by_close: Option<mpsc::UnboundedSender<bool>>) -> AfterAuth {
     AfterAuth::CloseInsteadOfAuth {
         frame: Some((1013, String::new())),
@@ -158,8 +158,7 @@ fn drop_then_limit_closes() -> Vec<AfterAuth> {
     ]
 }
 
-/// The same with `error{1003}`, the refusal of a server with
-/// fugle-realtime !640.
+/// The same with `error{1003}`, the refusal of a current server.
 fn drop_then_limit_errors() -> Vec<AfterAuth> {
     vec![
         AfterAuth::ServerDropAfter { delay_ms: 50 },

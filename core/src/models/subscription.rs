@@ -469,7 +469,7 @@ impl WebSocketMessage {
     /// `1011` auth service unavailable. `1000` is the one the reconnect
     /// policy acts on (#201). During authentication, `1003` with the message
     /// `Maximum number of connections reached` is the account's connection
-    /// limit (fugle-realtime !640), reported as `ConnectionLimit` (2012, #300).
+    /// limit, reported as `ConnectionLimit` (2012, #300).
     pub fn error_code(&self) -> Option<i32> {
         if !self.is_error() {
             return None;
@@ -562,7 +562,7 @@ pub struct AuthRequest {
     ///
     /// **Wire-only field** in 3.x — there is no public builder method
     /// yet because the server side does not honor this preference. Once
-    /// server support lands (Phase 2.3 in the SDK roadmap), a
+    /// server support lands, a
     /// `with_heartbeat_interval` builder will be exposed.
     /// Pre-shipping the wire field here means deployed v3.x clients
     /// can negotiate without needing a fresh release.

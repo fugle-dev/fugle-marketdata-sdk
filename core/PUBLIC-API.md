@@ -48,13 +48,13 @@ PR number and listing the new/changed/removed symbols.
   new public field: code building `ConnectionConfig` with a struct literal
   must add it.
 
-### Unreleased — futopt historical candles echo the option queried (sdk-core #443)
+### Unreleased — futopt historical candles echo the option queried
 
 - `+` `FutOptHistoricalCandlesResponse::{strike_price, call_put}` — an
   option query (`strikePrice` + `callPut`) is echoed at the top level of the
   response; both are absent for futures.
 
-### Unreleased — futopt daily takes `product` and `contractMonth` (fugle-realtime #727 / #897)
+### Unreleased — futopt daily takes `product` and `contractMonth`
 
 - `+` `FutOptDailyRequestBuilder::product` — the path param under the
   server's name; `symbol` stays as a `#[deprecated]` alias (the attribute is
@@ -301,11 +301,12 @@ Builders only set keys; values are left for the server to reject.
   `stddev`; setting it changed nothing (#166).
 - `-` `stock::technical::KdjRequestBuilder::period` — the server takes
   `rPeriod`/`kPeriod`/`dPeriod` and computes the window itself; a lone
-  `period` got HTTP 400 in prod (#166).
+  `period` failed with HTTP 400 (#166).
 - `-` `stock::corporate_actions::CapitalChangesRequestBuilder::date`,
   `DividendsRequestBuilder::date`, `ListingApplicantsRequestBuilder::date` —
-  prod answers `?date=` with 400 `property date should not exist` on
-  capital-changes and listing-applicants, and ignores it on dividends (#168).
+  `date` is not a parameter of these endpoints: it failed with HTTP 400 on
+  capital-changes and listing-applicants, and had no effect on dividends
+  (#168).
 
 ### Unreleased — health check probe and `measure_latency()` (#150)
 
@@ -422,7 +423,7 @@ Builders only set keys; values are left for the server to reject.
 - `+` `testing::MockWsServer::set_auth_response` — lets tests serve a custom
   auth reply (with or without `data`, or a rejection).
 
-### Unreleased — futopt historical follows fugle-realtime #727 (#21)
+### Unreleased — futopt historical follows the new endpoint shape (#21)
 
 Both endpoints are keyed by product (`TXF`) and take `session` instead of
 `afterHours`; see `CHANGELOG.md` for the release-order constraint.
@@ -443,8 +444,7 @@ Both endpoints are keyed by product (`TXF`) and take `session` instead of
   `high`, `low`, `close`; `+` `contract_month`, `open_price`, `high_price`,
   `low_price`, `close_price`, `change`, `change_percent`, `volume_spread`,
   `call_put`, `strike_price`, `exchange`; `volume` becomes `Option<u64>`.
-  `range()` returns `Option<f64>`. Checked against the #727 gateway on
-  api-dev (futures, spread and options rows).
+  `range()` returns `Option<f64>`. Covers futures, spread and options rows.
 - `FutOptHistoricalClient::daily` is no longer `#[deprecated]`.
 
 ### Unreleased — raw GET for verbatim query params (#16)

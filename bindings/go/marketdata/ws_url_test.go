@@ -28,14 +28,14 @@ func TestWebSocketURL_ReflectsBaseUrl(t *testing.T) {
 	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithEndpoint(WebSocketEndpointFutOpt),
-		WithBaseUrl("wss://staging.fugle.tw/marketdata"),
+		WithBaseUrl("wss://staging.example.com/marketdata"),
 	)
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}
 	defer client.Close()
 
-	want := "wss://staging.fugle.tw/marketdata/v1.1/futopt/streaming"
+	want := "wss://staging.example.com/marketdata/v1.1/futopt/streaming"
 	if got, err := client.URL(); err != nil || got != want {
 		t.Errorf("URL() = %q, %v; want %q", got, err, want)
 	}
@@ -44,7 +44,7 @@ func TestWebSocketURL_ReflectsBaseUrl(t *testing.T) {
 func TestWebSocketURL_VersionedBaseUrlIsConfigError(t *testing.T) {
 	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
-		WithBaseUrl("wss://staging.fugle.tw/marketdata/v1.0"),
+		WithBaseUrl("wss://staging.example.com/marketdata/v1.0"),
 	)
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)

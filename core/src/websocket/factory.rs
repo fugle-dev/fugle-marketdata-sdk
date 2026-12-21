@@ -17,7 +17,7 @@
 //! // path prefix and nothing else — the factory appends the version segment
 //! // and /{type}/streaming.
 //! let factory = WebSocketFactory::new()
-//!     .base_url("wss://staging.fugle.tw/marketdata")
+//!     .base_url("wss://staging.example.com/marketdata")
 //!     .auth(AuthRequest::with_api_key("k"));
 //!
 //! let stock_cfg = factory.stock()?.build();
@@ -135,7 +135,7 @@ impl<S> WebSocketFactory<S> {
     /// Override the WebSocket base URL.
     ///
     /// Available in any state. `base` carries the **host and path prefix and
-    /// nothing else** (e.g. `"wss://staging.fugle.tw/marketdata"`); the
+    /// nothing else** (e.g. `"wss://staging.example.com/marketdata"`); the
     /// factory appends the version segment and `/{stock|futopt}/streaming`.
     /// Trailing slashes are stripped.
     ///
@@ -404,8 +404,8 @@ mod tests {
         }
 
         let auth = AuthRequest::with_api_key("stream-config-key");
-        let base = "wss://staging.fugle.tw/marketdata";
-        let versioned = "wss://staging.fugle.tw/marketdata/v1.0";
+        let base = "wss://staging.example.com/marketdata";
+        let versioned = "wss://staging.example.com/marketdata/v1.0";
         let config = |base_url, product| {
             stream_config(
                 &auth,
@@ -514,12 +514,12 @@ mod tests {
     fn test_custom_base_url_applied_to_stock() {
         // 0.8.0: base_url is host + path prefix only; the SDK appends /v1.0.
         let factory = WebSocketFactory::new()
-            .base_url("wss://staging.fugle.tw/marketdata")
+            .base_url("wss://staging.example.com/marketdata")
             .auth(AuthRequest::with_api_key("k"));
         let cfg = factory.stock().unwrap().build();
         assert_eq!(
             cfg.url,
-            "wss://staging.fugle.tw/marketdata/v1.0/stock/streaming",
+            "wss://staging.example.com/marketdata/v1.0/stock/streaming",
         );
     }
 
@@ -562,7 +562,7 @@ mod tests {
         // the previous behaviour would have produced a doubled version
         // segment. This pins the migration story for MIGRATION-0.8.md.
         let factory = WebSocketFactory::new()
-            .base_url("wss://staging.fugle.tw/marketdata/v1.0") // <-- 0.6-era form
+            .base_url("wss://staging.example.com/marketdata/v1.0") // <-- 0.6-era form
             .auth(AuthRequest::with_api_key("k"));
 
         let msg = match factory.stock() {
@@ -571,7 +571,7 @@ mod tests {
         };
         assert!(msg.contains("/v1.0"), "names the offending segment: {msg}");
         assert!(
-            msg.contains("'wss://staging.fugle.tw/marketdata'"),
+            msg.contains("'wss://staging.example.com/marketdata'"),
             "names the prefix to use instead: {msg}"
         );
         assert!(
@@ -605,7 +605,7 @@ mod tests {
     #[test]
     fn test_chained_setters_compose_with_factory() {
         let factory = WebSocketFactory::new()
-            .base_url("wss://staging.fugle.tw/marketdata")
+            .base_url("wss://staging.example.com/marketdata")
             .auth(AuthRequest::with_api_key("k"));
         let cfg = factory
             .stock()
@@ -615,7 +615,7 @@ mod tests {
             .build();
         assert_eq!(
             cfg.url,
-            "wss://staging.fugle.tw/marketdata/v1.0/stock/streaming",
+            "wss://staging.example.com/marketdata/v1.0/stock/streaming",
         );
         assert_eq!(cfg.message_buffer, 8192);
         assert_eq!(cfg.event_buffer, 256);

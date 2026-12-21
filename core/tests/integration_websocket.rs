@@ -19,7 +19,7 @@
 //! # Test Requirements
 //!
 //! - Valid Fugle API key
-//! - Network connectivity to stream.fugle.tw
+//! - Network connectivity to the Fugle API (api.fugle.tw)
 //! - For live data tests: Tests should be run during market hours (9:00-13:30 Taiwan time)
 //!
 //! # Note on Market Hours

@@ -391,11 +391,11 @@ REST — chainable setter:
 use fugle_marketdata::{Auth, RestClient};
 
 let client = RestClient::new(Auth::SdkToken("t".into()))
-    .base_url("https://staging.fugle.tw/marketdata");
+    .base_url("https://staging.example.com/marketdata");
 
 assert_eq!(
     client.resolved_base_url(),
-    "https://staging.fugle.tw/marketdata/v1.0"
+    "https://staging.example.com/marketdata/v1.0"
 );
 ```
 
@@ -407,7 +407,7 @@ use fugle_marketdata::{AuthRequest, WebSocketClient, WebSocketFactory};
 
 # fn main() -> Result<(), fugle_marketdata::MarketDataError> {
 let factory = WebSocketFactory::new()
-    .base_url("wss://staging.fugle.tw/marketdata")
+    .base_url("wss://staging.example.com/marketdata")
     .auth(AuthRequest::with_api_key("k"));
 
 let stock_client  = WebSocketClient::new(factory.stock()?.build());

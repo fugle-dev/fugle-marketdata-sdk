@@ -54,23 +54,23 @@ Delete the version segment from your `base_url`.
 ```rust
 // 0.6.0 - 0.7.x
 let factory = WebSocketFactory::new()
-    .base_url("wss://staging.fugle.tw/marketdata/v1.0")
+    .base_url("wss://staging.example.com/marketdata/v1.0")
     .auth(auth);
 let cfg = factory.stock().build();
 
 // 0.8.0
 let factory = WebSocketFactory::new()
-    .base_url("wss://staging.fugle.tw/marketdata")   // <- no /v1.0
+    .base_url("wss://staging.example.com/marketdata")   // <- no /v1.0
     .auth(auth);
 let cfg = factory.stock()?.build();                  // <- now returns Result
 ```
 
 ```rust
 // 0.6.0 - 0.7.x
-let client = RestClient::new(auth).base_url("https://staging.fugle.tw/marketdata/v1.0");
+let client = RestClient::new(auth).base_url("https://staging.example.com/marketdata/v1.0");
 
 // 0.8.0
-let client = RestClient::new(auth).base_url("https://staging.fugle.tw/marketdata");
+let client = RestClient::new(auth).base_url("https://staging.example.com/marketdata");
 ```
 
 **This failure is loud, not silent.** Unlike the 0.6.0 change — which compiled
@@ -79,7 +79,7 @@ with a message naming the exact prefix to use:
 
 ```text
 base_url must not include a version segment (found '/v1.0'). Pass the host and
-path prefix only: 'wss://staging.fugle.tw/marketdata'. The version comes from
+path prefix only: 'wss://staging.example.com/marketdata'. The version comes from
 the streaming version options, e.g. .futopt_version(FutOptVersion::V1_1).
 ```
 
@@ -103,7 +103,7 @@ it:
 ```rust
 // Report a bad prefix at construction rather than at first request.
 let client = RestClient::new(auth)
-    .try_base_url("https://staging.fugle.tw/marketdata")?;
+    .try_base_url("https://staging.example.com/marketdata")?;
 ```
 
 ### Seeing what a client resolved to
@@ -112,8 +112,8 @@ Because the SDK now owns the version segment, there is a getter for the
 resolved prefix — the only way to see where requests actually go:
 
 ```rust
-let client = RestClient::new(auth).base_url("https://staging.fugle.tw/marketdata");
-assert_eq!(client.resolved_base_url(), "https://staging.fugle.tw/marketdata/v1.0");
+let client = RestClient::new(auth).base_url("https://staging.example.com/marketdata");
+assert_eq!(client.resolved_base_url(), "https://staging.example.com/marketdata/v1.0");
 
 let cfg = WebSocketFactory::new().auth(auth).futopt()?.build();
 assert_eq!(cfg.url, "wss://api.fugle.tw/marketdata/v1.1/futopt/streaming");
@@ -224,10 +224,9 @@ let tdcc = client.stock().ownership().tdcc_distribution().symbol("2330").send()?
 ### Spread contracts
 
 Symbols are now percent-encoded into the URL path. Spread contract symbols
-carry a `/` (e.g. `BRFJ6/F7`), which before 0.8.0 was interpolated raw. The
-live gateway happens to tolerate that — encoded and unencoded requests return
-the same response today — so this is correctness-by-spec (and cover for any
-symbol containing reserved characters) rather than a fix for a current outage.
+carry a `/` (e.g. `BRFJ6/F7`), which before 0.8.0 was interpolated raw. This
+is correctness-by-spec (and cover for any symbol containing reserved
+characters) rather than a fix for a current outage.
 
 Filter for spread contracts with `.is_spread(true)` on
 `futopt().intraday().tickers()`.

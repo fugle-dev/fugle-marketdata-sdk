@@ -3592,7 +3592,7 @@ mod tests {
         // baked into base_url could never express.
         let stock = build_stream_config(
             &marketdata_core::AuthRequest::with_api_key("k"),
-            Some("wss://staging.fugle.tw/marketdata"),
+            Some("wss://staging.example.com/marketdata"),
             WsProduct::Stock,
             Default::default(),
             Default::default(),
@@ -3600,12 +3600,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             stock.url,
-            "wss://staging.fugle.tw/marketdata/v1.0/stock/streaming"
+            "wss://staging.example.com/marketdata/v1.0/stock/streaming"
         );
 
         let futopt = build_stream_config(
             &marketdata_core::AuthRequest::with_api_key("k"),
-            Some("wss://staging.fugle.tw/marketdata"),
+            Some("wss://staging.example.com/marketdata"),
             WsProduct::FutOpt,
             Default::default(),
             Default::default(),
@@ -3613,7 +3613,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             futopt.url,
-            "wss://staging.fugle.tw/marketdata/v1.1/futopt/streaming"
+            "wss://staging.example.com/marketdata/v1.1/futopt/streaming"
         );
     }
 
@@ -3623,7 +3623,7 @@ mod tests {
         // construction, matching the official SDK.
         let err = build_stream_config(
             &marketdata_core::AuthRequest::with_api_key("k"),
-            Some("wss://staging.fugle.tw/marketdata/v1.0"),
+            Some("wss://staging.example.com/marketdata/v1.0"),
             WsProduct::Stock,
             Default::default(),
             Default::default(),

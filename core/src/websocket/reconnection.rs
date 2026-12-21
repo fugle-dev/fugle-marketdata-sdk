@@ -158,9 +158,8 @@ impl ReconnectionManager {
     /// of the last `error` frame the connection delivered, if any.
     ///
     /// **Not reconnecting is the enumerated case; everything else
-    /// reconnects** (#201). The set is what the server
-    /// (`fugle-realtime/apps/streamer`) actually expresses as "do not come
-    /// back":
+    /// reconnects** (#201). The set is what the server expresses as "do not
+    /// come back":
     ///
     /// | Condition | Reconnect |
     /// |---|---|
@@ -170,9 +169,9 @@ impl ReconnectionManager {
     /// | anything else | yes |
     ///
     /// Close codes the server sends: `1001` (maintenance restart, no auth
-    /// request within 60 s, and today the connection limit), `1013` (the
-    /// connection limit once fugle-realtime !640 is deployed, after an
-    /// `error{1003}`) and `1008` (too many auth messages on one connection;
+    /// request within 60 s, and the connection limit on an older server),
+    /// `1013` (the connection limit, after an `error{1003}`) and `1008` (too
+    /// many auth messages on one connection;
     /// unreachable from this SDK, which authenticates once per connection —
     /// revisit if it ever re-auths). All reconnect, as do `1006`, an absent
     /// code and any unknown code;
@@ -364,7 +363,7 @@ mod tests {
         // Codes the server sends.
         assert!(manager.should_reconnect(Some(1001), None)); // going away
         assert!(manager.should_reconnect(Some(1008), None)); // policy violation
-        // Connection limit after fugle-realtime !640: error{1003}, close 1013.
+        // Connection limit: error{1003}, close 1013.
         assert!(manager.should_reconnect(Some(1013), Some(1003)));
         // Codes the transport produces.
         assert!(manager.should_reconnect(Some(1006), None)); // abnormal closure
@@ -379,8 +378,8 @@ mod tests {
         assert!(manager.should_reconnect(Some(4999), None));
         // Any other last error is not a verdict on the credentials: `1004`
         // (no auth request seen) precedes the server's 1001, `1011` (auth
-        // service down) is transient, `1003` is a bad request or, once
-        // fugle-realtime !640 is deployed, the connection limit.
+        // service down) is transient, `1003` is a bad request or the
+        // connection limit.
         assert!(manager.should_reconnect(None, Some(1004)));
         assert!(manager.should_reconnect(Some(1001), Some(1004)));
         assert!(manager.should_reconnect(None, Some(1011)));

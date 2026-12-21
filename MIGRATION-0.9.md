@@ -609,9 +609,9 @@ Rust sync client still fails) — see
 
 ## 17. REST query parameters: checked against the server's table
 
-Every REST endpoint's query parameters are now listed once, in core, from the
-server's own request definitions (#164). Node's object form and Python's
-keywords are checked against that list before the request is sent, and every
+Every REST endpoint's query parameters are now listed once, in core, from
+Fugle's public API documentation (developer.fugle.tw, #164). Node's object
+form and Python's keywords are checked against that list before the request is sent, and every
 parameter the server takes is reachable from every binding's typed API.
 
 Before, a key or keyword the binding did not know went one of two ways, and
@@ -623,16 +623,15 @@ dropped it. Either way the call succeeded and returned the wrong data:
 `futopt.intraday.tickers(type="FUTURE", product="TXF")` with 1793 contracts
 instead of 6.
 
-Two of the 28 endpoints are different: `stock/corporate-actions/capital-changes`
-and `listing-applicants` are served by a backend that already answered 400 to
-any unknown key, so for those two only the error moves from the server to the
-call site. For the other 26 this is a real change of behaviour: a typo that
+Two of the 28 endpoints are different: calls to
+`stock/corporate-actions/capital-changes` and `listing-applicants` already
+failed on any unknown key, so for those two only the error moves to the call
+site. For the other 26 this is a real change of behaviour: a typo that
 used to return unfiltered data now fails.
 
-Values are not checked. The server's rules for values are not consistent
-(`type=oddlot` is case-sensitive, the single-contract `session` is not, the
-list endpoints want `REGULAR` / `AFTERHOURS` in upper case), so a bad value
-still gets the server's own error.
+Values are not checked: the SDK sends them as given, and the accepted values
+differ between endpoints (see each endpoint on developer.fugle.tw), so a bad
+value still gets the server's own error.
 
 ### Python
 
@@ -747,15 +746,15 @@ through one params record per method; see [§20](#20-c-go-java-c-one-params-reco
 
 ## 18. Parameters the server never read
 
-Measured against the server (#166, #168): three parameters every language
-offered had no effect, or broke the call. They are removed. Nothing you get
-back changes; calls that passed them stop compiling (or raise, in Python).
+Three parameters every language offered are not parameters of their
+endpoints (#166, #168): they had no effect, or broke the call. They are
+removed. Nothing you get back changes; calls that passed them stop compiling (or raise, in Python).
 
 | Parameter | What it did | Replace with |
 |---|---|---|
 | `stddev` on Bollinger Bands (`bb`) | Sent and ignored; every result used the server's own multiplier | Drop it |
-| `period()` on the Rust KDJ builder | A lone `period` got HTTP 400 | `r_period` / `k_period` / `d_period` |
-| `date` on `capital_changes` / `dividends` / `listing_applicants` | `capital-changes` and `listing-applicants` answered 400 `property date should not exist`; `dividends` ignored it and returned the default range | `start_date` / `end_date` |
+| `period()` on the Rust KDJ builder | The call failed with HTTP 400 | `r_period` / `k_period` / `d_period` |
+| `date` on `capital_changes` / `dividends` / `listing_applicants` | On `capital-changes` and `listing-applicants` the call failed with HTTP 400; on `dividends` it had no effect and the default range came back | `start_date` / `end_date` |
 
 - **Rust**: `BbRequestBuilder::stddev`, `KdjRequestBuilder::period` and the
   three `date()` builders are gone.
