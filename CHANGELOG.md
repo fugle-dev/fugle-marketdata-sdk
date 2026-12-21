@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- TLS crypto backend switched from `ring` to `aws-lc-rs` (#337). The `ring`
+  provider is deprecated since rustls 0.23.48 and has no post-quantum key
+  exchange; `aws-lc-rs` enables the hybrid X25519MLKEM768 key exchange. Building
+  from source now needs a C compiler (and, on some platforms, cmake or NASM, as
+  described in the `aws-lc-sys` documentation). Users of prebuilt packages are
+  not affected, apart from a larger native library (about +1.5 MB for
+  `libmarketdata_uniffi` on macOS arm64). TLS uses the process-default
+  `CryptoProvider` when the host program has installed one (for example a FIPS
+  build), and falls back to `aws-lc-rs` only when none is installed. The SDK no
+  longer installs a process default itself, so a host that calls
+  `install_default` after the SDK has started does not panic.
+
+### Security
+
+Locked dependencies with published advisories are updated, so release
+artifacts built from `Cargo.lock` no longer contain them:
+
+- `rustls` 0.23.45 → 0.23.49 (RUSTSEC-2026-0346, RUSTSEC-2026-0347,
+  RUSTSEC-2026-0348, RUSTSEC-2026-0349).
+- `rustls-webpki` 0.103.15 → 0.103.17 (RUSTSEC-2026-0382).
+- `serde_json` 1.0.151 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650,
+  RUSTSEC-2026-0659).
+- `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592).
+
+### Internal
+
+- CI: Python 3.8 jobs (`Python binding (3.8)` in `ci.yml`, and the 3.8 row
+  of `test.yml`) run on `ubuntu-24.04`; `ubuntu-latest` (Ubuntu 26.04) has no
+  Python 3.8 for `actions/setup-python` (#337).
+- CI: the macOS wheel builds in `build-python.yml` run on `macos-latest`;
+  GitHub no longer offers the `macos-14` runner (#337).
+
 ## [Bindings 3.0.0-rc.14 / core 0.9.0-rc.12 / uniffi 0.2.0-rc.12] - 2026-10-07
 
 ### Added

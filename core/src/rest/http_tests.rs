@@ -371,7 +371,7 @@ fn pki() -> Pki {
     let leaf_cert = leaf_params.signed_by(&leaf_key, &ca_issuer).unwrap();
 
     let key_der = rustls::pki_types::PrivateKeyDer::try_from(leaf_key.serialize_der()).unwrap();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let server_config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()

@@ -166,7 +166,9 @@ explicit request for 3.x (an exact 3.x version, or `fugle-marketdata>=3`)
 fails with `No matching distribution found`. You have two options:
 
 - Stay on 2.x and make it explicit: `pip install "fugle-marketdata<3"`.
-- Build 3.x from source. This needs a Rust toolchain (<https://rustup.rs>):
+- Build 3.x from source. This needs a Rust toolchain (<https://rustup.rs>) and
+  a C compiler (on some platforms also cmake or NASM, as described in the
+  `aws-lc-sys` documentation):
 
   ```bash
   git clone https://github.com/fugle-dev/fugle-marketdata-sdk.git

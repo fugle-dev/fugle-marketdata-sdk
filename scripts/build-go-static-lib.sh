@@ -51,7 +51,7 @@ case "$PLATFORM" in
   *) echo "error: unsupported platform '$PLATFORM'" >&2; exit 2 ;;
 esac
 
-# Pin the macOS deployment target so C objects from build scripts (ring) match
+# Pin the macOS deployment target so C objects from build scripts (aws-lc-sys) match
 # the Rust objects and do not inherit the build host's SDK version. Go 1.23+
 # itself requires macOS 11.
 if [[ "$TARGET" == *-apple-darwin ]]; then

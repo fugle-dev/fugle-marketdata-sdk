@@ -81,6 +81,13 @@ jobs:
             python-version: '3.8'
           - os: windows-latest
             python-version: '3.8'
+          # ubuntu-latest (Ubuntu 26.04) has no Python 3.8 for
+          # actions/setup-python, so 3.8 runs on ubuntu-24.04 instead (#337).
+          - os: ubuntu-latest
+            python-version: '3.8'
+        include:
+          - os: ubuntu-24.04
+            python-version: '3.8'
     runs-on: ${{ matrix.os }}
 
     steps:
