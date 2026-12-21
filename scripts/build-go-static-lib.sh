@@ -9,9 +9,10 @@
 #   scripts/build-go-static-lib.sh aarch64-apple-darwin darwin_arm64 go-static/
 #
 # Produces:
-#   <out-root>/<goos_goarch>/libmarketdata_uniffi.a   (debug info stripped on
-#                                                      Linux; kept on Darwin and
-#                                                      Windows, see below)
+#   <out-root>/<goos_goarch>/libmarketdata_uniffi.a   (debug info stripped for
+#                                                      Linux targets; kept for
+#                                                      Darwin and Windows
+#                                                      targets, see below)
 #   <out-root>/<goos_goarch>/native-static-libs.txt   (system libs rustc says the
 #                                                      final link needs)
 #   <out-root>/<goos_goarch>/lib<name>.a              (any non-system import
@@ -19,9 +20,10 @@
 #                                                      e.g. libwindows.0.53.0.a)
 #
 # Environment:
-#   STRIP    Command used to drop debug info. Defaults to `strip -S` on macOS
-#            and `strip --strip-debug` elsewhere. Darwin and Windows targets
-#            are not stripped unless STRIP is set explicitly.
+#   STRIP    Command used to drop debug info. The default depends on the
+#            build host: `strip -S` on a macOS host, `strip --strip-debug`
+#            elsewhere. Darwin and Windows targets are not stripped by
+#            default, whatever the host; set STRIP explicitly to strip them.
 #   NO_STRIP Set to 1 to keep debug info.
 #   MACOSX_DEPLOYMENT_TARGET  Defaults to 11.0 for Apple targets.
 #   CARGO_TARGET_DIR          Defaults to target/go-static.

@@ -54,10 +54,11 @@ jobs:
     if: contains(github.workflow_ref, '/publish-go.yml@')
     uses: ./.github/workflows/build-uniffi.yml
 
-  # linux/arm64 has no other pre-push check: the static library is built on
-  # the arm64 runner, but only a consumer that links and runs it proves the
-  # archive is usable. Assembles the module the same way `publish` does (the
-  # script is deterministic) and runs the same consumer; `publish` waits for it.
+  # build-uniffi.yml already smoke-tests each platform's archive on its own.
+  # This job checks the assembled five-platform module once more on linux/arm64
+  # before push: only a consumer that links and runs it proves the module is
+  # usable there. Assembles the module the same way `publish` does (the script
+  # is deterministic) and runs the same consumer; `publish` waits for it.
   smoke-linux-arm64:
     name: Smoke test (linux/arm64 consumer)
     needs: build
