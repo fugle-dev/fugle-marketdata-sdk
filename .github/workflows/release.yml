@@ -26,9 +26,11 @@ name: Release
 # Each registry is opt-in through a repository variable, so registries can be
 # brought online one at a time as their credentials are configured:
 #   PUBLISH_PYPI, PUBLISH_NPM, PUBLISH_NUGET, PUBLISH_GO, PUBLISH_JAVA = true
-# A rehearsal exercises every registry regardless. To publish a registry that
-# was disabled when a tag was released, enable it and re-run that Release
-# run; every publish step skips versions that already exist.
+# A rehearsal exercises every registry except Java regardless. The resolve
+# job reads these variables once per attempt: to publish a registry that was
+# disabled when a tag was released, enable it and re-run all jobs of that
+# Release run (`gh run rerun <id>`, not --failed); every publish step skips
+# versions that already exist.
 on:
   push:
     tags:
@@ -69,6 +71,7 @@ jobs:
       publish_npm: ${{ steps.registries.outputs.npm }}
       publish_nuget: ${{ steps.registries.outputs.nuget }}
       publish_go: ${{ steps.registries.outputs.go }}
+      publish_java: ${{ steps.registries.outputs.java }}
     steps:
       - uses: actions/checkout@v4
 
@@ -102,6 +105,7 @@ jobs:
           PUBLISH_NPM: ${{ vars.PUBLISH_NPM }}
           PUBLISH_NUGET: ${{ vars.PUBLISH_NUGET }}
           PUBLISH_GO: ${{ vars.PUBLISH_GO }}
+          PUBLISH_JAVA: ${{ vars.PUBLISH_JAVA }}
         run: |
           enabled=0
           for pair in pypi:PUBLISH_PYPI npm:PUBLISH_NPM nuget:PUBLISH_NUGET go:PUBLISH_GO; do
@@ -115,6 +119,12 @@ jobs:
           if [[ "$enabled" == "0" ]]; then
             echo "::error::No registry is enabled. Set at least one of PUBLISH_PYPI, PUBLISH_NPM, PUBLISH_NUGET, PUBLISH_GO to true."
             exit 1
+          fi
+          # Java has no rehearsal path: it is only published by a tag push.
+          if [[ "$DRY_RUN" != "true" && "$PUBLISH_JAVA" == "true" ]]; then
+            echo "java=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "java=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Summary
@@ -139,6 +149,7 @@ jobs:
             echo "| npm | ${{ steps.registries.outputs.npm }} |"
             echo "| NuGet | ${{ steps.registries.outputs.nuget }} |"
             echo "| Go module | ${{ steps.registries.outputs.go }} |"
+            echo "| Java (GitHub Packages) | ${{ steps.registries.outputs.java }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ==============================================================
@@ -390,7 +401,7 @@ jobs:
   publish-java:
     name: Publish Java to GitHub Packages
     needs: [resolve, publish-ready]
-    if: vars.PUBLISH_JAVA == 'true' && needs.resolve.outputs.dry_run != 'true'
+    if: needs.resolve.outputs.publish_java == 'true'
     uses: ./.github/workflows/publish-java.yml
     with:
       version: ${{ needs.resolve.outputs.uniffi_version }}
@@ -517,9 +528,12 @@ jobs:
   # registry whose job was skipped (because a build was cancelled, say) used
   # to let the Release through, advertising a version that was not on npm
   # (3.0.0-rc.15). This job fails instead, naming the registry, so the run is
-  # red and Verify Release does not start. Runs in a rehearsal too, where
-  # every registry counts as enabled. Publish steps are idempotent: re-run the
-  # failed jobs to finish a partial release (docs/RELEASING.md).
+  # red and Verify Release does not start. "Enabled" is resolve's snapshot of
+  # the PUBLISH_* variables, the same one the publish jobs used, so a variable
+  # changed before `gh run rerun --failed` cannot disagree with them. Runs in a
+  # rehearsal too, where every registry except Java counts as enabled. Publish
+  # steps are idempotent: re-run the run to finish a partial release, as
+  # docs/RELEASING.md describes.
   release-gate:
     name: Release gate
     needs: [resolve, publish-ready, publish-python, publish-nodejs, publish-nuget, publish-go, publish-java]
@@ -534,7 +548,7 @@ jobs:
           NPM: ${{ needs.resolve.outputs.publish_npm }}:${{ needs.publish-nodejs.result }}
           NUGET: ${{ needs.resolve.outputs.publish_nuget }}:${{ needs.publish-nuget.result }}
           GO: ${{ needs.resolve.outputs.publish_go }}:${{ needs.publish-go.result }}
-          JAVA: ${{ vars.PUBLISH_JAVA == 'true' && needs.resolve.outputs.dry_run != 'true' }}:${{ needs.publish-java.result }}
+          JAVA: ${{ needs.resolve.outputs.publish_java }}:${{ needs.publish-java.result }}
         run: |
           bad=0
           {

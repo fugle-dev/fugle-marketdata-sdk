@@ -53,8 +53,10 @@ edited by the script; it only tells you which generator to run.
   with no registry enabled fails early. Release notes and **Verify Release**
   only cover the enabled registries.
 - To publish a registry that was disabled when a version was tagged, enable it
-  and re-run that tag's **Release** run. Publish steps skip versions that are
-  already on the registry.
+  and re-run **all jobs** of that tag's **Release** run (`gh run rerun
+  <run-id>`). The variables are read once, by the first job, so re-running
+  only the failed jobs keeps the old setting. Publish steps skip versions that
+  are already on the registry.
 - Java is built but not published unless `PUBLISH_JAVA=true`.
 
 ## One-time setup
@@ -147,9 +149,11 @@ enabled registry was not published, skip one registry's publish job:
 gh workflow run release.yml --ref main -f simulate_skipped_publish=npm
 ```
 
-**Release gate** must then fail and name npm (in a rehearsal every registry
-counts as enabled), and **Rehearsal summary** fails with it. The input has no
-effect on a tag push.
+Check the **Release gate** job: it must fail with an error that names npm (in
+a rehearsal every registry except Java counts as enabled). **Rehearsal
+summary** is red too, but that proves nothing about the gate: it fails on any
+job that did not succeed, including the skipped `Publish to npm`. The input
+has no effect on a tag push.
 
 ## Releasing the bindings
 
@@ -221,23 +225,38 @@ finished, not rolled back. Do not delete or move the tag.
    ```
 
 2. If the cause was transient (a cancelled runner, a network error, a
-   registry outage), re-run the failed jobs. Cancelled jobs count as failed,
-   and every job downstream of them runs again:
+   registry outage), re-run the run. Which command depends on its age,
+   because the build artifacts expire after 5 days (7 for the Node.js
+   addons) and a re-run of only the failed jobs does not rebuild the builds
+   that succeeded:
 
-   ```bash
-   gh run rerun <run-id> --failed
-   ```
+   - **Within 5 days**: re-run the failed jobs. Cancelled jobs count as
+     failed, and every job downstream of them runs again, `Create GitHub
+     Release` included.
 
-   Every publish step skips versions that are already on the registry, so
-   registries that succeeded the first time are not touched. Runs can be
-   re-run for 30 days.
+     ```bash
+     gh run rerun <run-id> --failed
+     ```
+
+   - **After 5 days**: re-run every job, so the artifacts are built again.
+     This also reads the `PUBLISH_*` variables again.
+
+     ```bash
+     gh run rerun <run-id>
+     ```
+
+   Either way, every publish step skips versions that are already on the
+   registry, so registries that succeeded the first time are not touched, and
+   an existing GitHub Release is updated in place rather than duplicated. A
+   run can be re-run for at most 30 days; after that, ship the next version
+   as in step 3.
 3. If the cause needs a code change, the tag cannot be rebuilt: the fix lands
    on `main` and ships as the next version (the next rc, or a patch release
    after a stable one). Note in `CHANGELOG.md` which registries received the
    version that could not be completed.
-4. **Verify Release** only starts by itself when a Release run succeeds. If
-   the run turned green through a re-run and Verify Release did not start, or
-   it ran before the re-run, start it by hand:
+4. **Verify Release** starts by itself whenever an attempt of the Release run
+   succeeds, re-runs included. If no Verify Release run appears after the
+   re-run turns green, start it by hand:
 
    ```bash
    gh workflow run verify-release.yml -f tag=v3.0.0-rc.2
@@ -246,6 +265,8 @@ finished, not rolled back. Do not delete or move the tag.
 5. Before these gates existed (up to 3.0.0-rc.15), the GitHub Release could
    be created while an enabled registry's publish job was skipped, as
    3.0.0-rc.15 was without npm. A skipped job cannot be re-run on its own:
-   re-run the failed or cancelled job upstream of it as in step 2, which runs
-   the skipped publish job again, then run Verify Release as in step 4. The
-   existing GitHub Release needs no change.
+   re-run the run as in step 2 (within 5 days, the failed or cancelled job
+   upstream of it with `--failed`; after that, every job), which runs the
+   skipped publish job again. `Create GitHub Release` runs again too and
+   updates the existing Release (its notes and the C++ tarballs) in place.
+   Then check Verify Release as in step 4.
