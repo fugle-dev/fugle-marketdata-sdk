@@ -23,6 +23,7 @@ function serve() {
       const { port } = server.address();
       resolve({
         client: new RestClient({ apiKey: 'test-key', baseUrl: `http://127.0.0.1:${port}` }),
+        requestCount: () => urls.length,
         lastRequest: () => {
           const url = new URL(urls[urls.length - 1], 'http://localhost');
           const query = {};
@@ -184,8 +185,11 @@ describe('unknown keys are rejected', () => {
   });
 
   test('stock.intraday.tickers has no symbol filter (#368)', async () => {
+    const before = ctx.requestCount();
     const err = await rejection(ctx.client.stock.intraday.tickers({ type: 'EQUITY', symbol: '2330' }));
     expect(err.message).toContain("Invalid parameter 'symbol'");
+    expect(err.code).toBe(1005);
+    expect(ctx.requestCount()).toBe(before);
   });
 
   test('a near miss in case or underscores suggests the API name', async () => {

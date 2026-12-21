@@ -6844,7 +6844,7 @@ func (_ FfiDestroyerSnapshotParams) Destroy(value SnapshotParams) {
 
 // Parameters for `stock/intraday/candles`.
 type StockCandlesParams struct {
-	// `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+	// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
 	// default.
 	Timeframe *string
 	// `true` asks for the intraday odd-lot session (`type=oddlot`).

@@ -5,12 +5,10 @@
 //! same way on every endpoint.
 //!
 //! The source of truth is Fugle's public API documentation
-//! (developer.fugle.tw), not the server's parameters and not the builders
-//! here: a parameter the server takes but the documentation does not list
-//! stays out (see [`ENDPOINTS`]). To find drift, compare the table with
-//! fugle-realtime's OpenAPI specification, leaving out the items marked
-//! `x-internal`. The tests in this module keep the builders and the table in
-//! step.
+//! (developer.fugle.tw); keys it does not list are not in the table. To find
+//! drift, compare the table with fugle-realtime's OpenAPI specification,
+//! leaving out the items marked `x-internal`. The tests in this module keep
+//! the builders and the table in step.
 //!
 //! **Keys only, never values.** Accepted values differ between endpoints
 //! (`type=oddlot` is case-sensitive, `session` is `afterhours` on the
@@ -257,15 +255,9 @@ macro_rules! endpoint {
 
 /// Every endpoint the typed builders cover, in `core/src/rest` order.
 ///
-/// The endpoints and parameters below are **deliberately absent**: they are
-/// not in the public API. Do not add them back because the gateway takes
-/// them; to add one, ask Fugle first.
-///
-/// - `warrant/intraday/*`
-/// - `stock/intraday/quotes`
-/// - `stock/snapshot/heatmap`
-/// - `futopt/historical/contracts`
-/// - `symbol` on `stock/intraday/tickers`
+/// Endpoints and parameters that are not in Fugle's public API documentation
+/// are intentionally absent. Do not add one because a request with it happens
+/// to succeed; ask Fugle first.
 pub static ENDPOINTS: &[EndpointSpec] = &[
     // stock / intraday
     endpoint!(
@@ -628,7 +620,7 @@ mod tests {
         assert!(EndpointSpec::for_name("stock.corporate-actions.capital-changes").is_some());
 
         assert!(EndpointSpec::for_path(&["stock", "intraday"]).is_none());
-        assert!(EndpointSpec::for_name("stock.intraday.quotes").is_none());
+        assert!(EndpointSpec::for_name("stock.intraday.unknown").is_none());
     }
 
     #[test]
@@ -693,7 +685,7 @@ mod tests {
         let stock_list = EndpointSpec::for_path(&["stock", "intraday", "tickers"]).unwrap();
         assert!(
             stock_list.resolve("symbol").is_none(),
-            "symbol on stock/intraday/tickers is not in the public API (#368)"
+            "not in the public API documentation (#368)"
         );
 
         let list = EndpointSpec::for_path(&["futopt", "intraday", "tickers"]).unwrap();

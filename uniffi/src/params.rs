@@ -161,7 +161,7 @@ impl QueryParams for OddLotParams {
 /// Parameters for `stock/intraday/candles`.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct StockCandlesParams {
-    /// `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+    /// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
     /// default.
     #[uniffi(default = None)]
     pub timeframe: Option<String>,

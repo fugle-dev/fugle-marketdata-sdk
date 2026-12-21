@@ -126,6 +126,25 @@ enum class WebSocketEndpoint;
 
 
 /**
+ * Who closed the connection, in a [`DisconnectInfo`] (#293).
+ */
+enum class DisconnectIntent: int32_t {
+    /**
+     * Your `disconnect()`.
+     */
+    kClient = 1,
+    /**
+     * The server's Close frame, whatever its code.
+     */
+    kServer = 2,
+    /**
+     * Transport error, EOF without a Close frame, or heartbeat timeout.
+     */
+    kNetwork = 3
+};
+
+
+/**
  * Coarse-grained classification of the source of a [`MarketDataError`].
  *
  * Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
@@ -164,25 +183,6 @@ enum class ErrorSourceKind: int32_t {
 
 
 /**
- * Who closed the connection, in a [`DisconnectInfo`] (#293).
- */
-enum class DisconnectIntent: int32_t {
-    /**
-     * Your `disconnect()`.
-     */
-    kClient = 1,
-    /**
-     * The server's Close frame, whatever its code.
-     */
-    kServer = 2,
-    /**
-     * Transport error, EOF without a Close frame, or heartbeat timeout.
-     */
-    kNetwork = 3
-};
-
-
-/**
  * What the client does with an inbound message while its queue already
  * holds `buffer` unread messages.
  */
@@ -201,6 +201,44 @@ enum class MessageOverflowRecord: int32_t {
      * this way.
      */
     kDropOldest = 3
+};
+
+
+/**
+ * The cross-language view of an error: the fields every binding exposes
+ * under the same names. Mirrors `marketdata_core::ErrorInfo`.
+ */
+struct ErrorInfo {
+    /**
+     * Numeric code from `marketdata_core::error_code`, stable across
+     * languages and releases.
+     */
+    int32_t code;
+    /**
+     * Category of the failure.
+     */
+    ErrorSourceKind source_kind;
+    /**
+     * Human-readable message.
+     */
+    std::string message;
+    /**
+     * HTTP status, when the error came from an HTTP response (REST, or the
+     * WebSocket upgrade).
+     */
+    std::optional<uint16_t> status;
+    /**
+     * Raw HTTP response body (REST only).
+     */
+    std::optional<std::string> body;
+    /**
+     * Server-assigned request id (`x-request-id`), when present.
+     */
+    std::optional<std::string> request_id;
+    /**
+     * HTTP response headers (REST only; empty otherwise).
+     */
+    std::unordered_map<std::string, std::string> headers;
 };
 
 
@@ -254,44 +292,6 @@ struct MessageQueueConfigRecord {
      * when it is unset.
      */
     uint64_t max_age_ms;
-};
-
-
-/**
- * The cross-language view of an error: the fields every binding exposes
- * under the same names. Mirrors `marketdata_core::ErrorInfo`.
- */
-struct ErrorInfo {
-    /**
-     * Numeric code from `marketdata_core::error_code`, stable across
-     * languages and releases.
-     */
-    int32_t code;
-    /**
-     * Category of the failure.
-     */
-    ErrorSourceKind source_kind;
-    /**
-     * Human-readable message.
-     */
-    std::string message;
-    /**
-     * HTTP status, when the error came from an HTTP response (REST, or the
-     * WebSocket upgrade).
-     */
-    std::optional<uint16_t> status;
-    /**
-     * Raw HTTP response body (REST only).
-     */
-    std::optional<std::string> body;
-    /**
-     * Server-assigned request id (`x-request-id`), when present.
-     */
-    std::optional<std::string> request_id;
-    /**
-     * HTTP response headers (REST only; empty otherwise).
-     */
-    std::unordered_map<std::string, std::string> headers;
 };
 
 namespace uniffi {
@@ -2035,7 +2035,7 @@ struct SnapshotParams {
  */
 struct StockCandlesParams {
     /**
-     * `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+     * `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
      * default.
      */
     std::optional<std::string> timeframe = std::nullopt;

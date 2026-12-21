@@ -17,13 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keyword is now refused as an unknown parameter.
 - **C#: `MarketType.PSB` is removed** (#368). The market no longer exists
   (merged into the emerging stock board); use `MarketType.ESB`.
+- **JS types: `SnapshotMarket` no longer includes `'PSB'` and `SnapshotType`
+  no longer includes `'ALL'`** (#368). TypeScript callers passing these
+  literals get a type error.
 
 ### Fixed
 
 - **Snapshot `type` lists only `ALLBUT0999` and `COMMONSTOCK`** (#368). The
   JS `SnapshotType` and the Python, UniFFI, C# and core docs also listed
-  `ALL`, which the API does not accept. `PSB` is gone from the documented
-  `market` values in every language.
+  `ALL`, which is not in the public documentation. `PSB` is gone from the
+  documented `market` values in every language.
 - **Stock intraday candles accept `timeframe` `3`** (#368): JS
   `RestStockIntradayCandlesParams.timeframe` (new `StockIntradayTimeframe`)
   and C# `IntradayTimeFrame.ThreeMin`. Futopt intraday candles are

@@ -11816,7 +11816,7 @@ class FfiConverterTypeSnapshotParams : FfiConverterRustBuffer<SnapshotParams>
 /// Parameters for `stock/intraday/candles`.
 /// </summary>
 /// <param name="timeframe">
-/// `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+/// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
 /// default.
 /// </param>
 /// <param name="odd_lot">
@@ -11827,7 +11827,7 @@ class FfiConverterTypeSnapshotParams : FfiConverterRustBuffer<SnapshotParams>
 /// </param>
 public record StockCandlesParams(
     /// <summary>
-    /// `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+    /// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
     /// default.
     /// </summary>
     string? @timeframe = null,
