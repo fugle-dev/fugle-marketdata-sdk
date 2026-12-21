@@ -95,7 +95,7 @@ cargo build --release -p marketdata-uniffi
 | Python | `make test-python` | Needs the virtualenv above. Skips integration tests and benchmarks, as CI does |
 | Node.js | `cd js && npm ci && npm run build:debug && npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks` | Same selection as CI |
 | C# | `make test-csharp` | See [C#: the native library path](#c-the-native-library-path) |
-| Go | `make test-go` | See [Go: `-race`](#go--race) |
+| Go | `make test-go` | See [Go: `-race` and checkptr](#go--race-and-checkptr) |
 | Java | `cd bindings/java && ./gradlew test -PexcludeTags=integration -PrequireNative` | |
 
 Integration tests call the live API and need an API key; CI does not run
@@ -130,21 +130,18 @@ an interactive zsh does reach `dotnet`, but one exported before `make` or a
 script does not; inside those, set it on the same command line as `dotnet`,
 as the Makefile does.
 
-### Go: `-race`
+### Go: `-race` and checkptr
 
-`go test -race` cannot run the whole package. The UniFFI-generated
-`FfiConverterWebSocketListener.Lower` fails the race detector's pointer
-checks (`fatal error: checkptr: pointer arithmetic computed bad pointer
-value`), and with `-gcflags=all=-d=checkptr=0` it crashes with `invalid
-pointer found on stack` instead. CI does not run `-race` either.
-
-Run `-race` only on tests that do not construct a WebSocket client (and so
-never reach the listener's `Lower`), for example the channel and listener
-wrappers. They still call into the native library, since the package's
-`init()` runs the UniFFI checksum checks:
+The whole Go package runs under the race detector and under checkptr:
 
 ```sh
 cd bindings/go/marketdata
-CGO_ENABLED=1 go test -race -short \
-  -run 'TestChannelListener|TestMessageChannel|TestGuardedListener|TestErrorInfoOf' .
+CGO_ENABLED=1 go test -race -short .
+CGO_ENABLED=1 go test -short -gcflags=-d=checkptr .
 ```
+
+CI runs the checkptr variant on every pull request. Both used to fail on the
+first WebSocket client, because uniffi-bindgen-go v0.5.0 passed the listener
+handle as an `unsafe.Pointer`; `scripts/patch-go-bindings.py` now passes it as
+an integer (#340). `make gen-go` runs that script after regenerating the
+bindings, so regenerate through `make gen-go`, not `uniffi-bindgen-go` alone.

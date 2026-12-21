@@ -165,8 +165,8 @@ artifacts built from `Cargo.lock` no longer contain them:
   Go 1.23, .NET SDK 10 / 8 / 6, Node.js 22, Python 3.12 and Java 21, plus a
   `py/.venv` virtualenv for `maturin develop`. Rust stays with rustup.
   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers setup, each binding's test
-  command, the C# native library path and why Go `-race` only runs on tests
-  that do not cross the FFI boundary.
+  command, the C# native library path, and running the Go tests under
+  `-race` and checkptr.
 - **`make test-go` builds the native library first** (#335); before, it failed
   at link time when `target/release` had none. **`make test-python` runs the
   same tests as CI and fails when they fail** (#335): it no longer runs the
