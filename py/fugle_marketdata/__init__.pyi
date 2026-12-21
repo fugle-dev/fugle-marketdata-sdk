@@ -2070,13 +2070,13 @@ class WebSocketClient:
         Raises:
             ConfigError: code 1004 if zero or multiple non-empty auth
                 methods are given (empty or whitespace-only values count as
-                not given), or if auth_timeout_ms is not greater than 0
+                not given), or if auth_timeout_ms or message_max_age_ms is not
+                greater than 0
             TypeError: both TLS cert options set, or a base_url carrying a
                 version segment
             OSError: tls_ca_file path not readable
             ValueError: tls_root_cert_pem contents not a valid PEM certificate,
-                an unknown message_overflow, a message_buffer below 1, or a
-                message_max_age_ms that is not greater than 0
+                an unknown message_overflow, or a message_buffer below 1
 
         Example:
             ```python
@@ -2301,7 +2301,8 @@ class StockWebSocketClient:
         ...
 
     def messages_dropped_total(self) -> int:
-        """Messages dropped because message_buffer were unread.
+        """Messages dropped: the buffer was full (drop_newest drops the new one,
+        drop_oldest the oldest) or they waited longer than message_max_age_ms.
 
         Counted from the start of the current connection (every connect() or
         reconnect restarts it); after disconnect() it still reads the last
@@ -2501,7 +2502,8 @@ class StockWebSocketClient:
           - "reconnect" / "reconnecting": Called with the attempt number when reconnecting
           - "error": Called with a WebSocketError instance when an error occurs
           - "messages_dropped": Called with (dropped, total) when messages were
-            dropped because you fell behind: dropped since the previous call,
+            dropped because you fell behind (buffer full or older than
+            message_max_age_ms): dropped since the previous call,
             and on the connection so far. At most once per second, and once
             more before "disconnect".
 
@@ -2713,7 +2715,8 @@ class FutOptWebSocketClient:
         ...
 
     def messages_dropped_total(self) -> int:
-        """Messages dropped because message_buffer were unread.
+        """Messages dropped: the buffer was full (drop_newest drops the new one,
+        drop_oldest the oldest) or they waited longer than message_max_age_ms.
 
         Counted from the start of the current connection (every connect() or
         reconnect restarts it); after disconnect() it still reads the last

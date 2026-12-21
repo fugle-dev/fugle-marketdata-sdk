@@ -126,47 +126,6 @@ enum class WebSocketEndpoint;
 
 
 /**
- * What the client does with an inbound message while its queue already
- * holds `buffer` unread messages.
- */
-enum class MessageOverflowRecord: int32_t {
-    /**
-     * Drop new messages and report them through `on_messages_dropped`.
-     */
-    kDropNewest = 1,
-    /**
-     * Never drop: the queue grows while `on_message` lags.
-     */
-    kUnbounded = 2,
-    /**
-     * Drop the oldest unread message to make room for each new one, and
-     * report them through `on_messages_dropped`. Events are never dropped
-     * this way.
-     */
-    kDropOldest = 3
-};
-
-
-/**
- * Who closed the connection, in a [`DisconnectInfo`] (#293).
- */
-enum class DisconnectIntent: int32_t {
-    /**
-     * Your `disconnect()`.
-     */
-    kClient = 1,
-    /**
-     * The server's Close frame, whatever its code.
-     */
-    kServer = 2,
-    /**
-     * Transport error, EOF without a Close frame, or heartbeat timeout.
-     */
-    kNetwork = 3
-};
-
-
-/**
  * Coarse-grained classification of the source of a [`MarketDataError`].
  *
  * Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
@@ -205,13 +164,54 @@ enum class ErrorSourceKind: int32_t {
 
 
 /**
+ * Who closed the connection, in a [`DisconnectInfo`] (#293).
+ */
+enum class DisconnectIntent: int32_t {
+    /**
+     * Your `disconnect()`.
+     */
+    kClient = 1,
+    /**
+     * The server's Close frame, whatever its code.
+     */
+    kServer = 2,
+    /**
+     * Transport error, EOF without a Close frame, or heartbeat timeout.
+     */
+    kNetwork = 3
+};
+
+
+/**
+ * What the client does with an inbound message while its queue already
+ * holds `buffer` unread messages.
+ */
+enum class MessageOverflowRecord: int32_t {
+    /**
+     * Drop new messages and report them through `on_messages_dropped`.
+     */
+    kDropNewest = 1,
+    /**
+     * Never drop: the queue grows while `on_message` lags.
+     */
+    kUnbounded = 2,
+    /**
+     * Drop the oldest unread message to make room for each new one, and
+     * report them through `on_messages_dropped`. Events are never dropped
+     * this way.
+     */
+    kDropOldest = 3
+};
+
+
+/**
  * Message queue configuration record for FFI
  *
  * `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
  */
 struct MessageQueueConfigRecord {
     /**
-     * What happens to new messages while `buffer` are unread
+     * What happens while `buffer` messages are unread
      */
     MessageOverflowRecord overflow;
     /**
@@ -1469,8 +1469,8 @@ struct WebSocketListener {
      * second, and the rest before `on_disconnected`. Under `DropNewest` the
      * call comes after the messages that were queued before the drop; when
      * unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
-     * their place, so it is the next callback, and drops made while it is
-     * still unread are added to its `count`. The connection's total is
+     * their place, so it is the next callback, and drops on the same
+     * connection made while it is still unread are added to its `count`. The connection's total is
      * `WebSocketClient::messages_dropped_total()`.
      */
     virtual
@@ -1634,8 +1634,8 @@ struct WebSocketListenerImpl
      * second, and the rest before `on_disconnected`. Under `DropNewest` the
      * call comes after the messages that were queued before the drop; when
      * unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
-     * their place, so it is the next callback, and drops made while it is
-     * still unread are added to its `count`. The connection's total is
+     * their place, so it is the next callback, and drops on the same
+     * connection made while it is still unread are added to its `count`. The connection's total is
      * `WebSocketClient::messages_dropped_total()`.
      */
     void on_messages_dropped(uint64_t count);

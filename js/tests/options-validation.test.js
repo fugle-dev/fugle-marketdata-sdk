@@ -120,6 +120,8 @@ describe('WebSocketClient: values of the wrong type', () => {
     [{ authTimeoutMs: NaN }],
     [{ messageMaxAgeMs: 0 }],
     [{ messageMaxAgeMs: -1 }],
+    // millis() truncates, so 0.5 ms is 0 and refused.
+    [{ messageMaxAgeMs: 0.5 }],
     [{ messageMaxAgeMs: NaN }],
     [{ messageMaxAgeMs: Infinity }],
     [{ reconnect: { initialDelayMs: Infinity } }],

@@ -763,9 +763,9 @@ impl WebSocketClient {
     ///
     /// Raises:
     ///     ConfigError: code 1004 if zero or multiple auth methods provided,
-    ///         or if auth_timeout_ms is not greater than 0
-    ///     ValueError: an unknown message_overflow, a message_buffer below 1,
-    ///         or a message_max_age_ms that is not greater than 0
+    ///         or if auth_timeout_ms or message_max_age_ms is not greater
+    ///         than 0
+    ///     ValueError: an unknown message_overflow or a message_buffer below 1
     ///
     /// Example:
     ///     ```python
@@ -1040,8 +1040,9 @@ impl MessageQueueSettings {
             None => None,
             Some(ms) if ms > 0 => Some(Duration::from_millis(ms as u64)),
             Some(ms) => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "message_max_age_ms must be greater than 0, got {ms}"
+                // Same path as auth_timeout_ms: ConfigError, code 1004.
+                return Err(crate::errors::to_py_err(marketdata_core::MarketDataError::ConfigError(
+                    format!("message_max_age_ms must be greater than 0, got {ms}"),
                 )))
             }
         };
@@ -2809,8 +2810,9 @@ impl StockWebSocketClient {
         self.client.url()
     }
 
-    /// Messages dropped because they arrived while `message_buffer` unread
-    /// messages were already held (`message_overflow="drop_newest"`).
+    /// Messages dropped because `message_buffer` unread messages were already
+    /// held (`"drop_newest"` drops the new one, `"drop_oldest"` the oldest)
+    /// or because they waited longer than `message_max_age_ms`.
     ///
     /// Counted from the start of the current connection (every `connect()`
     /// or reconnect restarts it); after `disconnect()` it still reads the
@@ -3310,8 +3312,9 @@ impl FutOptWebSocketClient {
         self.client.url()
     }
 
-    /// Messages dropped because they arrived while `message_buffer` unread
-    /// messages were already held (`message_overflow="drop_newest"`).
+    /// Messages dropped because `message_buffer` unread messages were already
+    /// held (`"drop_newest"` drops the new one, `"drop_oldest"` the oldest)
+    /// or because they waited longer than `message_max_age_ms`.
     ///
     /// Counted from the start of the current connection (every `connect()`
     /// or reconnect restarts it); after `disconnect()` it still reads the
@@ -3703,10 +3706,12 @@ mod tests {
             );
             for bad in [0, -5] {
                 let err = MessageQueueSettings::parse(None, None, Some(bad)).err().unwrap();
-                assert_eq!(
-                    err.value(py).to_string(),
-                    format!("message_max_age_ms must be greater than 0, got {bad}")
-                );
+                // ConfigError (1004), not ValueError, like auth_timeout_ms.
+                assert!(!err.is_instance_of::<pyo3::exceptions::PyValueError>(py));
+                assert!(err
+                    .value(py)
+                    .to_string()
+                    .contains(&format!("message_max_age_ms must be greater than 0, got {bad}")));
             }
         });
     }

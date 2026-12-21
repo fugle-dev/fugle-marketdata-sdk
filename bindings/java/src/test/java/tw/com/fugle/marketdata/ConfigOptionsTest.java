@@ -472,6 +472,20 @@ public class ConfigOptionsTest {
     }
 
     @Test
+    @DisplayName("WebSocketClient builder clamps a huge messageMaxAge instead of throwing")
+    void testWebSocketClampsHugeMessageMaxAge() {
+        NativeLibrary.assumeAvailable();
+
+        try (FugleWebSocketClient client = FugleWebSocketClient.builder()
+                .apiKey("test-api-key")
+                .stock()
+                .messageMaxAge(java.time.Duration.ofSeconds(Long.MAX_VALUE))
+                .build()) {
+            assertNotNull(client);
+        }
+    }
+
+    @Test
     @DisplayName("WebSocketClient builder rejects invalid messageMaxAge")
     void testWebSocketRejectsInvalidMessageMaxAge() {
         for (java.time.Duration bad : new java.time.Duration[] {

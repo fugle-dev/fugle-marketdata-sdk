@@ -750,7 +750,9 @@ public class FugleWebSocketClient implements AutoCloseable {
          * waits in the {@code queueCapacity} queue, so keep that small when
          * relying on a max age.
          *
-         * @param maxAge At least 1 millisecond (core takes milliseconds)
+         * @param maxAge At least 1 millisecond (core takes milliseconds); a
+         *     duration beyond {@code Long.MAX_VALUE} milliseconds is clamped
+         *     to {@code Long.MAX_VALUE} (effectively no limit)
          * @return This builder for chaining
          * @throws IllegalArgumentException if maxAge is null or shorter than 1 ms
          */
@@ -758,7 +760,13 @@ public class FugleWebSocketClient implements AutoCloseable {
             if (maxAge == null || maxAge.compareTo(java.time.Duration.ofMillis(1)) < 0) {
                 throw new IllegalArgumentException("messageMaxAge must be at least 1 ms");
             }
-            this.messageMaxAgeMs = maxAge.toMillis();
+            long ms;
+            try {
+                ms = maxAge.toMillis();
+            } catch (ArithmeticException overflow) {
+                ms = Long.MAX_VALUE;
+            }
+            this.messageMaxAgeMs = ms;
             return this;
         }
 

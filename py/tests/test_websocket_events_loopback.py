@@ -489,8 +489,6 @@ def test_iterator_waits_without_holding_the_gil(product):
         {"message_overflow": ""},
         {"message_buffer": 0},
         {"message_buffer": -1},
-        {"message_max_age_ms": 0},
-        {"message_max_age_ms": -1},
     ],
 )
 def test_message_queue_settings_reject_bad_values(kwargs):
@@ -498,6 +496,17 @@ def test_message_queue_settings_reject_bad_values(kwargs):
 
     with pytest.raises(ValueError):
         WebSocketClient(api_key="k", **kwargs)
+
+
+@pytest.mark.parametrize("max_age_ms", [0, -1])
+def test_message_max_age_below_one_raises_config_error(max_age_ms):
+    """Like auth_timeout_ms: a ConfigError, code 1004, not a ValueError."""
+    from fugle_marketdata import ConfigError, WebSocketClient
+
+    with pytest.raises(ConfigError) as exc_info:
+        WebSocketClient(api_key="k", message_max_age_ms=max_age_ms)
+    assert exc_info.value.code == 1004
+    assert "message_max_age_ms must be greater than 0" in str(exc_info.value)
 
 
 def _slow_flood_ws(srv, **kwargs):

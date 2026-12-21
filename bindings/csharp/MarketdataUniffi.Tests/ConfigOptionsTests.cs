@@ -657,9 +657,9 @@ public class ConfigOptionsTests
         {
             Assert.Fail("Should not reject valid auth and message queue config");
         }
-        catch
+        catch (uniffi.marketdata_uniffi.MarketDataException)
         {
-            // Other exceptions (UniFFI errors) are acceptable
+            // Other UniFFI errors (e.g. no network) are acceptable
         }
     }
 }

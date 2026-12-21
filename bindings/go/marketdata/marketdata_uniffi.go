@@ -1356,7 +1356,7 @@ func uniffiCheckChecksums() {
 		checksum := rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint16_t {
 			return C.uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped()
 		})
-		if checksum != 48758 {
+		if checksum != 56112 {
 			// If this happens try cleaning and rebuilding your project
 			panic("marketdata_uniffi: uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped: UniFFI API checksum mismatch")
 		}
@@ -5282,8 +5282,8 @@ type WebSocketListener interface {
 	// second, and the rest before `on_disconnected`. Under `DropNewest` the
 	// call comes after the messages that were queued before the drop; when
 	// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
-	// their place, so it is the next callback, and drops made while it is
-	// still unread are added to its `count`. The connection's total is
+	// their place, so it is the next callback, and drops on the same
+	// connection made while it is still unread are added to its `count`. The connection's total is
 	// `WebSocketClient::messages_dropped_total()`.
 	OnMessagesDropped(count uint64)
 }
@@ -5453,8 +5453,8 @@ func (_self *WebSocketListenerImpl) OnReconnectFailed(attempts uint32) {
 // second, and the rest before `on_disconnected`. Under `DropNewest` the
 // call comes after the messages that were queued before the drop; when
 // unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
-// their place, so it is the next callback, and drops made while it is
-// still unread are added to its `count`. The connection's total is
+// their place, so it is the next callback, and drops on the same
+// connection made while it is still unread are added to its `count`. The connection's total is
 // `WebSocketClient::messages_dropped_total()`.
 func (_self *WebSocketListenerImpl) OnMessagesDropped(count uint64) {
 	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
@@ -6515,7 +6515,7 @@ func (_ FfiDestroyerHealthCheckConfigRecord) Destroy(value HealthCheckConfigReco
 //
 // `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
 type MessageQueueConfigRecord struct {
-	// What happens to new messages while `buffer` are unread
+	// What happens while `buffer` messages are unread
 	Overflow MessageOverflowRecord
 	// Unread messages held (default 4096; 0 means default)
 	Buffer uint32

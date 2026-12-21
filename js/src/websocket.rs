@@ -1004,7 +1004,8 @@ pub struct WebSocketClientOptions {
     /// Up to this many wait in the SDK, and up to this many more may be
     /// queued for `message` listeners that have not run yet. While those
     /// listeners hold up delivery, events wait as well; beyond 1024 unread
-    /// events the SDK drops them too.
+    /// events the SDK drops them too. With `'dropOldest'` or `messageMaxAgeMs`
+    /// set, at most 256 frames wait for listeners on top of the queue.
     pub message_buffer: Option<u32>,
     /// How long the auth handshake may take once the WebSocket is open, in
     /// milliseconds: from the auth frame being sent until the server's
@@ -2712,8 +2713,9 @@ impl StockWebSocketClient {
         .map_err(|e| crate::errors::to_napi_error(&env, e))
     }
 
-    /// Messages dropped because they arrived while `messageBuffer` were
-    /// unread (`messageOverflow: 'dropNewest'`).
+    /// Messages dropped because `messageBuffer` were unread (`'dropNewest'`
+    /// drops the new one, `'dropOldest'` the oldest) or because they waited
+    /// longer than `messageMaxAgeMs`.
     ///
     /// Counted from the start of the current connection (every `connect()` or
     /// reconnect restarts it); after `disconnect()` it still reads the last
@@ -3354,8 +3356,9 @@ impl FutOptWebSocketClient {
         .map_err(|e| crate::errors::to_napi_error(&env, e))
     }
 
-    /// Messages dropped because they arrived while `messageBuffer` were
-    /// unread (`messageOverflow: 'dropNewest'`).
+    /// Messages dropped because `messageBuffer` were unread (`'dropNewest'`
+    /// drops the new one, `'dropOldest'` the oldest) or because they waited
+    /// longer than `messageMaxAgeMs`.
     ///
     /// Counted from the start of the current connection (every `connect()` or
     /// reconnect restarts it); after `disconnect()` it still reads the last

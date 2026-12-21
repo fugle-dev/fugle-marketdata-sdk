@@ -236,6 +236,13 @@ public class FactoryOptionsTests
     }
 
     [TestMethod]
+    public void Create_ZeroMessageMaxAge_ThrowsAtCreate()
+    {
+        Assert.ThrowsException<ArgumentOutOfRangeException>(
+            () => FugleWebsocketClientFactory.Create(new WebSocketClientOptions { ApiKey = "k", MessageMaxAgeMs = 0 }));
+    }
+
+    [TestMethod]
     public void Create_ZeroAuthTimeout_ThrowsAtCreate()
     {
         Assert.ThrowsException<ArgumentOutOfRangeException>(

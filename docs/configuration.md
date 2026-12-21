@@ -565,7 +565,10 @@ The values of the second option:
   the queue by time alone. The age is checked only when a message arrives:
   once the server stops sending (after the close, say), the messages still
   queued are delivered however long they have waited. Setting it to zero or
-  less is a configuration error.
+  less is a configuration error: `ConfigError` (code 1004) in Python, Node.js and Go,
+  `ArgumentOutOfRangeException` in C#, `IllegalArgumentException` in Java
+  (which also refuses less than 1 ms, as Go does), and a panic of the Rust
+  builder.
 
 Each drop is counted, and reported: `messages_dropped` / `messagesDropped` /
 `OnMessagesDropped` (the first drop at once, then at most once a second), and
@@ -573,10 +576,13 @@ Each drop is counted, and reported: `messages_dropped` / `messagesDropped` /
 for the count on the current connection. Under drop newest the report comes
 after the messages queued before the drop. When queued messages are dropped
 (drop oldest, max age) the report takes the place of the first of them, so
-your code receives it next, and later drops are added to it while it is
-unread. After a reconnect the queue may still hold messages of the previous
-connection: a report of dropping them can come before that connection's
-`disconnect` / `Disconnected`, while its total counts the current connection.
+your code receives it next, and later drops on the same connection are
+added to it while it is unread. After a reconnect the queue may still hold
+messages of the previous connection: a report of dropping them can come
+before that connection's `disconnect` / `Disconnected`, while its total
+counts the current connection. With drop newest and a max age both at work,
+a report of messages dropped for their age can come before a report made
+earlier at the tail, so the totals of successive reports need not grow.
 
 ### How far behind your code can fall
 

@@ -65,12 +65,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `MessageMaxAgeMs`, Go `WithMessageMaxAge(d)`, Java
     `messageMaxAge(Duration)`, Rust `message_max_age`): unread messages that
     have waited longer are dropped when the next message arrives, with any
-    overflow policy. Zero or less is a configuration error.
+    overflow policy. Zero or less is a configuration error (`ConfigError`
+    1004 in Python, Node.js and Go; `ArgumentOutOfRangeException` in C#;
+    `IllegalArgumentException` in Java).
   - Drops of queued messages are reported with the existing
     `MessagesDropped` / `messages_dropped` / `messagesDropped` /
     `OnMessagesDropped`, in the place of the first message dropped, so the
-    consumer receives it next; drops made while it is unread are added to
-    it. Drop newest reports as before.
+    consumer receives it next; drops on the same connection made while it
+    is unread are added to it. Drop newest reports as before.
   - With either set, Node.js `message` listeners and Python's `messages()`
     iterator hold at most 256 messages on their side, so their own buffer
     does not add to the delay. Java's `queueCapacity` is left as set.
@@ -134,14 +136,13 @@ artifacts built from `Cargo.lock` no longer contain them:
   server, which drops new messages once its per-connection send queue is
   full, without telling the client; 3.0 drops in the client instead, counted
   and reported.
-- **[Receiving messages and backpressure](docs/configuration.md#receiving-messages-and-backpressure)**
-  (#336): how far behind each policy lets a consumer fall, which policy suits
-  which channel, and how the second buffer adds to the delay.
-- **[Receiving messages and backpressure](docs/configuration.md#receiving-messages-and-backpressure)**
-  (#333): which layer drops messages, where each language's threshold
-  actually is (Node.js `message` listeners and Python's `messages()` iterator
-  drop at about twice `message_buffer`), and why a client takes callbacks or
-  an iterator / channel, not both.
+- **[Receiving messages and backpressure](docs/configuration.md#receiving-messages-and-backpressure)**:
+  which layer drops messages, where each language's threshold actually is
+  (Node.js `message` listeners and Python's `messages()` iterator drop at
+  about twice `message_buffer`), and why a client takes callbacks or an
+  iterator / channel, not both (#333); how far behind each policy lets a
+  consumer fall, which policy suits which channel, and how the second
+  buffer adds to the delay (#336).
 - **Python: `messages()` says it receives nothing while a `message` or
   `raw_message` callback is registered** (#333).
 - **C#: the FubonNeo migration table** covers the handler thread, dropped

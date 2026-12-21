@@ -116,15 +116,21 @@
 //!      its `Disconnected`;
 //!    - a queued message (`DropOldest`, `message_max_age`): in the place of
 //!      the message dropped, so the consumer reads it where that message
-//!      would have been. A drop right after an unread `MessagesDropped` is
-//!      added to it (its `dropped` and `total` grow) instead of making
-//!      another. The message dropped may belong to an earlier connection —
-//!      after a reconnect, its unread messages are still queued — so the
-//!      report can come before that connection's `Disconnected`, while its
-//!      `total` counts the drops of the current connection.
+//!      would have been. A drop right after an unread `MessagesDropped` of
+//!      the same connection is added to it (its `dropped` and `total` grow)
+//!      instead of making another. The message dropped may belong to an
+//!      earlier connection — after a reconnect, its unread messages are
+//!      still queued — so the report can come before that connection's
+//!      `Disconnected`, while it counts the drops of the current
+//!      connection; a report of the earlier connection right before it is
+//!      left as it was.
 //!
-//!    Like any event it is lost if the event allowance is full;
-//!    `messages_dropped_total()` is the authoritative count.
+//!    Reports of both kinds can be queued at once (`DropNewest` with a
+//!    `message_max_age`), so they are not read in the order they were made
+//!    and `total` need not grow from one to the next. Within a report,
+//!    `dropped` never exceeds `total`. Like any event a report is lost if
+//!    the event allowance is full; `messages_dropped_total()` is the
+//!    authoritative count.
 //! 7. [`ConnectionEvent`] and [`StreamItem`](crate::websocket::StreamItem)
 //!    are `#[non_exhaustive]`: matches need a `_` arm, and a new diagnostic
 //!    variant may be added in a minor release.
@@ -387,18 +393,23 @@ pub enum ConnectionEvent {
     /// ones at most once per second, and any drops not yet reported are
     /// reported right before that connection's `Disconnected`. A report of
     /// queued messages dropped (`DropOldest`, `message_max_age`) takes the
-    /// place of the first of them, and later drops right after it are added
-    /// to it while it is unread; see the module's
+    /// place of the first of them, and later drops of the same connection
+    /// right after it are added to it while it is unread; see the module's
     /// [delivery guarantees](self#delivery-guarantees), item 6. Messages
     /// arriving after the connection was reported closed are discarded
     /// without being counted.
     /// `messages_dropped_total()` is the authoritative count.
     MessagesDropped {
-        /// Messages dropped since the previous `MessagesDropped`.
+        /// Messages dropped since the previous `MessagesDropped` of this
+        /// connection, at most `total`.
         dropped: u64,
         /// Messages dropped on this connection so far: counted from the
         /// start of its `connect()` (or reconnect), like
-        /// `messages_dropped_total()`.
+        /// `messages_dropped_total()`. Reports are not always read in the
+        /// order they were made: under `DropNewest` with a `message_max_age`,
+        /// a report of messages dropped for their age takes their place,
+        /// ahead of a report of new messages dropped earlier at the tail, so
+        /// `total` need not grow from one report to the next.
         total: u64,
     },
     /// Error occurred. Diagnostic: a transport error emits both `Error` and

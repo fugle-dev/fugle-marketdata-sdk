@@ -815,7 +815,8 @@ export interface WebSocketReconnectEvent {
 
 /**
  * Argument of the `messagesDropped` event: messages dropped because
- * `messageBuffer` were unread (`messageOverflow: 'dropNewest'`).
+ * `messageBuffer` were unread (`'dropNewest'` drops the new one,
+ * `'dropOldest'` the oldest) or waited longer than `messageMaxAgeMs`.
  */
 export interface WebSocketMessagesDroppedEvent {
   /** Messages dropped since the previous `messagesDropped` */
@@ -2255,8 +2256,9 @@ export declare class FutOptWebSocketClient {
    */
   get url(): string
   /**
-   * Messages dropped because they arrived while `messageBuffer` were
-   * unread (`messageOverflow: 'dropNewest'`).
+   * Messages dropped because `messageBuffer` were unread (`'dropNewest'`
+   * drops the new one, `'dropOldest'` the oldest) or because they waited
+   * longer than `messageMaxAgeMs`.
    *
    * Counted from the start of the current connection (every `connect()` or
    * reconnect restarts it); after `disconnect()` it still reads the last
@@ -2828,8 +2830,9 @@ export declare class StockWebSocketClient {
    */
   get url(): string
   /**
-   * Messages dropped because they arrived while `messageBuffer` were
-   * unread (`messageOverflow: 'dropNewest'`).
+   * Messages dropped because `messageBuffer` were unread (`'dropNewest'`
+   * drops the new one, `'dropOldest'` the oldest) or because they waited
+   * longer than `messageMaxAgeMs`.
    *
    * Counted from the start of the current connection (every `connect()` or
    * reconnect restarts it); after `disconnect()` it still reads the last
@@ -3165,7 +3168,8 @@ export interface WebSocketClientOptions {
    * Up to this many wait in the SDK, and up to this many more may be
    * queued for `message` listeners that have not run yet. While those
    * listeners hold up delivery, events wait as well; beyond 1024 unread
-   * events the SDK drops them too.
+   * events the SDK drops them too. With `'dropOldest'` or `messageMaxAgeMs`
+   * set, at most 256 frames wait for listeners on top of the queue.
    */
   messageBuffer?: number
   /**

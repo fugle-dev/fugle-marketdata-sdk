@@ -122,17 +122,20 @@ impl std::fmt::Debug for ReconnectConflictHandle {
 }
 
 /// An item as queued. A message keeps the time it was queued, for
-/// `message_max_age`; consumers get the [`StreamItem`] without it.
+/// `message_max_age`; an event, the connection it was queued on
+/// ([`State::connection`]), so a drop is only added to a `MessagesDropped`
+/// of the connection counting it. Consumers get the [`StreamItem`] without
+/// either.
 enum Queued {
     Message(WebSocketMessage, Instant),
-    Event(ConnectionEvent),
+    Event(ConnectionEvent, u64),
 }
 
 impl Queued {
     fn into_item(self) -> StreamItem {
         match self {
             Self::Message(message, _) => StreamItem::Message(message),
-            Self::Event(event) => StreamItem::Event(event),
+            Self::Event(event, _) => StreamItem::Event(event),
         }
     }
 }
@@ -166,6 +169,9 @@ struct State {
     /// Message drops not covered by a `MessagesDropped` yet, and when the
     /// last one was queued on the current connection.
     drop_reports: ReportThrottle,
+    /// The current connection attempt, counted by `start_connection`: the
+    /// drop count restarts with each.
+    connection: u64,
     /// Inside the lock: a bare `DropCounter` (it may hold a `metrics`
     /// handle) would make the public receivers `!RefUnwindSafe`.
     messages_dropped: DropCounter,
@@ -212,6 +218,7 @@ pub(crate) fn stream(
             reconnected_at: None,
             conflict: ReconnectConflictHandle::default(),
             drop_reports: ReportThrottle::new(),
+            connection: 0,
             messages_dropped,
             events_dropped,
         }),
@@ -235,9 +242,21 @@ struct Outcome {
     queued: bool,
     dropped_event: Option<ConnectionEvent>,
     report: Option<(u64, u64)>,
-    /// Messages taken out of the queue to make room or for their age:
-    /// released outside the lock.
-    evicted: Vec<Queued>,
+    /// Messages taken out of the queue to make room or for their age,
+    /// released outside the lock: the first, which is all `DropOldest`
+    /// takes per push, without allocating; any more (several too old at
+    /// once) in `more_evicted`.
+    evicted: Option<Queued>,
+    more_evicted: Vec<Queued>,
+}
+
+impl Outcome {
+    fn evicted(&mut self, item: Queued) {
+        match self.evicted {
+            None => self.evicted = Some(item),
+            Some(_) => self.more_evicted.push(item),
+        }
+    }
 }
 
 /// A connection's `Disconnected`, before it is queued.
@@ -353,6 +372,7 @@ impl StreamSender {
         state.open = false;
         state.messages_dropped.reset();
         state.drop_reports.reset();
+        state.connection += 1;
     }
 
     /// The reconnect-conflict record in use.
@@ -736,7 +756,7 @@ impl StreamSender {
             return;
         }
         state.events += 1;
-        state.items.push_back(Queued::Event(event));
+        state.items.push_back(Queued::Event(event, state.connection));
         outcome.queued = true;
     }
 
@@ -801,8 +821,10 @@ impl StreamSender {
 
     /// Drop the queued message at `index`, counted, and report it in its
     /// place, so the consumer learns of it when it reaches that point:
-    /// - right after a `MessagesDropped`, the drop is added to that report,
-    ///   even when another report would be due;
+    /// - right after a `MessagesDropped` of the current connection, the drop
+    ///   is added to that report, even when another report would be due (a
+    ///   report of an earlier connection counts that connection's drops, so
+    ///   it is left as it is);
     /// - otherwise, if a report is due, a `MessagesDropped` for the drops
     ///   not reported yet takes the message's place (unless the event
     ///   allowance is full, which loses it like any event);
@@ -813,16 +835,19 @@ impl StreamSender {
         state.messages -= 1;
         state.messages_dropped.bump();
         let total = state.messages_dropped.load();
+        let connection = state.connection;
         let previous = index.checked_sub(1).and_then(|i| state.items.get_mut(i));
-        if let Some(Queued::Event(ConnectionEvent::MessagesDropped { dropped, total: reported })) = previous {
-            *dropped += 1;
-            *reported = total;
-            outcome.evicted.extend(state.items.remove(index));
-            return index;
+        if let Some(Queued::Event(ConnectionEvent::MessagesDropped { dropped, total: reported }, of)) = previous {
+            if *of == connection {
+                *dropped += 1;
+                *reported = total;
+                outcome.evicted(state.items.remove(index).expect("index is in the queue"));
+                return index;
+            }
         }
         state.drop_reports.count();
         let Some(dropped) = state.drop_reports.take_due(now, false) else {
-            outcome.evicted.extend(state.items.remove(index));
+            outcome.evicted(state.items.remove(index).expect("index is in the queue"));
             return index;
         };
         outcome.report = Some((dropped, total));
@@ -830,11 +855,12 @@ impl StreamSender {
         if state.events >= self.shared.event_capacity {
             state.events_dropped.bump();
             outcome.dropped_event = Some(report);
-            outcome.evicted.extend(state.items.remove(index));
+            outcome.evicted(state.items.remove(index).expect("index is in the queue"));
             return index;
         }
         state.events += 1;
-        outcome.evicted.push(std::mem::replace(&mut state.items[index], Queued::Event(report)));
+        let report = Queued::Event(report, connection);
+        outcome.evicted(std::mem::replace(&mut state.items[index], report));
         index + 1
     }
 
@@ -858,6 +884,7 @@ impl StreamSender {
         };
         drop(state);
         drop(outcome.evicted);
+        drop(outcome.more_evicted);
         if outcome.queued {
             self.shared.available.notify_all();
             if let Some(waker) = waker {
@@ -917,7 +944,7 @@ impl QueueReceiver {
         let item = state.items.pop_front()?;
         match item {
             Queued::Message(..) => state.messages -= 1,
-            Queued::Event(_) => state.events -= 1,
+            Queued::Event(..) => state.events -= 1,
         }
         Some(item.into_item())
     }
@@ -1887,8 +1914,60 @@ mod tests {
         }
         assert_counts_match(&f);
         assert_eq!((f.messages_dropped.load(), f.events_dropped.load()), (1, 1));
+        // The lost report started the interval: the next drop within it is
+        // only counted, and no event is lost for it.
+        f.tx.push_message_at(message(3), start);
+        assert_eq!((f.messages_dropped.load(), f.events_dropped.load()), (2, 1));
         let items = drain(&f.rx);
-        assert_eq!(items[1..], strings(&["m1", "m2"]));
+        assert_eq!(items[1..], strings(&["m2", "m3"]));
+
+        // The next report due covers the drops since the lost one, not that
+        // one again.
+        f.tx.push_message_at(message(4), start);
+        f.tx.push_message_at(message(5), start);
+        f.tx.push_message_at(message(6), start + REPORT_INTERVAL);
+        assert_counts_match(&f);
+        assert_eq!(drain(&f.rx), vec![report(2, 3), "m5".into(), "m6".into()]);
+    }
+
+    #[test]
+    fn a_report_is_only_added_to_on_its_own_connection() {
+        let f = drop_oldest(2, 16);
+        open(&f.tx);
+        let start = Instant::now();
+        for id in 0..3 {
+            f.tx.push_message_at(message(id), start);
+        }
+        f.tx.emit_disconnected(None, "lost".into(), DisconnectIntent::Network, true);
+        f.tx.start_connection();
+        f.tx.authenticated(serde_json::Value::Null, Vec::new());
+        // m1 follows the previous connection's report: that report counts
+        // the previous connection's drops, so m1 gets a report of its own,
+        // due at once as the first drop on this connection.
+        f.tx.push_message_at(message(3), start);
+        assert_counts_match(&f);
+        let items = drain(&f.rx);
+        assert_eq!(items[1..4], [report(1, 1), report(1, 1), "m2".into()], "{items:?}");
+        assert!(items[4].starts_with("Disconnected"), "{items:?}");
+        assert!(items[5].starts_with("Authenticated"), "{items:?}");
+        assert_eq!(items[6..], strings(&["m3"]));
+    }
+
+    /// DropNewest reports drops of new messages at the tail, and a max age
+    /// reports drops of queued messages in their place, ahead of it: reports
+    /// are not in the order they were made, and `total` need not grow from
+    /// one to the next.
+    #[test]
+    fn max_age_reports_can_come_before_an_earlier_drop_newest_report() {
+        let f = fixture_with(|b| b.message_buffer(1).message_max_age(Duration::from_millis(100)));
+        open(&f.tx);
+        drain(&f.rx);
+        let start = Instant::now();
+        f.tx.push_message_at(message(0), start);
+        f.tx.push_message_at(message(1), start); // full: dropped, reported at the tail
+        f.tx.push_message_at(message(2), start + Duration::from_millis(1500)); // m0 too old
+        assert_counts_match(&f);
+        assert_eq!(drain(&f.rx), vec![report(1, 2), report(1, 1), "m2".into()]);
     }
 
     #[test]
@@ -1926,6 +2005,14 @@ mod tests {
 
     #[test]
     fn counts_and_reports_add_up_after_any_sequence() {
+        // Room for every event, so every report arrives; then an allowance of
+        // 2, which loses reports and events, where only the counts must hold.
+        for event_buffer in [100_000, 2] {
+            any_sequence(event_buffer);
+        }
+    }
+
+    fn any_sequence(event_buffer: usize) {
         let configs: [(MessageOverflow, Option<u64>); 6] = [
             (MessageOverflow::DropOldest, None),
             (MessageOverflow::DropOldest, Some(30)),
@@ -1936,7 +2023,7 @@ mod tests {
         ];
         for (seed, (overflow, max_age)) in configs.into_iter().enumerate() {
             let f = fixture_with(|b| {
-                let b = b.message_buffer(5).event_buffer(100_000).message_overflow(overflow);
+                let b = b.message_buffer(5).event_buffer(event_buffer).message_overflow(overflow);
                 match max_age {
                     Some(ms) => b.message_max_age(Duration::from_millis(ms)),
                     None => b,
@@ -1950,7 +2037,10 @@ mod tests {
                 if let Ok(item) = f.rx.try_recv() {
                     match item {
                         StreamItem::Message(m) => received.push(m.id.unwrap_or_default().parse().unwrap()),
-                        StreamItem::Event(ConnectionEvent::MessagesDropped { dropped, .. }) => *reported += dropped,
+                        StreamItem::Event(ConnectionEvent::MessagesDropped { dropped, total }) => {
+                            assert!(dropped <= total, "a report drops {dropped} of {total}");
+                            *reported += dropped;
+                        }
                         StreamItem::Event(_) => {}
                     }
                 }
@@ -1983,9 +2073,13 @@ mod tests {
             while !f.tx.shared.lock().items.is_empty() {
                 read(&f, &mut reported, &mut received);
             }
-            let label = format!("{overflow:?} {max_age:?}");
+            let label = format!("{overflow:?} {max_age:?} event_buffer {event_buffer}");
             assert_eq!(received.len() as u64 + dropped, pushed, "{label}");
-            assert_eq!(reported, dropped, "{label}");
+            if event_buffer == 100_000 {
+                assert_eq!(reported, dropped, "{label}");
+            } else {
+                assert!(reported <= dropped, "{label}");
+            }
             assert!(received.windows(2).all(|w| w[0] < w[1]), "{label}: in order");
             if overflow == MessageOverflow::Unbounded && max_age.is_none() {
                 assert_eq!(dropped, 0);

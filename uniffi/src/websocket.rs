@@ -138,8 +138,8 @@ pub trait WebSocketListener: Send + Sync {
     /// second, and the rest before `on_disconnected`. Under `DropNewest` the
     /// call comes after the messages that were queued before the drop; when
     /// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
-    /// their place, so it is the next callback, and drops made while it is
-    /// still unread are added to its `count`. The connection's total is
+    /// their place, so it is the next callback, and drops on the same
+    /// connection made while it is still unread are added to its `count`. The connection's total is
     /// `WebSocketClient::messages_dropped_total()`.
     fn on_messages_dropped(&self, count: u64);
 }
@@ -333,7 +333,7 @@ pub enum MessageOverflowRecord {
 /// `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MessageQueueConfigRecord {
-    /// What happens to new messages while `buffer` are unread
+    /// What happens while `buffer` messages are unread
     pub overflow: MessageOverflowRecord,
     /// Unread messages held (default 4096; 0 means default)
     pub buffer: u32,

@@ -246,7 +246,7 @@ void ensure_initialized() {
     if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_reconnect_failed() != 51040) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
-    if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped() != 48758) {
+    if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped() != 56112) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
     if (uniffi_marketdata_uniffi_checksum_constructor_websocketclient_new() != 36225) {

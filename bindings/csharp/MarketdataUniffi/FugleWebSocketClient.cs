@@ -101,8 +101,10 @@ namespace FugleMarketData
 
         /// <summary>
         /// Called when messages were dropped because <see cref="OnMessage"/> fell
-        /// behind while the client's message queue was full
-        /// (<see cref="MessageOverflow.DropNewest"/>).
+        /// behind: the client's message queue was full
+        /// (<see cref="MessageOverflow.DropNewest"/> drops the new message,
+        /// <see cref="MessageOverflow.DropOldest"/> the oldest) or they waited
+        /// longer than <see cref="WebSocketClientOptions.MessageMaxAgeMs"/>.
         ///
         /// Note: this library multi-targets netstandard2.0, which does not
         /// support default interface implementations, so this method has no

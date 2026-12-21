@@ -12,7 +12,7 @@ import java.util.Objects;
  */
 public class MessageQueueConfigRecord {
     /**
-     * What happens to new messages while `buffer` are unread
+     * What happens while `buffer` messages are unread
      */
     private MessageOverflowRecord overflow;
     /**
