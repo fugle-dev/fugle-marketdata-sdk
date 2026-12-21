@@ -54,8 +54,10 @@ edited by the script; it only tells you which generator to run.
   with no registry enabled fails early. Release notes and **Verify Release**
   only cover the enabled registries.
 - To publish a registry that was disabled when a version was tagged, enable it
-  and re-run that tag's **Release** run. Publish steps skip versions that are
-  already on the registry.
+  and re-run **all jobs** of that tag's **Release** run (`gh run rerun
+  <run-id>`). The variables are read once, by the first job, so re-running
+  only the failed jobs keeps the old setting. Publish steps skip versions that
+  are already on the registry.
 - Java is built but not published unless `PUBLISH_JAVA=true`.
 
 ## One-time setup
@@ -135,12 +137,24 @@ upload: wheel checks for PyPI, `npm publish --dry-run` for every npm package,
 `linux-x64` and `linux-arm64`, Go module assembly plus a static-link smoke test
 on both, a compile-link-run smoke test of both Linux C++ tarballs, and an
 Alpine smoke test of the musl wheel and addon (install, load, one TLS request)
-on x86_64 and aarch64. A real release runs the Alpine smoke tests too; a
-failure holds back that binding's registry (PyPI or npm) and the GitHub
-Release.
+on x86_64 and aarch64. A real release runs every smoke test too; a failure
+holds back every registry and the GitHub Release.
 Nothing is published, no tag is needed, and no GitHub Release is created. The
 **Rehearsal summary** job fails if any step would have failed. Registry
 credentials are not needed for a rehearsal.
+
+To check that the release gate still holds back the GitHub Release when an
+enabled registry was not published, skip one registry's publish job:
+
+```bash
+gh workflow run release.yml --ref main -f simulate_skipped_publish=npm
+```
+
+Check the **Release gate** job: it must fail with an error that names npm (in
+a rehearsal every registry except Java counts as enabled). **Rehearsal
+summary** is red too, but that proves nothing about the gate: it fails on any
+job that did not succeed, including the skipped `Publish to npm`. The input
+has no effect on a tag push.
 
 ## Releasing the bindings
 
@@ -181,12 +195,80 @@ credentials are not needed for a rehearsal.
    git push origin v3.0.0-rc.2
    ```
 
-5. Watch the **Release** workflow. It builds every platform, publishes to
+5. Watch the **Release** workflow. It builds every platform, then publishes to
    PyPI, npm, NuGet and the Go module repository, then creates the GitHub
-   Release with the C++ tarballs. The GitHub Release is only created when
-   every publish job succeeded.
-6. If a publish job fails, fix the cause and re-run the failed jobs. Every
-   publish step skips versions that already exist.
-7. **Verify Release** starts automatically afterwards. It installs each
-   package from its registry on Linux, macOS and Windows and constructs a
-   client. It also checks that the npm pre-release did not land on `latest`.
+   Release with the C++ tarballs. Two gates keep the registries in step:
+   - **All builds ready to publish** waits for every build and smoke test.
+     If any of them failed or was cancelled, no registry uploads anything.
+   - **Release gate** requires the publish job of every enabled registry to
+     have succeeded; a disabled registry's job may be skipped. Otherwise it
+     fails, names the registries, and no GitHub Release is created.
+6. If the run is red, see [Finishing a partial release](#finishing-a-partial-release).
+7. **Verify Release** starts automatically once the Release run succeeds. It
+   installs each package from its registry on Linux, macOS and Windows and
+   constructs a client. It also checks that the npm pre-release did not land
+   on `latest`.
+
+## Finishing a partial release
+
+A release is partial when some registries have the version and others do
+not, or when the Release run is red. PyPI and npm never accept the same
+version number twice, even after it is deleted, so a partial release is
+finished, not rolled back. Do not delete or move the tag.
+
+1. Find what is missing. Open the Release run: **Release gate** names every
+   enabled registry whose publish job did not succeed, and **All builds ready
+   to publish** is skipped if a build or smoke test failed or was cancelled
+   (then nothing was uploaded). Check the registries themselves if in doubt:
+
+   ```bash
+   pip index versions fugle-marketdata --pre
+   npm view @fugle/marketdata dist-tags
+   ```
+
+2. If the cause was transient (a cancelled runner, a network error, a
+   registry outage), re-run the run. Which command depends on its age,
+   because the build artifacts expire after 5 days (7 for the Node.js
+   addons) and a re-run of only the failed jobs does not rebuild the builds
+   that succeeded:
+
+   - **Within 5 days**: re-run the failed jobs. Cancelled jobs count as
+     failed, and every job downstream of them runs again, `Create GitHub
+     Release` included.
+
+     ```bash
+     gh run rerun <run-id> --failed
+     ```
+
+   - **After 5 days**: re-run every job, so the artifacts are built again.
+     This also reads the `PUBLISH_*` variables again.
+
+     ```bash
+     gh run rerun <run-id>
+     ```
+
+   Either way, every publish step skips versions that are already on the
+   registry, so registries that succeeded the first time are not touched, and
+   an existing GitHub Release is updated in place rather than duplicated. A
+   run can be re-run for at most 30 days; after that, ship the next version
+   as in step 3.
+3. If the cause needs a code change, the tag cannot be rebuilt: the fix lands
+   on `main` and ships as the next version (the next rc, or a patch release
+   after a stable one). Note in `CHANGELOG.md` which registries received the
+   version that could not be completed.
+4. **Verify Release** starts by itself whenever an attempt of the Release run
+   succeeds, re-runs included. If no Verify Release run appears after the
+   re-run turns green, start it by hand:
+
+   ```bash
+   gh workflow run verify-release.yml -f tag=v3.0.0-rc.2
+   ```
+
+5. Before these gates existed (up to 3.0.0-rc.15), the GitHub Release could
+   be created while an enabled registry's publish job was skipped, as
+   3.0.0-rc.15 was without npm. A skipped job cannot be re-run on its own:
+   re-run the run as in step 2 (within 5 days, the failed or cancelled job
+   upstream of it with `--failed`; after that, every job), which runs the
+   skipped publish job again. `Create GitHub Release` runs again too and
+   updates the existing Release (its notes and the C++ tarballs) in place.
+   Then check Verify Release as in step 4.
