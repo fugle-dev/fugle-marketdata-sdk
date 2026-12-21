@@ -15,7 +15,13 @@ name: Release
 # runs each publish job up to, but not including, the upload (npm
 # --dry-run, NuGet pack and install smoke test, Go module assembly and smoke
 # test, C++ tarball smoke test, PyPI wheel checks). Nothing is published and
-# no GitHub Release is created. Only a tag push releases.
+# no GitHub Release is created. Only a tag push releases. The rehearsal input
+# `simulate_skipped_publish` skips one registry's publish job to exercise the
+# release gate below.
+#
+# No registry uploads anything until every build and smoke test has
+# succeeded (publish-ready), and the GitHub Release is only created when the
+# publish job of every enabled registry succeeded (release-gate).
 #
 # Each registry is opt-in through a repository variable, so registries can be
 # brought online one at a time as their credentials are configured:
@@ -28,6 +34,12 @@ on:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
+    inputs:
+      simulate_skipped_publish:
+        description: 'Rehearsal only: skip this registry''s publish job while keeping it enabled, to check that the release gate fails'
+        type: choice
+        default: none
+        options: [none, pypi, npm, nuget, go]
 
 concurrency:
   group: release-${{ github.ref }}
@@ -164,7 +176,8 @@ jobs:
   # transient network failure here blocks the publish: re-run the job.
   # `docker run` rather than a job container: JavaScript actions cannot run
   # inside an arm64 Alpine container. Python and Node.js are separate jobs so
-  # one binding's failure only holds back its own registry.
+  # a failure names its binding; either one holds back every registry
+  # (publish-ready).
   smoke-musl-python:
     name: Smoke test musllinux wheel (${{ matrix.arch }})
     needs: build-python
@@ -248,13 +261,26 @@ jobs:
   # Wave 2: publish to registries
   # ==============================================================
 
+  # Every registry waits for every build and smoke test, so a failed or
+  # cancelled build on one platform holds back all uploads instead of
+  # leaving one registry published and another not (3.0.0-rc.15 reached
+  # PyPI and NuGet while a cancelled macOS build kept it off npm). PyPI and
+  # npm never accept a version number twice, so a partial release cannot be
+  # undone, only completed.
+  publish-ready:
+    name: All builds ready to publish
+    needs: [build-python, build-nodejs, build-uniffi, smoke-musl-python, smoke-musl-nodejs, pack-cpp, smoke-cpp]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Every build and smoke test succeeded."
+
   # Inline rather than a reusable workflow: PyPI trusted publishing does not
   # accept reusable workflows (pypi/warehouse#11096). Register this file,
   # `release.yml`, with environment `release` as the trusted publisher.
   publish-python:
     name: Publish to PyPI
-    needs: [resolve, build-python, smoke-musl-python]
-    if: needs.resolve.outputs.publish_pypi == 'true'
+    needs: [resolve, publish-ready]
+    if: needs.resolve.outputs.publish_pypi == 'true' && inputs.simulate_skipped_publish != 'pypi'
     runs-on: ubuntu-latest
     environment:
       name: release
@@ -330,8 +356,8 @@ jobs:
 
   publish-nodejs:
     name: Publish to npm
-    needs: [resolve, build-nodejs, smoke-musl-nodejs]
-    if: needs.resolve.outputs.publish_npm == 'true'
+    needs: [resolve, publish-ready]
+    if: needs.resolve.outputs.publish_npm == 'true' && inputs.simulate_skipped_publish != 'npm'
     uses: ./.github/workflows/publish-nodejs.yml
     with:
       npm_tag: ${{ needs.resolve.outputs.npm_tag }}
@@ -340,8 +366,8 @@ jobs:
 
   publish-nuget:
     name: Publish to NuGet
-    needs: [resolve, build-uniffi]
-    if: needs.resolve.outputs.publish_nuget == 'true'
+    needs: [resolve, publish-ready]
+    if: needs.resolve.outputs.publish_nuget == 'true' && inputs.simulate_skipped_publish != 'nuget'
     uses: ./.github/workflows/publish-nuget.yml
     with:
       version: ${{ needs.resolve.outputs.uniffi_version }}
@@ -350,8 +376,8 @@ jobs:
 
   publish-go:
     name: Publish Go module
-    needs: [resolve, build-uniffi]
-    if: needs.resolve.outputs.publish_go == 'true'
+    needs: [resolve, publish-ready]
+    if: needs.resolve.outputs.publish_go == 'true' && inputs.simulate_skipped_publish != 'go'
     uses: ./.github/workflows/publish-go.yml
     with:
       version: ${{ needs.resolve.outputs.uniffi_version }}
@@ -363,7 +389,7 @@ jobs:
   # repository variable PUBLISH_JAVA=true to opt back in.
   publish-java:
     name: Publish Java to GitHub Packages
-    needs: [resolve, build-uniffi]
+    needs: [resolve, publish-ready]
     if: vars.PUBLISH_JAVA == 'true' && needs.resolve.outputs.dry_run != 'true'
     uses: ./.github/workflows/publish-java.yml
     with:
@@ -486,13 +512,58 @@ jobs:
   # ==============================================================
   # Wave 3: GitHub Release
   # ==============================================================
-  # Created only when every publish job succeeded (or was skipped), so a
-  # Release page never advertises packages that are not installable. Publish
-  # steps are idempotent; re-run failed jobs to finish a partial release.
+  # The publish job of every enabled registry must have succeeded; a disabled
+  # registry's job may be skipped. `skipped` is not `failure`: an enabled
+  # registry whose job was skipped (because a build was cancelled, say) used
+  # to let the Release through, advertising a version that was not on npm
+  # (3.0.0-rc.15). This job fails instead, naming the registry, so the run is
+  # red and Verify Release does not start. Runs in a rehearsal too, where
+  # every registry counts as enabled. Publish steps are idempotent: re-run the
+  # failed jobs to finish a partial release (docs/RELEASING.md).
+  release-gate:
+    name: Release gate
+    needs: [resolve, publish-ready, publish-python, publish-nodejs, publish-nuget, publish-go, publish-java]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every enabled registry published
+        env:
+          RESOLVE: ${{ needs.resolve.result }}
+          READY: ${{ needs.publish-ready.result }}
+          PYPI: ${{ needs.resolve.outputs.publish_pypi }}:${{ needs.publish-python.result }}
+          NPM: ${{ needs.resolve.outputs.publish_npm }}:${{ needs.publish-nodejs.result }}
+          NUGET: ${{ needs.resolve.outputs.publish_nuget }}:${{ needs.publish-nuget.result }}
+          GO: ${{ needs.resolve.outputs.publish_go }}:${{ needs.publish-go.result }}
+          JAVA: ${{ vars.PUBLISH_JAVA == 'true' && needs.resolve.outputs.dry_run != 'true' }}:${{ needs.publish-java.result }}
+        run: |
+          bad=0
+          {
+            echo "## Release gate"
+            echo ""
+            echo "| Job | Enabled | Result |"
+            echo "|---|---|---|"
+            echo "| resolve | true | $RESOLVE |"
+            echo "| publish-ready (every build and smoke test) | true | $READY |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$RESOLVE" == "success" ]] || { echo "::error::resolve did not succeed ($RESOLVE)."; bad=1; }
+          [[ "$READY" == "success" ]] || { echo "::error::publish-ready did not succeed ($READY): a build or smoke test failed or was cancelled, so nothing was uploaded."; bad=1; }
+          for registry in PYPI NPM NUGET GO JAVA; do
+            enabled=${!registry%%:*}; result=${!registry#*:}
+            echo "| publish ${registry,,} | $enabled | $result |" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$enabled" == "true" && "$result" != "success" ]]; then
+              echo "::error::${registry,,} is enabled but its publish job did not succeed ($result). No GitHub Release will be created; see docs/RELEASING.md, \"Finishing a partial release\"."
+              bad=1
+            fi
+          done
+          exit $bad
+
   create-release:
     name: Create GitHub Release
-    needs: [resolve, smoke-musl-python, smoke-musl-nodejs, publish-python, publish-nodejs, publish-nuget, publish-go, publish-java, pack-cpp, smoke-cpp]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.resolve.outputs.dry_run != 'true' }}
+    needs: [resolve, release-gate]
+    # Explicit result check rather than the implicit success(): that also
+    # looks at indirect dependencies, and a disabled registry's skipped
+    # publish job would skip this job too.
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.resolve.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -559,7 +630,7 @@ jobs:
 
   rehearsal-summary:
     name: Rehearsal summary
-    needs: [resolve, smoke-musl-python, smoke-musl-nodejs, publish-python, publish-nodejs, publish-nuget, publish-go, pack-cpp, smoke-cpp]
+    needs: [resolve, smoke-musl-python, smoke-musl-nodejs, publish-ready, publish-python, publish-nodejs, publish-nuget, publish-go, pack-cpp, smoke-cpp, release-gate]
     if: ${{ always() && needs.resolve.outputs.dry_run == 'true' }}
     runs-on: ubuntu-latest
     steps:
