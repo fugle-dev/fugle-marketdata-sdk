@@ -1,8 +1,8 @@
 name: CI
 
-# Runs on every pull request and on main. Linux only to keep it fast; the
-# full OS x language matrix lives in test.yml (manual) and the post-release
-# install matrix in verify-release.yml.
+# Runs on every pull request and on main. Linux only to keep it fast (Java
+# also on macOS); the other platforms are covered by the release builds and
+# by the post-release install matrix in verify-release.yml.
 on:
   pull_request:
   push:
