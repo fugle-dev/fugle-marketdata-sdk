@@ -5,7 +5,7 @@ Go bindings for Fugle Market Data API. Built with UniFFI for native integration.
 ## Installation
 
 ```bash
-go get github.com/fugle-dev/fugle-marketdata-go@v0.1.0-rc.1
+go get github.com/fugle-dev/fugle-marketdata-go@v0.2.0-rc.13
 ```
 
 The published module ships a prebuilt static library for each supported
@@ -63,7 +63,7 @@ To try the published layout locally on macOS:
 
 ```bash
 scripts/build-go-static-lib.sh aarch64-apple-darwin darwin_arm64 /tmp/go-static
-GO_PLATFORMS=darwin_arm64 scripts/assemble-go-module.sh /tmp/go-static /tmp/go-module 0.1.0-rc.1
+GO_PLATFORMS=darwin_arm64 scripts/assemble-go-module.sh /tmp/go-static /tmp/go-module 0.2.0-rc.13
 # then point a test module at it:
 #   replace github.com/fugle-dev/fugle-marketdata-go => /tmp/go-module
 ```
@@ -89,7 +89,7 @@ import (
 
 func main() {
     // Create client with API key
-    client, err := mkt.NewRestClientWithApiKey("your-api-key")
+    client, err := mkt.NewFugleRestClient(mkt.WithApiKey("your-api-key"))
     if err != nil {
         log.Fatal(err)
     }
@@ -205,8 +205,12 @@ import (
 )
 
 func main() {
-    // Create streaming client (channel-based)
-    client, err := mkt.NewStreamingClient("your-api-key", 100)
+    // Create streaming client (channel-based). For futures and options add
+    // mkt.WithEndpoint(mkt.WebSocketEndpointFutOpt).
+    client, err := mkt.NewFugleWebSocketClient(
+        mkt.WithApiKey("your-api-key"),
+        mkt.WithChannelBuffer(100), // Messages() capacity, default 100
+    )
     if err != nil {
         log.Fatal(err)
     }
@@ -291,19 +295,21 @@ cleanup:
 
 ## Authentication
 
-Three authentication methods are supported:
+Three authentication methods are supported. Pass exactly one of them; none,
+or more than one, is a ConfigError (code 1004). `NewFugleWebSocketClient`
+takes the same options.
 
 ```go
 import mkt "github.com/fugle-dev/fugle-marketdata-go"
 
 // 1. API Key (most common)
-client, err := mkt.NewRestClientWithApiKey("your-api-key")
+client, err := mkt.NewFugleRestClient(mkt.WithApiKey("your-api-key"))
 
 // 2. Bearer Token
-client, err := mkt.NewRestClientWithBearerToken("your-bearer-token")
+client, err := mkt.NewFugleRestClient(mkt.WithBearerToken("your-bearer-token"))
 
 // 3. SDK Token
-client, err := mkt.NewRestClientWithSdkToken("your-sdk-token")
+client, err := mkt.NewFugleRestClient(mkt.WithSdkToken("your-sdk-token"))
 ```
 
 ### Changing credentials
@@ -333,10 +339,12 @@ automatic reconnect ends it, and with it `Messages()`: create a new
 
 ## Advanced: Custom TLS / self-signed servers
 
+`NewFugleRestClient` and `NewFugleWebSocketClient` have no TLS option yet.
 For connecting to servers with a private CA (enterprise deployments) or
-self-signed certs (dev / staging), the `NewRestClient*AndTls` variants
-and the WebSocket full-config factory accept an optional
-`TlsConfigRecord`:
+self-signed certs (dev / staging), use the low-level generated constructors
+(see [Low-level generated API](#low-level-generated-api)): the
+`NewRestClient*AndTls` variants and `WebSocketClientNewWithFullConfig` accept
+a `TlsConfigRecord`:
 
 ```go
 import (
@@ -357,7 +365,9 @@ client, err := mkt.NewRestClientWithApiKeyAndTls(
     "your-api-key", nil /* baseUrl */, tls)
 
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
-baseUrl := "wss://192.0.2.1/v1.0"
+// baseUrl is the REST host root without the version segment, the same shape
+// as the default https://api.fugle.tw/marketdata.
+baseUrl := "https://192.0.2.1/marketdata"
 insecure := mkt.TlsConfigRecord{
     RootCertPem:        nil,
     AcceptInvalidCerts: true,
@@ -366,9 +376,21 @@ devClient, err := mkt.NewRestClientWithApiKeyAndTls(
     "your-api-key", &baseUrl, insecure)
 ```
 
-For WebSocket use `NewWebsocketClientWithFullConfig(...)` — same pattern,
-accepts an optional `TlsConfigRecord` plus reconnect/health check
-configs.
+For WebSocket use `WebSocketClientNewWithFullConfig(...)`: same pattern,
+an optional `TlsConfigRecord` plus reconnect / health check configs. It
+returns the generated `*WebSocketClient`, which delivers events to the
+`WebSocketListener` you pass instead of through `Messages()` / `Errors()`.
+
+## Low-level generated API
+
+The package also exports the functions UniFFI generates from the Rust core:
+`NewRestClientWithApiKey`, `NewRestClientWithBearerToken`,
+`NewRestClientWithSdkToken` and their `…AndTls` variants,
+`NewWebsocketClient*` and `WebSocketClientNew*`. They are the layer
+`NewFugleRestClient` and `NewFugleWebSocketClient` are built on, not the
+supported way to create a client: use them only for what the options do not
+cover yet (custom TLS, above). The WebSocket ones return `*WebSocketClient`,
+not `*StreamingClient`, so they have no channel mode.
 
 ## API Reference
 
@@ -439,9 +461,6 @@ defer client.Destroy()
 #### Creation
 
 ```go
-// Create client with buffer size (API key only)
-NewStreamingClient(apiKey string, bufferSize int) (*StreamingClient, error)
-
 // Any credential: exactly one of WithApiKey, WithBearerToken or WithSdkToken,
 // otherwise a *MarketDataError with code 1004
 NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error)
@@ -450,7 +469,8 @@ NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error)
 ```go
 client, err := mkt.NewFugleWebSocketClient(
     mkt.WithBearerToken("your-bearer-token"), // or mkt.WithSdkToken("your-sdk-token")
-    mkt.WithEndpoint(mkt.WebSocketEndpointStock),
+    mkt.WithEndpoint(mkt.WebSocketEndpointStock), // WebSocketEndpointFutOpt for futures and options
+    mkt.WithChannelBuffer(100),                   // Messages() capacity, default 100
 )
 ```
 
@@ -675,7 +695,7 @@ All API methods return Go-style errors:
 ```go
 import mkt "github.com/fugle-dev/fugle-marketdata-go"
 
-client, err := mkt.NewRestClientWithApiKey("invalid-key")
+client, err := mkt.NewFugleRestClient(mkt.WithApiKey("invalid-key"))
 if err != nil {
     log.Fatal(err)
 }
@@ -751,7 +771,7 @@ func main() {
     }
 
     // Create client
-    client, err := mkt.NewRestClientWithApiKey(apiKey)
+    client, err := mkt.NewFugleRestClient(mkt.WithApiKey(apiKey))
     if err != nil {
         log.Fatalf("Failed to create client: %v", err)
     }
@@ -823,7 +843,10 @@ func main() {
 
     // Create streaming client
     fmt.Println("Creating streaming client...")
-    client, err := mkt.NewStreamingClient(apiKey, 100)
+    client, err := mkt.NewFugleWebSocketClient(
+        mkt.WithApiKey(apiKey),
+        mkt.WithChannelBuffer(100),
+    )
     if err != nil {
         log.Fatalf("Failed to create client: %v", err)
     }

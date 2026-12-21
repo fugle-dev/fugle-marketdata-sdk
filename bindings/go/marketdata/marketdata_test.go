@@ -92,32 +92,6 @@ func TestStockClient_Intraday(t *testing.T) {
 
 // ========== Channel Wrapper Tests ==========
 
-func TestNewStreamingClient(t *testing.T) {
-	client, err := NewStreamingClient("test-api-key", 100)
-	if err != nil {
-		t.Fatalf("Failed to create streaming client: %v", err)
-	}
-	if client == nil {
-		t.Fatal("StreamingClient is nil")
-	}
-	defer client.Close()
-}
-
-func TestNewStreamingClientWithEndpoint(t *testing.T) {
-	client, err := NewStreamingClientWithEndpoint("test-api-key", WebSocketEndpointStock, 100)
-	if err != nil {
-		t.Fatalf("Failed to create streaming client with endpoint: %v", err)
-	}
-	if client == nil {
-		t.Fatal("StreamingClient is nil")
-	}
-	defer client.Close()
-
-	// Verify channels are accessible
-	_ = client.Messages()
-	_ = client.Errors()
-}
-
 func TestMessageChannel_Creation(t *testing.T) {
 	ch := NewMessageChannel(50)
 	if ch == nil {

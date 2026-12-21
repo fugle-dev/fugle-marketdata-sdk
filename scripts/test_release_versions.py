@@ -127,6 +127,16 @@ TAG=v{d["bindings"]}     # the bindings release that shipped this UniFFI version
 Pre-releases need an explicit version such as `fugle-marketdata=={pep(d["bindings"])}`.
 """,
         "MIGRATION-0.9.md": f"# Migrating to 0.9.0 (bindings {d['bindings']}, uniffi {d['uniffi']})\n" + MIGRATION_BODY,
+        "bindings/go/README.md": f"""# fugle-marketdata-go
+
+```bash
+go get github.com/fugle-dev/fugle-marketdata-go@v{d["uniffi"]}
+```
+
+```bash
+GO_PLATFORMS=darwin_arm64 scripts/assemble-go-module.sh /tmp/go-static /tmp/go-module {d["uniffi"]}
+```
+""",
     }
     for rel, text in files.items():
         p = root / rel
@@ -246,6 +256,13 @@ class TestCheck(Case):
             self.assertIn(f"[uniffi] {label} = '0.2.0-rc.2', expected '0.2.0-rc.3'. Edit docs/INSTALL.md by hand.", out)
         self.assertNotIn("[bindings] INSTALL.md", out)
 
+    def test_stale_go_readme_points_at_the_file(self):
+        write_repo(self.root, docs={"uniffi": "0.2.0-rc.2"})
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 1)
+        for label in ("Go README go get ...@v<uniffi>", "Go README assemble-go-module.sh <uniffi>"):
+            self.assertIn(f"[uniffi] {label} = '0.2.0-rc.2', expected '0.2.0-rc.3'. Edit bindings/go/README.md by hand.", out)
+
     def test_install_md_pep440_slots(self):
         write_repo(self.root, docs={"bindings": "3.0.0-rc.3"})
         code, out = self.run_cli("check")
@@ -339,6 +356,9 @@ class TestBump(Case):
         self.assertIn("\nVERSION=0.2.0-rc.4\n", install)
         self.assertIn("\nTAG=v3.0.0-rc.5     # the bindings release", install)
         self.assertNotIn(BINDINGS, install)
+        go_readme = rv.read("bindings/go/README.md")
+        self.assertIn("go get github.com/fugle-dev/fugle-marketdata-go@v0.2.0-rc.4", go_readme)
+        self.assertIn("/tmp/go-module 0.2.0-rc.4\n", go_readme)
         # next steps name the generators and the changelog
         self.assertIn("npm run build:debug", out)
         self.assertIn("npm install --package-lock-only", out)
@@ -367,6 +387,7 @@ class TestBump(Case):
                 "bindings/java/build.gradle.kts",
                 "docs/INSTALL.md",
                 "MIGRATION-0.9.md",
+                "bindings/go/README.md",
             },
         )
         # only the uniffi slots moved inside INSTALL.md

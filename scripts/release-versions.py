@@ -267,6 +267,8 @@ DOC_SLOTS = [
     Slot("docs/INSTALL.md", "INSTALL.md go get ...@v<uniffi>", rf"fugle-marketdata-go@v({VER})", "uniffi"),
     Slot("docs/INSTALL.md", "INSTALL.md VERSION=<uniffi>", rf"^VERSION=({VER})", "uniffi"),
     Slot("docs/INSTALL.md", "INSTALL.md TAG=v<bindings>", rf"^TAG=v({VER})", "bindings"),
+    Slot("bindings/go/README.md", "Go README go get ...@v<uniffi>", rf"fugle-marketdata-go@v({VER})", "uniffi"),
+    Slot("bindings/go/README.md", "Go README assemble-go-module.sh <uniffi>", rf"assemble-go-module\.sh \S+ \S+ ({VER})$", "uniffi"),
     # MIGRATION-0.9.md: ONLY the title line carries the current versions.
     # The body is a historical narrative that names old versions on purpose
     # ("3.0.0-rc.1 to rc.4 dropped all of these", "examples that rc.4 silently

@@ -49,7 +49,7 @@ import (
 )
 
 func main() {
-    client, err := mkt.NewRestClientWithApiKey("your-api-key")
+    client, err := mkt.NewFugleRestClient(mkt.WithApiKey("your-api-key"))
     if err != nil {
         log.Fatal(err)
     }
