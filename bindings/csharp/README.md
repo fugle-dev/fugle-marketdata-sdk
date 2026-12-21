@@ -12,8 +12,16 @@ dotnet add package Fugle.MarketData --prerelease
 ```
 
 The package ships native libraries for `linux-x64`, `linux-arm64`, `osx-arm64`,
-`osx-x64` and `win-x64`. The high-level client lives in the `FugleMarketData` namespace;
-the raw UniFFI bindings are in `MarketdataUniffi`.
+`osx-x64` and `win-x64`.
+
+Start your code with `using FugleMarketData;`: that namespace holds the
+high-level `RestClient` and `WebSocketClient` this README documents. The raw
+UniFFI bindings live in `uniffi.marketdata_uniffi`, which has low-level classes
+with the same names (`RestClient`, `WebSocketClient`, `SubscribeOptions`). You
+still need that namespace for types such as `StreamMessage`, `ErrorInfo` and
+`MarketDataException`; when a file imports both, write the high-level classes
+with their full name, e.g. `new FugleMarketData.WebSocketClient(...)`, or the
+compiler reports an ambiguous reference (CS0104).
 
 ### From Source
 
@@ -36,8 +44,9 @@ dotnet build
 
 ### Requirements
 
-- .NET 8.0 or later
-- Rust toolchain (for building native library)
+- .NET 8 or later (recommended); the package also runs on any runtime
+  compatible with .NET Standard 2.0
+- Rust toolchain (only when building the native library from source)
 
 ## Quick Start
 
@@ -150,7 +159,7 @@ class MyListener : IWebSocketListener
 
 // Create WebSocket client
 var listener = new MyListener();
-using var ws = new WebSocketClient("your-api-key", listener);
+using var ws = new FugleMarketData.WebSocketClient("your-api-key", listener);
 
 // Connect and subscribe
 await ws.ConnectAsync();
@@ -160,7 +169,7 @@ await ws.SubscribeAsync("books", "2330");
 // Multiple symbols in one subscription; endpoint-specific options
 // (Stock: IntradayOddLot, FutOpt: AfterHours)
 await ws.SubscribeAsync("trades", new[] { "2330", "2317" });
-await ws.SubscribeAsync("trades", new[] { "2330" }, new SubscribeOptions { IntradayOddLot = true });
+await ws.SubscribeAsync("trades", new[] { "2330" }, new FugleMarketData.SubscribeOptions { IntradayOddLot = true });
 
 // Keep running for 10 seconds
 await Task.Delay(TimeSpan.FromSeconds(10));
@@ -307,10 +316,10 @@ Where the query sent differs from FubonNeo's:
 For connecting to servers with a private CA (enterprise deployments) or
 self-signed certs (dev / staging), the underlying UniFFI bindings expose
 TLS-aware factory functions. `RestClient` will gain direct support in a
-future release; for now use the raw `MarketdataUniffi` namespace:
+future release; for now use the raw `uniffi.marketdata_uniffi` namespace:
 
 ```csharp
-using MarketdataUniffi;
+using uniffi.marketdata_uniffi;
 
 using System.IO;
 
@@ -431,7 +440,7 @@ Task SubscribeAsync(string channel, IEnumerable<string> symbols, SubscribeOption
 Task UnsubscribeAsync(string channel, IEnumerable<string> symbols, SubscribeOptions? options = null)
 
 Task UnsubscribeAsync(IEnumerable<string> ids)                                // Unsubscribe by server ids (empty: 1005)
-List<Subscription> GetSubscriptions()               // List active subscriptions
+Task QuerySubscriptionsAsync()                      // Ask the server for active subscriptions; the reply arrives via OnMessage
 
 Task PingAsync(string? state = null)                // Fire-and-forget ping; pong (if any) arrives via OnMessage
 Task<double> MeasureLatencyAsync(ulong? timeoutMs = null)  // Ping and await the pong; returns round-trip time in ms (see Health Check below)
@@ -702,7 +711,7 @@ using uniffi.marketdata_uniffi;
 
 try
 {
-    using var client = new RestClient("invalid-key");
+    using var client = new FugleMarketData.RestClient("invalid-key");
     var quote = await client.Stock.Intraday.GetQuoteAsync("2330");
 }
 catch (MarketDataException ex)
@@ -866,7 +875,7 @@ class Program
         }
 
         var listener = new MyListener();
-        using var ws = new WebSocketClient(apiKey, listener);
+        using var ws = new FugleMarketData.WebSocketClient(apiKey, listener);
 
         try
         {
@@ -878,7 +887,6 @@ class Program
             await Task.Delay(TimeSpan.FromSeconds(10));
 
             Console.WriteLine($"\nReceived {listener.MessageCount} messages");
-            Console.WriteLine($"Subscriptions: {ws.GetSubscriptions().Count}");
         }
         catch (MarketDataException ex)
         {
