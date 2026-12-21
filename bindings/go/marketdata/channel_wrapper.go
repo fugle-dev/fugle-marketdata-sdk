@@ -2,9 +2,9 @@
 //
 // Create clients with NewFugleRestClient and NewFugleWebSocketClient and
 // configure them with options (WithApiKey, WithEndpoint, ...). The generated
-// constructors (NewRestClientWith*, NewWebsocketClient*, WebSocketClientNew*)
-// are the low-level UniFFI layer underneath them, not the supported way to
-// create a client.
+// constructors (NewRestClientWith*, NewWebSocketClient, NewWebsocketClient*,
+// WebSocketClientNew*) are the low-level UniFFI layer underneath them, not
+// the supported way to create a client.
 //
 // WebSocket streaming delivers messages on Go channels by default:
 //

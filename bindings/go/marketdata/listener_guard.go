@@ -11,6 +11,7 @@
 // once, later ones at most once a second, each carrying how many panics it
 // covers. An OnError that itself panics is only logged: it is never reported
 // back to OnError, so there is no recursion and no flood.
+
 package marketdata_uniffi
 
 import (

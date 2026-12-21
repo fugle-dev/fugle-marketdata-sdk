@@ -376,17 +376,22 @@ devClient, err := mkt.NewRestClientWithApiKeyAndTls(
     "your-api-key", &baseUrl, insecure)
 ```
 
-For WebSocket use `WebSocketClientNewWithFullConfig(...)`: same pattern,
-an optional `TlsConfigRecord` plus reconnect / health check configs. It
-returns the generated `*WebSocketClient`, which delivers events to the
-`WebSocketListener` you pass instead of through `Messages()` / `Errors()`.
+For WebSocket use `WebSocketClientNewWithCredentials(...)`: it takes a
+`CredentialsRecord` (any of the three credentials, exactly one set), the
+listener, the endpoint, an optional base URL and `TlsConfigRecord`, plus the
+reconnect, health check, message queue and connection configs (`nil` for the
+defaults). `WebSocketClientNewWithFullConfig(...)` also takes a
+`TlsConfigRecord` but only an API key. Both return the generated
+`*WebSocketClient`, which delivers events to the `WebSocketListener` you pass
+instead of through `Messages()` / `Errors()`.
 
 ## Low-level generated API
 
 The package also exports the functions UniFFI generates from the Rust core:
 `NewRestClientWithApiKey`, `NewRestClientWithBearerToken`,
 `NewRestClientWithSdkToken` and their `…AndTls` variants,
-`NewWebsocketClient*` and `WebSocketClientNew*`. They are the layer
+`NewWebSocketClient`, `NewWebsocketClient*` and `WebSocketClientNew*`. They
+are the layer
 `NewFugleRestClient` and `NewFugleWebSocketClient` are built on, not the
 supported way to create a client: use them only for what the options do not
 cover yet (custom TLS, above). The WebSocket ones return `*WebSocketClient`,

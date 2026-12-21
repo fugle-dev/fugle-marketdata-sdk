@@ -19,7 +19,7 @@ Usage
         names the command or file that fixes it.
 
     scripts/release-versions.py bump [--bindings V] [--rust V] [--uniffi V] [--dry-run]
-        Rewrite the manifests (and the two docs with a fixed version slot) for
+        Rewrite the manifests (and the docs with a fixed version slot) for
         the given tracks. V is an explicit version (3.0.0-rc.5) or the literal
         `rc`, meaning "current rc number + 1". Tracks not given are untouched.
         Generated files (js/index.js, Cargo.lock, js/package-lock.json) are

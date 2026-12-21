@@ -14,8 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NewFugleWebSocketClient(opts...)`: `NewStreamingClient(key, n)` becomes
   `NewFugleWebSocketClient(WithApiKey(key), WithChannelBuffer(n))`, and
   `NewStreamingClientWithEndpoint(key, ep, n)` adds `WithEndpoint(ep)`. The
-  returned `*StreamingClient` is the same type, so the rest of the code does
-  not change. The generated `NewRestClientWith*`, `NewWebsocketClient*` and
+  returned `*StreamingClient` is the same type, and its methods do not
+  change. Two checks are new: `n` must be greater than zero (the old
+  constructors turned 0 or less into 100; `WithChannelBuffer(0)` is a
+  `ConfigError`, code 1004, so leave the option out for the default), and
+  the credential is checked when the client is created (an empty key is a
+  `ConfigError`, code 1004, rather than only surfacing when connecting). The generated
+  `NewRestClientWith*`, `NewWebSocketClient`, `NewWebsocketClient*` and
   `WebSocketClientNew*` functions stay, documented as the low-level layer
   under `NewFugleRestClient` / `NewFugleWebSocketClient` rather than the way
   to create a client.
