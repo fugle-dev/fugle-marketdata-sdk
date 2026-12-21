@@ -35,13 +35,38 @@ Inside the repository mise also creates and activates a virtualenv at
 tools into it once:
 
 ```sh
-pip install maturin pytest pytest-asyncio pytest-timeout
+python -m pip install maturin pytest pytest-asyncio pytest-timeout
 ```
 
-To run one command with another version, without changing `mise.toml`:
+`python -m pip` fails loudly when the active interpreter has no pip (for
+example a virtualenv created by uv) instead of installing somewhere else.
+
+The virtualenv is activated only in a shell that runs `mise activate` (see
+[Activate mise](https://mise.jdx.dev/getting-started.html#activate-mise) and
+[automatic virtualenv activation](https://mise.jdx.dev/lang/python.html#automatic-virtualenv-activation)).
+With only the mise shims on `PATH`, `python` and `maturin` inside `make` do not
+resolve to `py/.venv`; prefix the command with `mise exec --` instead.
+
+To run one command with another version, without changing `mise.toml`, use
+`mise exec <tool>@<version> -- <cmd>`.
+
+#### Python 3.8
+
+CI also tests Python 3.8. Inside the repository, `mise exec python@3.8 --
+python` still runs 3.12, because `py/.venv/bin` comes first on `PATH`, and
+`maturin develop` installs into `py/.venv`. Call `python3.8` by name and give
+it a virtualenv of its own:
 
 ```sh
-mise exec python@3.8 -- python --version
+# mise's Python 3.8 builds carry no GitHub artifact attestation, so the
+# install fails unless verification is turned off for this one command.
+MISE_PYTHON_GITHUB_ATTESTATIONS=false mise install python@3.8
+mise exec python@3.8 -- python3.8 -m venv /tmp/venv38
+/tmp/venv38/bin/python -m pip install maturin pytest pytest-asyncio pytest-timeout
+cd py
+VIRTUAL_ENV=/tmp/venv38 /tmp/venv38/bin/maturin develop
+/tmp/venv38/bin/python -m pytest -k "not integration" tests \
+  --ignore=tests/benchmarks --ignore=tests/test_performance.py
 ```
 
 These versions follow `.github/workflows/ci.yml`. **When a version changes
@@ -62,7 +87,7 @@ cargo build --release -p marketdata-uniffi
 
 | Binding | Command | Notes |
 | --- | --- | --- |
-| Rust | `cargo test -p fugle-marketdata-core --all-features` | |
+| Rust | `cargo test -p fugle-marketdata-core --all-features`, `cargo test -p fugle-marketdata`, `cargo test -p marketdata-uniffi` | See below for the binding crates |
 | Python | `make test-python` | Needs the virtualenv above. Skips integration tests and benchmarks, as CI does |
 | Node.js | `cd js && npm ci && npm run build:debug && npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks` | Same selection as CI |
 | C# | `make test-csharp` | See [C#: the native library path](#c-the-native-library-path) |
@@ -72,6 +97,12 @@ cargo build --release -p marketdata-uniffi
 Integration tests call the live API and need an API key; CI does not run
 them.
 
+CI also runs the binding crates' own Rust tests: `cargo test -p marketdata-py
+--no-default-features` and `cargo test -p marketdata-js`. `marketdata-py`
+links libpython for its tests, so it needs `PYO3_PYTHON` and the
+interpreter's library directory on the loader path; see the "Test Python and
+Node.js binding crates" step in `.github/workflows/ci.yml`.
+
 ### C#: the native library path
 
 The C# tests find the native library through `LD_LIBRARY_PATH` (Linux) or
@@ -79,18 +110,21 @@ The C# tests find the native library through `LD_LIBRARY_PATH` (Linux) or
 stops at `Assert.Inconclusive` and is reported as skipped, so most of the
 suite does not run and the run still looks green. Check the skipped count.
 
-`make test-csharp` sets both variables. To run `dotnet test` yourself, put
-the variable on the same command line:
+`make test-csharp` sets both variables. To run `dotnet test` yourself (this
+sets both, so it works on Linux and macOS):
 
 ```sh
 cd bindings/csharp
-DYLD_LIBRARY_PATH="$PWD/../../target/release" \
+LD_LIBRARY_PATH="$PWD/../../target/release" DYLD_LIBRARY_PATH="$PWD/../../target/release" \
   dotnet test MarketdataUniffi.Tests --filter "Category!=Integration&TestCategory!=Integration"
 ```
 
-On macOS, System Integrity Protection removes `DYLD_*` variables when a
-protected binary such as `/bin/sh` starts a process, so an `export` in an
-earlier line or a wrapper script may not reach `dotnet`.
+On macOS, System Integrity Protection removes `DYLD_*` variables when they
+pass through a protected binary, such as `/bin/sh`, the shell `make` runs
+recipes in, or the shell behind `npm run`. A `DYLD_LIBRARY_PATH` exported in
+an interactive zsh does reach `dotnet`, but one exported before `make` or a
+script does not; inside those, set it on the same command line as `dotnet`,
+as the Makefile does.
 
 ### Go: `-race`
 
@@ -100,8 +134,10 @@ checks (`fatal error: checkptr: pointer arithmetic computed bad pointer
 value`), and with `-gcflags=all=-d=checkptr=0` it crashes with `invalid
 pointer found on stack` instead. CI does not run `-race` either.
 
-Run `-race` only on tests that do not cross the FFI boundary, for example the
-channel and listener wrappers:
+Run `-race` only on tests that do not construct a WebSocket client (and so
+never reach the listener's `Lower`), for example the channel and listener
+wrappers. They still call into the native library, since the package's
+`init()` runs the UniFFI checksum checks:
 
 ```sh
 cd bindings/go/marketdata

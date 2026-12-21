@@ -8,19 +8,21 @@
 [tools]
 # ci.yml `uniffi` job: setup-go `go-version: '1.23'`.
 go = "1.23"
-# ci.yml `uniffi` job: setup-dotnet 6.0.x, 8.0.x and 10.0.x. The first entry is
-# the default SDK and must be 10: the library multi-targets net10.0. Tests run
-# on net8.0; the 6.0 runtime is for the net6 smoke test.
+# ci.yml `uniffi` job: setup-dotnet 6.0.x, 8.0.x and 10.0.x. All versions
+# install into one shared DOTNET_ROOT, and without a global.json `dotnet` picks
+# the highest SDK (10, which the net10.0 target needs), whatever the order
+# here. Tests run on net8.0; the 6.0 runtime is for the net6 smoke test.
 dotnet = ["10", "8", "6"]
 # ci.yml `nodejs` job: setup-node `node-version: '22'`.
 node = "22"
-# ci.yml `python` job: matrix ['3.8', '3.12']. Only 3.12 is pinned; for 3.8
-# use `mise exec python@3.8 -- <cmd>`.
+# ci.yml `python` job: matrix ['3.8', '3.12']. Only 3.12 is pinned. Testing
+# on 3.8 needs its own virtualenv: see docs/DEVELOPMENT.md.
 python = "3.12"
 # ci.yml `uniffi` job: setup-java temurin 21.
 java = "temurin-21"
 
 [env]
 # `maturin develop` needs a virtualenv. mise creates py/.venv on first use and
-# activates it inside this repo.
+# activates it inside this repo, in shells that run `mise activate` (not when
+# only the shims are on PATH).
 _.python.venv = { path = "py/.venv", create = true }
