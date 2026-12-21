@@ -125,8 +125,8 @@ public interface WebSocketListener {
      * call comes after the messages that were queued before the drop; when
      * unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
      * their place, so it is the next callback, and drops on the same
-     * connection made while it is still unread are added to its `count`. The connection's total is
-     * `WebSocketClient::messages_dropped_total()`.
+     * connection made while it is still unread are added to its `count`.
+     * The connection's total is `WebSocketClient::messages_dropped_total()`.
      */
     public void onMessagesDropped(Long count);
     

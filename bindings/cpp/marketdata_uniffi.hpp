@@ -126,6 +126,28 @@ enum class WebSocketEndpoint;
 
 
 /**
+ * What the client does with an inbound message while its queue already
+ * holds `buffer` unread messages.
+ */
+enum class MessageOverflowRecord: int32_t {
+    /**
+     * Drop new messages and report them through `on_messages_dropped`.
+     */
+    kDropNewest = 1,
+    /**
+     * Never drop: the queue grows while `on_message` lags.
+     */
+    kUnbounded = 2,
+    /**
+     * Drop the oldest unread message to make room for each new one, and
+     * report them through `on_messages_dropped`. Events are never dropped
+     * this way.
+     */
+    kDropOldest = 3
+};
+
+
+/**
  * Coarse-grained classification of the source of a [`MarketDataError`].
  *
  * Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
@@ -183,52 +205,6 @@ enum class DisconnectIntent: int32_t {
 
 
 /**
- * What the client does with an inbound message while its queue already
- * holds `buffer` unread messages.
- */
-enum class MessageOverflowRecord: int32_t {
-    /**
-     * Drop new messages and report them through `on_messages_dropped`.
-     */
-    kDropNewest = 1,
-    /**
-     * Never drop: the queue grows while `on_message` lags.
-     */
-    kUnbounded = 2,
-    /**
-     * Drop the oldest unread message to make room for each new one, and
-     * report them through `on_messages_dropped`. Events are never dropped
-     * this way.
-     */
-    kDropOldest = 3
-};
-
-
-/**
- * Message queue configuration record for FFI
- *
- * `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
- */
-struct MessageQueueConfigRecord {
-    /**
-     * What happens while `buffer` messages are unread
-     */
-    MessageOverflowRecord overflow;
-    /**
-     * Unread messages held (default 4096; 0 means default)
-     */
-    uint32_t buffer;
-    /**
-     * Unread messages that have waited longer than this many milliseconds
-     * are dropped when the next message arrives, whatever `overflow` is
-     * (0: no limit). Bindings validate their own setting and pass 0 only
-     * when it is unset.
-     */
-    uint64_t max_age_ms;
-};
-
-
-/**
  * The last disconnect of a client: who closed the connection and whether a
  * reconnect follows. Read it with `WebSocketClient::last_disconnect()`
  * (#293).
@@ -254,6 +230,30 @@ struct DisconnectInfo {
      * this connection is over.
      */
     bool will_reconnect;
+};
+
+
+/**
+ * Message queue configuration record for FFI
+ *
+ * `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
+ */
+struct MessageQueueConfigRecord {
+    /**
+     * What happens while `buffer` messages are unread
+     */
+    MessageOverflowRecord overflow;
+    /**
+     * Unread messages held (default 4096; 0 means default)
+     */
+    uint32_t buffer;
+    /**
+     * Unread messages that have waited longer than this many milliseconds
+     * are dropped when the next message arrives, whatever `overflow` is
+     * (0: no limit). Bindings validate their own setting and pass 0 only
+     * when it is unset.
+     */
+    uint64_t max_age_ms;
 };
 
 
@@ -1279,8 +1279,10 @@ struct WebSocketClient
      */
     double measure_latency_sync(std::optional<uint64_t> timeout_ms);
     /**
-     * Messages dropped because they arrived while the message queue held
-     * `buffer` unread messages (`MessageOverflowRecord::DropNewest`).
+     * Messages dropped because `on_message` fell behind: the message queue
+     * held `buffer` unread messages (`MessageOverflowRecord::DropNewest`
+     * drops new ones, `MessageOverflowRecord::DropOldest` the oldest unread
+     * ones), or unread messages waited longer than `max_age_ms`.
      *
      * Counted from the start of the current connection (every `connect()` or
      * reconnect restarts it); after `disconnect()` it still reads the last
@@ -1470,8 +1472,8 @@ struct WebSocketListener {
      * call comes after the messages that were queued before the drop; when
      * unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
      * their place, so it is the next callback, and drops on the same
-     * connection made while it is still unread are added to its `count`. The connection's total is
-     * `WebSocketClient::messages_dropped_total()`.
+     * connection made while it is still unread are added to its `count`.
+     * The connection's total is `WebSocketClient::messages_dropped_total()`.
      */
     virtual
     void on_messages_dropped(uint64_t count) = 0;
@@ -1635,8 +1637,8 @@ struct WebSocketListenerImpl
      * call comes after the messages that were queued before the drop; when
      * unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
      * their place, so it is the next callback, and drops on the same
-     * connection made while it is still unread are added to its `count`. The connection's total is
-     * `WebSocketClient::messages_dropped_total()`.
+     * connection made while it is still unread are added to its `count`.
+     * The connection's total is `WebSocketClient::messages_dropped_total()`.
      */
     void on_messages_dropped(uint64_t count);
 

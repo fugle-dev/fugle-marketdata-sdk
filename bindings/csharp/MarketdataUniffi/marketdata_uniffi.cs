@@ -3543,10 +3543,10 @@ static class _UniFFILib
         {
             var checksum =
                 _UniFFILib.uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total();
-            if (checksum != 28793)
+            if (checksum != 50764)
             {
                 throw new UniffiContractChecksumException(
-                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total` checksum `28793`, library returned `{checksum}`"
+                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total` checksum `50764`, library returned `{checksum}`"
                 );
             }
         }
@@ -3703,10 +3703,10 @@ static class _UniFFILib
         {
             var checksum =
                 _UniFFILib.uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped();
-            if (checksum != 56112)
+            if (checksum != 431)
             {
                 throw new UniffiContractChecksumException(
-                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped` checksum `56112`, library returned `{checksum}`"
+                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped` checksum `431`, library returned `{checksum}`"
                 );
             }
         }
@@ -8749,8 +8749,10 @@ public interface IWebSocketClient
     Task<double> MeasureLatency(ulong? @timeoutMs);
 
     /// <summary>
-    /// Messages dropped because they arrived while the message queue held
-    /// `buffer` unread messages (`MessageOverflowRecord::DropNewest`).
+    /// Messages dropped because `on_message` fell behind: the message queue
+    /// held `buffer` unread messages (`MessageOverflowRecord::DropNewest`
+    /// drops new ones, `MessageOverflowRecord::DropOldest` the oldest unread
+    /// ones), or unread messages waited longer than `max_age_ms`.
     ///
     /// Counted from the start of the current connection (every `connect()` or
     /// reconnect restarts it); after `disconnect()` it still reads the last
@@ -9163,8 +9165,10 @@ public class WebSocketClient : IWebSocketClient, IDisposable
     }
 
     /// <summary>
-    /// Messages dropped because they arrived while the message queue held
-    /// `buffer` unread messages (`MessageOverflowRecord::DropNewest`).
+    /// Messages dropped because `on_message` fell behind: the message queue
+    /// held `buffer` unread messages (`MessageOverflowRecord::DropNewest`
+    /// drops new ones, `MessageOverflowRecord::DropOldest` the oldest unread
+    /// ones), or unread messages waited longer than `max_age_ms`.
     ///
     /// Counted from the start of the current connection (every `connect()` or
     /// reconnect restarts it); after `disconnect()` it still reads the last
@@ -9816,8 +9820,8 @@ public interface WebSocketListener
     /// call comes after the messages that were queued before the drop; when
     /// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
     /// their place, so it is the next callback, and drops on the same
-    /// connection made while it is still unread are added to its `count`. The connection's total is
-    /// `WebSocketClient::messages_dropped_total()`.
+    /// connection made while it is still unread are added to its `count`.
+    /// The connection's total is `WebSocketClient::messages_dropped_total()`.
     /// </summary>
     void OnMessagesDropped(ulong @count);
 }
@@ -10149,8 +10153,8 @@ public class WebSocketListenerImpl : WebSocketListener, IDisposable
     /// call comes after the messages that were queued before the drop; when
     /// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
     /// their place, so it is the next callback, and drops on the same
-    /// connection made while it is still unread are added to its `count`. The connection's total is
-    /// `WebSocketClient::messages_dropped_total()`.
+    /// connection made while it is still unread are added to its `count`.
+    /// The connection's total is `WebSocketClient::messages_dropped_total()`.
     /// </summary>
     public void OnMessagesDropped(ulong @count)
     {

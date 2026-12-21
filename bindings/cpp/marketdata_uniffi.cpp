@@ -198,7 +198,7 @@ void ensure_initialized() {
     if (uniffi_marketdata_uniffi_checksum_method_websocketclient_measure_latency_sync() != 46118) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
-    if (uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total() != 28793) {
+    if (uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total() != 50764) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
     if (uniffi_marketdata_uniffi_checksum_method_websocketclient_ping_sync() != 15532) {
@@ -246,7 +246,7 @@ void ensure_initialized() {
     if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_reconnect_failed() != 51040) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
-    if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped() != 56112) {
+    if (uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped() != 431) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
     if (uniffi_marketdata_uniffi_checksum_constructor_websocketclient_new() != 36225) {

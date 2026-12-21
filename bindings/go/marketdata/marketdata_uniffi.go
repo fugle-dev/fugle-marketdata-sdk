@@ -1212,7 +1212,7 @@ func uniffiCheckChecksums() {
 		checksum := rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint16_t {
 			return C.uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total()
 		})
-		if checksum != 28793 {
+		if checksum != 50764 {
 			// If this happens try cleaning and rebuilding your project
 			panic("marketdata_uniffi: uniffi_marketdata_uniffi_checksum_method_websocketclient_messages_dropped_total: UniFFI API checksum mismatch")
 		}
@@ -1356,7 +1356,7 @@ func uniffiCheckChecksums() {
 		checksum := rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint16_t {
 			return C.uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped()
 		})
-		if checksum != 56112 {
+		if checksum != 431 {
 			// If this happens try cleaning and rebuilding your project
 			panic("marketdata_uniffi: uniffi_marketdata_uniffi_checksum_method_websocketlistener_on_messages_dropped: UniFFI API checksum mismatch")
 		}
@@ -4562,8 +4562,10 @@ type WebSocketClientInterface interface {
 	// (3001) when no pong arrives within `timeout_ms`, and
 	// `InvalidParameter` (1005) for a `timeout_ms` of 0.
 	MeasureLatency(timeoutMs *uint64) (float64, error)
-	// Messages dropped because they arrived while the message queue held
-	// `buffer` unread messages (`MessageOverflowRecord::DropNewest`).
+	// Messages dropped because `on_message` fell behind: the message queue
+	// held `buffer` unread messages (`MessageOverflowRecord::DropNewest`
+	// drops new ones, `MessageOverflowRecord::DropOldest` the oldest unread
+	// ones), or unread messages waited longer than `max_age_ms`.
 	//
 	// Counted from the start of the current connection (every `connect()` or
 	// reconnect restarts it); after `disconnect()` it still reads the last
@@ -4910,8 +4912,10 @@ func (_self *WebSocketClient) MeasureLatency(timeoutMs *uint64) (float64, error)
 	return res, err
 }
 
-// Messages dropped because they arrived while the message queue held
-// `buffer` unread messages (`MessageOverflowRecord::DropNewest`).
+// Messages dropped because `on_message` fell behind: the message queue
+// held `buffer` unread messages (`MessageOverflowRecord::DropNewest`
+// drops new ones, `MessageOverflowRecord::DropOldest` the oldest unread
+// ones), or unread messages waited longer than `max_age_ms`.
 //
 // Counted from the start of the current connection (every `connect()` or
 // reconnect restarts it); after `disconnect()` it still reads the last
@@ -5283,8 +5287,8 @@ type WebSocketListener interface {
 	// call comes after the messages that were queued before the drop; when
 	// unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
 	// their place, so it is the next callback, and drops on the same
-	// connection made while it is still unread are added to its `count`. The connection's total is
-	// `WebSocketClient::messages_dropped_total()`.
+	// connection made while it is still unread are added to its `count`.
+	// The connection's total is `WebSocketClient::messages_dropped_total()`.
 	OnMessagesDropped(count uint64)
 }
 
@@ -5454,8 +5458,8 @@ func (_self *WebSocketListenerImpl) OnReconnectFailed(attempts uint32) {
 // call comes after the messages that were queued before the drop; when
 // unread messages are dropped (`DropOldest`, `max_age_ms`) it comes in
 // their place, so it is the next callback, and drops on the same
-// connection made while it is still unread are added to its `count`. The connection's total is
-// `WebSocketClient::messages_dropped_total()`.
+// connection made while it is still unread are added to its `count`.
+// The connection's total is `WebSocketClient::messages_dropped_total()`.
 func (_self *WebSocketListenerImpl) OnMessagesDropped(count uint64) {
 	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
 	defer _self.ffiObject.decrementPointer()

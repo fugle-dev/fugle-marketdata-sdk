@@ -65,9 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `MessageMaxAgeMs`, Go `WithMessageMaxAge(d)`, Java
     `messageMaxAge(Duration)`, Rust `message_max_age`): unread messages that
     have waited longer are dropped when the next message arrives, with any
-    overflow policy. Zero or less is a configuration error (`ConfigError`
-    1004 in Python, Node.js and Go; `ArgumentOutOfRangeException` in C#;
-    `IllegalArgumentException` in Java).
+    overflow policy. Zero or less is a configuration error (code 1004 in
+    Python (`ConfigError`), Node.js and Go; `ArgumentOutOfRangeException`
+    in C#; `IllegalArgumentException` in Java).
   - Drops of queued messages are reported with the existing
     `MessagesDropped` / `messages_dropped` / `messagesDropped` /
     `OnMessagesDropped`, in the place of the first message dropped, so the

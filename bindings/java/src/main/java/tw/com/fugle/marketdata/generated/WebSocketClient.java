@@ -347,8 +347,10 @@ public class WebSocketClient implements AutoCloseable, WebSocketClientInterface 
 
   
     /**
-     * Messages dropped because they arrived while the message queue held
-     * `buffer` unread messages (`MessageOverflowRecord::DropNewest`).
+     * Messages dropped because `on_message` fell behind: the message queue
+     * held `buffer` unread messages (`MessageOverflowRecord::DropNewest`
+     * drops new ones, `MessageOverflowRecord::DropOldest` the oldest unread
+     * ones), or unread messages waited longer than `max_age_ms`.
      *
      * Counted from the start of the current connection (every `connect()` or
      * reconnect restarts it); after `disconnect()` it still reads the last

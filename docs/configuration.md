@@ -565,10 +565,10 @@ The values of the second option:
   the queue by time alone. The age is checked only when a message arrives:
   once the server stops sending (after the close, say), the messages still
   queued are delivered however long they have waited. Setting it to zero or
-  less is a configuration error: `ConfigError` (code 1004) in Python, Node.js and Go,
-  `ArgumentOutOfRangeException` in C#, `IllegalArgumentException` in Java
-  (which also refuses less than 1 ms, as Go does), and a panic of the Rust
-  builder.
+  less is a configuration error: code 1004 in Python (`ConfigError`),
+  Node.js and Go, `ArgumentOutOfRangeException` in C#,
+  `IllegalArgumentException` in Java (which also refuses less than 1 ms, as
+  Go does), and a panic of the Rust builder.
 
 Each drop is counted, and reported: `messages_dropped` / `messagesDropped` /
 `OnMessagesDropped` (the first drop at once, then at most once a second), and
