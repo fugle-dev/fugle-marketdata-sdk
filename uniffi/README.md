@@ -307,7 +307,7 @@ case them per language (`GetTrades` / `TradesSync`, `getTrades`, …).
 **Stock:**
 
 ```text
-intraday.get_tickers(type, StockTickersParams?)           # exchange, market, industry, isNormal, isAttention, isDisposition, isHalted, symbol
+intraday.get_tickers(type, StockTickersParams?)           # exchange, market, industry, isNormal, isAttention, isDisposition, isHalted
 intraday.get_ticker(symbol, OddLotParams?)                # oddLot
 intraday.get_quote(symbol, OddLotParams?)
 intraday.get_volumes(symbol, OddLotParams?)

@@ -202,7 +202,7 @@ public class StockSnapshotClient implements AutoCloseable, StockSnapshotClientIn
     /**
      * Get market-wide snapshot quotes (async)
      *
-     * market: TSE, OTC, ESB, TIB or PSB
+     * market: TSE, OTC, ESB or TIB
      */
     @Override
     

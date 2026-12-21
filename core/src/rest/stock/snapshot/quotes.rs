@@ -26,7 +26,7 @@ impl<'a> SnapshotQuotesRequestBuilder<'a> {
 
     /// Set the market (required)
     ///
-    /// Valid values: "TSE", "OTC", "ESB", "TIB", "PSB"
+    /// Valid values: "TSE", "OTC", "ESB", "TIB"
     pub fn market(mut self, market: &str) -> Self {
         self.market = Some(market.to_string());
         self
@@ -34,7 +34,7 @@ impl<'a> SnapshotQuotesRequestBuilder<'a> {
 
     /// Set the type filter for stock filtering
     ///
-    /// Valid values: "ALL", "ALLBUT0999", "COMMONSTOCK"
+    /// Valid values: "ALLBUT0999", "COMMONSTOCK"
     pub fn type_filter(mut self, type_filter: &str) -> Self {
         self.type_filter = Some(type_filter.to_string());
         self
@@ -134,13 +134,13 @@ mod tests {
         // A `/` or `?` in the path param must not change the endpoint or start the query.
         let client = RestClient::new(Auth::SdkToken("test".to_string()));
         let url = SnapshotQuotesRequestBuilder::new(&client)
-            .market("TSE/../OTC?type=ALL")
+            .market("TSE/../OTC?type=COMMONSTOCK")
             .url()
             .unwrap();
         assert_eq!(
             url,
             format!(
-                "{}/stock/snapshot/quotes/TSE%2F..%2FOTC%3Ftype%3DALL",
+                "{}/stock/snapshot/quotes/TSE%2F..%2FOTC%3Ftype%3DCOMMONSTOCK",
                 client.get_base_url()
             )
         );

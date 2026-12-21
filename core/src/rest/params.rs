@@ -1,22 +1,19 @@
 //! Which query keys each REST endpoint accepts (#164).
 //!
 //! One table for every binding to check an object / kwargs call against, so a
-//! typo is refused up front instead of being forwarded. The server cannot be
-//! relied on for that: the gateway's `ValidationPipe` has no `whitelist`, so it
-//! drops unknown keys silently, while the service behind `capital-changes` and
-//! `listing-applicants` (reached through `MARKETDATA_SERVICE_API_URL`) runs with
-//! `forbidNonWhitelisted` and answers 400. Same SDK, two behaviours — the table
-//! gives callers one.
+//! key outside the table is refused up front instead of being forwarded, the
+//! same way on every endpoint.
 //!
-//! The source of truth is the server's DTOs (fugle-realtime `apps/api-gateway`
-//! and `apps/service-stock`), not developer.fugle.tw and not the builders here;
-//! the tests in this module keep the builders and the table in step.
+//! The source of truth is Fugle's public API documentation
+//! (developer.fugle.tw); keys it does not list are not in the table. To find
+//! drift, compare the table with fugle-realtime's OpenAPI specification,
+//! leaving out the items marked `x-internal`. The tests in this module keep
+//! the builders and the table in step.
 //!
-//! **Keys only, never values.** The server's value rules are inconsistent
-//! (`type=oddlot` is case-sensitive, the single-contract `session=afterhours`
-//! is lower-cased first, the list and historical `session` are upper-cased to
-//! `REGULAR|AFTERHOURS`), so copying them here would only drift. A bad value
-//! gets the server's own error.
+//! **Keys only, never values.** Accepted values differ between endpoints
+//! (`type=oddlot` is case-sensitive, `session` is `afterhours` on the
+//! single-contract endpoints and `AFTERHOURS` on the lists), so copying them
+//! here would only drift. A bad value gets the server's own error.
 //!
 //! Hidden from the docs and the public-API baseline like
 //! [`RestClient::get_json`](crate::rest::RestClient::get_json): it serves the
@@ -197,7 +194,7 @@ const ODD_LOT: ParamSpec = ParamSpec {
     ..param("type", "odd_lot")
 };
 /// `session=afterhours` on the single-contract futopt endpoints (lower case
-/// there; the server lower-cases before checking).
+/// there).
 const AFTER_HOURS: ParamSpec = ParamSpec {
     flag: Some("afterhours"),
     ..param("session", "after_hours")
@@ -258,31 +255,11 @@ macro_rules! endpoint {
 
 /// Every endpoint the typed builders cover, in `core/src/rest` order.
 ///
-/// Several endpoints the server answers are **deliberately absent** here.
-/// Comparing this table against the gateway's DTOs will turn them up again,
-/// so the reason each one is out is recorded below rather than rediscovered
-/// (#176):
-///
-/// - `warrant/intraday/*` (six endpoints) — no demand for warrant data
-///   through the SDK, so `core/src/rest` has no `warrant/` module. This one
-///   is a product decision, not a technical limit: if it is ever asked for,
-///   the six builders are ordinary work.
-/// - `stock/intraday/quotes` — **the comma-separated batch form is internal
-///   use**. The endpoint answers on prod, but passing several symbols as one
-///   comma-separated query value is not a public interface. If batch quotes
-///   are ever offered publicly the parameter shape is likely to be a
-///   different one, so do not resurrect the reverted builder as written
-///   (#194): ask Fugle what the public shape is first.
-/// - `stock/snapshot/heatmap` — **internal endpoint**. It answers on prod
-///   but is not public API, and the gateway does not validate its path
-///   segment (`@Param('symbol') symbol: string`, Swagger description only —
-///   no enum, no `@IsIn`), so whatever is passed reaches the microservice as
-///   given. An SDK method would invite exactly that. Reverted in #194.
-/// - `futopt/historical/contracts` — in the gateway's source but not
-///   deployed (prod answers `Cannot GET`, 2026-09-19). It gets a builder and
-///   a row once it is, so the SDK never ships a call that only 404s.
+/// Endpoints and parameters that are not in Fugle's public API documentation
+/// are intentionally absent. Do not add one because a request with it happens
+/// to succeed; ask Fugle first.
 pub static ENDPOINTS: &[EndpointSpec] = &[
-    // stock / intraday — src/stock/intraday/dto/*.dto.ts
+    // stock / intraday
     endpoint!(
         stock("intraday", "tickers"),
         None,
@@ -297,7 +274,6 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
             param("isAttention", "is_attention"),
             param("isDisposition", "is_disposition"),
             param("isHalted", "is_halted"),
-            param("symbol", "symbol"),
         ]
     ),
     endpoint!(
@@ -341,7 +317,7 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
         "stock/intraday/volumes.rs",
         [ODD_LOT]
     ),
-    // stock / historical — src/stock/historical/dto/get-candles.dto.ts; stats takes no query
+    // stock / historical — stats takes no query
     endpoint!(
         stock("historical", "candles"),
         Some("symbol"),
@@ -363,7 +339,7 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
         "stock/historical/stats.rs",
         []
     ),
-    // stock / snapshot — src/stock/snapshot/dto/*.dto.ts
+    // stock / snapshot
     endpoint!(
         stock("snapshot", "quotes"),
         Some("market"),
@@ -394,7 +370,7 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
         "stock/snapshot/actives.rs",
         [required("trade", "trade"), TYPE_FILTER,]
     ),
-    // stock / technical — src/stock/technical/dto/*.dto.ts
+    // stock / technical
     endpoint!(
         stock("technical", "sma"),
         Some("symbol"),
@@ -459,9 +435,7 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
             required("period", "period"),
         ]
     ),
-    // stock / corporate-actions — dividends: service-stock dividend-query.dto.ts;
-    // the other two are forwarded to a service outside the repo that answers
-    // 400 to any key not below (verified against prod in #168).
+    // stock / corporate-actions
     endpoint!(
         stock("corporate-actions", "dividends"),
         None,
@@ -483,7 +457,7 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
         "stock/corporate_actions/capital_changes.rs",
         [START_DATE, END_DATE, SORT,]
     ),
-    // stock / ownership — service-stock ownership/dto/*.dto.ts, one contract for all four
+    // stock / ownership — one contract for all four
     EndpointSpec {
         path: &stock("ownership", "etf-holdings"),
         path_param: Some("symbol"),
@@ -512,8 +486,8 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
         params: OWNERSHIP,
         builder_src: "stock/ownership/tdcc_distribution.rs",
     },
-    // futopt / intraday — src/futopt/intraday/dto/*.dto.ts. `products` takes
-    // `status` and not `product`; `tickers` the other way round.
+    // futopt / intraday — `products` takes `status` and not `product`;
+    // `tickers` the other way round.
     endpoint!(
         futopt("intraday", "products"),
         None,
@@ -576,8 +550,8 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
         "futopt/intraday/volumes.rs",
         [AFTER_HOURS]
     ),
-    // futopt / historical — src/futopt/historical/dto/*.dto.ts; the path
-    // segment is a product, and the bindings accept `product` for it.
+    // futopt / historical — the path segment is a product, and the bindings
+    // accept `product` for it.
     endpoint!(
         futopt("historical", "candles"),
         Some("symbol"),
@@ -646,7 +620,7 @@ mod tests {
         assert!(EndpointSpec::for_name("stock.corporate-actions.capital-changes").is_some());
 
         assert!(EndpointSpec::for_path(&["stock", "intraday"]).is_none());
-        assert!(EndpointSpec::for_name("stock.intraday.quotes").is_none());
+        assert!(EndpointSpec::for_name("stock.intraday.unknown").is_none());
     }
 
     #[test]
@@ -707,6 +681,12 @@ mod tests {
         let trial = trades.resolve("is_trial").unwrap();
         assert_eq!((trial.spec.name, trial.as_flag), ("isTrial", false));
         assert!(trades.resolve("isTrail").is_none());
+
+        let stock_list = EndpointSpec::for_path(&["stock", "intraday", "tickers"]).unwrap();
+        assert!(
+            stock_list.resolve("symbol").is_none(),
+            "not in the public API documentation (#368)"
+        );
 
         let list = EndpointSpec::for_path(&["futopt", "intraday", "tickers"]).unwrap();
         assert_eq!(
@@ -890,7 +870,6 @@ mod tests {
                     .is_attention(true)
                     .is_disposition(false)
                     .is_halted(false)
-                    .symbol("2330,2317")
                     .send()
             }),
             (&["stock", "intraday", "ticker"], |c| {

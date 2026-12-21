@@ -271,7 +271,7 @@ namespace FugleMarketData
         /// List stocks or indices of one security type (async).
         /// </summary>
         /// <param name="type">Security type; sent upper-cased (<c>EQUITY</c>, <c>INDEX</c>, <c>WARRANT</c>, <c>ODDLOT</c>)</param>
-        /// <param name="request">Optional filters: market, exchange, industry, isNormal, isAttention, isDisposition, isHalted, symbol</param>
+        /// <param name="request">Optional filters: market, exchange, industry, isNormal, isAttention, isDisposition, isHalted</param>
         public Task<string> Tickers(TickersType type = TickersType.Equity, TickersRequest? request = null)
             => _inner.GetTickers(TypeArg(type), request?.ToParams());
 
@@ -455,8 +455,8 @@ namespace FugleMarketData
         /// <summary>
         /// Get market-wide snapshot quotes (async).
         /// </summary>
-        /// <param name="market">Market: TSE, OTC, ESB, TIB, PSB</param>
-        /// <param name="request">Optional filter: type (ALL, ALLBUT0999, COMMONSTOCK)</param>
+        /// <param name="market">Market: TSE, OTC, ESB, TIB</param>
+        /// <param name="request">Optional filter: type (ALLBUT0999, COMMONSTOCK)</param>
         public Task<string> Quotes(MarketType market = MarketType.TSE, SnapshotRequest? request = null)
             => _inner.GetQuotes(market.ToString(), request?.ToParams());
 

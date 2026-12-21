@@ -37,7 +37,7 @@ public interface StockSnapshotClientInterface {
     /**
      * Get market-wide snapshot quotes (async)
      *
-     * market: TSE, OTC, ESB, TIB or PSB
+     * market: TSE, OTC, ESB or TIB
      */
     public CompletableFuture<String> getQuotes(String market, SnapshotParams params) ;
     

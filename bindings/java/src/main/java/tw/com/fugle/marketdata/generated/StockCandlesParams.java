@@ -10,7 +10,7 @@ import java.util.Objects;
  */
 public class StockCandlesParams {
     /**
-     * `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+     * `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
      * default.
      */
     private String timeframe;

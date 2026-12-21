@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn test_tickers_envelope_is_passed_through() {
-        // Prod shape: object envelope, not a bare array. Earlier releases
+        // Response shape: object envelope, not a bare array. Earlier releases
         // unwrapped this to `Vec<FutOptTicker>`, which dropped the sibling
         // metadata and diverged from the official SDK. The envelope now
         // reaches the caller untouched.

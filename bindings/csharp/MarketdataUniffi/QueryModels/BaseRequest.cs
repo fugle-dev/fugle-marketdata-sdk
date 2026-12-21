@@ -64,8 +64,7 @@ public enum MarketType
     TSE,
     OTC,
     ESB,
-    TIB,
-    PSB
+    TIB
 }
 
 [Flags]

@@ -3211,7 +3211,6 @@ pub fn marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>::is_hal
 pub fn marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>::is_normal(self, bool) -> Self
 pub fn marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>::market(self, &str) -> Self
 pub fn marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, marketdata_core::errors::MarketDataError>
-pub fn marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>::symbol(self, &str) -> Self
 pub fn marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>::typ(self, &str) -> Self
 impl<'a> core::marker::Freeze for marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>
 impl<'a> core::marker::Send for marketdata_core::rest::stock::intraday::TickersRequestBuilder<'a>

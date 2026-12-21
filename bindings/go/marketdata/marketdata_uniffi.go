@@ -1041,7 +1041,7 @@ func uniffiCheckChecksums() {
 		checksum := rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint16_t {
 			return C.uniffi_marketdata_uniffi_checksum_method_stocksnapshotclient_get_quotes()
 		})
-		if checksum != 18220 {
+		if checksum != 24146 {
 			// If this happens try cleaning and rebuilding your project
 			panic("marketdata_uniffi: uniffi_marketdata_uniffi_checksum_method_stocksnapshotclient_get_quotes: UniFFI API checksum mismatch")
 		}
@@ -3907,7 +3907,7 @@ type StockSnapshotClientInterface interface {
 	GetMovers(market string, direction string, change string, params *MoversParams) (string, error)
 	// Get market-wide snapshot quotes (async)
 	//
-	// market: TSE, OTC, ESB, TIB or PSB
+	// market: TSE, OTC, ESB or TIB
 	GetQuotes(market string, params *SnapshotParams) (string, error)
 	// Get top movers (sync/blocking)
 	MoversSync(market string, direction string, change string, params *MoversParams) (string, error)
@@ -4020,7 +4020,7 @@ func (_self *StockSnapshotClient) GetMovers(market string, direction string, cha
 
 // Get market-wide snapshot quotes (async)
 //
-// market: TSE, OTC, ESB, TIB or PSB
+// market: TSE, OTC, ESB or TIB
 func (_self *StockSnapshotClient) GetQuotes(market string, params *SnapshotParams) (string, error) {
 	_pointer := _self.ffiObject.incrementPointer("*StockSnapshotClient")
 	defer _self.ffiObject.decrementPointer()
@@ -6578,7 +6578,7 @@ func (_ FfiDestroyerMessageQueueConfigRecord) Destroy(value MessageQueueConfigRe
 // The price bounds are `f64`, and 0 is a bound like any other: unlike the
 // config records, an unset field is `None`, not 0.
 type MoversParams struct {
-	// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+	// `type`: `ALLBUT0999` or `COMMONSTOCK`.
 	TypeFilter *string
 	// Change greater than.
 	Gt *float64
@@ -6802,7 +6802,7 @@ func (_ FfiDestroyerReconnectConfigRecord) Destroy(value ReconnectConfigRecord) 
 
 // Parameters for `stock/snapshot/quotes` and `actives`.
 type SnapshotParams struct {
-	// `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+	// `type`: `ALLBUT0999` or `COMMONSTOCK`.
 	TypeFilter *string
 }
 
@@ -6844,7 +6844,7 @@ func (_ FfiDestroyerSnapshotParams) Destroy(value SnapshotParams) {
 
 // Parameters for `stock/intraday/candles`.
 type StockCandlesParams struct {
-	// `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+	// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
 	// default.
 	Timeframe *string
 	// `true` asks for the intraday odd-lot session (`type=oddlot`).
@@ -6966,7 +6966,7 @@ func (_ FfiDestroyerStockHistoricalCandlesParams) Destroy(value StockHistoricalC
 type StockTickersParams struct {
 	// `TWSE` or `TPEx`.
 	Exchange *string
-	// `TSE`, `OTC`, `ESB`, `TIB` or `PSB`.
+	// `TSE`, `OTC`, `ESB` or `TIB`.
 	Market *string
 	// Industry code.
 	Industry      *string
@@ -6974,8 +6974,6 @@ type StockTickersParams struct {
 	IsAttention   *bool
 	IsDisposition *bool
 	IsHalted      *bool
-	// Symbol prefix.
-	Symbol *string
 }
 
 func (r *StockTickersParams) Destroy() {
@@ -6986,7 +6984,6 @@ func (r *StockTickersParams) Destroy() {
 	FfiDestroyerOptionalBool{}.Destroy(r.IsAttention)
 	FfiDestroyerOptionalBool{}.Destroy(r.IsDisposition)
 	FfiDestroyerOptionalBool{}.Destroy(r.IsHalted)
-	FfiDestroyerOptionalString{}.Destroy(r.Symbol)
 }
 
 type FfiConverterStockTickersParams struct{}
@@ -7006,7 +7003,6 @@ func (c FfiConverterStockTickersParams) Read(reader io.Reader) StockTickersParam
 		FfiConverterOptionalBoolINSTANCE.Read(reader),
 		FfiConverterOptionalBoolINSTANCE.Read(reader),
 		FfiConverterOptionalBoolINSTANCE.Read(reader),
-		FfiConverterOptionalStringINSTANCE.Read(reader),
 	}
 }
 
@@ -7026,7 +7022,6 @@ func (c FfiConverterStockTickersParams) Write(writer io.Writer, value StockTicke
 	FfiConverterOptionalBoolINSTANCE.Write(writer, value.IsAttention)
 	FfiConverterOptionalBoolINSTANCE.Write(writer, value.IsDisposition)
 	FfiConverterOptionalBoolINSTANCE.Write(writer, value.IsHalted)
-	FfiConverterOptionalStringINSTANCE.Write(writer, value.Symbol)
 }
 
 type FfiDestroyerStockTickersParams struct{}

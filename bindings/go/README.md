@@ -415,7 +415,7 @@ GetQuote(symbol string, params *OddLotParams) (string, error)
 // Symbol information
 GetTicker(symbol string, params *OddLotParams) (string, error)
 
-// OHLCV candles (params.Timeframe: "1", "5", "10", "15", "30", "60"; omitted uses the server default)
+// OHLCV candles (params.Timeframe: "1", "3", "5", "10", "15", "30", "60"; omitted uses the server default)
 GetCandles(symbol string, params *StockCandlesParams) (string, error)
 
 // Trade history

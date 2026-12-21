@@ -381,7 +381,7 @@ public class FugleRestClient implements AutoCloseable {
          * Get candlestick data for a symbol (async).
          *
          * @param symbol Stock symbol (e.g., "2330")
-         * @param params Query parameters (timeframe: "1", "5", "10", "15", "30", "60" minutes;
+         * @param params Query parameters (timeframe: "1", "3", "5", "10", "15", "30", "60" minutes;
          *     odd-lot filter; sort), or null for the server default (1-minute candles)
          * @return CompletableFuture containing the response body as JSON
          */
@@ -515,7 +515,7 @@ public class FugleRestClient implements AutoCloseable {
          * Get candlestick data for a symbol (sync/blocking).
          *
          * @param symbol Stock symbol (e.g., "2330")
-         * @param params Query parameters (timeframe: "1", "5", "10", "15", "30", "60" minutes;
+         * @param params Query parameters (timeframe: "1", "3", "5", "10", "15", "30", "60" minutes;
          *     odd-lot filter; sort), or null for the server default (1-minute candles)
          * @return the response body as JSON
          * @throws FugleException if the request fails

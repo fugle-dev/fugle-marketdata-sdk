@@ -62,7 +62,7 @@ System.out.printf("Name: %s%n", ticker.get("name").asText());
 
 // Get intraday candles. With no params (or null) the server default
 // timeframe (1 minute) applies; pass a StockCandlesParams for another
-// timeframe (minutes: "1", "5", "10", "15", "30", "60").
+// timeframe (minutes: "1", "3", "5", "10", "15", "30", "60").
 JsonNode oneMinute = mapper.readTree(client.stock().intraday().getCandles("2330"));
 JsonNode candles = mapper.readTree(client.stock().intraday().getCandles("2330",
     new StockCandlesParams("5", null, null)));

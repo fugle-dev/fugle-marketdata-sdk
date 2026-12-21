@@ -25,6 +25,7 @@ public sealed class IntradayCandlesRequest : BaseTickerRequest
 public enum IntradayTimeFrame
 {
     OneMin = 1,
+    ThreeMin = 3,
     FiveMin = 5,
     TenMin = 10,
     FifteenMin = 15,

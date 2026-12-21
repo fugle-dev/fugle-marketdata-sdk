@@ -164,12 +164,12 @@ def test_optional_parameters_are_keyword_only(client, server):
     assert last_request(server[1]) == ("/v1.0/stock/intraday/quote/2330", {"type": "oddlot"})
 
 
-# ----- stock.intraday.tickers: status filters and symbol -----
+# ----- stock.intraday.tickers: status filters -----
 
 
-def test_tickers_status_filters_and_symbol(client, server):
+def test_tickers_status_filters(client, server):
     client.stock.intraday.tickers(
-        "EQUITY", is_attention=True, is_disposition=False, is_halted=True, symbol="2330,2317"
+        "EQUITY", is_attention=True, is_disposition=False, is_halted=True
     )
     assert last_request(server[1]) == (
         "/v1.0/stock/intraday/tickers",
@@ -178,9 +178,15 @@ def test_tickers_status_filters_and_symbol(client, server):
             "isAttention": "true",
             "isDisposition": "false",
             "isHalted": "true",
-            "symbol": "2330,2317",
         },
     )
+
+
+def test_tickers_has_no_symbol_filter(client, server):
+    # Not in the public API (#368).
+    with pytest.raises(TypeError, match="'symbol'"):
+        client.stock.intraday.tickers("EQUITY", symbol="2330")
+    assert server[1] == []
 
 
 # ----- stock.snapshot: type filter and movers thresholds -----
@@ -235,7 +241,7 @@ def test_corporate_actions_exchange_and_sort(client, server, method, path, excha
 
 
 def test_capital_changes_sort(client, server):
-    # capital-changes takes no `exchange`; its backend answers 400 to it (#168).
+    # capital-changes takes no `exchange` (#168).
     client.stock.corporate_actions.capital_changes(start_date="2026-01-01", sort="desc")
     assert last_request(server[1]) == (
         "/v1.0/stock/corporate-actions/capital-changes",

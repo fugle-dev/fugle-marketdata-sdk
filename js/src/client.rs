@@ -776,7 +776,7 @@ impl StockIntradayClient {
     /// Get intraday candles for a stock symbol
     ///
     /// @param symbol - Stock symbol (e.g., "2330" for TSMC)
-    /// @param timeframe - Candle timeframe: "1", "5", "10", "15", "30", "60" (minutes)
+    /// @param timeframe - Candle timeframe: "1", "3", "5", "10", "15", "30", "60" (minutes)
     /// @returns Promise resolving to Candles response with OHLCV data
     #[napi(
         ts_return_type = "Promise<CandlesResponse>",
@@ -1068,7 +1068,7 @@ impl StockSnapshotClient {
     /// Get snapshot quotes for a market
     ///
     /// @param market - Market code (e.g., "TSE", "OTC")
-    /// @param typeFilter - Optional type filter (e.g., "ALL", "COMMONSTOCK")
+    /// @param typeFilter - Optional type filter ("ALLBUT0999" or "COMMONSTOCK")
     /// @returns Promise resolving to snapshot quotes data
     #[napi(
         ts_return_type = "Promise<SnapshotQuotesResponse>",

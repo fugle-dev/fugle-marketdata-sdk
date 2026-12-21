@@ -24,8 +24,6 @@ public sealed class TickersRequest : BaseRequest
     public bool? IsAttention { get; set; } = default;
     public bool? IsDisposition { get; set; } = default;
     public bool? IsHalted { get; set; } = default;
-    /// <summary>Restrict to one symbol. FubonNeo has no such property.</summary>
-    public string? Symbol { get; set; } = default;
 
     internal StockTickersParams ToParams()
     {
@@ -39,8 +37,7 @@ public sealed class TickersRequest : BaseRequest
             isNormal: IsNormal,
             isAttention: normal ? false : IsAttention,
             isDisposition: normal ? false : IsDisposition,
-            isHalted: IsHalted,
-            symbol: QueryValue.NonEmpty(Symbol));
+            isHalted: IsHalted);
     }
 }
 

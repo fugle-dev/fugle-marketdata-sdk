@@ -126,24 +126,21 @@ enum class WebSocketEndpoint;
 
 
 /**
- * What the client does with an inbound message while its queue already
- * holds `buffer` unread messages.
+ * Who closed the connection, in a [`DisconnectInfo`] (#293).
  */
-enum class MessageOverflowRecord: int32_t {
+enum class DisconnectIntent: int32_t {
     /**
-     * Drop new messages and report them through `on_messages_dropped`.
+     * Your `disconnect()`.
      */
-    kDropNewest = 1,
+    kClient = 1,
     /**
-     * Never drop: the queue grows while `on_message` lags.
+     * The server's Close frame, whatever its code.
      */
-    kUnbounded = 2,
+    kServer = 2,
     /**
-     * Drop the oldest unread message to make room for each new one, and
-     * report them through `on_messages_dropped`. Events are never dropped
-     * this way.
+     * Transport error, EOF without a Close frame, or heartbeat timeout.
      */
-    kDropOldest = 3
+    kNetwork = 3
 };
 
 
@@ -186,21 +183,62 @@ enum class ErrorSourceKind: int32_t {
 
 
 /**
- * Who closed the connection, in a [`DisconnectInfo`] (#293).
+ * What the client does with an inbound message while its queue already
+ * holds `buffer` unread messages.
  */
-enum class DisconnectIntent: int32_t {
+enum class MessageOverflowRecord: int32_t {
     /**
-     * Your `disconnect()`.
+     * Drop new messages and report them through `on_messages_dropped`.
      */
-    kClient = 1,
+    kDropNewest = 1,
     /**
-     * The server's Close frame, whatever its code.
+     * Never drop: the queue grows while `on_message` lags.
      */
-    kServer = 2,
+    kUnbounded = 2,
     /**
-     * Transport error, EOF without a Close frame, or heartbeat timeout.
+     * Drop the oldest unread message to make room for each new one, and
+     * report them through `on_messages_dropped`. Events are never dropped
+     * this way.
      */
-    kNetwork = 3
+    kDropOldest = 3
+};
+
+
+/**
+ * The cross-language view of an error: the fields every binding exposes
+ * under the same names. Mirrors `marketdata_core::ErrorInfo`.
+ */
+struct ErrorInfo {
+    /**
+     * Numeric code from `marketdata_core::error_code`, stable across
+     * languages and releases.
+     */
+    int32_t code;
+    /**
+     * Category of the failure.
+     */
+    ErrorSourceKind source_kind;
+    /**
+     * Human-readable message.
+     */
+    std::string message;
+    /**
+     * HTTP status, when the error came from an HTTP response (REST, or the
+     * WebSocket upgrade).
+     */
+    std::optional<uint16_t> status;
+    /**
+     * Raw HTTP response body (REST only).
+     */
+    std::optional<std::string> body;
+    /**
+     * Server-assigned request id (`x-request-id`), when present.
+     */
+    std::optional<std::string> request_id;
+    /**
+     * HTTP response headers (REST only; empty otherwise).
+     */
+    std::unordered_map<std::string, std::string> headers;
 };
 
 
@@ -254,44 +292,6 @@ struct MessageQueueConfigRecord {
      * when it is unset.
      */
     uint64_t max_age_ms;
-};
-
-
-/**
- * The cross-language view of an error: the fields every binding exposes
- * under the same names. Mirrors `marketdata_core::ErrorInfo`.
- */
-struct ErrorInfo {
-    /**
-     * Numeric code from `marketdata_core::error_code`, stable across
-     * languages and releases.
-     */
-    int32_t code;
-    /**
-     * Category of the failure.
-     */
-    ErrorSourceKind source_kind;
-    /**
-     * Human-readable message.
-     */
-    std::string message;
-    /**
-     * HTTP status, when the error came from an HTTP response (REST, or the
-     * WebSocket upgrade).
-     */
-    std::optional<uint16_t> status;
-    /**
-     * Raw HTTP response body (REST only).
-     */
-    std::optional<std::string> body;
-    /**
-     * Server-assigned request id (`x-request-id`), when present.
-     */
-    std::optional<std::string> request_id;
-    /**
-     * HTTP response headers (REST only; empty otherwise).
-     */
-    std::unordered_map<std::string, std::string> headers;
 };
 
 namespace uniffi {
@@ -1934,7 +1934,7 @@ struct HealthCheckConfigRecord {
  */
 struct MoversParams {
     /**
-     * `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+     * `type`: `ALLBUT0999` or `COMMONSTOCK`.
      */
     std::optional<std::string> type_filter = std::nullopt;
     /**
@@ -2024,7 +2024,7 @@ struct ReconnectConfigRecord {
  */
 struct SnapshotParams {
     /**
-     * `type`: `ALL`, `ALLBUT0999` or `COMMONSTOCK`.
+     * `type`: `ALLBUT0999` or `COMMONSTOCK`.
      */
     std::optional<std::string> type_filter = std::nullopt;
 };
@@ -2035,7 +2035,7 @@ struct SnapshotParams {
  */
 struct StockCandlesParams {
     /**
-     * `1`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
+     * `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
      * default.
      */
     std::optional<std::string> timeframe = std::nullopt;
@@ -2090,7 +2090,7 @@ struct StockTickersParams {
      */
     std::optional<std::string> exchange = std::nullopt;
     /**
-     * `TSE`, `OTC`, `ESB`, `TIB` or `PSB`.
+     * `TSE`, `OTC`, `ESB` or `TIB`.
      */
     std::optional<std::string> market = std::nullopt;
     /**
@@ -2101,10 +2101,6 @@ struct StockTickersParams {
     std::optional<bool> is_attention = std::nullopt;
     std::optional<bool> is_disposition = std::nullopt;
     std::optional<bool> is_halted = std::nullopt;
-    /**
-     * Symbol prefix.
-     */
-    std::optional<std::string> symbol = std::nullopt;
 };
 
 

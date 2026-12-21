@@ -280,13 +280,12 @@ SDK change.
 
 ### Unreleased — REST query params checked against the server (#164, #166, #168)
 
-The server's DTOs (fugle-realtime `apps/api-gateway`, `apps/service-stock`)
-are the source of truth, not developer.fugle.tw. Builders only set keys; values
-are left for the server to reject.
+Fugle's public API documentation (developer.fugle.tw) is the source of truth.
+Builders only set keys; values are left for the server to reject.
 
 - `+` `stock::intraday::CandlesRequestBuilder::sort`
 - `+` `stock::intraday::TickersRequestBuilder::is_attention`, `is_disposition`,
-  `is_halted`, `symbol`
+  `is_halted`
 - `+` `stock::snapshot::MoversRequestBuilder::type_filter` (sent as `type`),
   `gt`, `gte`, `lt`, `lte`, `eq`
 - `+` `stock::snapshot::ActivesRequestBuilder::type_filter` (sent as `type`)

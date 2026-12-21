@@ -84,7 +84,7 @@ pub struct IntradayCandlesResponse {
     /// Stock symbol
     pub symbol: String,
 
-    /// Timeframe (e.g., "1", "5", "10", "15", "30", "60")
+    /// Timeframe (e.g., "1", "3", "5", "10", "15", "30", "60")
     pub timeframe: Option<String>,
 
     /// Candle data

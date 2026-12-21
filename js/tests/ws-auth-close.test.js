@@ -3,8 +3,8 @@
  * reason (#292).
  *
  * The server refuses a connection over its limit with
- * `Close(1001, "Maximum number of connections reached")` (`Close(1013)` once
- * fugle-realtime !640 ships); the error used to say only "Stream closed
+ * `Close(1001, "Maximum number of connections reached")` (`Close(1013)` on
+ * newer servers); the error used to say only "Stream closed
  * during authentication". The limit has its own code, 2012; a `1001` with
  * another reason (a restart) stays 2001 (#300).
  */

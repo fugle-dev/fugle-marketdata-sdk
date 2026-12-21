@@ -331,7 +331,6 @@ Every probe is a request the server handles and records. Estimated load from
 | 10000 | about 2 | about 670 / s |
 | 5000 | about 5 | about 1700 / s |
 
-Until the server stops recording each pong as an action (fugle-realtime #731),
 5000 is **not recommended** for deployments with tens of thousands of
 connections.
 
