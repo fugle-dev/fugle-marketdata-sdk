@@ -1,7 +1,6 @@
 package marketdata_uniffi
 
 import (
-	"errors"
 	"time"
 )
 
@@ -22,6 +21,18 @@ type clientConfig struct {
 	messageOverflow *MessageOverflow
 	messageBuffer   *uint32
 	authTimeoutMs   *uint64
+	listener        WebSocketListener
+	channelBuffer   *int
+}
+
+// configError builds the ConfigError (code 1004) every invalid option
+// reports; see ErrorInfoOf.
+func configError(msg string) error {
+	return NewMarketDataErrorConfigError(msg, ErrorInfo{
+		Code:       1004,
+		SourceKind: ErrorSourceKindClient,
+		Message:    "Configuration error: " + msg,
+	})
 }
 
 // MessageOverflow controls what happens to new WebSocket messages once the
@@ -136,7 +147,7 @@ func WithMessageOverflow(overflow MessageOverflow) Option {
 		switch overflow {
 		case MessageOverflowDropNewest, MessageOverflowUnbounded:
 		default:
-			return errors.New("invalid message overflow policy")
+			return configError("invalid message overflow policy")
 		}
 		cfg.messageOverflow = &overflow
 		return nil
@@ -148,7 +159,7 @@ func WithMessageOverflow(overflow MessageOverflow) Option {
 func WithMessageBuffer(n int) Option {
 	return func(cfg *clientConfig) error {
 		if n <= 0 {
-			return errors.New("message buffer must be greater than zero")
+			return configError("message buffer must be greater than zero")
 		}
 		buffer := uint32(n)
 		cfg.messageBuffer = &buffer
@@ -165,10 +176,44 @@ func WithMessageBuffer(n int) Option {
 func WithAuthTimeout(d time.Duration) Option {
 	return func(cfg *clientConfig) error {
 		if d < time.Millisecond {
-			return errors.New("auth timeout must be at least one millisecond")
+			return configError("auth timeout must be at least one millisecond")
 		}
 		ms := uint64(d / time.Millisecond)
 		cfg.authTimeoutMs = &ms
+		return nil
+	}
+}
+
+// WithListener delivers WebSocket events to l (callback mode) instead of the
+// Messages() and Errors() channels, which come back already closed. It is
+// exclusive with WithChannelBuffer; combining them is a ConfigError (code
+// 1004), as is a nil l.
+//
+// l runs on the SDK's callback thread, so its handlers should not block. When
+// they are too slow, core drops messages according to WithMessageBuffer and
+// WithMessageOverflow and counts them (MessagesDroppedTotal).
+//
+// Only an untyped nil is caught: a typed nil such as (*T)(nil) is not.
+func WithListener(l WebSocketListener) Option {
+	return func(cfg *clientConfig) error {
+		if l == nil {
+			return configError("listener must not be nil")
+		}
+		cfg.listener = l
+		return nil
+	}
+}
+
+// WithChannelBuffer sets the capacity of the Messages() channel (default:
+// 100). It does not affect Errors(), which always holds 10. Must be greater
+// than zero, otherwise a ConfigError (code 1004). It has no effect in callback
+// mode, so combining it with WithListener is a ConfigError.
+func WithChannelBuffer(n int) Option {
+	return func(cfg *clientConfig) error {
+		if n <= 0 {
+			return configError("channel buffer must be greater than zero")
+		}
+		cfg.channelBuffer = &n
 		return nil
 	}
 }

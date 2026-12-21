@@ -121,7 +121,12 @@ test-nodejs:
 
 test-csharp:
 	cargo test -p marketdata-uniffi
-	@echo "Run C# tests with: dotnet test bindings/csharp/FugleMarketData.Tests/"
+	# The tests load the native library from target/release; without it on the
+	# loader path most of them skip as Inconclusive (same as ci.yml).
+	cargo build --release -p marketdata-uniffi
+	cd bindings/csharp && \
+		LD_LIBRARY_PATH="$(CURDIR)/target/release" DYLD_LIBRARY_PATH="$(CURDIR)/target/release" \
+		dotnet test MarketdataUniffi.Tests --filter "Category!=Integration&TestCategory!=Integration"
 
 test-go:
 	cd bindings/go/marketdata && CGO_ENABLED=1 go test -v -short .

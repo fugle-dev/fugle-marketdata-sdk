@@ -2818,6 +2818,10 @@ impl StockWebSocketClient {
     ///
     /// With `raw=True` the iterator yields each message as the str the
     /// server sent instead of a dict, and no dict is built from it (#246).
+    ///
+    /// Callbacks and the iterator do not share messages: while a `message`
+    /// or `raw_message` callback is registered, every message goes to the
+    /// callbacks and the iterator receives none. Use one or the other.
     #[pyo3(signature = (timeout_ms=None, *, raw=false))]
     pub fn messages(
         &self,
@@ -3315,6 +3319,10 @@ impl FutOptWebSocketClient {
     ///
     /// With `raw=True` the iterator yields each message as the str the
     /// server sent instead of a dict, and no dict is built from it (#246).
+    ///
+    /// Callbacks and the iterator do not share messages: while a `message`
+    /// or `raw_message` callback is registered, every message goes to the
+    /// callbacks and the iterator receives none. Use one or the other.
     #[pyo3(signature = (timeout_ms=None, *, raw=false))]
     pub fn messages(
         &self,

@@ -2532,6 +2532,11 @@ class StockWebSocketClient:
             MessageIterator for iterating over messages. Iteration yields
             messages only and stops once the connection is gone.
 
+        Callbacks and the iterator do not share messages: while a
+        ``message`` or ``raw_message`` callback is registered, every message
+        goes to the callbacks and the iterator receives none. Use one or the
+        other.
+
         Raises:
             RuntimeError: If not connected; call connect() first
         """
@@ -2899,6 +2904,11 @@ class FutOptWebSocketClient:
         Returns:
             MessageIterator for iterating over messages. Iteration yields
             messages only and stops once the connection is gone.
+
+        Callbacks and the iterator do not share messages: while a
+        ``message`` or ``raw_message`` callback is registered, every message
+        goes to the callbacks and the iterator receives none. Use one or the
+        other.
 
         Raises:
             RuntimeError: If not connected; call connect() first

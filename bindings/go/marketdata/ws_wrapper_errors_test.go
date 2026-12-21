@@ -10,7 +10,7 @@ package marketdata_uniffi
 import "testing"
 
 func TestStreamingClient_WrapperErrorsCarryErrorInfo(t *testing.T) {
-	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"))
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}

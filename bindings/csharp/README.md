@@ -476,6 +476,7 @@ internal listener that maps its callbacks onto the events.
 // FugleMarketData.WebsocketClient
 FugleWebsocketClientFactory.Create(string sdkToken, WebsocketVersionOptions? versions = null, string? baseUrl = null)
 FugleWebsocketClientFactory.CreateWithApiKey(string apiKey, WebsocketVersionOptions? versions = null, string? baseUrl = null)
+FugleWebsocketClientFactory.Create(WebSocketClientOptions options) // every option; Endpoint is ignored
 factory.Stock          // FugleWebsocketStockClient, built on first access
 factory.FutureOption   // FugleWebsocketFutOptClient, built on first access
 factory.Dispose()      // disposes the clients it built
@@ -541,6 +542,10 @@ Moving from FubonNeo's `FugleMarketData` client:
 | `Disconnect(msg)` always raised `OnDisconnected(msg)`, even with nothing to close | raised by core's disconnect only: no event when never connected, already disconnected, or reconnecting |
 | reconnect: none | on by default (`OnClose` → `OnDisconnected` → `OnReconnecting` → `OnConnected`); off via `new FugleWebsocketStockClient(new WebSocketClientOptions { …, Reconnect = new ReconnectOptions { Enabled = false } })` |
 | an exception in a handler propagates | is caught and reported through `OnException` (code 3004), the stream continues |
+| `OnMessage` ran on a pump of its own, fed by an unbounded channel: a slow handler never held up the socket | handlers run on the SDK's callback thread: keep them short and hand slow work (a database write, say) to a queue or task of your own |
+| a slow handler lost nothing; memory grew instead | past 4096 unread messages new ones are dropped and reported through `OnMessagesDropped` (a no-op by default: attach a handler) and `Inner.MessagesDroppedTotal`. To keep everything as before, create the factory with `Create(new WebSocketClientOptions { SdkToken = token, MessageOverflow = MessageOverflow.Unbounded })` — memory then grows without bound. See [Receiving messages and backpressure](../../docs/configuration.md#receiving-messages-and-backpressure) |
+| `OnMessage` also received the `authenticated` frame | it does not: authentication is the SDK's, and `OnMessage` starts with the first frame after it |
+| `Create(token, mode, versions, baseUrl)` was the only factory | `Create(sdkToken, …)` and `CreateWithApiKey(apiKey, …)` as above, and also `Create(WebSocketClientOptions)`, for reconnect, health check, message queue and auth timeout settings; its `Endpoint` is ignored, `factory.Stock` / `factory.FutureOption` pick the endpoint |
 
 #### Reconnection
 

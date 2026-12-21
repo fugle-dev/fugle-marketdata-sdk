@@ -11,7 +11,7 @@ import "testing"
 
 func TestWebSocketConnect_AlreadyConnectedIsRefused(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"), WithBaseUrl(srv.url()))
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithBaseUrl(srv.url()))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}

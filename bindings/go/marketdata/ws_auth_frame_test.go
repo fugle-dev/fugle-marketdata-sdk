@@ -40,7 +40,7 @@ func TestWebSocketAuthFrame_CredentialInItsField(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newAuthFrameServer(t)
 
-			client, err := NewFugleWebSocketClient(nil, tc.option, WithBaseUrl(srv.url()))
+			client, err := NewFugleWebSocketClient(tc.option, WithBaseUrl(srv.url()))
 			if err != nil {
 				t.Fatalf("NewFugleWebSocketClient: %v", err)
 			}
@@ -139,6 +139,17 @@ func (s *authFrameServer) closeConnections(code uint16, reason string) {
 	payload = append(payload, reason...)
 	for _, conn := range conns {
 		_ = writeFrame(conn, 0x8, payload)
+	}
+}
+
+// sendToAll sends payload as a text frame on every open connection. Send it
+// only once the client is authenticated, or core does not deliver it.
+func (s *authFrameServer) sendToAll(payload string) {
+	s.mu.Lock()
+	conns := append([]net.Conn(nil), s.conns...)
+	s.mu.Unlock()
+	for _, conn := range conns {
+		_ = writeFrame(conn, 0x1, []byte(payload))
 	}
 }
 
@@ -257,7 +268,17 @@ func readFrame(r *bufio.Reader) (byte, []byte, error) {
 	return head[0] & 0x0f, payload, nil
 }
 
+// writeLocks holds one mutex per connection, so one frame's bytes do not
+// interleave with another's when the serve goroutine (pong, acks) and a test
+// (sendToAll) write to the same connection, and a connection whose peer stops
+// reading holds up no other.
+var writeLocks sync.Map // net.Conn -> *sync.Mutex
+
 func writeFrame(conn net.Conn, opcode byte, payload []byte) error {
+	lock, _ := writeLocks.LoadOrStore(conn, &sync.Mutex{})
+	mu := lock.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
 	frame := []byte{0x80 | opcode}
 	if len(payload) < 126 {
 		frame = append(frame, byte(len(payload)))

@@ -31,9 +31,15 @@
 //	    }
 //	}
 //
-// Read Errors() alongside Messages(): an unread error holds up delivery of
-// the messages behind it once Errors() is full. Only messages-dropped
-// reports are skipped instead of waiting (see OnMessagesDropped).
+// Errors() holds 10 errors. When it is full the oldest is dropped to make room
+// for a new one, so leaving it unread never holds up Messages(); read it to
+// see errors as they happen. Messages-dropped reports are weaker still: they
+// are skipped when Errors() is full and never displace an error (see
+// OnMessagesDropped).
+//
+// Callback mode (NewFugleWebSocketClient with WithListener) skips the channels:
+// Messages() and Errors() are returned already closed and the listener hears
+// every event.
 package marketdata_uniffi
 
 import (
@@ -129,7 +135,12 @@ func (mc *MessageChannel) trySendError(err error) {
 	}
 }
 
-// sendError delivers err unless the channel has been closed.
+// sendError delivers err unless the channel has been closed. It never blocks:
+// when Errors() is full the oldest error is dropped to make room.
+//
+// The read lock is held throughout and Close takes the write lock before
+// closing errors, so the loop never meets a closed channel. Every step is
+// non-blocking, so it ends even with several senders competing for room.
 func (mc *MessageChannel) sendError(err error) {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
@@ -138,10 +149,16 @@ func (mc *MessageChannel) sendError(err error) {
 		return
 	default:
 	}
-	select {
-	case mc.errors <- err:
-	case <-mc.done:
-		// Channel closed, drop error
+	for {
+		select {
+		case mc.errors <- err:
+			return
+		default:
+		}
+		select {
+		case <-mc.errors:
+		default:
+		}
 	}
 }
 
@@ -229,9 +246,11 @@ func (l *channelListener) OnMessagesDropped(count uint64) {
 // This provides an idiomatic Go interface for consuming WebSocket messages
 // using channels and range loops instead of callbacks.
 type StreamingClient struct {
-	client   *WebSocketClient
-	channel  *MessageChannel
-	listener *channelListener
+	client  *WebSocketClient
+	channel *MessageChannel
+	// listenerMode is true when the caller's WebSocketListener receives the
+	// events (WithListener); channel is then closed from the start.
+	listenerMode bool
 
 	// closeOnce makes Close() run once; a second call waits for the first.
 	// mu guards closed and lastDisconnect: Close() destroys client, so
@@ -255,9 +274,8 @@ func NewStreamingClient(apiKey string, bufferSize int) (*StreamingClient, error)
 	client := NewWebSocketClient(apiKey, listener)
 
 	return &StreamingClient{
-		client:   client,
-		channel:  ch,
-		listener: listener,
+		client:  client,
+		channel: ch,
 	}, nil
 }
 
@@ -272,20 +290,37 @@ func NewStreamingClientWithEndpoint(apiKey string, endpoint WebSocketEndpoint, b
 	client := WebSocketClientNewWithEndpoint(apiKey, listener, endpoint)
 
 	return &StreamingClient{
-		client:   client,
-		channel:  ch,
-		listener: listener,
+		client:  client,
+		channel: ch,
 	}, nil
 }
 
 // Connect establishes WebSocket connection
 //
-// Once Messages() is closed — after Disconnect(), or after the server closed
-// the connection with no reconnect to follow — it fails with ClientClosed
-// (code 2010) instead of connecting with nowhere to deliver messages: create
-// a new client to stream again.
+// Channel mode: once Messages() is closed — after Disconnect(), or after the
+// server closed the connection with no reconnect to follow — it fails with
+// ClientClosed (code 2010) instead of connecting with nowhere to deliver
+// messages: create a new client to stream again.
+//
+// Callback mode (WithListener): Disconnect() keeps the client, so Connect()
+// works again after it. Only Close() ends it: afterwards Connect() fails with
+// ClientClosed (code 2010).
+//
+// Do not call Connect() and Close() at the same time from different
+// goroutines: Close() may release the client while Connect() is using it.
 func (sc *StreamingClient) Connect() error {
-	if sc.channel.isClosed() {
+	if sc.listenerMode {
+		sc.mu.RLock()
+		closed := sc.closed
+		sc.mu.RUnlock()
+		if closed {
+			return NewMarketDataErrorClientClosed(ErrorInfo{
+				Code:       2010,
+				SourceKind: ErrorSourceKindClient,
+				Message:    "Client closed: create a new client to connect again",
+			})
+		}
+	} else if sc.channel.isClosed() {
 		return NewMarketDataErrorClientClosed(ErrorInfo{
 			Code:       2010,
 			SourceKind: ErrorSourceKindClient,
@@ -371,14 +406,23 @@ func (sc *StreamingClient) UnsubscribeIds(ids ...string) error {
 
 // Messages returns the message channel for range iteration
 //
-// This channel will be closed when the WebSocket connection is closed.
+// Channel mode: closed when the WebSocket connection is closed. Its capacity
+// is 100, or WithChannelBuffer (NewStreamingClient: its bufferSize).
+//
+// Callback mode (WithListener): already closed, and nothing is ever sent;
+// messages go to the listener.
 func (sc *StreamingClient) Messages() <-chan StreamMessage {
 	return sc.channel.Messages()
 }
 
 // Errors returns the error channel
 //
-// Monitor this channel to handle WebSocket errors.
+// Monitor this channel to handle WebSocket errors. It holds 10 (not affected by
+// WithChannelBuffer); when full, the oldest error is dropped for a new one, so
+// an unread Errors() never blocks Messages().
+//
+// Callback mode (WithListener): already closed; errors go to the listener's
+// OnError.
 func (sc *StreamingClient) Errors() <-chan error {
 	return sc.channel.Errors()
 }
@@ -405,9 +449,10 @@ func (sc *StreamingClient) URL() (string, error) {
 	return sc.client.Url()
 }
 
-// MessagesDroppedTotal returns the number of messages dropped because
-// Messages() fell behind while the queue held its configured buffer of
-// unread messages (MessageOverflowDropNewest).
+// MessagesDroppedTotal returns the number of messages dropped because the
+// reader fell behind — Messages() in channel mode, the listener's OnMessage in
+// callback mode — while the queue held its configured buffer of unread
+// messages (MessageOverflowDropNewest).
 //
 // Counted from the start of the current connection (every Connect() or
 // reconnect restarts it); after disconnecting it still reads the last
@@ -423,8 +468,9 @@ func (sc *StreamingClient) MessagesDroppedTotal() uint64 {
 // Set before the listener hears of the disconnect, and never cleared:
 // Connect(), a reconnect and disconnecting keep it, so it is a record of the
 // last disconnect, not the connection state. A reconnect given up leaves it
-// at the drop that started the reconnect. Once Messages() is closed, this is
-// where to find why. After Close() it returns the record Close() kept
+// at the drop that started the reconnect. Once Messages() is closed (channel
+// mode), or after OnDisconnected(false) or OnReconnectFailed (callback mode),
+// this is where to find why. After Close() it returns the record Close() kept
 // (intent DisconnectIntentClient if it was connected), or nil if there was
 // none.
 func (sc *StreamingClient) LastDisconnect() *DisconnectInfo {
@@ -468,10 +514,15 @@ func (sc *StreamingClient) QuerySubscriptions() error {
 	return nil
 }
 
-// Disconnect closes the connection and the Messages() and Errors() channels,
-// returning once the listener has handled the connection's last events.
-// Messages already buffered stay readable from Messages(). Connect() after it
-// fails with ClientClosed (code 2010): to stream again, create a new client.
+// Disconnect closes the connection, returning once the listener has handled
+// the connection's last events.
+//
+// Channel mode: it also closes Messages() and Errors(); messages already
+// buffered stay readable. Connect() after it fails with ClientClosed (code
+// 2010): to stream again, create a new client.
+//
+// Callback mode (WithListener): the client stays usable and Connect() works
+// again.
 //
 // Unlike Close(), it keeps the client: LastDisconnect(), IsClosed() and
 // MessagesDroppedTotal() still read the connection that ended. Call Close()

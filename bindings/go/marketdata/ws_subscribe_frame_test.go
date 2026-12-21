@@ -18,7 +18,7 @@ import (
 func TestSubscribeFrame_FutOptEndpointSendsAfterHours(t *testing.T) {
 	srv := newAuthFrameServer(t)
 	srv.ackSubscribes = true
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"), WithEndpoint(WebSocketEndpointFutOpt), WithBaseUrl(srv.url()))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
@@ -49,7 +49,7 @@ func TestSubscribeFrame_FutOptEndpointSendsAfterHours(t *testing.T) {
 
 func TestSubscribeFrame_SubscribeManySendsSymbolsArray(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"), WithBaseUrl(srv.url()))
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithBaseUrl(srv.url()))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestSubscribeFrame_SubscribeManySendsSymbolsArray(t *testing.T) {
 
 func TestSubscribeFrame_IntradayOddLotSendsFlag(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"), WithBaseUrl(srv.url()))
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithBaseUrl(srv.url()))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestSubscribeFrame_IntradayOddLotSendsFlag(t *testing.T) {
 }
 
 func TestSubscribeFrame_FutOptEndpointRejectsIntradayOddLot(t *testing.T) {
-	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"), WithEndpoint(WebSocketEndpointFutOpt))
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithEndpoint(WebSocketEndpointFutOpt))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestSubscribeFrame_FutOptEndpointRejectsIntradayOddLot(t *testing.T) {
 
 func TestSubscribeFrame_UnsubscribeIdsSendsIds(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"), WithBaseUrl(srv.url()))
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithBaseUrl(srv.url()))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}
@@ -146,7 +146,7 @@ func assertFrames(t *testing.T, srv *authFrameServer, want []map[string]any) {
 }
 
 func TestSubscribeFrame_StockEndpointRejectsAfterHours(t *testing.T) {
-	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"))
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"))
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
 	}

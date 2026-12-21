@@ -11,6 +11,9 @@ package marketdata_uniffi
 func credentialsFrom(opts []Option) (CredentialsRecord, error) {
 	cfg := &clientConfig{}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		if err := opt(cfg); err != nil {
 			return CredentialsRecord{}, err
 		}
@@ -18,13 +21,13 @@ func credentialsFrom(opts []Option) (CredentialsRecord, error) {
 	record := CredentialsRecord{ApiKey: &cfg.apiKey, BearerToken: &cfg.bearerToken, SdkToken: &cfg.sdkToken}
 	rest := *cfg
 	rest.apiKey, rest.bearerToken, rest.sdkToken = "", "", ""
-	if rest != (clientConfig{}) {
+	// Checked apart: comparing an interface holding a non-comparable
+	// listener (a struct with a map, say) would panic.
+	hasListener := rest.listener != nil
+	rest.listener = nil
+	if hasListener || rest != (clientConfig{}) {
 		const msg = "SetCredentialsWith takes only WithApiKey, WithBearerToken and WithSdkToken"
-		return CredentialsRecord{}, NewMarketDataErrorConfigError(msg, ErrorInfo{
-			Code:       1004,
-			SourceKind: ErrorSourceKindClient,
-			Message:    "Configuration error: " + msg,
-		})
+		return CredentialsRecord{}, configError(msg)
 	}
 	return record, nil
 }

@@ -348,6 +348,21 @@ namespace FugleMarketData
         }
 
         /// <summary>
+        /// The local checks on <see cref="WebSocketClientOptions.MessageBuffer"/>
+        /// and <see cref="WebSocketClientOptions.AuthTimeoutMs"/>, shared with
+        /// the factory so it can refuse them at Create time.
+        /// </summary>
+        internal static void ValidateOptions(WebSocketClientOptions options)
+        {
+            if (options.MessageBuffer.HasValue && options.MessageBuffer.Value <= 0)
+                throw new ArgumentOutOfRangeException(nameof(options.MessageBuffer), options.MessageBuffer, "MessageBuffer must be greater than 0 when set");
+            // 0 would read as "use default" across the FFI boundary, so it is
+            // refused here rather than silently ignored.
+            if (options.AuthTimeoutMs.HasValue && options.AuthTimeoutMs.Value == 0)
+                throw new ArgumentOutOfRangeException(nameof(options.AuthTimeoutMs), options.AuthTimeoutMs, "AuthTimeoutMs must be greater than 0 when set");
+        }
+
+        /// <summary>
         /// Create a WebSocket client with configuration options.
         /// Exactly one non-empty authentication method must be provided in the
         /// options; an empty or whitespace-only value counts as not provided.
@@ -366,12 +381,7 @@ namespace FugleMarketData
             if (listener == null)
                 throw new ArgumentNullException(nameof(listener));
 
-            if (options.MessageBuffer.HasValue && options.MessageBuffer.Value <= 0)
-                throw new ArgumentOutOfRangeException(nameof(options.MessageBuffer), options.MessageBuffer, "MessageBuffer must be greater than 0 when set");
-            // 0 would read as "use default" across the FFI boundary, so it is
-            // refused here rather than silently ignored.
-            if (options.AuthTimeoutMs.HasValue && options.AuthTimeoutMs.Value == 0)
-                throw new ArgumentOutOfRangeException(nameof(options.AuthTimeoutMs), options.AuthTimeoutMs, "AuthTimeoutMs must be greater than 0 when set");
+            ValidateOptions(options);
 
             // Create adapter
             var adapter = new WebSocketListenerAdapter(listener);

@@ -98,7 +98,7 @@ func TestWebSocketHealthCheckBelowFloor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			listener := &mockListener{}
 			_, err := NewFugleWebSocketClient(
-				listener,
+				WithListener(listener),
 				WithApiKey("test-api-key"),
 				WithHealthCheck(healthCheck),
 			)
@@ -228,7 +228,7 @@ func assertCredentialsRejected(t *testing.T, err error) {
 // Test 11: WebSocket with no auth (should fail validation)
 func TestWebSocketNoAuth(t *testing.T) {
 	listener := &mockListener{}
-	_, err := NewFugleWebSocketClient(listener)
+	_, err := NewFugleWebSocketClient(WithListener(listener))
 
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -240,7 +240,7 @@ func TestWebSocketNoAuth(t *testing.T) {
 func TestWebSocketMultipleAuth(t *testing.T) {
 	listener := &mockListener{}
 	_, err := NewFugleWebSocketClient(
-		listener,
+		WithListener(listener),
 		WithApiKey("test-api-key"),
 		WithSdkToken("test-sdk-token"),
 	)

@@ -77,6 +77,47 @@ namespace FugleMarketData.WebsocketClient
             return new FugleWebsocketClientFactory(new WebSocketClientOptions { ApiKey = apiKey, Versions = versions, BaseUrl = baseUrl });
         }
 
+        /// <summary>
+        /// A factory built from a full set of options: credential, reconnect,
+        /// health check, message queue, auth timeout, versions and base URL
+        /// all carry over to both clients.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="WebSocketClientOptions.Endpoint"/> is ignored: <c>.Stock</c>
+        /// and <c>.FutureOption</c> decide it. The options are copied here, so
+        /// changing <paramref name="options"/> (its <c>Reconnect</c> included)
+        /// afterwards has no effect. The core's own lower-bound checks (code 1004)
+        /// run when <c>.Stock</c> or <c>.FutureOption</c> is first accessed, not
+        /// here. <see cref="WebSocketClientOptions.MessageOverflow"/> defaults to
+        /// DropNewest; to drop no message set <see cref="MessageOverflow.Unbounded"/>
+        /// (memory is then unbounded while <c>OnMessage</c> lags).
+        /// </remarks>
+        /// <param name="options">Full client options, copied at this call</param>
+        /// <exception cref="ArgumentNullException">If options is null</exception>
+        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given</exception>
+        /// <exception cref="ArgumentOutOfRangeException">If MessageBuffer or AuthTimeoutMs is set to a value that is not greater than 0</exception>
+        /// <example>
+        /// <code>
+        /// using var factory = FugleWebsocketClientFactory.Create(new WebSocketClientOptions
+        /// {
+        ///     ApiKey = "your-api-key",
+        ///     MessageOverflow = MessageOverflow.Unbounded,
+        ///     Reconnect = new ReconnectOptions { MaxAttempts = 5 },
+        /// });
+        /// await factory.Stock.Connect();
+        /// </code>
+        /// </example>
+        public static FugleWebsocketClientFactory Create(WebSocketClientOptions options)
+        {
+            if (options == null)
+                throw new ArgumentNullException(nameof(options));
+            // Validate the copy that is kept, not the caller's object.
+            var snapshot = options.Clone();
+            uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(snapshot.ApiKey, snapshot.BearerToken, snapshot.SdkToken);
+            FugleMarketData.WebSocketClient.ValidateOptions(snapshot);
+            return new FugleWebsocketClientFactory(snapshot);
+        }
+
         private FugleWebsocketClientFactory(WebSocketClientOptions template)
         {
             _template = template;
@@ -122,29 +163,22 @@ namespace FugleMarketData.WebsocketClient
             lock (_lock)
             {
                 ThrowIfDisposed();
-                _template = new WebSocketClientOptions
-                {
-                    ApiKey = apiKey,
-                    BearerToken = bearerToken,
-                    SdkToken = sdkToken,
-                    BaseUrl = _template.BaseUrl,
-                    Versions = _template.Versions,
-                };
+                var next = _template.Clone();
+                next.ApiKey = apiKey;
+                next.BearerToken = bearerToken;
+                next.SdkToken = sdkToken;
+                _template = next;
                 _builtStock?.SetCredentials(apiKey, bearerToken, sdkToken);
                 _builtFutOpt?.SetCredentials(apiKey, bearerToken, sdkToken);
             }
         }
 
-        private static WebSocketClientOptions WithEndpoint(WebSocketClientOptions template, WebSocketEndpoint endpoint) =>
-            new WebSocketClientOptions
-            {
-                ApiKey = template.ApiKey,
-                BearerToken = template.BearerToken,
-                SdkToken = template.SdkToken,
-                BaseUrl = template.BaseUrl,
-                Versions = template.Versions,
-                Endpoint = endpoint,
-            };
+        private static WebSocketClientOptions WithEndpoint(WebSocketClientOptions template, WebSocketEndpoint endpoint)
+        {
+            var o = template.Clone();
+            o.Endpoint = endpoint;
+            return o;
+        }
 
         /// <summary>Dispose the clients built so far.</summary>
         public void Dispose()
