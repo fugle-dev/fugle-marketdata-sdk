@@ -2521,6 +2521,11 @@ class StockWebSocketClient:
     def messages(self, timeout_ms: Optional[int] = None, *, raw: Literal[False] = False) -> "MessageIterator[Message]":
         """Get message iterator for consuming streaming data.
 
+        Callbacks and the iterator do not share messages: while a
+        ``message`` or ``raw_message`` callback is registered, every message
+        goes to the callbacks and the iterator receives none. Use one or the
+        other.
+
         Args:
             timeout_ms: Deprecated and ignored; passing it emits a
                 DeprecationWarning.
@@ -2888,6 +2893,11 @@ class FutOptWebSocketClient:
     @overload
     def messages(self, timeout_ms: Optional[int] = None, *, raw: Literal[False] = False) -> "MessageIterator[Message]":
         """Get message iterator for consuming streaming data.
+
+        Callbacks and the iterator do not share messages: while a
+        ``message`` or ``raw_message`` callback is registered, every message
+        goes to the callbacks and the iterator receives none. Use one or the
+        other.
 
         Args:
             timeout_ms: Deprecated and ignored; passing it emits a

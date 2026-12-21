@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **Go: `NewFugleWebSocketClient` takes options only; the listener is
+  `WithListener`** (#333). Its first parameter, a `WebSocketListener`, was
+  accepted and never called: every client delivered through `Messages()` /
+  `Errors()`. It is gone; `WithListener(l)` now hands every event to `l`
+  (callback mode), and without it the client delivers through channels as
+  before. The two modes are exclusive: in callback mode `Messages()` and
+  `Errors()` are closed from the start, and `Disconnect()` may be followed by
+  `Connect()` on the same client (only `Close()` ends it). Calls that list
+  the options one by one, `NewFugleWebSocketClient(nil, mkt.WithApiKey(k))`,
+  still compile and the `nil` is skipped (drop it when convenient);
+  `NewFugleWebSocketClient(nil, opts...)` no longer compiles and becomes
+  `NewFugleWebSocketClient(opts...)`. Every Go constructor
+  (`NewFugleRestClient` and `SetCredentialsWith` too) now skips a `nil`
+  option rather than panicking.
+- **Go: invalid WebSocket options are a `ConfigError` (code 1004)** (#333).
+  `WithMessageOverflow`, `WithMessageBuffer` and `WithAuthTimeout` returned a
+  plain error that `ErrorInfoOf` could not read; they now return the
+  `ConfigError` the constructor documents, with the same message.
+
 ### Changed
 
 - TLS crypto backend switched from `ring` to `aws-lc-rs` (#337). The `ring`
@@ -21,8 +42,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer installs a process default itself, so a host that calls
   `install_default` after the SDK has started does not panic.
 
+### Added
+
+- **Go: `WithChannelBuffer(n)`** (#333) sets how many messages `Messages()`
+  holds (default 100, as before); `NewFugleWebSocketClient` used a fixed
+  100. It cannot be combined with `WithListener` (code 1004).
+- **C#: `FugleWebsocketClientFactory.Create(WebSocketClientOptions)`** (#333)
+  builds the FubonNeo-style factory from every option — reconnect, health
+  check, message queue, auth timeout — not only a token, versions and base
+  URL. The options are copied when it is called; their `Endpoint` is ignored,
+  since `factory.Stock` / `factory.FutureOption` pick it. `SetCredentials`
+  on the factory keeps those options: it used to rebuild its template from
+  the credential, base URL and versions alone.
+- **Go: a panic in a `WithListener` handler is recovered and reported to `OnError` as code 3004 CALLBACK_FAILED, at most once a second (an `OnError` that panics is logged)** (#333)
+  instead of ending the process; that event is lost and later events are
+  delivered. `Close()` called from two places at once (for example a handler
+  and the main goroutine) no longer deadlocks: the second call returns at
+  once while the first releases the client.
+
 ### Fixed
 
+- **Go: an unread `Errors()` no longer stops message delivery** (#333).
+  Once its 10 slots were full, the next error waited for room, and the
+  messages behind it waited too; when reconnecting gave up, `Messages()` was
+  never closed and a `range` over it never ended. A full `Errors()` now drops
+  its oldest error to make room. `LastDisconnect()` still tells why a
+  connection ended.
 - **Go**: creating a WebSocket client could end the process with `fatal
   error: invalid pointer found on stack`, and always did under `-race`,
   `-msan`, `-asan` or `-gcflags=-d=checkptr` (`checkptr: pointer arithmetic
@@ -50,6 +95,19 @@ artifacts built from `Cargo.lock` no longer contain them:
 - `serde_json` 1.0.151 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650,
   RUSTSEC-2026-0659).
 - `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592).
+
+### Documentation
+
+- **[Receiving messages and backpressure](docs/configuration.md#receiving-messages-and-backpressure)**
+  (#333): which layer drops messages, where each language's threshold
+  actually is (Node.js `message` listeners and Python's `messages()` iterator
+  drop at about twice `message_buffer`), and why a client takes callbacks or
+  an iterator / channel, not both.
+- **Python: `messages()` says it receives nothing while a `message` or
+  `raw_message` callback is registered** (#333).
+- **C#: the FubonNeo migration table** covers the handler thread, dropped
+  messages, the `authenticated` frame and `Create(WebSocketClientOptions)`
+  (#333).
 
 ### Internal
 

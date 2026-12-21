@@ -444,11 +444,11 @@ NewStreamingClient(apiKey string, bufferSize int) (*StreamingClient, error)
 
 // Any credential: exactly one of WithApiKey, WithBearerToken or WithSdkToken,
 // otherwise a *MarketDataError with code 1004
-NewFugleWebSocketClient(listener WebSocketListener, opts ...Option) (*StreamingClient, error)
+NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error)
 ```
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithBearerToken("your-bearer-token"), // or mkt.WithSdkToken("your-sdk-token")
     mkt.WithEndpoint(mkt.WebSocketEndpointStock),
 )
@@ -458,9 +458,11 @@ client, err := mkt.NewFugleWebSocketClient(listener,
 
 ```go
 // Connection management
-Connect() error                    // Connect to server; ClientClosed (2010) once Messages() is closed:
-                                   // after Disconnect() or a server close with no reconnect, create a new client
-Disconnect()                       // Close connection and channels, keep the client readable
+Connect() error                    // Connect to server. Channel mode: ClientClosed (2010) once Messages() is closed
+                                   // (after Disconnect() or a server close with no reconnect), create a new client.
+                                   // Callback mode: works again after Disconnect(); 2010 only after Close()
+Disconnect()                       // Close connection, keep the client readable. Channel mode: also closes the
+                                   // channels. Callback mode: Connect() works again
 Close() error                      // Disconnect and release the client; calling again does nothing
 IsConnected() bool                 // Check connection status
 IsClosed() bool                    // Check if client is closed
@@ -477,13 +479,14 @@ UnsubscribeIds(ids ...string) error                                        // Un
 GetSubscriptions() []Subscription                    // List active subscriptions
 
 // Message channels (Go idiom)
-Messages() <-chan StreamMessage    // Receive messages
-Errors() <-chan error              // Receive errors
+Messages() <-chan StreamMessage    // Receive messages (capacity 100, WithChannelBuffer); closed in callback mode
+Errors() <-chan error              // Receive errors (holds 10, oldest dropped when full); closed in callback mode
 
 // Message queue
 MessagesDroppedTotal() uint64      // Messages dropped this connection (see below)
 // Last disconnect: Code, Reason, Intent (DisconnectIntentClient / Server / Network),
-// WillReconnect; nil before the first. Once Messages() is closed, this says why.
+// WillReconnect; nil before the first. Once Messages() is closed (callback mode: after
+// OnDisconnected(false) or OnReconnectFailed), this says why.
 // After Close() it returns the last record Close() kept, or nil. Disconnecting from a
 // listener and connecting at once: the old connection's last one can land
 // after the new one's; for the state use IsConnected().
@@ -560,7 +563,7 @@ sends nothing in the background otherwise.
 `NewFugleWebSocketClient` accepts options to tune the inbound message queue:
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
     mkt.WithMessageOverflow(mkt.MessageOverflowUnbounded), // default: MessageOverflowDropNewest
     mkt.WithMessageBuffer(8192),                           // unread messages held; default 4096
@@ -569,17 +572,57 @@ client, err := mkt.NewFugleWebSocketClient(listener,
 
 With `MessageOverflowDropNewest` (the default), while `WithMessageBuffer`
 messages are unread (`Messages()` is behind), new messages are dropped
-instead of blocking the connection. Drops are reported on `Errors()`, at
-most once per second, and `MessagesDroppedTotal()` returns this
+instead of blocking the connection. Drops are reported at most once per second, on
+`Errors()` in channel mode and on the listener's `OnMessagesDropped` in
+callback mode, and `MessagesDroppedTotal()` returns this
 connection's total (reset on each `Connect()`/reconnect, still readable
 after `Disconnect()`). `MessageOverflowUnbounded` never drops; memory grows for
 as long as the caller lags.
 
-With `StreamingClient`, read `Errors()` alongside `Messages()` (as in the
-`select` loop above). Other errors wait for room on `Errors()`, so leaving
-it unread holds up message delivery once it is full. A drop report is the
-exception: when `Errors()` is full it is skipped instead, so messages keep
-flowing; `MessagesDroppedTotal()` still counts those drops.
+`Errors()` holds 10 errors. When it is full the oldest error is dropped to
+make room for a new one, so a program that reads only `Messages()` keeps
+receiving; read `Errors()` (as in the `select` loop above) to see errors as
+they happen. A drop report is weaker still: when `Errors()` is full it is
+skipped and never displaces an error; `MessagesDroppedTotal()` still counts
+those drops.
+
+`WithChannelBuffer(n)` sets the capacity of `Messages()` (default 100, must be
+greater than zero, otherwise code 1004); `Errors()` is always 10.
+
+#### Callback mode (WithListener)
+
+Instead of the channels, `WithListener(l)` hands every event to a
+`WebSocketListener`. The two modes are exclusive: `WithListener` together with
+`WithChannelBuffer`, or a nil listener, is a ConfigError (code 1004).
+`Messages()` and `Errors()` are returned already closed.
+
+```go
+client, err := mkt.NewFugleWebSocketClient(
+    mkt.WithApiKey("your-api-key"),
+    mkt.WithListener(listener),
+)
+```
+
+- The handlers run on SDK threads, and may be called from more than one at
+  once (a `Connect()` right after a `Disconnect()` from a handler, or retried
+  right after a failed one, can overlap the previous connection's last
+  events), so make them
+  safe for concurrent use and do not block. When they are too slow, core drops
+  messages according to `WithMessageBuffer` and `WithMessageOverflow` and
+  counts them (`MessagesDroppedTotal()`).
+- To end the connection from a handler use `Disconnect()`. `Close()` works
+  too, but afterwards the same handler may still receive that connection's
+  final `OnDisconnected`, where only `LastDisconnect()` and `Close()` may be
+  used. A second or concurrent `Close()` returns at once. When `Close()` is
+  called from a handler, `LastDisconnect()` does not reflect that disconnect,
+  because `Close()` stores the record before the `Disconnected` event is
+  handled.
+- A panic in a handler is recovered by the SDK and reported to `OnError` as
+  code 3004 CALLBACK_FAILED, at most once a second (an `OnError` that panics
+  is logged); that event is lost and later events are delivered as usual.
+- `Disconnect()` keeps the client: `Connect()` works again afterwards.
+- After `Close()`, `Connect()` fails with ClientClosed (code 2010).
+- A typed nil listener (`(*T)(nil)`) is not detected.
 
 #### Auth Timeout
 
@@ -590,7 +633,7 @@ timeout error (code 3001). Raise it on a slow route to the server; the
 server itself allows 60 seconds. The duration must be at least one millisecond.
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
     mkt.WithAuthTimeout(15*time.Second), // default 10s
 )

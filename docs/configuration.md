@@ -182,12 +182,12 @@ FugleWebSocketClient client = FugleWebSocketClient.builder()
 import mkt "github.com/fugle-dev/fugle-marketdata-go"
 
 // Default: auto-reconnect on, unlimited attempts
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
 )
 
 // Custom reconnect configuration
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
     mkt.WithReconnect(mkt.ReconnectConfig{
         MaxAttempts:    10,
@@ -197,7 +197,7 @@ client, err := mkt.NewFugleWebSocketClient(listener,
 )
 
 // Turn auto-reconnect off
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
     mkt.WithoutReconnect(),
 )
@@ -421,7 +421,7 @@ FugleWebSocketClient client = FugleWebSocketClient.builder()
 
 ```go
 // Longer timeout (default: enabled, 35s)
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
     mkt.WithHealthCheck(mkt.HealthCheckConfig{HeartbeatTimeoutMs: 60000}),
 )
@@ -507,7 +507,7 @@ let config = ConnectionConfig::builder(url, AuthRequest::with_api_key("your-api-
 #### Go
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(listener,
+client, err := mkt.NewFugleWebSocketClient(
     mkt.WithApiKey("your-api-key"),
     mkt.WithAuthTimeout(15*time.Second),
 )
@@ -529,6 +529,70 @@ using var client = new WebSocketClient(new WebSocketClientOptions
 `new_with_options(..., message_queue, connection)` take an optional
 `ConnectionConfigRecord { auth_timeout_ms }` as their last argument; pass
 `std::nullopt` / `null` / `nil` to keep the default.
+
+---
+
+## Receiving messages and backpressure
+
+Every client reads the socket on a thread of its own and queues what arrives
+for your code. When your code falls behind, the queue fills; what happens then
+is set by two options:
+
+| Option | Python | Node.js | C# | Go | Java | Rust | Default |
+|---|---|---|---|---|---|---|---|
+| Unread messages held | `message_buffer` | `messageBuffer` | `MessageBuffer` | `WithMessageBuffer(n)` | `messageBuffer(n)` | `message_buffer` | 4096 |
+| When it is full | `message_overflow` | `messageOverflow` | `MessageOverflow` | `WithMessageOverflow(...)` | `messageOverflow(...)` | `message_overflow` | drop newest |
+
+With **drop newest** the queue keeps the messages it holds and discards new
+ones until your code catches up. Each drop is counted, and reported:
+`messages_dropped` / `messagesDropped` / `OnMessagesDropped` (the first drop
+at once, then at most once a second), and `messages_dropped_total()` /
+`messagesDroppedTotal` / `MessagesDroppedTotal` for the count on the current
+connection. With **unbounded** nothing is dropped and the queue grows as long
+as your code is behind: memory grows with it, and so does the delay between a
+trade and your code seeing it.
+
+### Where messages are dropped
+
+Only the SDK's core queue drops messages, and every drop it makes is counted.
+Some languages hold a second buffer between that queue and your code; when it
+is full it never drops, it makes the core queue wait, so the backlog ends up
+in the core queue and is dropped and counted there. The second buffer only
+moves the point where dropping starts:
+
+| How you receive | Second buffer | Drops start at about (defaults) |
+|---|---|---|
+| Rust `stream()` / `stream_receiver()` | none | 4096 |
+| Python `message` / `raw_message` callbacks | none | 4096 |
+| C#, C++ listener; Go `WithListener`; Java with a listener | none: callbacks run on the SDK's thread | 4096 |
+| Go `Messages()` | the channel, `WithChannelBuffer(n)` (100) | 4196 |
+| Node.js `message` listeners | frames in flight to the JS thread, `messageBuffer` | 8192 |
+| Python `messages()` iterator | the iterator's queue, `message_buffer` | 8192 |
+| Java `poll()` / `take()` | `queueCapacity(n)` (10000) | 14096 |
+
+The third column adds the two capacities; it is not a measured figure. Under
+unbounded every row drops nothing.
+
+A slow handler is the usual cause: a database write in the callback, say.
+Keep handlers short and hand slow work to a queue or thread of your own, or
+raise the buffer for bursts you expect, such as the market open. Choose unbounded only if
+your code catches up eventually and memory is not a concern.
+
+### Callbacks or an iterator, not both
+
+A client delivers each message once, to one consumer:
+
+- **Python**: while a `message` or `raw_message` callback is registered,
+  every message goes to the callbacks and a `messages()` iterator receives
+  none. Use one or the other.
+- **Go**: `WithListener` (callback mode) or `Messages()` / `Errors()`
+  (channel mode), chosen when the client is built. In callback mode the
+  channels are closed from the start.
+- **Java**: a client built with a listener delivers to it; one built without
+  delivers through `poll()` / `take()`, which throw in callback mode.
+- **Node.js**: `message` listeners only. A message that arrives while no
+  `message` listener is registered is not delivered later.
+- **C#, C++**: listeners only.
 
 ---
 

@@ -13,7 +13,7 @@ import (
 
 func TestWebSocketLastDisconnect_AfterDisconnect_IsClient(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithoutReconnect(),
@@ -56,7 +56,7 @@ func TestWebSocketLastDisconnect_AfterDisconnect_IsClient(t *testing.T) {
 
 func TestWebSocketLastDisconnect_AfterServerClose_IsServer(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithoutReconnect(),
@@ -81,7 +81,7 @@ func TestWebSocketLastDisconnect_AfterServerClose_IsServer(t *testing.T) {
 
 func TestWebSocketLastDisconnect_AfterClose_KeepsRecord(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithoutReconnect(),
@@ -113,7 +113,7 @@ func TestWebSocketLastDisconnect_AfterClose_KeepsRecord(t *testing.T) {
 }
 
 func TestWebSocketLastDisconnect_CloseWithoutConnect_IsNil(t *testing.T) {
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl("ws://127.0.0.1:1"),
 		WithoutReconnect(),
@@ -131,7 +131,7 @@ func TestWebSocketLastDisconnect_CloseWithoutConnect_IsNil(t *testing.T) {
 
 func TestWebSocketLastDisconnect_ConcurrentWithClose(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithoutReconnect(),
@@ -190,7 +190,7 @@ func connectRefusedAsClientClosed(t *testing.T, client *StreamingClient, after s
 
 func TestWebSocketConnect_AfterDisconnect_IsClientClosed(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithoutReconnect(),
@@ -212,7 +212,7 @@ func TestWebSocketConnect_AfterDisconnect_IsClientClosed(t *testing.T) {
 
 func TestWebSocketConnect_AfterServerClose_IsClientClosed(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithoutReconnect(),

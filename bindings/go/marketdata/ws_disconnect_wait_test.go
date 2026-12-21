@@ -120,7 +120,7 @@ func TestDisconnectWait_CloseWithUnreadMessagesReturns(t *testing.T) {
 	// Full, so delivering the `authenticated` message waits for a reader.
 	ch.messages <- StreamMessage{Event: "unread"}
 	listener := &channelListener{ch: ch}
-	sc := &StreamingClient{client: newListenerClient(t, srv, listener), channel: ch, listener: listener}
+	sc := &StreamingClient{client: newListenerClient(t, srv, listener), channel: ch}
 	if err := sc.client.Connect(); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}

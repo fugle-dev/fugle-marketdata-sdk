@@ -20,5 +20,11 @@ namespace FugleMarketData.WebsocketClient
         /// frame's <c>isTrial</c> before acting on a price.
         /// </summary>
         public string? FutOpt { get; set; }
+
+        internal WebsocketVersionOptions Clone() => new WebsocketVersionOptions
+        {
+            Stock = Stock,
+            FutOpt = FutOpt,
+        };
     }
 }

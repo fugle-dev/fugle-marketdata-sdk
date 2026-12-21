@@ -20,6 +20,9 @@ func NewFugleRestClient(opts ...Option) (*RestClient, error) {
 
 	// Apply all options
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		if err := opt(cfg); err != nil {
 			return nil, err
 		}
@@ -70,26 +73,57 @@ func NewFugleRestClient(opts ...Option) (*RestClient, error) {
 // WithBearerToken, or WithSdkToken. Otherwise it returns a ConfigError
 // (code 1004, see ErrorInfoOf).
 //
-// The listener parameter receives WebSocket events (OnConnected, OnAuthenticated, OnUnauthenticated,
-// OnMessage, OnError, OnDisconnected, OnReconnecting, OnReconnectFailed).
+// Events arrive in one of two modes:
 //
-// Example:
+//   - Channel mode (default): read Messages() and Errors(). WithChannelBuffer
+//     sizes Messages() (default 100); Errors() holds 10 and, when full, drops
+//     its oldest error, so leaving it unread never holds up Messages().
+//   - Callback mode (WithListener): the listener receives every event
+//     (OnConnected, OnAuthenticated, OnUnauthenticated, OnMessage, OnError,
+//     OnDisconnected, OnReconnecting, OnReconnectFailed, OnMessagesDropped);
+//     Messages() and Errors() are already closed. WithListener and
+//     WithChannelBuffer together are a ConfigError.
+//
+// nil options are skipped.
+//
+// Channel mode:
 //
 //	client, err := marketdata_uniffi.NewFugleWebSocketClient(
-//	    listener,
 //	    marketdata_uniffi.WithApiKey("your-api-key"),
 //	    marketdata_uniffi.WithEndpoint(marketdata_uniffi.WebSocketEndpointStock),
 //	)
-func NewFugleWebSocketClient(listener WebSocketListener, opts ...Option) (*StreamingClient, error) {
+//	if err != nil {
+//	    log.Fatal(err)
+//	}
+//	defer client.Close()
+//	for msg := range client.Messages() {
+//	    // ...
+//	}
+//
+// Callback mode:
+//
+//	client, err := marketdata_uniffi.NewFugleWebSocketClient(
+//	    marketdata_uniffi.WithApiKey("your-api-key"),
+//	    marketdata_uniffi.WithListener(listener),
+//	)
+func NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error) {
 	cfg := &clientConfig{
 		endpoint: WebSocketEndpointStock, // Default endpoint
 	}
 
 	// Apply all options
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		if err := opt(cfg); err != nil {
 			return nil, err
 		}
+	}
+
+	// Checked after all options so the result does not depend on their order.
+	if cfg.listener != nil && cfg.channelBuffer != nil {
+		return nil, configError("WithChannelBuffer has no effect with WithListener: use one or the other")
 	}
 
 	reconnectRecord := cfg.reconnectRecord()
@@ -117,16 +151,29 @@ func NewFugleWebSocketClient(listener WebSocketListener, opts ...Option) (*Strea
 
 	connectionRecord := cfg.connectionRecord()
 
-	// Create channel-based wrapper
-	ch := NewMessageChannel(100)
-	channelListener := &channelListener{ch: ch}
+	// Channel mode wraps core's events in a channelListener; callback mode
+	// hands the caller's listener to core as is, with already-closed channels.
+	var ch *MessageChannel
+	var coreListener WebSocketListener
+	if cfg.listener != nil {
+		ch = NewMessageChannel(1)
+		ch.Close()
+		coreListener = &guardedListener{l: cfg.listener}
+	} else {
+		size := 100
+		if cfg.channelBuffer != nil {
+			size = *cfg.channelBuffer
+		}
+		ch = NewMessageChannel(size)
+		coreListener = &channelListener{ch: ch}
+	}
 
 	// Core requires exactly one non-blank credential (ConfigError, code 1004)
 	// and sends it in the auth frame as apikey, token or sdkToken to match
 	// its kind.
 	client, err := WebSocketClientNewWithCredentials(
 		CredentialsRecord{ApiKey: &cfg.apiKey, BearerToken: &cfg.bearerToken, SdkToken: &cfg.sdkToken},
-		channelListener, cfg.endpoint, baseUrl, reconnectRecord, healthCheckRecord, nil, nil, messageQueueRecord,
+		coreListener, cfg.endpoint, baseUrl, reconnectRecord, healthCheckRecord, nil, nil, messageQueueRecord,
 		connectionRecord,
 	)
 	if err != nil {
@@ -134,9 +181,9 @@ func NewFugleWebSocketClient(listener WebSocketListener, opts ...Option) (*Strea
 	}
 
 	return &StreamingClient{
-		client:   client,
-		channel:  ch,
-		listener: channelListener,
+		client:       client,
+		channel:      ch,
+		listenerMode: cfg.listener != nil,
 	}, nil
 }
 

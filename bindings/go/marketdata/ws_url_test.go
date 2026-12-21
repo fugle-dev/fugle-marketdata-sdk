@@ -12,7 +12,7 @@ func TestWebSocketURL_DefaultsToTheProductionEndpointOfEachProduct(t *testing.T)
 		WebSocketEndpointStock:  "wss://api.fugle.tw/marketdata/v1.0/stock/streaming",
 		WebSocketEndpointFutOpt: "wss://api.fugle.tw/marketdata/v1.1/futopt/streaming",
 	} {
-		client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"), WithEndpoint(endpoint))
+		client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithEndpoint(endpoint))
 		if err != nil {
 			t.Fatalf("NewFugleWebSocketClient: %v", err)
 		}
@@ -25,7 +25,7 @@ func TestWebSocketURL_DefaultsToTheProductionEndpointOfEachProduct(t *testing.T)
 }
 
 func TestWebSocketURL_ReflectsBaseUrl(t *testing.T) {
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithEndpoint(WebSocketEndpointFutOpt),
 		WithBaseUrl("wss://staging.fugle.tw/marketdata"),
@@ -42,7 +42,7 @@ func TestWebSocketURL_ReflectsBaseUrl(t *testing.T) {
 }
 
 func TestWebSocketURL_VersionedBaseUrlIsConfigError(t *testing.T) {
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl("wss://staging.fugle.tw/marketdata/v1.0"),
 	)

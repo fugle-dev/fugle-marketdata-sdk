@@ -32,6 +32,14 @@ namespace FugleMarketData
         /// The exponential backoff will not exceed this value.
         /// </summary>
         public ulong? MaxDelayMs { get; set; }
+
+        internal ReconnectOptions Clone() => new ReconnectOptions
+        {
+            Enabled = Enabled,
+            MaxAttempts = MaxAttempts,
+            InitialDelayMs = InitialDelayMs,
+            MaxDelayMs = MaxDelayMs,
+        };
     }
 
     /// <summary>
@@ -75,6 +83,15 @@ namespace FugleMarketData
         /// <see cref="ProbeEnabled"/> is true.
         /// </summary>
         public ulong? ProbeTimeoutMs { get; set; }
+
+        internal HealthCheckOptions Clone() => new HealthCheckOptions
+        {
+            Enabled = Enabled,
+            HeartbeatTimeoutMs = HeartbeatTimeoutMs,
+            ProbeEnabled = ProbeEnabled,
+            IdleProbeAfterMs = IdleProbeAfterMs,
+            ProbeTimeoutMs = ProbeTimeoutMs,
+        };
     }
 
     /// <summary>
@@ -177,5 +194,24 @@ namespace FugleMarketData
         /// The server itself allows 60 seconds.
         /// </summary>
         public ulong? AuthTimeoutMs { get; set; }
+
+        /// <summary>
+        /// Deep copy, nested options included. Keep in step with the
+        /// properties above; a reflection test fails when one is missed.
+        /// </summary>
+        internal WebSocketClientOptions Clone() => new WebSocketClientOptions
+        {
+            ApiKey = ApiKey,
+            BearerToken = BearerToken,
+            SdkToken = SdkToken,
+            BaseUrl = BaseUrl,
+            Reconnect = Reconnect?.Clone(),
+            HealthCheck = HealthCheck?.Clone(),
+            Endpoint = Endpoint,
+            MessageOverflow = MessageOverflow,
+            MessageBuffer = MessageBuffer,
+            Versions = Versions?.Clone(),
+            AuthTimeoutMs = AuthTimeoutMs,
+        };
     }
 }

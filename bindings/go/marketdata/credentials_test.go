@@ -16,7 +16,7 @@ import (
 
 func newCredentialsClient(t *testing.T, srv *authFrameServer) *StreamingClient {
 	t.Helper()
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("old-key"),
 		WithBaseUrl(srv.url()),
 		WithReconnect(ReconnectConfig{MaxAttempts: 2, InitialDelayMs: 100, MaxDelayMs: 100}),

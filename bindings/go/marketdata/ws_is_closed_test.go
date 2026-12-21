@@ -14,7 +14,7 @@ import (
 
 func TestWebSocketIsClosed_AfterServerCloseWithoutReconnect(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithoutReconnect(),
@@ -39,7 +39,7 @@ func TestWebSocketIsClosed_AfterServerCloseWithoutReconnect(t *testing.T) {
 
 func TestWebSocketIsClosed_FalseWhileReconnecting_TrueAfterDisconnect(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	client, err := NewFugleWebSocketClient(nil,
+	client, err := NewFugleWebSocketClient(
 		WithApiKey("the-key"),
 		WithBaseUrl(srv.url()),
 		WithReconnect(ReconnectConfig{MaxAttempts: 3, InitialDelayMs: 2000, MaxDelayMs: 2000}),
