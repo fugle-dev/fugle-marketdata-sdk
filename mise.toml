@@ -15,8 +15,9 @@ go = "1.23"
 dotnet = ["10", "8", "6"]
 # ci.yml `nodejs` job: setup-node `node-version: '22'`.
 node = "22"
-# ci.yml `python` job: matrix ['3.8', '3.12']. Only 3.12 is pinned. Testing
-# on 3.8 needs its own virtualenv: see docs/DEVELOPMENT.md.
+# ci.yml `python` job: matrix ['3.8', '3.12']. Only 3.12 is pinned; CI covers
+# 3.8. To test 3.8 locally, use uv and a separate virtualenv: see
+# docs/DEVELOPMENT.md.
 python = "3.12"
 # ci.yml `uniffi` job: setup-java temurin 21.
 java = "temurin-21"

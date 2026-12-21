@@ -52,22 +52,26 @@ To run one command with another version, without changing `mise.toml`, use
 
 #### Python 3.8
 
-CI also tests Python 3.8. Inside the repository, `mise exec python@3.8 --
-python` still runs 3.12, because `py/.venv/bin` comes first on `PATH`, and
-`maturin develop` installs into `py/.venv`. Call `python3.8` by name and give
-it a virtualenv of its own:
+CI's "Python binding (3.8)" job covers 3.8; run it locally only when you need
+to. Install 3.8 with [uv](https://docs.astral.sh/uv/) (`uv python install`
+checks each download against the hashes uv ships with) and give it a
+virtualenv of its own. `--seed` puts pip in the virtualenv, which `uv venv`
+otherwise leaves out. Without uv on your machine, prefix the `uv` commands with
+`mise exec uv@latest --`.
 
 ```sh
-# mise's Python 3.8 builds carry no GitHub artifact attestation, so the
-# install fails unless verification is turned off for this one command.
-MISE_PYTHON_GITHUB_ATTESTATIONS=false mise install python@3.8
-mise exec python@3.8 -- python3.8 -m venv /tmp/venv38
+uv python install 3.8
+uv venv --seed --python 3.8 /tmp/venv38
 /tmp/venv38/bin/python -m pip install maturin pytest pytest-asyncio pytest-timeout
 cd py
 VIRTUAL_ENV=/tmp/venv38 /tmp/venv38/bin/maturin develop
 /tmp/venv38/bin/python -m pytest -k "not integration" tests \
   --ignore=tests/benchmarks --ignore=tests/test_performance.py
 ```
+
+`VIRTUAL_ENV` has to be set on the `maturin develop` line: inside the
+repository mise activates `py/.venv`, and `maturin develop` would install into
+that 3.12 virtualenv instead.
 
 These versions follow `.github/workflows/ci.yml`. **When a version changes
 there, change `mise.toml` too.** `test.yml` and `benchmark.yml` run their own
