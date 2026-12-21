@@ -24,6 +24,7 @@ manifests and drift silently when a bump is done by hand:
 | `Cargo.lock` (the five workspace crates) | all three | `cargo update --workspace` |
 | `docs/INSTALL.md` (track table, `pip install`, `go get`, `VERSION=`, `TAG=`) | all three | `bump` rewrites it; otherwise by hand |
 | `MIGRATION-0.9.md` title, line 1 only | bindings, uniffi | `bump` rewrites it; otherwise by hand |
+| `bindings/go/README.md` (`go get`, `assemble-go-module.sh`) | uniffi | `bump` rewrites it; otherwise by hand |
 
 Each error names the command or file that fixes it. Generated files are never
 edited by the script; it only tells you which generator to run.
@@ -153,10 +154,11 @@ credentials are not needed for a rehearsal.
    python3 scripts/release-versions.py bump --bindings rc --uniffi rc
    ```
 
-   This rewrites the nine manifests plus `docs/INSTALL.md` and the title line
-   of `MIGRATION-0.9.md`, verifies them the way `check` does, and restores
-   every file if anything disagrees. Only release-candidate versions are
-   accepted. A full `check` fails until step 2 is done; that is expected.
+   This rewrites the nine manifests plus `docs/INSTALL.md`,
+   `bindings/go/README.md` and the title line of `MIGRATION-0.9.md`, verifies
+   them the way `check` does, and restores every file if anything disagrees.
+   Only release-candidate versions are accepted. A full `check` fails until
+   step 2 is done; that is expected.
 2. Regenerate the files the script deliberately does not touch, in the order
    it prints at the end:
 

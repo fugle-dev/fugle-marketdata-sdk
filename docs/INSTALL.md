@@ -11,7 +11,7 @@ existing users of the legacy `fugle-marketdata` (PyPI) and
 | Node.js | `@fugle/marketdata` | npm | `npm install @fugle/marketdata@next` |
 | C# | `Fugle.MarketData` | NuGet | `dotnet add package Fugle.MarketData --prerelease` |
 | Go | `github.com/fugle-dev/fugle-marketdata-go` | Go modules | `go get github.com/fugle-dev/fugle-marketdata-go@<version>` |
-| C++ | tarball | GitHub Release | see [C++](#c) |
+| C++ (experimental) | tarball | GitHub Release | see [C++](#c) |
 | Rust | `fugle-marketdata` | crates.io | `cargo add fugle-marketdata@<version>` |
 
 Versions follow three independent tracks. Check the
@@ -24,7 +24,8 @@ the numbers that belong together.
 | UniFFI | C#, Go, C++ | `0.2.0-rc.13` |
 | Rust crates | Rust | `0.9.0-rc.13` |
 
-Java bindings exist in the repository but are not published yet.
+Java bindings exist in the repository but are not published yet. C++ is
+experimental (see [C++](#c)).
 
 ---
 
@@ -120,9 +121,20 @@ CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go@v0.2.0-rc.13
 import marketdata "github.com/fugle-dev/fugle-marketdata-go"
 
 client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("your-api-key"))
+
+// WebSocket: messages arrive on stream.Messages(). For futures and options
+// add marketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt).
+stream, err := marketdata.NewFugleWebSocketClient(marketdata.WithApiKey("your-api-key"))
 ```
 
+Create clients with `NewFugleRestClient` and `NewFugleWebSocketClient`. The
+generated `NewRestClientWith*` / `NewWebsocketClient*` functions are a
+low-level layer; see [bindings/go/README.md](../bindings/go/README.md).
+
 ## C++
+
+> **Experimental.** The C++ binding is sync-only and its API may change in
+> any release.
 
 C++ has no package registry. Each release attaches one tarball per platform
 containing the headers and the UniFFI shared library.

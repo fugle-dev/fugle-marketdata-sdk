@@ -1,4 +1,5 @@
 // credentials.go - Replacing a client's credential (#322)
+
 package marketdata_uniffi
 
 // credentialsFrom reads the credential options WithApiKey, WithBearerToken

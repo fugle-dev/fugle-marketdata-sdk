@@ -1,11 +1,17 @@
-// channel_wrapper.go - Idiomatic Go channel wrapper for WebSocket streaming
+// Package marketdata_uniffi is the Go SDK for the Fugle Market Data API.
 //
-// This wrapper provides a channel-based API for consuming WebSocket messages,
-// which is more idiomatic in Go than callback-based patterns.
+// Create clients with NewFugleRestClient and NewFugleWebSocketClient and
+// configure them with options (WithApiKey, WithEndpoint, ...). The generated
+// constructors (NewRestClientWith*, NewWebSocketClient, NewWebsocketClient*,
+// WebSocketClientNew*) are the low-level UniFFI layer underneath them, not
+// the supported way to create a client.
 //
-// Usage:
+// WebSocket streaming delivers messages on Go channels by default:
 //
-//	client, err := marketdata_uniffi.NewStreamingClient(apiKey, 100)
+//	client, err := marketdata_uniffi.NewFugleWebSocketClient(
+//	    marketdata_uniffi.WithApiKey(apiKey),
+//	    marketdata_uniffi.WithChannelBuffer(100),
+//	)
 //	if err != nil {
 //	    log.Fatal(err)
 //	}
@@ -30,6 +36,8 @@
 //	        log.Println(err)
 //	    }
 //	}
+//
+// For futures and options, add WithEndpoint(WebSocketEndpointFutOpt).
 //
 // Errors() holds 10 errors. When it is full the oldest is dropped to make room
 // for a new one, so leaving it unread never holds up Messages(); read it to
@@ -265,39 +273,6 @@ type StreamingClient struct {
 	lastDisconnect *DisconnectInfo
 }
 
-// NewStreamingClient creates a channel-based streaming client for stock market data
-//
-// The bufferSize parameter controls how many messages can be buffered in the channel.
-// Use a larger buffer if message processing may be slower than message arrival.
-func NewStreamingClient(apiKey string, bufferSize int) (*StreamingClient, error) {
-	ch := NewMessageChannel(bufferSize)
-	listener := &channelListener{ch: ch}
-
-	// Create WebSocket client with our channel listener
-	client := NewWebSocketClient(apiKey, listener)
-
-	return &StreamingClient{
-		client:  client,
-		channel: ch,
-	}, nil
-}
-
-// NewStreamingClientWithEndpoint creates a channel-based streaming client for a specific endpoint
-//
-// Use WebSocketEndpointStock for stock market data or WebSocketEndpointFutOpt for futures/options.
-func NewStreamingClientWithEndpoint(apiKey string, endpoint WebSocketEndpoint, bufferSize int) (*StreamingClient, error) {
-	ch := NewMessageChannel(bufferSize)
-	listener := &channelListener{ch: ch}
-
-	// Create WebSocket client with endpoint specification
-	client := WebSocketClientNewWithEndpoint(apiKey, listener, endpoint)
-
-	return &StreamingClient{
-		client:  client,
-		channel: ch,
-	}, nil
-}
-
 // Connect establishes WebSocket connection
 //
 // Channel mode: once Messages() is closed — after Disconnect(), or after the
@@ -411,7 +386,7 @@ func (sc *StreamingClient) UnsubscribeIds(ids ...string) error {
 // Messages returns the message channel for range iteration
 //
 // Channel mode: closed when the WebSocket connection is closed. Its capacity
-// is 100, or WithChannelBuffer (NewStreamingClient: its bufferSize).
+// is 100, or WithChannelBuffer.
 //
 // Callback mode (WithListener): already closed, and nothing is ever sent;
 // messages go to the listener.

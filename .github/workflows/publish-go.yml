@@ -7,6 +7,10 @@ name: Publish Go module
 # Called from release.yml after build-uniffi.yml has produced the
 # `uniffi-go-static` artifact. A manual dispatch builds that artifact itself.
 #
+# release.yml calls it only when the repository variable PUBLISH_GO is "true";
+# the same variable turns on the Go job of verify-release.yml, which
+# `go get`s the pushed tag on Linux, macOS and Windows.
+#
 # Requires the secret GO_REPO_DEPLOY_KEY: the private half of an SSH deploy key
 # that has write access to fugle-dev/fugle-marketdata-go.
 
@@ -14,7 +18,7 @@ on:
   workflow_call:
     inputs:
       version:
-        description: 'UniFFI binding version to publish (e.g. 0.1.0-rc.1). Must match uniffi/Cargo.toml.'
+        description: 'UniFFI binding version to publish (e.g. 0.2.0-rc.13). Must match uniffi/Cargo.toml.'
         required: true
         type: string
       dry-run:
@@ -94,6 +98,20 @@ jobs:
 
       - name: Smoke test
         run: scripts/smoke-go-module.sh go-module "${{ steps.version.outputs.version }}"
+
+      # The examples are what bindings/go/README.md points users at, and
+      # nothing else compiles them. Build each against the assembled module
+      # (they need FUGLE_API_KEY and the network to run, so build only).
+      - name: Examples compile against the module
+        run: |
+          WORK="$(mktemp -d)"
+          cp bindings/go/examples/go.mod bindings/go/examples/*.go "$WORK/"
+          cd "$WORK"
+          go mod edit -replace "github.com/fugle-dev/fugle-marketdata-go=$GITHUB_WORKSPACE/go-module"
+          for f in *.go; do
+            echo "go build $f"
+            CGO_ENABLED=1 go build -o /dev/null "$f"
+          done
 
   publish:
     name: Publish Go module

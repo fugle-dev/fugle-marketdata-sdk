@@ -62,7 +62,7 @@ func main() {
 
 	// 1. 建立 REST Client
 	fmt.Println("1. 建立 REST Client...")
-	client, err := mkt.NewRestClientWithApiKey(apiKey)
+	client, err := mkt.NewFugleRestClient(mkt.WithApiKey(apiKey))
 	if err != nil {
 		log.Fatalf("建立 client 失敗: %v", err)
 	}

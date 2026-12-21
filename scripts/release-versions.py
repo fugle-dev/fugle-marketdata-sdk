@@ -19,7 +19,7 @@ Usage
         names the command or file that fixes it.
 
     scripts/release-versions.py bump [--bindings V] [--rust V] [--uniffi V] [--dry-run]
-        Rewrite the manifests (and the two docs with a fixed version slot) for
+        Rewrite the manifests (and the docs with a fixed version slot) for
         the given tracks. V is an explicit version (3.0.0-rc.5) or the literal
         `rc`, meaning "current rc number + 1". Tracks not given are untouched.
         Generated files (js/index.js, Cargo.lock, js/package-lock.json) are
@@ -267,6 +267,8 @@ DOC_SLOTS = [
     Slot("docs/INSTALL.md", "INSTALL.md go get ...@v<uniffi>", rf"fugle-marketdata-go@v({VER})", "uniffi"),
     Slot("docs/INSTALL.md", "INSTALL.md VERSION=<uniffi>", rf"^VERSION=({VER})", "uniffi"),
     Slot("docs/INSTALL.md", "INSTALL.md TAG=v<bindings>", rf"^TAG=v({VER})", "bindings"),
+    Slot("bindings/go/README.md", "Go README go get ...@v<uniffi>", rf"fugle-marketdata-go@v({VER})", "uniffi"),
+    Slot("bindings/go/README.md", "Go README assemble-go-module.sh <uniffi>", rf"assemble-go-module\.sh \S+ \S+ ({VER})$", "uniffi"),
     # MIGRATION-0.9.md: ONLY the title line carries the current versions.
     # The body is a historical narrative that names old versions on purpose
     # ("3.0.0-rc.1 to rc.4 dropped all of these", "examples that rc.4 silently

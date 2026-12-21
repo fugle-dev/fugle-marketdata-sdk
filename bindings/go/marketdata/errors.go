@@ -4,6 +4,7 @@
 // StreamingClient's Errors() both carry the cross-language ErrorInfo
 // (code, source kind, message, HTTP details). ErrorInfoOf gives callers one
 // way to reach it regardless of which of the two they got.
+
 package marketdata_uniffi
 
 import "errors"

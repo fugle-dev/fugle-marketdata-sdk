@@ -1,4 +1,5 @@
 // cgo.go - CGO configuration for linking the UniFFI library
+
 package marketdata_uniffi
 
 /*

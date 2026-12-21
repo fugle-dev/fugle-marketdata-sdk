@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **Go: `NewStreamingClient` and `NewStreamingClientWithEndpoint` are
+  removed** (#351). Create a WebSocket client with
+  `NewFugleWebSocketClient(opts...)`: `NewStreamingClient(key, n)` becomes
+  `NewFugleWebSocketClient(WithApiKey(key), WithChannelBuffer(n))`, and
+  `NewStreamingClientWithEndpoint(key, ep, n)` adds `WithEndpoint(ep)`. The
+  returned `*StreamingClient` is the same type, and its methods do not
+  change. Two checks are new: `n` must be greater than zero (the old
+  constructors turned 0 or less into 100; `WithChannelBuffer(0)` is a
+  `ConfigError`, code 1004, so leave the option out for the default), and
+  the credential is checked when the client is created (an empty key is a
+  `ConfigError`, code 1004, rather than only surfacing when connecting). The generated
+  `NewRestClientWith*`, `NewWebSocketClient`, `NewWebsocketClient*` and
+  `WebSocketClientNew*` functions stay, documented as the low-level layer
+  under `NewFugleRestClient` / `NewFugleWebSocketClient` rather than the way
+  to create a client.
+
+### Changed
+
+- **Go: the README and examples use `NewFugleRestClient` /
+  `NewFugleWebSocketClient` throughout** (#351), and the version in
+  `bindings/go/README.md` is checked and bumped by
+  `scripts/release-versions.py`.
+- **docs/INSTALL.md marks C++ as experimental** and states that Java is not
+  published yet (#351).
+
 ## [Bindings 3.0.0-rc.15 / core 0.9.0-rc.13 / uniffi 0.2.0-rc.13] - 2026-12-21
 
 ### Breaking
