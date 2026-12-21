@@ -224,9 +224,11 @@ jobs:
             node_file=${pair%%:*}
             arch=${pair##*:}
             [[ -f "$node_file" ]] || { echo "::error::expected $node_file"; exit 1; }
-            desc=$(file "$node_file")
-            echo "$desc"
-            [[ "$desc" == *"$arch"* ]] || { echo "::error::expected $arch binary in $node_file"; exit 1; }
+            # Exact match: `file` output starts with the file name, which
+            # itself contains "arm64".
+            archs=$(lipo -archs "$node_file")
+            echo "$node_file: $archs"
+            [[ "$archs" == "$arch" ]] || { echo "::error::expected $arch binary in $node_file, got $archs"; exit 1; }
           done
 
       - name: Upload artifact (aarch64-apple-darwin)

@@ -33,7 +33,7 @@ jobs:
   # Default-feature matrix — always runs, powers C#/Java/Go publish paths
   # and the Go internal tarball. Produces uniffi-default-<target> artifacts.
   build:
-    name: Build UniFFI default (${{ matrix.target }})
+    name: Build UniFFI default (${{ matrix.target }}${{ matrix.also_target && format(' + {0}', matrix.also_target) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -107,6 +107,7 @@ jobs:
         with:
           name: uniffi-default-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
           retention-days: 5
 
       - name: Upload native library artifact (${{ matrix.also_target }})
@@ -115,6 +116,7 @@ jobs:
         with:
           name: uniffi-default-${{ matrix.also_target }}
           path: target/${{ matrix.also_target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
           retention-days: 5
 
   # cpp-feature matrix — only runs on internal release channel. Produces
@@ -124,7 +126,7 @@ jobs:
   # Separate rust-cache shared-key avoids thrashing against the default build
   # (feature flags invalidate cargo incremental artifacts).
   build-cpp:
-    name: Build UniFFI cpp (${{ matrix.target }})
+    name: Build UniFFI cpp (${{ matrix.target }}${{ matrix.also_target && format(' + {0}', matrix.also_target) || '' }})
     if: ${{ inputs.include_cpp }}
     strategy:
       fail-fast: false
@@ -198,6 +200,7 @@ jobs:
         with:
           name: uniffi-cpp-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
           retention-days: 5
 
       - name: Upload native library artifact (${{ matrix.also_target }})
@@ -206,6 +209,7 @@ jobs:
         with:
           name: uniffi-cpp-${{ matrix.also_target }}
           path: target/${{ matrix.also_target }}/release/${{ matrix.lib }}
+          if-no-files-found: error
           retention-days: 5
 
       # Generate C++ headers once — output is platform-independent.
@@ -235,7 +239,7 @@ jobs:
   # (target/go-static); sharing a job or cache with the cdylib build would
   # rebuild every dependency twice.
   build-go-static:
-    name: Build Go static lib (${{ matrix.platform }})
+    name: Build Go static lib (${{ matrix.platform }}${{ matrix.also_platform && format(' + {0}', matrix.also_platform) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -273,7 +277,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target/go-static"
-          shared-key: go-static-${{ matrix.target }}
+          # The macOS row caches both Apple targets under one key.
+          shared-key: go-static-${{ matrix.also_target && 'apple-darwin' || matrix.target }}
 
       - name: Install mingw-w64 (Windows cross build)
         if: matrix.mingw
@@ -303,7 +308,7 @@ jobs:
         with:
           go-version: '1.23'
 
-      - name: Smoke test Go module (${{ matrix.platform }} ${{ matrix.also_platform }})
+      - name: Smoke test Go module (${{ matrix.platform }}${{ matrix.also_platform && format(' {0}', matrix.also_platform) || '' }})
         if: ${{ !matrix.mingw }}
         shell: bash
         run: |
