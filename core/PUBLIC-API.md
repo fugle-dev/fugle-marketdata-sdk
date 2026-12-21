@@ -297,16 +297,16 @@ Builders only set keys; values are left for the server to reject.
 - `+` `futopt::intraday::ProductsRequestBuilder::status`
 - `+` `futopt::historical::FutOptHistoricalCandlesRequestBuilder::strike_price`
   (sent as `strikePrice`), `call_put` (sent as `callPut`)
-- `-` `stock::technical::BbRequestBuilder::stddev` — the server does not read
-  `stddev`; setting it changed nothing (#166).
-- `-` `stock::technical::KdjRequestBuilder::period` — the server takes
-  `rPeriod`/`kPeriod`/`dPeriod` and computes the window itself; a lone
-  `period` failed with HTTP 400 (#166).
+- `-` `stock::technical::BbRequestBuilder::stddev` — `stddev` is not a
+  documented parameter of the endpoint; setting it had no effect (#166).
+- `-` `stock::technical::KdjRequestBuilder::period` — `period` is not a
+  documented parameter of the endpoint, which takes
+  `rPeriod`/`kPeriod`/`dPeriod`; a lone `period` failed with HTTP 400 (#166).
 - `-` `stock::corporate_actions::CapitalChangesRequestBuilder::date`,
   `DividendsRequestBuilder::date`, `ListingApplicantsRequestBuilder::date` —
-  `date` is not a parameter of these endpoints: it failed with HTTP 400 on
-  capital-changes and listing-applicants, and had no effect on dividends
-  (#168).
+  `date` is not a documented parameter of these endpoints: it failed with
+  HTTP 400 on capital-changes and listing-applicants, and had no effect on
+  dividends (#168).
 
 ### Unreleased — health check probe and `measure_latency()` (#150)
 

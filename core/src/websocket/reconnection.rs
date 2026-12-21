@@ -169,12 +169,12 @@ impl ReconnectionManager {
     /// | anything else | yes |
     ///
     /// Close codes the server sends: `1001` (maintenance restart, no auth
-    /// request within 60 s, and the connection limit on an older server),
-    /// `1013` (the connection limit, after an `error{1003}`) and `1008` (too
-    /// many auth messages on one connection;
+    /// request within 60 s), `1008` (too many auth messages on one connection;
     /// unreachable from this SDK, which authenticates once per connection —
-    /// revisit if it ever re-auths). All reconnect, as do `1006`, an absent
-    /// code and any unknown code;
+    /// revisit if it ever re-auths), and for the connection limit either
+    /// `Close(1001, "Maximum number of connections reached")` or
+    /// `error{1003}` then `Close(1013)`. All reconnect, as do `1006`, an
+    /// absent code and any unknown code;
     /// the server never sends 4xxx. Credentials rejected is the one case
     /// where retrying cannot help: the server says so with `error{1000}`
     /// followed by a Close with no code, hence the second parameter.

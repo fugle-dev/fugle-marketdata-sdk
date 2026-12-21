@@ -272,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sma_response_prod_shape() {
+    fn test_sma_response_shape() {
         // Server payload: only symbol/period/data.
         let json = r#"{"symbol":"2330","period":20,
             "data":[{"date":"2026-04-16","sma":1895.0}]}"#;
@@ -381,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn test_bb_response_prod_shape() {
+    fn test_bb_response_shape() {
         // Server payload: only symbol/period/data — no stddev/type/etc.
         let json = r#"{"symbol":"2330","period":20,
             "data":[{"date":"2026-04-16","upper":2092.4,"middle":1895.0,"lower":1697.6}]}"#;

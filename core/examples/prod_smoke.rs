@@ -25,7 +25,7 @@
 //! | Variable | Redirects |
 //! |---|---|
 //! | `FUGLE_REST_BASE_URL` | the REST half (e.g. `https://api.example.com/marketdata`) |
-//! | `FUGLE_WS_BASE_URL` | the streaming half (a broker SDK token is usually served by the broker's own streaming host) |
+//! | `FUGLE_WS_BASE_URL` | the streaming half (a broker-issued SDK token is usually only accepted by that broker's streaming host) |
 //!
 //! `FUGLE_FUTOPT_SYMBOL` overrides contract discovery — comma-separated, and
 //! continuous aliases work (`TXF1!,MXF1!`). The alias always resolves to the

@@ -36,9 +36,10 @@ const CONNECTION_LIMIT_ERROR_CODE: i32 = 1003;
 /// over the limit with, after `error{1003}`.
 const CONNECTION_LIMIT_CLOSE_CODE: u16 = 1013;
 
-/// The server's wording for the connection limit: the message of its
-/// `error{1003}` and, on an older server, the reason of its `Close(1001)`.
-/// Neither code alone means the limit — `1003` is any
+/// The server's wording for the connection limit. The server may end such a
+/// connection either way: `Close(1001)` with this text as the reason, or
+/// `error{1003}` with this text as the message, then `Close(1013)`. Neither
+/// code alone means the limit — `1003` is any
 /// failed validation, `1001` also a restart or a missing auth request — so
 /// this text is what tells them apart.
 const CONNECTION_LIMIT_MESSAGE: &str = "Maximum number of connections reached";
@@ -51,11 +52,11 @@ pub(crate) const AUTH_FAILED_CLOSE_TIMEOUT: Duration = Duration::from_millis(500
 
 /// The error for a stream that closed before the auth handshake reached an
 /// outcome. A Close frame's code and reason are part of the message (#292).
-/// A connection refused for the account's connection limit — `Close(1013)`,
-/// or `Close(1001, "Maximum number of connections reached")` from an older
-/// server — is [`MarketDataError::ConnectionLimit`]
-/// (#300); any other is `ConnectionError`. Shared by the async and sync
-/// clients.
+/// A connection refused for the account's connection limit — the server may
+/// end it with either `Close(1001, "Maximum number of connections reached")`
+/// or `error{1003}` then `Close(1013)` — is
+/// [`MarketDataError::ConnectionLimit`] (#300); any other is
+/// `ConnectionError`. Shared by the async and sync clients.
 ///
 /// The reason comes from the server and ends up in logs, so each control
 /// character in it (`\n`, `\r`, ESC, ...) is replaced with a space: it

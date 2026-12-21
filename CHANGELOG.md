@@ -332,7 +332,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   omit the key. Rust already models these as `Option`; `volume_spread` now
   also has `#[serde(default)]`.
 - Docs: a contract code in the `futopt/historical` path (`TXFJ6`) is an
-  HTTP 400 telling you to use `product` + `contractMonth`, not a 404.
+  HTTP 400, not a 404; use `product` + `contractMonth`.
 
 ### Removed
 
@@ -1508,16 +1508,16 @@ artifacts built from `Cargo.lock` no longer contain them:
 ### Breaking
 
 - **Python: a REST keyword the endpoint does not take raises `TypeError`**
-  (#164; [migration guide §17](MIGRATION-0.9.md#17-rest-query-parameters-checked-against-the-servers-table)).
+  (#164; [migration guide §17](MIGRATION-0.9.md#17-rest-query-parameters-checked-against-the-documented-parameters)).
   It used to produce one `UserWarning` and be dropped, so the call
   succeeded with the wrong data: `trades("2330", limit=5, sort="asc")`
   returned 50 trades and `ticker("2330", type="oddlot")` board-lot data. The
   error names the method, the nearest accepted spelling when there is one,
   and every accepted keyword. As for Node below, only
   `stock.corporate_actions.capital_changes` / `listing_applicants` already
-  failed on an unknown keyword; every other
-  method used to succeed with the wrong data. Every extra keyword is now resolved through
-  core's table of the server's parameters, so the spellings the 2.x SDK and
+  failed on an unknown keyword; every other method used to succeed with the
+  wrong data. Every extra keyword is now resolved through core's table of the
+  endpoint's documented parameters, so the spellings the 2.x SDK and
   developer.fugle.tw use work as they did before 3.0: the API's names
   (`isTrial`, `isNormal`, `isSpread`, `contractType`, `rPeriod`,
   `contractMonth`, `from` / `to`, `type="oddlot"`, `session="afterhours"`,
@@ -1532,7 +1532,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   `False` counts as a value in that check, `odd_lot` and `after_hours`
   default to `None` instead of `False`; `True` / `False` mean what they did.
 - **Node: the object form of every REST method rejects a key the endpoint
-  does not accept** (#164; [migration guide §17](MIGRATION-0.9.md#17-rest-query-parameters-checked-against-the-servers-table)).
+  does not accept** (#164; [migration guide §17](MIGRATION-0.9.md#17-rest-query-parameters-checked-against-the-documented-parameters)).
   Keys are checked against core's table of the endpoint's documented
   parameters before the request is sent; an unknown key rejects with
   `code` 1005 (`sourceKind: 'client'`) and a message that names the
@@ -1540,8 +1540,8 @@ artifacts built from `Cargo.lock` no longer contain them:
   underscores, and the accepted keys. Values are still sent as given. For
   `stock.corporateActions.capitalChanges` / `listingApplicants` the call
   failed already on any unknown key; the rejection is now the client's
-  (code 1005, `status: null`) instead of the
-  server's (code 2003, `status: 400`), with a clearer message. Every other
+  (code 1005, `status: null`) instead of the server's (code 2003,
+  `status: 400`), with a clearer message. Every other
   endpoint used to forward the key and the server ignored it, so a typo
   (`isTrail`, `oddlot`, `prodcut`) silently returned the unfiltered data; it
   now fails at the call. Two other object-form errors that used to be plain
@@ -1576,10 +1576,10 @@ artifacts built from `Cargo.lock` no longer contain them:
   - **Java**: the constructor is unchanged, and `null` for `enabled` now
     means the default instead of failing.
 - **All languages: Bollinger Bands no longer takes `stddev`, and the Rust
-  KDJ builder no longer has `period()`** (#166; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-server-never-read)). The server reads neither:
-  `stddev` was sent and ignored, so every result used the server's own
-  multiplier, and a lone KDJ `period` got HTTP 400. Nothing you get back
-  changes; only calls that pass them stop compiling.
+  KDJ builder no longer has `period()`** (#166; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-server-never-read)).
+  Neither is a documented parameter: `stddev` had no effect, so every result
+  used the default multiplier, and a lone KDJ `period` failed with HTTP 400.
+  Nothing you get back changes; only calls that pass them stop compiling.
   - **Rust**: `BbRequestBuilder::stddev` and `KdjRequestBuilder::period` are
     removed; use `r_period` / `k_period` / `d_period` for KDJ.
   - **Python**: `bb()` / `bb_async()` drop the `stddev` keyword.
@@ -1588,9 +1588,9 @@ artifacts built from `Cargo.lock` no longer contain them:
     `stddev` argument.
 - **All languages: the corporate-actions methods no longer take `date`**
   (#168; [migration guide §18](MIGRATION-0.9.md#18-parameters-the-server-never-read)).
-  It is not a parameter of these endpoints: on `capital-changes` and
-  `listing-applicants` it made the call fail with HTTP 400, and on `dividends`
-  it had no effect (the default range came back). Use `start_date` / `end_date`.
+  It is not a documented parameter of these endpoints: on `capital-changes`
+  and `listing-applicants` it failed with HTTP 400, and on `dividends` it had
+  no effect (the default range came back). Use `start_date` / `end_date`.
   - **Rust**: `CapitalChangesRequestBuilder::date`, `DividendsRequestBuilder::date`
     and `ListingApplicantsRequestBuilder::date` are removed.
   - **Python**: `capital_changes()` / `dividends()` / `listing_applicants()`
@@ -2216,7 +2216,7 @@ artifacts built from `Cargo.lock` no longer contain them:
   dropped by the SDK per `messageOverflow`, counted in
   `messagesDroppedTotal()` and reported on the error queue (#46).
 
-> **Release order:** the `futopt/historical` changes below need server
+> **Server dependency:** the `futopt/historical` changes below need server
 > support for the new endpoint shape. Against a server without it,
 > `session=afterhours` has no effect and after-hours queries silently return
 > the regular session.
@@ -2243,8 +2243,9 @@ artifacts built from `Cargo.lock` no longer contain them:
   The Node `.d.ts` types change the same way.
 - **All languages**: `stock.technical.kdj()` takes `rPeriod` / `kPeriod` /
   `dPeriod` (Python `r_period` / `k_period` / `d_period`) in place of
-  `period`. The API rejects `period` with HTTP 400, so the method could not
-  succeed from any binding before.
+  `period`. `period` is not a documented parameter of the endpoint and
+  failed with HTTP 400, so the method could not succeed from any binding
+  before.
 - **Node**: the unused `SymbolParams` interface is no longer exported. No
   method took it; each method has its own `Rest*Params` type (#32).
 
@@ -2426,11 +2427,12 @@ artifacts built from `Cargo.lock` no longer contain them:
   `authenticated` event, instead of resolving and connecting anyway (#44).
 
 - Intraday `quote` / `ticker` / `candles` / `trades` / `volumes` sent
-  `oddLot=true`, which the server ignores, so odd-lot requests silently
-  returned board-lot data. They now send `type=oddlot`.
+  `oddLot=true`, which is not a documented parameter and had no effect, so
+  odd-lot requests silently returned board-lot data. They now send `type=oddlot`.
 - Corporate actions `dividends` / `capital-changes` / `listing-applicants`
-  sent `startDate` / `endDate` instead of `start_date` / `end_date`.
-  `dividends` silently ignored the range; the other two failed with HTTP 400.
+  sent `startDate` / `endDate` instead of the documented `start_date` /
+  `end_date`. On `dividends` the range had no effect; the other two failed
+  with HTTP 400.
 - **Node**: the WebSocket worker thread panicked right after `connect()`
   resolved (`there is no reactor running`), so no `message` ever arrived and a
   later `subscribe()` threw `Failed to send subscribe command`. Stock and

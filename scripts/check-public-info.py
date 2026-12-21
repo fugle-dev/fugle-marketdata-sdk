@@ -10,25 +10,45 @@ one line per hit.
 
     scripts/check-public-info.py            # exit 1 with every hit listed
 
+Where the line is
+-----------------
+For an endpoint or parameter listed in the public documentation, what a
+caller can observe by making the call is fine to describe: that a value gets
+an HTTP 400, which endpoints want `AFTERHOURS` in upper case, that a parameter
+has no effect. Not fine: anything suggesting that a parameter or endpoint the
+documentation does not list works or is accepted; notes of where or when
+something was tried (an environment's name, a date of a test run); and a
+server's error text quoted verbatim.
+
 Rules
 -----
 host        a `*.fugle.tw` host other than the public ones (PUBLIC_HOSTS), or
-            any host whose first label ends in an environment suffix
+            a host in a URL whose first label ends in an environment suffix
             (`-dev`, `-stg`, `-uat`, ...). Examples use `example.com`.
-mr          a GitLab merge-request reference (`!123`).
-xref        an issue reference into another repository (`some-repo #123`; the
-            `owner/repo#123` form GitHub links is fine);
-            this repository's own and the public `fugle-marketdata-*` ones
-            are fine.
+mr          a GitLab merge-request reference (`!123`, `MR!123`,
+            `some-repo!123`).
+xref        an issue reference into another repository (`some-repo #123`,
+            `some-repo#123`). An `owner/repo#123` link, this repository's own
+            name, the public `fugle-marketdata-*` packages and ordinary
+            hyphenated words (`follow-up #12`) are fine.
 source      a path into another repository's source: a server framework file
-            name (`*.gateway.ts`, `*.dto.ts`, ...) or a monorepo `apps/<name>/`.
+            name (`*.gateway.ts`, `*.dto.ts`, ...) or a monorepo `apps/<name>`.
 plans       a path to a planning document outside the repository.
 provenance  a note that something was checked against a named environment
-            ("verified against prod", "recorded from staging") or that
-            describes what `prod` sends; describe the SDK's behaviour instead.
+            ("verified against production", "recorded from staging"), or
+            `prod` used as the name of one; describe what the SDK or a
+            caller observes instead.
 message     a server validation message quoted verbatim.
 
-A line that has to keep a match carries the marker `public-info: allow`.
+Each line is checked on its own and joined with the next one, so a reference
+broken across a hard-wrapped line is still found.
+
+A line that has to keep a match names the rule and the reason:
+
+    ... public-info: allow <rule> -- <reason>
+
+The marker exempts that rule on its own line only; the exempted lines are
+listed in the output. A marker without a known rule or a reason is a hit.
 """
 from __future__ import annotations
 
@@ -41,23 +61,32 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PUBLIC_HOSTS = {"api.fugle.tw", "developer.fugle.tw"}
 
-ALLOW_MARKER = "public-info: allow"
-
-# Paths not scanned: lock files and recorded benchmark output are generated,
+# Paths not scanned: lock files, profiler samples and bindgen output are
+# generated (the bindings' docs come from `uniffi/src`, which is scanned),
 # and this script and its tests spell out the patterns.
 EXCLUDE = (
     re.compile(r"(^|/)(Cargo|package-lock|yarn|pnpm-lock)\.(lock|json|yaml)$"),
-    re.compile(r"^benchmarks/ws/results/"),
+    re.compile(r"^benchmarks/ws/results/.*/sample-[^/]*\.txt$"),
+    re.compile(r"(^|/)marketdata_uniffi\.[a-z]+$"),
+    re.compile(r"^bindings/java/.*/generated/"),
     re.compile(r"^scripts/(check-public-info|test_check_public_info)\.py$"),
 )
 
-ENV = r"(?:dev|develop|stg|stage|staging|uat|sit|qa|test|standby)"
+ENV = r"(?:dev|develop|stg|stage|staging|uat|sit|qa)"
+
+# A file name, not a host: `bench-dev.config.js`.
+FILE_EXT = re.compile(r"\.(?:[cm]?[jt]s|jsx|tsx|json|md|ya?ml|toml|rs|py|txt)$", re.I)
+
+# A repository-like name: lowercase words joined by hyphens.
+NAME = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
 
 RULES: list[tuple[str, re.Pattern[str]]] = [
     ("host", re.compile(r"\b(?:[a-z0-9-]+\.)+fugle\.tw\b", re.I)),
-    ("host", re.compile(rf"\b[a-z0-9]+-{ENV}\.(?:[a-z0-9-]+\.)+[a-z]{{2,}}\b", re.I)),
-    ("mr", re.compile(r"(?<![\w!])![0-9]{2,}\b")),
-    ("xref", re.compile(r"\b([a-z][a-z0-9]*(?:-[a-z0-9]+)+) #[0-9]+\b")),
+    ("host", re.compile(
+        rf"(?<=//)[a-z0-9]+-{ENV}(?:\.[a-z0-9-]+)+(?=[:/\s`'\")]|$)", re.I)),
+    ("mr", re.compile(r"(?:(?<![\w!])|(?<=MR))![0-9]{2,}\b")),
+    ("mr", re.compile(rf"(?<![\w/-]){NAME}![0-9]+\b")),
+    ("xref", re.compile(rf"(?<![\w/.-])({NAME}) ?#[0-9]+\b")),
     ("source", re.compile(
         r"\b[\w-]+\.(?:gateway|controller|dto|entity|module|service|resolver)\.ts\b")),
     ("source", re.compile(r"(?<![\w.-])apps/[a-z][\w-]*")),
@@ -66,28 +95,90 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
         r"\b(?:verified|measured|checked|recorded|captured|tested)\s+"
         rf"(?:against|from|on|in)\s+(?:the\s+)?(?:\S+\s+)?(?:prod|production|{ENV})\b",
         re.I)),
-    ("provenance", re.compile(r"(?<![\w-])prod(?![\w-])", re.I)),
+    ("provenance", re.compile(r"(?<![\w-])(?<!--profile )(?<!--profile=)prod(?![\w-])", re.I)),
     ("message", re.compile(r"\bshould not exist\b")),
 ]
+
+RULE_NAMES = {rule for rule, _ in RULES} | {"marker"}
 
 # The repository's own name and the public packages it replaces.
 OWN_REPOS = re.compile(r"^fugle-marketdata(?:-[a-z]+)*$")
 
+# Hyphenated English words that are not repository names, by prefix or
+# suffix: "follow-up #12", "opt-in #46", "re-run #12".
+WORDS = re.compile(
+    r"^(?:re|pre|co|non|self|multi|sub|un|de|opt|follow|built|read|write|"
+    r"one|two|long|short|well|high|low|cross|end|top|back|per|post|semi|anti|"
+    r"in|out|on|off|up|down|over|under|by|no)-"
+    r"|-(?:up|in|out|on|off|only|based|safe|aware|time|level|side|wide|free|"
+    r"related|specific|friendly|like|style)$"
+)
 
-def hits(line: str) -> list[tuple[str, str]]:
-    """Every (rule, matched text) on one line."""
-    if ALLOW_MARKER in line:
-        return []
+MARKER = re.compile(r"public-info: allow\b(?:\s+([a-z]+)\s+--\s+\S.*)?")
+
+# Comment and quote leaders dropped before two lines are joined.
+LEADER = re.compile(r"^\s*(?://[/!]?|#+(?=\s)|\*|>|--|;)?\s*")
+
+
+def allowed(line: str) -> tuple[set[str], bool]:
+    """Rules the line's marker exempts, and whether a marker is malformed."""
+    m = MARKER.search(line)
+    if not m:
+        return set(), False
+    rule = m.group(1)
+    if rule is None or rule not in RULE_NAMES - {"marker"}:
+        return set(), True
+    return {rule}, False
+
+
+def raw_hits(text: str) -> list[tuple[str, str]]:
+    """Every (rule, matched text) in a piece of text, markers ignored."""
     found = []
     for rule, pattern in RULES:
-        for m in pattern.finditer(line):
-            text = m.group(0)
-            if rule == "host" and text.lower() in PUBLIC_HOSTS:
+        for m in pattern.finditer(text):
+            if rule == "host" and (
+                m.group(0).lower() in PUBLIC_HOSTS or FILE_EXT.search(m.group(0))
+            ):
                 continue
-            if rule == "xref" and OWN_REPOS.match(m.group(1)):
+            if rule == "xref" and (OWN_REPOS.match(m.group(1)) or WORDS.search(m.group(1))):
                 continue
-            found.append((rule, text))
+            found.append((rule, m.group(0)))
     return found
+
+
+def hits(line: str) -> list[tuple[str, str]]:
+    """Every (rule, matched text) on one line, after its marker."""
+    exempt, malformed = allowed(line)
+    found = [h for h in raw_hits(line) if h[0] not in exempt]
+    if malformed:
+        found.append(("marker", "public-info: allow needs `<rule> -- <reason>`"))
+    return found
+
+
+def scan_text(rel: str, text: str) -> tuple[list[str], list[str]]:
+    """(report lines, exempted-line notes) for one file's text."""
+    report, exempted = [], []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        lineno = i + 1
+        exempt, _ = allowed(line)
+        if exempt:
+            exempted.append(f"{rel}:{lineno}: allow {', '.join(sorted(exempt))}")
+        for rule, match in hits(line):
+            report.append(f"{rel}:{lineno}: [{rule}] {match}")
+        if i + 1 == len(lines):
+            continue
+        nxt = lines[i + 1]
+        if not line.strip() or not nxt.strip():
+            continue
+        joined = LEADER.sub("", line).rstrip() + " " + LEADER.sub("", nxt).strip()
+        single = set(raw_hits(line)) | set(raw_hits(nxt))
+        skip = exempt | allowed(nxt)[0]
+        for rule, match in raw_hits(joined):
+            if (rule, match) in single or rule in skip:
+                continue
+            report.append(f"{rel}:{lineno}-{lineno + 1}: [{rule}] {match}")
+    return report, exempted
 
 
 def tracked() -> list[str]:
@@ -97,8 +188,8 @@ def tracked() -> list[str]:
     return [p for p in out.decode().split("\0") if p]
 
 
-def scan(paths: list[str]) -> list[str]:
-    report = []
+def scan(paths: list[str]) -> tuple[list[str], list[str]]:
+    report, exempted = [], []
     for rel in paths:
         if any(p.search(rel) for p in EXCLUDE):
             continue
@@ -106,14 +197,18 @@ def scan(paths: list[str]) -> list[str]:
             text = (ROOT / rel).read_text(encoding="utf-8")
         except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
             continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            for rule, match in hits(line):
-                report.append(f"{rel}:{lineno}: [{rule}] {match}")
-    return report
+        r, e = scan_text(rel, text)
+        report += r
+        exempted += e
+    return report, exempted
 
 
 def main() -> int:
-    report = scan(tracked())
+    report, exempted = scan(tracked())
+    if exempted:
+        print(f"check-public-info: {len(exempted)} exempted line(s):")
+        for line in exempted:
+            print(f"  {line}")
     for line in report:
         print(line)
     if report:
