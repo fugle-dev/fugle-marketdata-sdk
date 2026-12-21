@@ -31,8 +31,12 @@ package, jump to section 2.
 This SDK aims to be a near drop-in replacement for the original Fugle market
 data SDKs:
 
-- **`fugle-marketdata`** (PyPI, last release 2.7.0) — pure-Python implementation
-- **`@fugle/marketdata`** (npm, last release 1.7.0) — pure-JS implementation
+- **`fugle-marketdata`** (PyPI, 2.x) — pure-Python implementation
+- **`@fugle/marketdata`** (npm, 1.x) — pure-JS implementation
+
+This guide compares 3.0 with 2.8.0 / 1.8.0, the latest 2.x / 1.x releases
+when it was written. A later 2.8.x / 1.8.x release does not change the
+comparison.
 
 The biggest change is that this SDK is built on a shared **Rust core** with
 PyO3 + napi-rs bindings, so you get a single behaviour across languages and
@@ -582,6 +586,23 @@ client.futopt.historical.candles("TXF", contract_month="1!", timeframe="D")
 client.futopt.historical.candles(product="TXF", contract_month="1!", timeframe="D")
 ```
 
+2.8.0 / 1.8.0 already followed this contract. Their futopt historical
+parameters work in 3.0 under the same names:
+
+| 2.8.0 / 1.8.0 | Python 3.0 | Node 3.0 |
+|---|---|---|
+| `daily(product=...)` / `daily({ product })` | ✅ also the first positional argument | ✅ also the first positional argument |
+| `symbol` on `daily`, deprecated in 2.8.0 / 1.8.0 | ✅ `symbol=`, no warning (2.8.0 gave none either) | ✅ `{ symbol }`, no warning; unlike 1.8.0's types, 3.0's do not mark it `@deprecated` |
+| `product` and `symbol` both given on `daily` | ❌ `TypeError` (`daily() got multiple values for product (also passed as 'symbol')`); 2.8.0 used `product` | ❌ rejects with error code 1005 (`both name the path param`); 1.8.0 used `product` (its types already refused the pair) |
+| `contractMonth` on `daily` / `candles` | ✅ `contractMonth=` or `contract_month=` | ✅ |
+| `session: 'afterhours'` on `daily` / `candles` | ✅ `session="afterhours"` or `after_hours=True` | ✅ |
+| `strikePrice` / `callPut` on `candles` (options only, give both) | ✅ `strikePrice=` / `callPut=` or `strike_price=` / `call_put=` | ✅ in the params object; the positional form has no slot for them |
+
+The UniFFI bindings take the same parameters: Go's `FutOptHistoricalCandlesParams`
+has `StrikePrice` / `CallPut` and both params records have `ContractMonth`;
+C#'s `HistoricalCandlesRequest` has `StrikePrice` / `CallPut` and
+`DailyRequest` has `ContractMonth`.
+
 #### 11. Node WebSocket `connect()` rejects while already connected, and waits during a reconnect
 
 The legacy Node SDK let you call `connect()` on a connected client: it opened
@@ -939,11 +960,11 @@ error, synchronously, as before.
 The 2.x / 1.x factories and product clients exposed the pieces they were
 built from. 3.0 builds them in the Rust core, so these members do not exist
 and using one raises `AttributeError` (Python) or `TypeError: … is not a
-function` / `undefined` (Node). In Node 1.7.0 they were not public API —
+function` / `undefined` (Node). In Node 1.8.0 they were not public API —
 `getClient` is `private` and `options` / `request` are `protected` in its
 TypeScript types — so only plain JavaScript could reach them at run time:
 
-| Legacy member | Python 2.7.0 | Node 1.7.0 | In 3.0 |
+| Legacy member | Python 2.8.0 | Node 1.8.0 | In 3.0 |
 |---|---|---|---|
 | `get_client('stock' \| 'futopt')` / `getClient(...)` on `RestClient` and `WebSocketClient` | public | TS-private; JS run time only | the `.stock` / `.futopt` properties (see below) |
 | Generic `request(path, **params)` / `request(endpoint, params)` | public, on each endpoint group: `stock.{intraday,historical,snapshot,technical,ownership,corporate_actions}`, `futopt.{intraday,historical}` | TS-protected, on the product clients `stock` / `futopt`; JS run time only | call the named method (`client.stock.intraday.quote(symbol="2330")`); see below for endpoints without one |
@@ -968,7 +989,7 @@ Code written against a 3.0 release candidate that read `ws.stock` twice to
 get two connections (`a = ws.stock; b = ws.stock`) now gets one client
 twice. For two connections, create two `WebSocketClient`s.
 
-Every endpoint the 2.7.0 / 1.7.0 clients had a method for has one in 3.0,
+Every endpoint the 2.8.0 / 1.8.0 clients had a method for has one in 3.0,
 with the same name. `request()` was only needed for a path the SDK had no
 method for. 3.0 has no generic escape hatch for that; call the REST API
 directly with the same credentials header:
@@ -1304,7 +1325,12 @@ import marketdata "github.com/fugle-dev/fugle-marketdata-go"
 
 client, err := marketdata.NewFugleRestClient(
     marketdata.WithApiKey("your-api-key"),
-    marketdata.WithReconnectOptions(marketdata.ReconnectOptions{
+)
+
+// Reconnect and health check options apply to the WebSocket client
+ws, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithReconnect(marketdata.ReconnectConfig{
         MaxAttempts:    10,
         InitialDelayMs: 2000,
     }),
@@ -1315,7 +1341,12 @@ client, err := marketdata.NewFugleRestClient(
 
 1. Replace `NewRestClientWithApiKey(key)` with `NewFugleRestClient(WithApiKey(key))`
 2. Replace `NewRestClientWithBearerToken(token)` with `NewFugleRestClient(WithBearerToken(token))`
-3. (Optional) Add `WithReconnectOptions()` and `WithHealthCheckOptions()` functional options
+3. (Optional) Add `WithReconnect(ReconnectConfig{...})` and `WithHealthCheck(HealthCheckConfig{...})` to the WebSocket client
+4. `NewStreamingClient` and `NewStreamingClientWithEndpoint` are removed
+   before Go 1.0.0. Create the WebSocket client with
+   `NewFugleWebSocketClient(WithApiKey(key))`, adding
+   `WithEndpoint(WebSocketEndpointFutOpt)` for futures and options and
+   `WithChannelBuffer(n)` for the old `bufferSize` argument
 
 ---
 
