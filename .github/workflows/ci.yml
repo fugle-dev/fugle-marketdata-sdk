@@ -93,6 +93,8 @@ jobs:
           node-version: '22'
       - run: pip install pyyaml==6.0.3
       - run: python3 scripts/test_check_ci_coverage.py
+      # The script `make gen-go` runs on uniffi-bindgen-go's output (#340).
+      - run: python3 scripts/test_patch_go_bindings.py
       - run: python3 scripts/check-ci-coverage.py
       # Each published package ships copies of the root license files: crates
       # package only their own directory, and neither PEP 639 nor npm `files`
@@ -426,6 +428,15 @@ jobs:
         env:
           CGO_ENABLED: '1'
         run: go test -short ./...
+
+      # checkptr rejects a non-pointer value held in a pointer type, the way
+      # the WebSocketListener handle used to be passed (#340). Without it
+      # that bug crashed only when a stack move hit the cgo call.
+      - name: Go tests (checkptr)
+        working-directory: bindings/go/marketdata
+        env:
+          CGO_ENABLED: '1'
+        run: go test -short -gcflags=-d=checkptr ./...
 
       # The benchmark implements WebSocketListener directly, so an interface
       # change breaks it; nothing else compiles it. It needs the compiled SDK

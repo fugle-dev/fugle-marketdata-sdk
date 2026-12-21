@@ -282,15 +282,20 @@ jobs:
           go-version: '1.21'
 
       - name: Build UniFFI library
-        run: cargo build -p marketdata-uniffi
+        run: cargo build --release -p marketdata-uniffi
 
       - name: Run Go structural tests
-        working-directory: bindings/go
+        working-directory: bindings/go/marketdata
         run: go test -v -short ./...
+
+      # See ci.yml: checkptr catches a non-pointer passed as a pointer (#340).
+      - name: Run Go structural tests (checkptr)
+        working-directory: bindings/go/marketdata
+        run: go test -v -short -gcflags=-d=checkptr ./...
 
       - name: Run Go integration tests (main branch only with API key)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        working-directory: bindings/go
+        working-directory: bindings/go/marketdata
         env:
           FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
         run: go test -v ./...

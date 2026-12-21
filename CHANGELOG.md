@@ -21,6 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer installs a process default itself, so a host that calls
   `install_default` after the SDK has started does not panic.
 
+### Fixed
+
+- **Go**: creating a WebSocket client could end the process with `fatal
+  error: invalid pointer found on stack`, and always did under `-race`,
+  `-msan`, `-asan` or `-gcflags=-d=checkptr` (`checkptr: pointer arithmetic
+  computed bad pointer value`). The generated code passed the listener's
+  handle (a small integer) to Rust as an `unsafe.Pointer`, which the runtime
+  rejects when it moves the goroutine's stack. It is now passed as
+  `uintptr_t`; the public API, the C ABI and the Rust side are unchanged.
+  REST clients were not affected (#340).
+
 ### Security
 
 Locked dependencies with published advisories are updated, so release
@@ -40,6 +51,11 @@ artifacts built from `Cargo.lock` no longer contain them:
   Python 3.8 for `actions/setup-python` (#337).
 - CI: the macOS wheel builds in `build-python.yml` run on `macos-latest`;
   GitHub no longer offers the `macos-14` runner (#337).
+- CI: the Go tests also run with `-gcflags=-d=checkptr` in `ci.yml` and
+  `test.yml`, which rejects a non-pointer passed as a pointer on every run
+  instead of only when a stack move happens to hit it (#340). `test.yml`'s Go
+  job now runs in `bindings/go/marketdata` (it pointed at `bindings/go`, which
+  has no `go.mod`) and builds the library with `--release`, where cgo links it.
 
 ## [Bindings 3.0.0-rc.14 / core 0.9.0-rc.12 / uniffi 0.2.0-rc.12] - 2026-10-07
 

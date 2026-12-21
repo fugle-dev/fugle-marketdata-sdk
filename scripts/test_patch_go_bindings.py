@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Tests for scripts/patch-go-bindings.py.
+
+Run with either of:
+
+    python3 scripts/test_patch_go_bindings.py
+    python3 -m pytest scripts/test_patch_go_bindings.py
+
+Every test writes a cut-down copy of the generated marketdata_uniffi.go / .h
+to a temp directory, so nothing here touches the real tree.
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().with_name("patch-go-bindings.py")
+spec = importlib.util.spec_from_file_location("patch_go_bindings", SCRIPT)
+pgb = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = pgb
+spec.loader.exec_module(pgb)
+
+LOWER_DEF = """\
+func (c FfiConverterWebSocketListener) Lower(value WebSocketListener) unsafe.Pointer {
+	pointer := unsafe.Pointer(uintptr(c.handleMap.insert(value)))
+	return pointer
+}
+
+func (c FfiConverterWebSocketListener) Read(reader io.Reader) WebSocketListener {
+	return c.Lift(unsafe.Pointer(uintptr(readUint64(reader))))
+}
+"""
+
+
+def go_source(calls: int) -> str:
+    call = "\treturn C.uniffi_fn_new_%d(FfiConverterWebSocketListenerINSTANCE.Lower(listener), _uniffiStatus)\n"
+    return "package marketdata_uniffi\n\n" + "".join(call % i for i in range(calls)) + "\n" + LOWER_DEF
+
+
+def h_source(sites: int) -> str:
+    decl = "void* uniffi_fn_new_%d(RustBuffer api_key, void* listener, RustCallStatus *out_status);\n"
+    # A `void* ptr` that is not the listener must survive.
+    return "void* uniffi_fn_clone(void* ptr, RustCallStatus *out_status);\n" + "".join(decl % i for i in range(sites))
+
+
+class PatchTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def write(self, go: str, h: str) -> None:
+        (self.dir / pgb.GO_FILE).write_text(go, encoding="utf-8")
+        (self.dir / pgb.H_FILE).write_text(h, encoding="utf-8")
+
+    def read(self) -> tuple[str, str]:
+        return (
+            (self.dir / pgb.GO_FILE).read_text(encoding="utf-8"),
+            (self.dir / pgb.H_FILE).read_text(encoding="utf-8"),
+        )
+
+    def run_main(self) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = pgb.main(["patch-go-bindings.py", str(self.dir)])
+        return code, err.getvalue()
+
+    def test_patches_header_and_lower(self) -> None:
+        self.write(go_source(3), h_source(3))
+        code, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        go, h = self.read()
+
+        self.assertEqual(h.count("uintptr_t listener,"), 3)
+        self.assertNotIn("void* listener", h)
+        self.assertIn("void* uniffi_fn_clone(void* ptr,", h)
+
+        self.assertIn("Lower(value WebSocketListener) C.uintptr_t {", go)
+        self.assertIn("pointer := C.uintptr_t(c.handleMap.insert(value))", go)
+        self.assertNotIn(pgb.LEFTOVER, go)
+        # Read lifts a real Arc address and stays as generated.
+        self.assertIn("c.Lift(unsafe.Pointer(uintptr(readUint64(reader))))", go)
+
+    def test_count_mismatch_fails_and_writes_nothing(self) -> None:
+        cases = {
+            "header has fewer listener params": (go_source(3), h_source(2), "expected 3 `void* listener,`"),
+            "header has more listener params": (go_source(2), h_source(3), "expected 2 `void* listener,`"),
+            "no Lower call": (go_source(0), h_source(0), "expected at least 1"),
+            "Lower body changed": (
+                go_source(1).replace("unsafe.Pointer(uintptr(c.handleMap.insert(value)))", "c.handleMap.insert(value)"),
+                h_source(1),
+                "expected 1 `pointer := unsafe.Pointer",
+            ),
+            "Lower defined twice": (go_source(1) + LOWER_DEF, h_source(1), "expected 1 `func (c FfiConverterWebSocketListener) Lower"),
+        }
+        for name, (go, h, message) in cases.items():
+            with self.subTest(name):
+                self.write(go, h)
+                code, err = self.run_main()
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+                self.assertEqual(self.read(), (go, h))
+
+    def test_write_failure_replaces_nothing(self) -> None:
+        go, h = go_source(2), h_source(2)
+        self.write(go, h)
+        real_mkstemp = pgb.tempfile.mkstemp
+        calls = 0
+
+        def mkstemp(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("disk full")
+            return real_mkstemp(*args, **kwargs)
+
+        with unittest.mock.patch.object(pgb.tempfile, "mkstemp", mkstemp):
+            with self.assertRaises(OSError):
+                pgb.patch(self.dir)
+        self.assertEqual(self.read(), (go, h))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted([pgb.GO_FILE, pgb.H_FILE]))
+
+    def test_already_patched_fails(self) -> None:
+        self.write(go_source(2), h_source(2))
+        self.assertEqual(self.run_main()[0], 0)
+        patched = self.read()
+
+        code, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("found 0", err)
+        self.assertEqual(self.read(), patched)
+
+
+if __name__ == "__main__":
+    unittest.main()
