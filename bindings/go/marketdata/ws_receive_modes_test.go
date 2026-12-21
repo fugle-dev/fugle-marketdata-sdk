@@ -22,11 +22,20 @@ type recordingListener struct {
 	connected     atomic.Int32
 	authenticated atomic.Int32
 	messages      atomic.Int32
+	data          atomic.Int32
 }
 
 func (l *recordingListener) OnConnected()                     { l.connected.Add(1) }
 func (l *recordingListener) OnAuthenticated(dataJson *string) { l.authenticated.Add(1) }
-func (l *recordingListener) OnMessage(message StreamMessage)  { l.messages.Add(1) }
+
+// OnMessage also receives the server's `authenticated` frame, queued after
+// OnAuthenticated (#68), so data frames are counted on their own.
+func (l *recordingListener) OnMessage(message StreamMessage) {
+	l.messages.Add(1)
+	if message.Event == "data" {
+		l.data.Add(1)
+	}
+}
 
 const testDataFrame = `{"event":"data","channel":"trades","symbol":"2330","id":"x","data":{"price":1}}`
 
@@ -96,7 +105,7 @@ func TestReceiveModes_ListenerModeDeliversToListener(t *testing.T) {
 	}
 	waitUntil(t, func() bool { return listener.authenticated.Load() == 1 }, "OnAuthenticated not called")
 	srv.sendToAll(testDataFrame)
-	waitUntil(t, func() bool { return listener.messages.Load() == 1 }, "OnMessage not called")
+	waitUntil(t, func() bool { return listener.data.Load() == 1 }, "OnMessage not called for the data frame")
 	if listener.connected.Load() != 1 {
 		t.Errorf("OnConnected called %d times, want 1", listener.connected.Load())
 	}
@@ -431,7 +440,7 @@ func TestReceiveModes_CloseFromHandlerWhileMainClosesDoesNotDeadlock(t *testing.
 	waitUntil(t, func() bool { return l.disconnected.Load() >= 1 }, "OnDisconnected not called")
 }
 
-// afterCloseListener closes the client in OnAuthenticated and then uses it in
+// afterCloseListener closes the client on the first data frame and then uses it in
 // OnDisconnected, which panics once the client is destroyed.
 type afterCloseListener struct {
 	mockListener
@@ -447,7 +456,12 @@ func (l *afterCloseListener) OnError(info ErrorInfo) {
 	l.errs = append(l.errs, info)
 }
 
-func (l *afterCloseListener) OnAuthenticated(dataJson *string) {
+// OnMessage closes the client on the data frame, which the test sends once
+// Connect() has returned: Close() must not overlap Connect() (see Connect).
+func (l *afterCloseListener) OnMessage(message StreamMessage) {
+	if message.Event != "data" {
+		return
+	}
 	if c := l.client.Load(); c != nil {
 		_ = c.Close()
 	}
@@ -470,6 +484,7 @@ func TestReceiveModes_HandlerUsesClientAfterCloseDoesNotCrash(t *testing.T) {
 	if err := client.Connect(); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
+	srv.sendToAll(testDataFrame)
 	waitUntil(t, func() bool { return l.disconnected.Load() >= 1 }, "OnDisconnected not called")
 	within(t, "Close", func() { _ = client.Close() })
 	waitUntil(t, func() bool {
