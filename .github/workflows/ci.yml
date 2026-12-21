@@ -149,9 +149,13 @@ jobs:
   # code that only breaks there used to reach main unseen (#253). The 3.12
   # job keeps the bare name because "Python binding" is a required status
   # check on main; the other versions get a suffix.
+  #
+  # `ubuntu-latest` is Ubuntu 26.04, which setup-python has no Python 3.8
+  # build for, so the 3.8 row is pinned to `ubuntu-24.04`. Move it back to
+  # `ubuntu-latest` only if setup-python ships 3.8 for the newer image.
   python:
     name: Python binding${{ matrix.python-version != '3.12' && format(' ({0})', matrix.python-version) || '' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.python-version == '3.8' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       # A 3.8 failure must not cancel the required 3.12 job.
       fail-fast: false

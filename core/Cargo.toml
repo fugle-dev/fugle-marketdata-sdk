@@ -65,9 +65,10 @@ futures-util = { workspace = true, optional = true }
 
 # Core-only dependencies (always)
 ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "gzip"] }
-# rustls pinned to ring (pure Rust crypto) to avoid aws-lc-rs pulling in C/NASM
-# via feature unification. Must match ureq's "tls" feature which also uses ring.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# Uses aws-lc-rs: the ring provider is deprecated since rustls 0.23.48 and has no
+# post-quantum key exchange (X25519MLKEM768). default-features is off and the
+# provider is named explicitly so feature unification cannot pull in a second backend.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 # Matches the version tokio-tungstenite's rustls-tls-native-roots feature pulls in,
 # so cargo graph unifies rather than duplicating.
 rustls-native-certs = "0.8"
@@ -92,7 +93,7 @@ metrics = { version = "0.24", optional = true }
 [dev-dependencies]
 flate2 = "1"
 # Test-only CA and server certificates for the HTTPS transport tests.
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs", "pem"] }
 criterion = { version = "0.5", features = ["html_reports", "async_tokio"] }
 tokio-test = "0.4"
 # Async features are required for the existing integration tests + benches.

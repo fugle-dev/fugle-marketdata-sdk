@@ -7,6 +7,7 @@
 use std::sync::{Arc, OnceLock};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
@@ -33,11 +34,16 @@ static PROVIDER_INSTALLED: OnceLock<()> = OnceLock::new();
 static SYSTEM_ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
 static SYSTEM_ROOT_CERTS: OnceLock<Arc<Vec<CertificateDer<'static>>>> = OnceLock::new();
 
+/// The crypto provider used for every TLS config built by this crate (aws-lc-rs).
+fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 fn install_crypto_provider() {
     PROVIDER_INSTALLED.get_or_init(|| {
         // Best-effort: if another crate already installed one, this
         // returns Err and we ignore it. First installer wins.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = (*crypto_provider()).clone().install_default();
     });
 }
 
@@ -85,14 +91,14 @@ fn extra_root_certs(tls: &TlsConfig) -> Result<Vec<CertificateDer<'static>>, Mar
 /// Mirrors [`build_rustls_config`]: the OS trust store plus any extra root CA,
 /// or no verification at all when `accept_invalid_certs` is set. ureq 3 does
 /// not take a rustls `ClientConfig`, so the same policy is expressed through
-/// its own TLS settings, with the ring crypto provider passed explicitly.
+/// its own TLS settings, with the aws-lc-rs crypto provider passed explicitly.
 ///
 /// # Errors
 /// Returns [`MarketDataError::ConfigError`] when the extra root CA PEM is
 /// malformed or not a usable trust anchor.
 pub(crate) fn build_ureq_tls_config(tls: &TlsConfig) -> Result<ureq::tls::TlsConfig, MarketDataError> {
     let builder = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()));
+        .unversioned_rustls_crypto_provider(crypto_provider());
 
     if tls.accept_invalid_certs {
         return Ok(builder.disable_verification(true).build());
@@ -124,7 +130,9 @@ pub fn build_rustls_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, MarketD
     if tls.accept_invalid_certs {
         // DangerousClientConfigBuilder lives inline on the builder since
         // rustls 0.23 (no feature flag required).
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| MarketDataError::ConfigError(format!("TLS protocol versions: {e}")))?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AlwaysTrustVerifier))
             .with_no_client_auth();
@@ -145,7 +153,9 @@ pub fn build_rustls_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, MarketD
         }
     }
 
-    let config = ClientConfig::builder()
+    let config = ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| MarketDataError::ConfigError(format!("TLS protocol versions: {e}")))?
         .with_root_certificates(store)
         .with_no_client_auth();
     Ok(Arc::new(config))
