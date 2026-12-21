@@ -252,12 +252,14 @@ type StreamingClient struct {
 	// events (WithListener); channel is then closed from the start.
 	listenerMode bool
 
-	// closeOnce makes Close() run once; a second call waits for the first.
-	// mu guards closed and lastDisconnect: Close() destroys client, so
-	// LastDisconnect() after it reads the record Close() kept. It is not held
-	// while disconnecting, which waits for the listener.
-	closeOnce      sync.Once
+	// mu guards closing, closed and lastDisconnect: Close() destroys client,
+	// so LastDisconnect() after it reads the record Close() kept. It is not
+	// held while disconnecting, which waits for the listener. closing is set
+	// by the first Close(); later or concurrent calls return at once instead
+	// of waiting for it, so Close() called from a listener (which the first
+	// Close() is waiting for) cannot deadlock.
 	mu             sync.RWMutex
+	closing        bool
 	closed         bool
 	lastDisconnect *DisconnectInfo
 }
@@ -311,7 +313,7 @@ func NewStreamingClientWithEndpoint(apiKey string, endpoint WebSocketEndpoint, b
 func (sc *StreamingClient) Connect() error {
 	if sc.listenerMode {
 		sc.mu.RLock()
-		closed := sc.closed
+		closed := sc.closed || sc.closing
 		sc.mu.RUnlock()
 		if closed {
 			return NewMarketDataErrorClientClosed(ErrorInfo{
@@ -535,17 +537,26 @@ func (sc *StreamingClient) Disconnect() {
 	sc.client.Disconnect()
 }
 
-// Close disconnects, closes all channels and releases the client. Calling it
-// again does nothing. After it, only LastDisconnect(), Close(), and draining
-// Messages()/Errors() may be called.
+// Close disconnects, closes all channels and releases the client. Only the
+// first call does the work and releases the client; a second or concurrent
+// call returns nil at once without waiting for it, so calling Close() from a
+// listener handler does not deadlock. After it, only LastDisconnect(),
+// Close(), and draining Messages()/Errors() may be called.
 func (sc *StreamingClient) Close() error {
-	sc.closeOnce.Do(func() {
-		sc.Disconnect()
-		sc.mu.Lock()
-		defer sc.mu.Unlock()
-		sc.lastDisconnect = sc.client.LastDisconnect()
-		sc.closed = true
-		sc.client.Destroy()
-	})
+	sc.mu.Lock()
+	if sc.closing {
+		sc.mu.Unlock()
+		return nil
+	}
+	sc.closing = true
+	sc.mu.Unlock()
+
+	sc.Disconnect()
+
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.lastDisconnect = sc.client.LastDisconnect()
+	sc.closed = true
+	sc.client.Destroy()
 	return nil
 }

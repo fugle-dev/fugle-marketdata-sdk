@@ -158,7 +158,7 @@ func NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error) {
 	if cfg.listener != nil {
 		ch = NewMessageChannel(1)
 		ch.Close()
-		coreListener = cfg.listener
+		coreListener = &guardedListener{l: cfg.listener}
 	} else {
 		size := 100
 		if cfg.channelBuffer != nil {

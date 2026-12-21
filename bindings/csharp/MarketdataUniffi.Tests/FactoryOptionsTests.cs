@@ -203,6 +203,13 @@ public class FactoryOptionsTests
             () => FugleWebsocketClientFactory.Create(new WebSocketClientOptions { ApiKey = "k", MessageBuffer = 0 }));
     }
 
+    [TestMethod]
+    public void Create_ZeroAuthTimeout_ThrowsAtCreate()
+    {
+        Assert.ThrowsException<ArgumentOutOfRangeException>(
+            () => FugleWebsocketClientFactory.Create(new WebSocketClientOptions { ApiKey = "k", AuthTimeoutMs = 0 }));
+    }
+
     private static WebSocketClientOptions Template(FugleWebsocketClientFactory factory) =>
         (WebSocketClientOptions)typeof(FugleWebsocketClientFactory)
             .GetField("_template", BindingFlags.Instance | BindingFlags.NonPublic)!

@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (callback mode), and without it the client delivers through channels as
   before. The two modes are exclusive: in callback mode `Messages()` and
   `Errors()` are closed from the start, and `Disconnect()` may be followed by
-  `Connect()` on the same client (only `Close()` ends it). Calls that passed
-  `nil` drop it: `NewFugleWebSocketClient(nil, mkt.WithApiKey(k))` becomes
-  `NewFugleWebSocketClient(mkt.WithApiKey(k))`. Every Go constructor
+  `Connect()` on the same client (only `Close()` ends it). Calls that list
+  the options one by one, `NewFugleWebSocketClient(nil, mkt.WithApiKey(k))`,
+  still compile and the `nil` is skipped (drop it when convenient);
+  `NewFugleWebSocketClient(nil, opts...)` no longer compiles and becomes
+  `NewFugleWebSocketClient(opts...)`. Every Go constructor
   (`NewFugleRestClient` and `SetCredentialsWith` too) now skips a `nil`
   option rather than panicking.
 - **Go: invalid WebSocket options are a `ConfigError` (code 1004)** (#333).
@@ -52,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   since `factory.Stock` / `factory.FutureOption` pick it. `SetCredentials`
   on the factory keeps those options: it used to rebuild its template from
   the credential, base URL and versions alone.
+- **Go: a panic in a `WithListener` handler is recovered and logged** (#333)
+  instead of ending the process; that event is lost and later events are
+  delivered. `Close()` called from two places at once (for example a handler
+  and the main goroutine) no longer deadlocks: the second call returns at
+  once while the first releases the client.
 
 ### Fixed
 

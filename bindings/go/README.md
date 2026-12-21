@@ -572,8 +572,9 @@ client, err := mkt.NewFugleWebSocketClient(
 
 With `MessageOverflowDropNewest` (the default), while `WithMessageBuffer`
 messages are unread (`Messages()` is behind), new messages are dropped
-instead of blocking the connection. Drops are reported on `Errors()`, at
-most once per second, and `MessagesDroppedTotal()` returns this
+instead of blocking the connection. Drops are reported at most once per second, on
+`Errors()` in channel mode and on the listener's `OnMessagesDropped` in
+callback mode, and `MessagesDroppedTotal()` returns this
 connection's total (reset on each `Connect()`/reconnect, still readable
 after `Disconnect()`). `MessageOverflowUnbounded` never drops; memory grows for
 as long as the caller lags.
@@ -602,9 +603,18 @@ client, err := mkt.NewFugleWebSocketClient(
 )
 ```
 
-- The handlers run on the SDK's callback thread and should not block. When
-  they are too slow, core drops messages according to `WithMessageBuffer` and
-  `WithMessageOverflow` and counts them (`MessagesDroppedTotal()`).
+- The handlers run on SDK threads, and may be called from more than one at
+  once (a reconnect, or a `Connect()` right after a `Disconnect()` from a
+  handler, can overlap the previous connection's last events), so make them
+  safe for concurrent use and do not block. When they are too slow, core drops
+  messages according to `WithMessageBuffer` and `WithMessageOverflow` and
+  counts them (`MessagesDroppedTotal()`).
+- To end the connection from a handler use `Disconnect()`. `Close()` works
+  too, but afterwards the same handler may still receive that connection's
+  final `OnDisconnected`, where only `LastDisconnect()` and `Close()` may be
+  used. A second or concurrent `Close()` returns at once.
+- A panic in a handler is recovered by the SDK and logged; that event is
+  lost and later events are delivered as usual.
 - `Disconnect()` keeps the client: `Connect()` works again afterwards.
 - After `Close()`, `Connect()` fails with ClientClosed (code 2010).
 - A typed nil listener (`(*T)(nil)`) is not detected.

@@ -160,6 +160,7 @@ func (s *authFrameServer) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	defer writeLocks.Delete(conn)
 	s.mu.Lock()
 	s.conns = append(s.conns, conn)
 	s.mu.Unlock()

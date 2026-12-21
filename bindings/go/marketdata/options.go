@@ -7,7 +7,11 @@ import (
 // Option configures a client (REST or WebSocket)
 type Option func(*clientConfig) error
 
-// clientConfig holds configuration for both REST and WebSocket clients
+// clientConfig holds configuration for both REST and WebSocket clients.
+//
+// When adding a field of interface type, handle it in credentialsFrom the way
+// listener is handled: comparing structs panics on an uncomparable dynamic
+// type.
 type clientConfig struct {
 	apiKey          string
 	bearerToken     string
@@ -189,9 +193,19 @@ func WithAuthTimeout(d time.Duration) Option {
 // exclusive with WithChannelBuffer; combining them is a ConfigError (code
 // 1004), as is a nil l.
 //
-// l runs on the SDK's callback thread, so its handlers should not block. When
-// they are too slow, core drops messages according to WithMessageBuffer and
-// WithMessageOverflow and counts them (MessagesDroppedTotal).
+// l runs on SDK threads, and may be called from more than one at once (a
+// reconnect, or a Connect() right after a Disconnect() from a handler, can
+// overlap the previous connection's last events), so make it safe for
+// concurrent use and do not block. When handlers are too slow, core drops
+// messages according to WithMessageBuffer and WithMessageOverflow and counts
+// them (MessagesDroppedTotal).
+//
+// To end the connection from a handler use Disconnect(). Close() works too,
+// but afterwards the same handler may still receive that connection's final
+// OnDisconnected, where only LastDisconnect() and Close() may be used.
+//
+// A panic in a handler is recovered by the SDK and logged; that event is
+// lost and later events are delivered as usual.
 //
 // Only an untyped nil is caught: a typed nil such as (*T)(nil) is not.
 func WithListener(l WebSocketListener) Option {

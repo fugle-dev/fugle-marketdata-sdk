@@ -6,7 +6,10 @@
 package marketdata_uniffi
 
 import (
+	"bytes"
 	"fmt"
+	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,8 +46,10 @@ func requireConfigError(t *testing.T, name string, err error) {
 
 func TestReceiveModes_NilOptionIsSkippedAndUsesChannelMode(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	// The pre-#333 call shape NewFugleWebSocketClient(nil, opts...) still
-	// compiles: nil is assignable to Option.
+	// The pre-#333 call shape that lists options one by one,
+	// NewFugleWebSocketClient(nil, WithX(...)), still compiles: nil is
+	// assignable to Option. NewFugleWebSocketClient(nil, opts...) does not
+	// (nil is not an Option slice); it becomes opts....
 	client, err := NewFugleWebSocketClient(nil, WithApiKey("the-key"), WithBaseUrl(srv.url()), nil)
 	if err != nil {
 		t.Fatalf("NewFugleWebSocketClient: %v", err)
@@ -249,15 +254,125 @@ func TestReceiveModes_ConcurrentErrorSendersDoNotBlockOrPanic(t *testing.T) {
 	ch := NewMessageChannel(1)
 	l := &channelListener{ch: ch}
 	var wg sync.WaitGroup
+	var sent atomic.Int32
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 100; j++ {
+			for j := 0; j < 1000; j++ {
 				l.OnError(ErrorInfo{Message: "boom"})
+				sent.Add(1)
 			}
 		}()
 	}
+	// Close while the senders are still running.
+	waitUntil(t, func() bool { return sent.Load() >= 100 }, "senders did not start")
+	within(t, "Close", ch.Close)
 	within(t, "concurrent senders", wg.Wait)
-	ch.Close()
+}
+
+// panickyListener panics in OnMessage and counts the other events.
+type panickyListener struct {
+	mockListener
+	connected atomic.Int32
+}
+
+func (l *panickyListener) OnConnected()                    { l.connected.Add(1) }
+func (l *panickyListener) OnMessage(message StreamMessage) { panic("boom from handler") }
+
+func TestGuardedListener_RecoversPanic(t *testing.T) {
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	oldOut, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(writerFunc(func(b []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(b)
+	}))
+	defer func() { log.SetOutput(oldOut); log.SetFlags(oldFlags) }()
+
+	p := &panickyListener{}
+	g := &guardedListener{l: p}
+	g.OnMessage(StreamMessage{})
+	g.OnConnected()
+	if p.connected.Load() != 1 {
+		t.Fatalf("OnConnected forwarded %d times after a panic, want 1", p.connected.Load())
+	}
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if !strings.Contains(out, "OnMessage") || !strings.Contains(out, "boom from handler") {
+		t.Fatalf("log does not name the method and panic value: %q", out)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+
+// closingListener calls client.Close() from OnDisconnected.
+type closingListener struct {
+	mockListener
+	client        atomic.Pointer[StreamingClient]
+	authenticated atomic.Int32
+	disconnected  atomic.Int32
+}
+
+func (l *closingListener) OnAuthenticated(dataJson *string) { l.authenticated.Add(1) }
+func (l *closingListener) OnDisconnected(willReconnect bool) {
+	if c := l.client.Load(); c != nil {
+		_ = c.Close()
+	}
+	l.disconnected.Add(1)
+}
+
+func TestReceiveModes_CloseFromHandlerWhileMainClosesDoesNotDeadlock(t *testing.T) {
+	srv := newAuthFrameServer(t)
+	l := &closingListener{}
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithBaseUrl(srv.url()), WithListener(l))
+	if err != nil {
+		t.Fatalf("NewFugleWebSocketClient: %v", err)
+	}
+	l.client.Store(client)
+	if err := client.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	waitUntil(t, func() bool { return l.authenticated.Load() == 1 }, "OnAuthenticated not called")
+	within(t, "Close", func() { _ = client.Close() })
+	within(t, "second Close", func() { _ = client.Close() })
+}
+
+// afterCloseListener closes the client in OnAuthenticated and then uses it in
+// OnDisconnected, which panics once the client is destroyed.
+type afterCloseListener struct {
+	mockListener
+	client       atomic.Pointer[StreamingClient]
+	disconnected atomic.Int32
+}
+
+func (l *afterCloseListener) OnAuthenticated(dataJson *string) {
+	if c := l.client.Load(); c != nil {
+		_ = c.Close()
+	}
+}
+func (l *afterCloseListener) OnDisconnected(willReconnect bool) {
+	l.disconnected.Add(1)
+	if c := l.client.Load(); c != nil {
+		_ = c.IsConnected()
+	}
+}
+
+func TestReceiveModes_HandlerUsesClientAfterCloseDoesNotCrash(t *testing.T) {
+	srv := newAuthFrameServer(t)
+	l := &afterCloseListener{}
+	client, err := NewFugleWebSocketClient(WithApiKey("the-key"), WithBaseUrl(srv.url()), WithListener(l))
+	if err != nil {
+		t.Fatalf("NewFugleWebSocketClient: %v", err)
+	}
+	l.client.Store(client)
+	if err := client.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	waitUntil(t, func() bool { return l.disconnected.Load() >= 1 }, "OnDisconnected not called")
+	within(t, "Close", func() { _ = client.Close() })
 }

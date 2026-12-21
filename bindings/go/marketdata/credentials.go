@@ -55,8 +55,9 @@ func (_self *RestClient) SetCredentialsWith(opts ...Option) error {
 // authenticated is not authenticated again, so call it before a token
 // expires. A first Connect whose credential is rejected leaves the client
 // usable: set a new credential and Connect again. A rejection during an
-// automatic reconnect ends it, and with it Messages(): create a new client
-// with the new credential to stream again.
+// automatic reconnect ends it, and with it Messages() (callback mode: the
+// listener hears OnDisconnected(false) or OnReconnectFailed): create a new
+// client with the new credential to stream again.
 //
 // Exactly one non-empty credential must be set; otherwise it returns a
 // ConfigError (code 1004) and the current credential is kept. After Close()

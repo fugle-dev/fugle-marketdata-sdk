@@ -61,7 +61,7 @@ namespace FugleMarketData.WebsocketClient
         public static FugleWebsocketClientFactory Create(string sdkToken, WebsocketVersionOptions? versions = null, string? baseUrl = null)
         {
             uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(null, null, sdkToken);
-            return new FugleWebsocketClientFactory(new WebSocketClientOptions { SdkToken = sdkToken, Versions = versions, BaseUrl = baseUrl });
+            return new FugleWebsocketClientFactory(new WebSocketClientOptions { SdkToken = sdkToken, Versions = versions?.Clone(), BaseUrl = baseUrl });
         }
 
         /// <summary>
@@ -74,7 +74,7 @@ namespace FugleMarketData.WebsocketClient
         public static FugleWebsocketClientFactory CreateWithApiKey(string apiKey, WebsocketVersionOptions? versions = null, string? baseUrl = null)
         {
             uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(apiKey, null, null);
-            return new FugleWebsocketClientFactory(new WebSocketClientOptions { ApiKey = apiKey, Versions = versions, BaseUrl = baseUrl });
+            return new FugleWebsocketClientFactory(new WebSocketClientOptions { ApiKey = apiKey, Versions = versions?.Clone(), BaseUrl = baseUrl });
         }
 
         /// <summary>
@@ -88,7 +88,10 @@ namespace FugleMarketData.WebsocketClient
         /// changing <paramref name="options"/> (its <c>Reconnect</c> included)
         /// afterwards has no effect. The core's own lower-bound checks (code 1004)
         /// run when <c>.Stock</c> or <c>.FutureOption</c> is first accessed, not
-        /// here. <see cref="WebSocketClientOptions.MessageOverflow"/> defaults to
+        /// here. When the core rejects these options, the exception thrown on
+        /// the first access of <c>.Stock</c> or <c>.FutureOption</c> is kept and
+        /// every later access throws that same exception: create a new factory
+        /// with correct options. <see cref="WebSocketClientOptions.MessageOverflow"/> defaults to
         /// DropNewest; to drop no message set <see cref="MessageOverflow.Unbounded"/>
         /// (memory is then unbounded while <c>OnMessage</c> lags).
         /// </remarks>
@@ -113,8 +116,8 @@ namespace FugleMarketData.WebsocketClient
                 throw new ArgumentNullException(nameof(options));
             // Validate the copy that is kept, not the caller's object.
             var snapshot = options.Clone();
-            uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(snapshot.ApiKey, snapshot.BearerToken, snapshot.SdkToken);
             FugleMarketData.WebSocketClient.ValidateOptions(snapshot);
+            uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(snapshot.ApiKey, snapshot.BearerToken, snapshot.SdkToken);
             return new FugleWebsocketClientFactory(snapshot);
         }
 
