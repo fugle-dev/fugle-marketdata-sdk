@@ -3081,8 +3081,14 @@ mod disconnect_during_reconnect_tests {
     }
 
     /// `disconnect()` returns promptly, the client is closed with no writer
-    /// left, and no connection is opened afterwards.
-    async fn assert_disconnect_stops_reconnecting(client: &WebSocketClient, accepted: &AtomicUsize) {
+    /// left, and no connection attempt is started afterwards.
+    ///
+    /// Attempts are counted on the client, not as connections the server
+    /// accepted: an attempt `disconnect()` gives up may already have
+    /// completed its TCP handshake, and a busy server task can accept it
+    /// only after `disconnect()` has returned, though the client has closed
+    /// it without sending its auth frame (#365).
+    async fn assert_disconnect_stops_reconnecting(client: &WebSocketClient) {
         let started = Instant::now();
         client.disconnect().await.expect("disconnect");
         let elapsed = started.elapsed();
@@ -3091,9 +3097,10 @@ mod disconnect_during_reconnect_tests {
         assert!(client.is_closed().await);
         assert!(client.write_tx.lock().await.is_none(), "writer sender left");
         assert!(client.writer_handle.lock().await.is_none(), "writer task left");
-        let connections = accepted.load(Ordering::SeqCst);
+        let attempts = || client.waiters.reconnect_attempts.load(Ordering::SeqCst);
+        let started = attempts();
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(accepted.load(Ordering::SeqCst), connections, "connected after disconnect");
+        assert_eq!(attempts(), started, "reconnect attempted after disconnect");
         assert!(client.is_closed().await, "state rewritten after disconnect");
     }
 
@@ -3136,7 +3143,7 @@ mod disconnect_during_reconnect_tests {
         drop_it.send(()).expect("server drops the connection");
         wait_for(&client, |e| matches!(e, ConnectionEvent::Reconnecting { .. }));
 
-        assert_disconnect_stops_reconnecting(&client, &accepted).await;
+        assert_disconnect_stops_reconnecting(&client).await;
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
     }
 
@@ -3150,7 +3157,7 @@ mod disconnect_during_reconnect_tests {
         drop_it.send(()).expect("server drops the connection");
         wait_for(&client, |e| matches!(e, ConnectionEvent::Connected));
 
-        assert_disconnect_stops_reconnecting(&client, &accepted).await;
+        assert_disconnect_stops_reconnecting(&client).await;
         assert_eq!(accepted.load(Ordering::SeqCst), 2);
     }
 
@@ -3160,14 +3167,14 @@ mod disconnect_during_reconnect_tests {
     async fn disconnect_racing_reconnects_returns_promptly() {
         const ROUNDS: u64 = 10;
         for round in 0..ROUNDS {
-            let (url, accepted, drop_it) = server(Later::AuthenticateAndServe).await;
+            let (url, _accepted, drop_it) = server(Later::AuthenticateAndServe).await;
             let client = client(url, Duration::from_millis(100)).await;
             drop_it.send(()).expect("server drops the connection");
             wait_for(&client, |e| matches!(e, ConnectionEvent::Reconnecting { .. }));
             // Spread the call over a reconnect cycle (~100ms backoff).
             tokio::time::sleep(Duration::from_millis(80 + round * 6)).await;
 
-            assert_disconnect_stops_reconnecting(&client, &accepted).await;
+            assert_disconnect_stops_reconnecting(&client).await;
         }
     }
 }

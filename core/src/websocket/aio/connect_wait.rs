@@ -58,6 +58,10 @@ pub(crate) struct ConnectWaiters {
     /// to wait on, once it has released the gate.
     #[cfg(test)]
     pub(crate) claim_released: TestPause,
+    /// Test hook: the number of connection attempts the auto-reconnect has
+    /// started, counted on the client side (#365).
+    #[cfg(test)]
+    pub(crate) reconnect_attempts: std::sync::atomic::AtomicUsize,
 }
 
 /// Test hook: once armed, holds the first caller to reach it until the test
