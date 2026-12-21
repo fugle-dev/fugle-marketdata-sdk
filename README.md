@@ -51,6 +51,9 @@ lists the versions that ship together.
 - [Configuration](docs/configuration.md): WebSocket options, the same in every
   language.
 - [Errors](docs/errors.md): error fields and codes, the same in every language.
+- [Support policy](docs/support-policy.md): supported runtimes and platforms,
+  and how long the legacy SDKs are maintained.
+- [Security policy](SECURITY.md): how to report a vulnerability.
 - [Changelog](CHANGELOG.md).
 - [Development](docs/DEVELOPMENT.md): building and testing from source.
 - API reference for the Fugle market data service:
