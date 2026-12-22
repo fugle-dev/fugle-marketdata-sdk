@@ -217,30 +217,39 @@ jobs:
             if ('$EXPECTED_TAG' === 'next' && t.latest === '$VERSION') { console.error('prerelease leaked onto latest'); process.exit(1); }
           "
 
-      - name: Install from npm
+      # The native addon is an optional dependency in a package of its own. Right
+      # after a publish the registry can serve the main package but not that one
+      # yet, and `npm install` still succeeds, so an attempt only counts once the
+      # addon loads. --prefer-online: npm otherwise reuses the version list of the
+      # previous attempt for 5 minutes.
+      - name: Install from npm, require and construct clients
         shell: bash
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           mkdir smoke && cd smoke && npm init -y >/dev/null
+          cat > check.js <<'JS'
+          const { RestClient, WebSocketClient } = require('@fugle/marketdata');
+          const client = new RestClient({ apiKey: 'smoke-test-token' });
+          if (!client.stock || !client.futopt) throw new Error('missing REST accessors');
+          const ws = new WebSocketClient({ apiKey: 'smoke-test-token' });
+          if (!ws.stock) throw new Error('missing WebSocket accessor');
+          console.log('OK: @fugle/marketdata loads its native addon and constructs clients');
+          JS
+          reason=
           for i in $(seq 1 20); do
-            npm install "@fugle/marketdata@$VERSION" && exit 0
-            echo "Attempt $i failed, retrying in 30s"; sleep 30
+            if ! npm install --prefer-online "@fugle/marketdata@$VERSION"; then
+              reason="npm install failed"
+            elif ! node check.js; then
+              reason="installed, but loading the addon or constructing a client failed"
+              rm -rf node_modules package-lock.json
+            else
+              exit 0
+            fi
+            echo "Attempt $i: $reason, retrying in 30s"; sleep 30
           done
+          echo "::error::@fugle/marketdata@$VERSION: $reason (last of 20 attempts)"
           exit 1
-
-      - name: Require and construct clients
-        working-directory: smoke
-        shell: bash
-        run: |
-          node -e "
-            const { RestClient, WebSocketClient } = require('@fugle/marketdata');
-            const client = new RestClient({ apiKey: 'smoke-test-token' });
-            if (!client.stock || !client.futopt) throw new Error('missing REST accessors');
-            const ws = new WebSocketClient({ apiKey: 'smoke-test-token' });
-            if (!ws.stock) throw new Error('missing WebSocket accessor');
-            console.log('OK: @fugle/marketdata loads its native addon and constructs clients');
-          "
 
   nodejs-alpine:
     name: npm (node:22-alpine, ${{ matrix.os }})
@@ -252,25 +261,34 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
+      # Same retry as the nodejs job, for the same reasons.
       - name: Install from npm, require and construct clients
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           docker run --rm -e VERSION node:22-alpine sh -euc '
             mkdir /smoke && cd /smoke && npm init -y >/dev/null
-            ok=0
+            cat > check.js <<"JS"
+          const { RestClient, WebSocketClient } = require("@fugle/marketdata");
+          const client = new RestClient({ apiKey: "smoke-test-token" });
+          if (!client.stock || !client.futopt) throw new Error("missing REST accessors");
+          if (!new WebSocketClient({ apiKey: "smoke-test-token" }).stock) throw new Error("missing WebSocket accessor");
+          console.log("OK: @fugle/marketdata loads its musl addon and constructs clients");
+          JS
+            reason=
             for i in $(seq 1 20); do
-              if npm install "@fugle/marketdata@$VERSION"; then ok=1; break; fi
-              echo "Attempt $i failed, retrying in 30s"; sleep 30
+              if ! npm install --prefer-online "@fugle/marketdata@$VERSION"; then
+                reason="npm install failed"
+              elif ! node check.js; then
+                reason="installed, but loading the addon or constructing a client failed"
+                rm -rf node_modules package-lock.json
+              else
+                exit 0
+              fi
+              echo "Attempt $i: $reason, retrying in 30s"; sleep 30
             done
-            [ "$ok" = 1 ]
-            node -e "
-              const { RestClient, WebSocketClient } = require(\"@fugle/marketdata\");
-              const client = new RestClient({ apiKey: \"smoke-test-token\" });
-              if (!client.stock || !client.futopt) throw new Error(\"missing REST accessors\");
-              if (!new WebSocketClient({ apiKey: \"smoke-test-token\" }).stock) throw new Error(\"missing WebSocket accessor\");
-              console.log(\"OK: @fugle/marketdata loads its musl addon and constructs clients\");
-            "
+            echo "::error::@fugle/marketdata@$VERSION: $reason (last of 20 attempts)"
+            exit 1
           '
 
   csharp:
@@ -298,11 +316,14 @@ jobs:
           for fw in net8.0 net10.0; do
             dotnet new console --framework "$fw" -o "smoke-$fw"
             pushd "smoke-$fw" >/dev/null
-            # NuGet indexing can take 10-15 minutes after a push.
+            # A pushed version is listed some minutes later. NuGet keeps the version
+            # list it fetched for 30 minutes, longer than this loop, so without
+            # clearing that cache no retry would ever see the new version.
             ok=
             for i in $(seq 1 40); do
               if dotnet add package Fugle.MarketData --version "$VERSION"; then ok=1; break; fi
               echo "Attempt $i failed, retrying in 30s"; sleep 30
+              dotnet nuget locals http-cache --clear
             done
             [[ -n "$ok" ]] || exit 1
             cat > Program.cs <<'CS'
