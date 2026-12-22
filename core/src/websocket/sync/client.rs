@@ -50,10 +50,6 @@ pub struct WebSocketClient {
     /// Held for the duration of each `connect()`, so a concurrent one is
     /// refused rather than opening a second connection (#119).
     connect_gate: ConnectGate,
-    /// Held while a subscribe records its rows and reads whether to send
-    /// them, and while `connect()` reads the recorded rows and becomes
-    /// `Connected`: each row is sent by exactly one of the two (#407).
-    handoff: Mutex<()>,
 }
 
 /// Default drain timeout for [`WebSocketClient::disconnect`] when no
@@ -112,10 +108,13 @@ impl WebSocketClient {
             subscriptions: Arc::new(SubscriptionManager::new()),
             stream,
             write_tx_slot: Mutex::new(None),
+            handoff: Mutex::new(()),
             should_stop: Arc::new(AtomicBool::new(false)),
             abort: AtomicBool::new(false),
             messages_dropped,
             events_dropped,
+            #[cfg(test)]
+            replay_hold: Default::default(),
         });
 
         Self {
@@ -125,7 +124,6 @@ impl WebSocketClient {
             supervisor_handle: Mutex::new(None),
             supervisor_exit_rx: Mutex::new(None),
             connect_gate: ConnectGate::default(),
-            handoff: Mutex::new(()),
         }
     }
 
@@ -297,7 +295,7 @@ impl WebSocketClient {
         // queued before the slot is shared, on a channel with room for all
         // of them, so this thread cannot block on a queue nothing drains yet.
         let (write_rx, failures) = {
-            let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
             // Ids a previous connection issued are stale.
             self.shared.subscriptions.clear_server_ids();
             let frames = frame_resubscribe(self.shared.subscriptions.get_all());
@@ -496,10 +494,7 @@ impl WebSocketClient {
         }
 
         let (json, expanded) = frame_subscribe(sub)?;
-        if self.record(expanded) {
-            self.enqueue_write(json)?;
-        }
-        Ok(())
+        self.record_and_send(expanded, json)
     }
 
     /// Subscribe to a FutOpt-domain stream.
@@ -519,20 +514,65 @@ impl WebSocketClient {
         }
 
         let (json, expanded) = frame_subscribe_futopt(sub)?;
-        if self.record(expanded) {
-            self.enqueue_write(json)?;
-        }
-        Ok(())
+        self.record_and_send(expanded, json)
     }
 
-    /// Record `rows`. `true` when the caller is to send their frame: the
-    /// client is connected, so no `connect()` will (#407).
-    fn record(&self, rows: Vec<SubscribeRequest>) -> bool {
-        let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-        for row in rows {
-            self.shared.subscriptions.subscribe(row);
+    /// Record `rows`, and send `json`, their frame, if the client is
+    /// connected; otherwise the handoff to the next connection sends them
+    /// (#407, #409).
+    fn record_and_send(
+        &self,
+        rows: Vec<SubscribeRequest>,
+        json: String,
+    ) -> Result<(), MarketDataError> {
+        let sender = {
+            let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            for row in rows {
+                self.shared.subscriptions.subscribe(row);
+            }
+            self.connected_sender()
+        };
+        // Sent outside `handoff`: a full queue blocks.
+        match sender {
+            Some(sender) => self.send_recorded(sender, json),
+            None => Ok(()),
         }
-        self.is_connected()
+    }
+
+    /// Send the frame of a change already made to the stored subscriptions,
+    /// on the sender [`connected_sender`](Self::connected_sender) picked. A
+    /// connection lost in between is not an error when another one follows:
+    /// that one is sent the stored subscriptions as they are now (#409).
+    fn send_recorded(
+        &self,
+        sender: Option<mpsc::SyncSender<String>>,
+        json: String,
+    ) -> Result<(), MarketDataError> {
+        let picked = sender.is_some();
+        let Err(e) = send_on(sender, json) else { return Ok(()) };
+        let retries = self
+            .shared
+            .reconnection
+            .lock()
+            .expect("reconnection lock poisoned")
+            .should_reconnect(None, None);
+        let replaced = match *self.shared.state.read().expect("state lock poisoned") {
+            ConnectionState::Closed { .. } => false,
+            // Still to be reported lost: the policy decides what follows.
+            ConnectionState::Connected => retries,
+            // Lost, or being replaced by `reconnect()`.
+            _ => true,
+        };
+        if picked && replaced { Ok(()) } else { Err(e) }
+    }
+
+    /// `None` when not connected, so nothing is to be sent; otherwise what
+    /// the write slot holds. Called under `handoff`, so that it is the
+    /// sender of the connection the state is of.
+    fn connected_sender(&self) -> Option<Option<mpsc::SyncSender<String>>> {
+        self.is_connected().then(|| {
+            self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned").clone()
+        })
     }
 
     /// Unsubscribe by server id or local key.
@@ -561,13 +601,19 @@ impl WebSocketClient {
             return Ok(());
         }
 
-        let wire_ids = unsubscribe_wire_ids(&self.shared.subscriptions, &keys);
-        if wire_ids.is_empty() || !self.is_connected() {
-            return Ok(());
+        // One step with respect to a handoff, so that an id the lost
+        // connection issued is never sent on the next one (#409).
+        let (wire_ids, sender) = {
+            let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            let wire_ids = unsubscribe_wire_ids(&self.shared.subscriptions, &keys);
+            (wire_ids, self.connected_sender())
+        };
+        match sender {
+            Some(sender) if !wire_ids.is_empty() => {
+                self.send_recorded(sender, frame_unsubscribe(wire_ids)?)
+            }
+            _ => Ok(()),
         }
-
-        let json = frame_unsubscribe(wire_ids)?;
-        self.enqueue_write(json)
     }
 
     /// Get all active subscriptions.
@@ -652,9 +698,17 @@ impl WebSocketClient {
         if self.is_closed() {
             return Err(MarketDataError::ClientClosed);
         }
-        // Stop supervisor, drain queue, etc.
+        // Stop supervisor, drain queue, etc. The connection stops reading
+        // `Connected` together with losing its sender, so that a subscribe
+        // from here on is left to the new one instead of failing (#409).
         self.shared.should_stop.store(true, Ordering::SeqCst);
-        *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
+        {
+            let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.is_connected() {
+                self.set_state(ConnectionState::Disconnected);
+            }
+            *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
+        }
         if let Some(handle) = self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take() {
             let _ = handle.join();
         }
@@ -768,14 +822,7 @@ impl WebSocketClient {
             let guard = self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned");
             guard.clone()
         };
-        match sender_clone {
-            Some(tx) => tx.send(json).map_err(|_| MarketDataError::ConnectionError {
-                msg: "Writer queue closed (supervisor exited)".to_string(),
-            }),
-            None => Err(MarketDataError::ConnectionError {
-                msg: "Not connected".to_string(),
-            }),
-        }
+        send_on(sender_clone, json)
     }
 
     fn set_state(&self, new_state: ConnectionState) {
@@ -796,6 +843,25 @@ impl Drop for WebSocketClient {
         }
     }
 }
+
+/// Push `json` onto `sender`, the write slot's content.
+fn send_on(
+    sender: Option<mpsc::SyncSender<String>>,
+    json: String,
+) -> Result<(), MarketDataError> {
+    match sender {
+        Some(tx) => tx.send(json).map_err(|_| MarketDataError::ConnectionError {
+            msg: "Writer queue closed (supervisor exited)".to_string(),
+        }),
+        None => Err(MarketDataError::ConnectionError {
+            msg: "Not connected".to_string(),
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "handoff_tests.rs"]
+mod handoff_tests;
 
 #[cfg(test)]
 mod tests {

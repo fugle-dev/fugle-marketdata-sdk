@@ -40,16 +40,16 @@ pub(crate) struct ConnectWaiters {
     notify: Notify,
     /// Set from the moment the dispatch loop loses its connection until a
     /// reconnect has queued its replay or the dispatch task ends. The state
-    /// is already `Connected` before the replay is queued, so `Connected`
-    /// alone does not mean the reconnect is done.
+    /// is still the lost connection's `Connected` when this is set, so
+    /// `Connected` alone does not mean the reconnect is done.
     reconnecting: AtomicBool,
     /// How the last automatic reconnect ended, if it gave up. Cleared when a
     /// reconnect or a fresh `connect()` starts.
     end: Mutex<Option<ReconnectEnd>>,
-    /// Test hook: held by a test to keep a reconnect between installing its
-    /// connection and queuing its replay.
+    /// Test hook: an automatic reconnect that authenticated, before it
+    /// hands the stored subscriptions over to its new connection.
     #[cfg(test)]
-    pub(crate) replay_hold: tokio::sync::Mutex<()>,
+    pub(crate) replay_hold: TestPause,
     /// Test hook: a `connect()` that found no dispatch task, before it
     /// claims the connect gate.
     #[cfg(test)]

@@ -37,6 +37,7 @@ pub(crate) fn retire_writer(generation: &WriterGeneration) {
 }
 
 /// [`start_writer_with`] on an empty channel.
+#[cfg(test)]
 pub(crate) async fn start_writer(
     sink: WsSink,
     ws_sink: &Arc<Mutex<Option<WsSink>>>,
@@ -69,7 +70,7 @@ pub(crate) fn write_queue(queued: usize) -> (tokio_mpsc::Sender<String>, tokio_m
 /// new sender, the receiver of the new writer's failed write for its
 /// dispatch loop, and what `queue` returned.
 ///
-/// `queue` makes the outbound channel (see [`start_writer`]): it runs once
+/// `queue` makes the outbound channel (see [`write_queue`]): it runs once
 /// the previous writer is gone, before the sender is published and before
 /// the writer is spawned, with nothing awaited in between. What it puts on
 /// the channel is therefore written first, and only after it has returned.

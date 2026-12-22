@@ -1,0 +1,322 @@
+//! `subscribe()` / `unsubscribe()` while a reconnect hands the stored
+//! subscriptions over to its new connection (#409).
+
+use super::*;
+use crate::websocket::channels::StockSubscription;
+use crate::websocket::StreamItem;
+use crate::AuthRequest;
+use std::collections::HashMap;
+use std::net::{Shutdown, TcpListener, TcpStream};
+use tungstenite::Message;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// One connection of [`Server`]: the frames read after authentication, and
+/// its socket, shut down to drop it.
+struct Connection {
+    frames: Vec<String>,
+    socket: TcpStream,
+}
+
+/// Once set, the next connection to read a text frame reads nothing further,
+/// a Close included, until the test sends on the channel.
+type ReadHold = Arc<Mutex<Option<mpsc::Receiver<()>>>>;
+
+/// Authenticates every connection, records what each one sends and acks each
+/// single-symbol subscribe with the id `c{connection}-{symbol}`.
+struct Server {
+    url: String,
+    log: Arc<Mutex<Vec<Connection>>>,
+    read_hold: ReadHold,
+}
+
+impl Server {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("ws://{}", listener.local_addr().expect("addr"));
+        let log: Arc<Mutex<Vec<Connection>>> = Arc::default();
+        let read_hold = ReadHold::default();
+        let (accepted, hold) = (Arc::clone(&log), Arc::clone(&read_hold));
+        thread::spawn(move || {
+            for tcp in listener.incoming() {
+                let tcp = tcp.expect("accept");
+                let index = {
+                    let mut log = accepted.lock().unwrap();
+                    let socket = tcp.try_clone().expect("clone");
+                    log.push(Connection { frames: Vec::new(), socket });
+                    log.len() - 1
+                };
+                let (log, hold) = (Arc::clone(&accepted), Arc::clone(&hold));
+                thread::spawn(move || {
+                    let Ok(mut ws) = tungstenite::accept(tcp) else { return };
+                    let _ = ws.read(); // auth
+                    let _ = ws.send(Message::Text(r#"{"event":"authenticated"}"#.into()));
+                    loop {
+                        let text = match ws.read() {
+                            Ok(Message::Text(text)) => text,
+                            Ok(_) => continue,
+                            Err(_) => return,
+                        };
+                        log.lock().unwrap()[index].frames.push(text.to_string());
+                        let frame: serde_json::Value = serde_json::from_str(&text).expect("json");
+                        let symbol = frame["data"]["symbol"].as_str();
+                        if let (Some("subscribe"), Some(symbol)) = (frame["event"].as_str(), symbol) {
+                            let ack = format!(
+                                r#"{{"event":"subscribed","data":{{"id":"c{index}-{symbol}","channel":"trades","symbol":"{symbol}"}}}}"#
+                            );
+                            let _ = ws.send(Message::Text(ack.into()));
+                        }
+                        let held = hold.lock().unwrap().take();
+                        if let Some(resume) = held {
+                            let _ = resume.recv();
+                        }
+                    }
+                });
+            }
+        });
+        Self { url, log, read_hold }
+    }
+
+    fn drop_connection(&self, index: usize) {
+        let _ = self.log.lock().unwrap()[index].socket.shutdown(Shutdown::Both);
+    }
+
+    fn frames(&self, index: usize) -> Vec<String> {
+        self.log.lock().unwrap().get(index).map(|c| c.frames.clone()).unwrap_or_default()
+    }
+
+    fn connections(&self) -> usize {
+        self.log.lock().unwrap().len()
+    }
+
+    /// How often connection `index` was asked to subscribe each symbol.
+    fn subscribed(&self, index: usize) -> HashMap<String, usize> {
+        let mut counts = HashMap::new();
+        for text in self.frames(index) {
+            let frame: serde_json::Value = serde_json::from_str(&text).expect("json");
+            if frame["event"] != "subscribe" {
+                continue;
+            }
+            let data = &frame["data"];
+            let batch = data["symbols"].as_array().into_iter().flatten();
+            for symbol in batch.chain(std::iter::once(&data["symbol"])).filter_map(|s| s.as_str()) {
+                *counts.entry(symbol.to_string()).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
+    fn wait_subscribed(&self, index: usize, symbol: &str) {
+        let deadline = Instant::now() + WAIT;
+        while !self.subscribed(index).contains_key(symbol) {
+            assert!(Instant::now() < deadline, "{symbol} not subscribed on connection {index}");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+fn connected(server: &Server) -> Arc<WebSocketClient> {
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let delay = Duration::from_millis(100);
+    let reconnection = ReconnectionConfig::new(100, delay, delay).expect("valid");
+    let client = Arc::new(WebSocketClient::with_reconnection_config(config, reconnection));
+    client.connect().expect("connect");
+    client
+}
+
+fn wait_for(client: &WebSocketClient, wanted: impl Fn(&StreamItem) -> bool) {
+    let receiver = client.stream_receiver();
+    loop {
+        let item = receiver.receive_timeout(WAIT).expect("stream").expect("item in time");
+        if wanted(&item) {
+            break;
+        }
+    }
+}
+
+fn authenticated(item: &StreamItem) -> bool {
+    matches!(item, StreamItem::Event(ConnectionEvent::Authenticated { .. }))
+}
+
+fn subscribe(client: &WebSocketClient, symbol: &str) {
+    client
+        .subscribe(StockSubscription::new(Channel::Trades, symbol))
+        .expect("subscribe");
+}
+
+fn once(symbols: &[&str]) -> HashMap<String, usize> {
+    symbols.iter().map(|s| (s.to_string(), 1)).collect()
+}
+
+#[test]
+fn subscribe_during_the_reconnect_handoff_is_sent_once() {
+    let server = Server::start();
+    let client = connected(&server);
+    wait_for(&client, authenticated);
+    subscribe(&client, "2330");
+    server.wait_subscribed(0, "2330");
+
+    let (reached, resume) = client.shared.replay_hold.arm();
+    server.drop_connection(0);
+    reached.recv_timeout(WAIT).expect("held");
+    subscribe(&client, "2317");
+    resume.send(()).expect("resume");
+
+    wait_for(&client, authenticated);
+    subscribe(&client, "2454");
+    server.wait_subscribed(1, "2454");
+    assert_eq!(server.subscribed(1), once(&["2330", "2317", "2454"]), "{:?}", server.frames(1));
+    client.force_close().expect("force_close");
+}
+
+/// The key is not replayed, or is cancelled once its ack arrives.
+#[test]
+fn unsubscribe_during_the_reconnect_handoff_leaves_nothing_subscribed() {
+    let server = Server::start();
+    let client = connected(&server);
+    subscribe(&client, "2330");
+    wait_for(&client, |item| {
+        matches!(item, StreamItem::Message(message) if message.event == "subscribed")
+    });
+
+    let (reached, resume) = client.shared.replay_hold.arm();
+    server.drop_connection(0);
+    reached.recv_timeout(WAIT).expect("held");
+    client.unsubscribe(["trades:2330"]).expect("unsubscribe");
+    resume.send(()).expect("resume");
+
+    wait_for(&client, authenticated);
+    subscribe(&client, "2454");
+    server.wait_subscribed(1, "2454");
+    if server.subscribed(1).contains_key("2330") {
+        // Replayed before the unsubscribe: cancelled when its ack arrives.
+        let deadline = Instant::now() + WAIT;
+        while !server.frames(1).iter().any(|f| f.contains("c1-2330")) {
+            assert!(Instant::now() < deadline, "{:?}", server.frames(1));
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let frames = server.frames(1);
+    assert!(!frames.iter().any(|f| f.contains("c0-2330")), "{frames:?}");
+    client.force_close().expect("force_close");
+}
+
+/// `reconnect()` waits for the old connection to close; a subscribe made
+/// meanwhile is recorded for the new one instead of failing.
+#[test]
+fn subscribe_while_reconnect_closes_the_old_connection_is_sent_once() {
+    let server = Server::start();
+    let client = connected(&server);
+    let (resume, held) = mpsc::channel();
+    *server.read_hold.lock().unwrap() = Some(held);
+    subscribe(&client, "2330");
+    server.wait_subscribed(0, "2330");
+
+    let reconnecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.reconnect())
+    };
+    // The old writer's sender is gone; the close waits for the server.
+    let deadline = Instant::now() + WAIT;
+    while client.shared.write_tx_slot.lock().unwrap().is_some() {
+        assert!(Instant::now() < deadline, "reconnect() has not started");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let during = client.subscribe(StockSubscription::new(Channel::Trades, "2317"));
+    resume.send(()).expect("resume");
+    reconnecting.join().expect("thread").expect("reconnect");
+    during.expect("subscribe during reconnect()");
+
+    subscribe(&client, "2454");
+    server.wait_subscribed(1, "2454");
+    assert_eq!(server.subscribed(1), once(&["2330", "2317", "2454"]), "{:?}", server.frames(1));
+    client.force_close().expect("force_close");
+}
+
+/// A connection lost between picking its sender and sending: another
+/// connection re-sends the subscription, so only without one is it an error.
+#[test]
+fn a_lost_connection_fails_a_subscribe_only_when_none_follows() {
+    let server = Server::start();
+    let delay = Duration::from_millis(100);
+    for (reconnection, restored) in
+        [(ReconnectionConfig::new(5, delay, delay).expect("valid"), true), (ReconnectionConfig::disabled(), false)]
+    {
+        let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+        let client = WebSocketClient::with_reconnection_config(config, reconnection);
+        client.connect().expect("connect");
+        // The owner thread is gone and the loss not reported yet.
+        let (dead, _) = mpsc::sync_channel(1);
+        *client.shared.write_tx_slot.lock().unwrap() = Some(dead);
+
+        let sent = client.subscribe(StockSubscription::new(Channel::Trades, "2330"));
+        assert_eq!(sent.is_ok(), restored, "{sent:?}");
+        client.force_close().expect("force_close");
+    }
+}
+
+/// Subscribing without pause across several reconnects: none fails, and each
+/// connection is sent every subscription exactly once.
+#[test]
+fn concurrent_subscribes_across_reconnects_are_each_sent_once() {
+    const ROUNDS: usize = 8;
+    let server = Server::start();
+    let client = connected(&server);
+    // Written by the test to stop every subscriber at once.
+    let gate = Arc::new(RwLock::new(()));
+    let done: Arc<Mutex<Vec<String>>> = Arc::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let workers: Vec<_> = (0..3)
+        .map(|worker| {
+            let (client, gate, done, stop) =
+                (Arc::clone(&client), Arc::clone(&gate), Arc::clone(&done), Arc::clone(&stop));
+            thread::spawn(move || {
+                for i in 0.. {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let symbol = format!("w{worker}-{i}");
+                    let running = gate.read().unwrap_or_else(PoisonError::into_inner);
+                    subscribe(&client, &symbol);
+                    done.lock().unwrap().push(symbol);
+                    drop(running);
+                    thread::sleep(Duration::from_millis(2));
+                }
+            })
+        })
+        .collect();
+
+    for round in 0..=ROUNDS {
+        let deadline = Instant::now() + WAIT;
+        while server.connections() <= round || !client.is_connected() {
+            assert!(Instant::now() < deadline, "not reconnected");
+            thread::sleep(Duration::from_millis(2));
+        }
+        thread::sleep(Duration::from_millis(30));
+
+        let quiet = gate.write().unwrap_or_else(PoisonError::into_inner);
+        let expected = done.lock().unwrap().clone();
+        let deadline = Instant::now() + WAIT;
+        let counts = loop {
+            let counts = server.subscribed(round);
+            if expected.iter().all(|symbol| counts.contains_key(symbol)) {
+                break counts;
+            }
+            assert!(Instant::now() < deadline, "connection {round} is missing subscriptions");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let repeated: Vec<_> = counts.iter().filter(|(_, count)| **count != 1).collect();
+        assert!(repeated.is_empty(), "connection {round}: {repeated:?}");
+        assert_eq!(counts.len(), expected.len(), "connection {round}");
+        drop(quiet);
+        if round < ROUNDS {
+            server.drop_connection(round);
+        }
+    }
+
+    stop.store(true, Ordering::SeqCst);
+    for worker in workers {
+        worker.join().expect("no subscribe failed");
+    }
+    client.force_close().expect("force_close");
+}
