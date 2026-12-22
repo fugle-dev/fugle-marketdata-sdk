@@ -1,0 +1,336 @@
+//! Keeps the SDK's own threads out of Python once the program is exiting
+//! (#395).
+//!
+//! A thread CPython did not create crashes the process if it attaches to the
+//! interpreter while that is being finalized: SIGSEGV on 3.14, `Fatal Python
+//! error` on earlier versions. pyo3's own check is compiled out of an
+//! abi3-py38 build, and could not close the gap between checking and
+//! attaching anyway.
+//!
+//! So an `atexit` handler, which runs before finalization starts, closes a
+//! gate that those threads pass on their way into Python, and waits for the
+//! ones already inside. Code that can run on such a thread goes through:
+//!
+//! - [`attach`] instead of `Python::attach` / `Python::try_attach`;
+//! - [`future_into_py`] instead of `pyo3_async_runtimes::tokio::future_into_py`,
+//!   which attaches on a runtime thread to resolve its awaitable;
+//! - [`spawn_wait`] for a blocking-pool task that attaches now and then;
+//! - [`pass_or_park`] before a Python thread takes the GIL back in Rust code.
+
+use pyo3::prelude::*;
+use pyo3_async_runtimes::generic::{self, ContextExt, Runtime};
+use pyo3_async_runtimes::tokio::get_runtime;
+use pyo3_async_runtimes::TaskLocals;
+use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
+
+/// How long exiting waits for threads that are running Python code, such as
+/// a callback. Capped because a callback may be waiting for something that
+/// never comes, the main thread included.
+const EXIT_WAIT: Duration = Duration::from_secs(1);
+
+static GATE: Gate = Gate::new();
+
+/// The thread that closed the gate, which runs the `atexit` handlers.
+static EXIT_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+tokio::task_local! {
+    /// Who started the work a task or blocking-pool closure does; inherited
+    /// by the tasks it starts in turn.
+    static ORIGIN: Origin;
+    static TASK_LOCALS: TaskLocals;
+}
+
+thread_local! {
+    /// While one of our threads runs Python code through [`attach`].
+    static CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
+}
+
+/// One run of Python code on one of our threads, a callback usually.
+struct Callback {
+    /// Whether it is still running; made only if it starts work.
+    running: Option<Arc<AtomicBool>>,
+}
+
+/// Who started some work, which decides whether it may still enter Python
+/// once the gate is closed: only if finalization is sure to wait for it.
+#[derive(Clone)]
+enum Origin {
+    /// Anyone else, a daemon thread with its own event loop included.
+    Other,
+    /// An `atexit` handler that runs after ours, and may be waiting for it:
+    /// finalization cannot start before that handler returns.
+    ExitHandler,
+    /// A callback, which may be waiting for it, `asyncio.run(...)` say. The
+    /// callback is inside the gate, so exiting waits for it, but only while
+    /// it runs.
+    Callback(Arc<AtomicBool>),
+}
+
+impl Origin {
+    /// The origin of work started here.
+    fn current() -> Self {
+        if let Ok(origin) = ORIGIN.try_with(Self::clone) {
+            return origin;
+        }
+        let running = CALLBACK.try_with(|callback| {
+            callback.borrow_mut().as_mut().map(|callback| {
+                Arc::clone(callback.running.get_or_insert_with(|| Arc::new(AtomicBool::new(true))))
+            })
+        });
+        match running.ok().flatten() {
+            Some(running) => Self::Callback(running),
+            None if EXIT_THREAD.get() == Some(&std::thread::current().id()) => Self::ExitHandler,
+            None => Self::Other,
+        }
+    }
+
+    /// Whether its starter still holds finalization back.
+    fn is_awaited(&self) -> bool {
+        match self {
+            Self::Other => false,
+            Self::ExitHandler => true,
+            Self::Callback(running) => running.load(Ordering::SeqCst),
+        }
+    }
+}
+
+/// Marks this thread as running a [`Callback`], until dropped. Does nothing
+/// on a thread already destroying its thread-locals: [`attach`] can be reached
+/// from a `Drop`, where a panic would abort.
+struct RunningCallback;
+
+impl RunningCallback {
+    fn start() -> Self {
+        let _ = CALLBACK.try_with(|callback| callback.replace(Some(Callback { running: None })));
+        Self
+    }
+}
+
+impl Drop for RunningCallback {
+    fn drop(&mut self) {
+        if let Ok(Some(Callback { running: Some(running) })) = CALLBACK.try_with(RefCell::take) {
+            running.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+struct Gate {
+    closed: AtomicBool,
+    inside: AtomicUsize,
+}
+
+/// A thread that passed the gate, until dropped.
+struct Inside<'a>(&'a Gate);
+
+impl Drop for Inside<'_> {
+    fn drop(&mut self) {
+        self.0.inside.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Gate {
+    const fn new() -> Self {
+        Self { closed: AtomicBool::new(false), inside: AtomicUsize::new(0) }
+    }
+
+    /// `None` once the gate is closed, unless `origin` is still awaited.
+    /// Counted before looking, while `close` closes before counting: one of
+    /// the two sees the other. Likewise a callback seen running is itself
+    /// still counted, so `close` cannot return in between.
+    fn enter(&self, origin: &Origin) -> Option<Inside<'_>> {
+        self.inside.fetch_add(1, Ordering::SeqCst);
+        let inside = Inside(self);
+        (!self.closed.load(Ordering::SeqCst) || origin.is_awaited()).then_some(inside)
+    }
+
+    /// Close the gate and wait up to `timeout` for the threads inside to
+    /// leave. Whether they all did.
+    fn close(&self, timeout: Duration) -> bool {
+        self.closed.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + timeout;
+        while self.inside.load(Ordering::SeqCst) > 0 {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+}
+
+/// Run `f` attached to the interpreter, from any thread. `None`, without
+/// running it, if this is one of our threads and the program is exiting, or
+/// if there is no interpreter.
+///
+/// A thread that Python knows — it created it, or is running a callback on it
+/// — is not held back: CPython handles those itself, and the main thread is
+/// the one finalizing.
+pub(crate) fn attach<R>(f: impl for<'py> FnOnce(Python<'py>) -> R) -> Option<R> {
+    // SAFETY: needs neither the GIL nor an initialized interpreter; the
+    // pointer is only compared.
+    let known_to_python = unsafe { !pyo3::ffi::PyGILState_GetThisThreadState().is_null() };
+    if known_to_python {
+        return Python::try_attach(f);
+    }
+    // Not `Origin::current()`: this thread is not inside a callback.
+    let _inside = ORIGIN
+        .try_with(|origin| GATE.enter(origin))
+        .unwrap_or_else(|_| GATE.enter(&Origin::Other))?;
+    // Dropped before `_inside`: no longer running, then no longer counted.
+    let _callback = RunningCallback::start();
+    Python::try_attach(f)
+}
+
+/// For a Python thread that waited detached in Rust code, before it takes the
+/// GIL back: hold what this returns until it has. Never returns once the
+/// program is exiting, as CPython would end the thread, before 3.14 by
+/// unwinding it through our frames.
+pub(crate) fn pass_or_park() -> impl Send {
+    match GATE.enter(&Origin::Other) {
+        Some(inside) => inside,
+        None => loop {
+            std::thread::park();
+        },
+    }
+}
+
+/// `pyo3_async_runtimes::tokio::future_into_py`, on the same runtime, except
+/// that an awaitable still pending when the program exits is not resolved,
+/// unless a running callback created it, or an `atexit` handler after ours.
+pub(crate) fn future_into_py<F, T>(py: Python<'_>, fut: F) -> PyResult<Bound<'_, PyAny>>
+where
+    F: Future<Output = PyResult<T>> + Send + 'static,
+    T: for<'py> IntoPyObject<'py> + Send + 'static,
+{
+    generic::future_into_py::<GatedRuntime, F, T>(py, fut)
+}
+
+/// Run `f` on the runtime's blocking pool. `f` is not counted as running
+/// Python code: it uses [`attach`] for the parts that do.
+pub(crate) fn spawn_wait(f: impl FnOnce() + Send + 'static) {
+    let origin = Origin::current();
+    get_runtime().spawn_blocking(move || ORIGIN.sync_scope(origin, f));
+}
+
+/// pyo3-async-runtimes' tokio runtime behind the gate.
+struct GatedRuntime;
+
+impl Runtime for GatedRuntime {
+    type JoinError = tokio::task::JoinError;
+    type JoinHandle = tokio::task::JoinHandle<()>;
+
+    fn spawn<F>(fut: F) -> Self::JoinHandle
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        get_runtime().spawn(ORIGIN.scope(Origin::current(), fut))
+    }
+
+    /// pyo3-async-runtimes calls this only to attach and resolve an
+    /// awaitable, so all of `f` is behind the gate.
+    fn spawn_blocking<F>(f: F) -> Self::JoinHandle
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let origin = Origin::current();
+        get_runtime().spawn_blocking(move || {
+            if let Some(_inside) = GATE.enter(&origin) {
+                f();
+            }
+        })
+    }
+}
+
+impl ContextExt for GatedRuntime {
+    fn scope<F, R>(locals: TaskLocals, fut: F) -> Pin<Box<dyn Future<Output = R> + Send>>
+    where
+        F: Future<Output = R> + Send + 'static,
+    {
+        Box::pin(TASK_LOCALS.scope(locals, fut))
+    }
+
+    fn get_task_locals() -> Option<TaskLocals> {
+        TASK_LOCALS.try_with(TaskLocals::clone).ok()
+    }
+}
+
+/// The `atexit` handler. The wait releases the GIL, which the threads it
+/// waits for need.
+#[pyfunction]
+fn _close_exit_gate(py: Python<'_>) {
+    let _ = EXIT_THREAD.set(std::thread::current().id());
+    // Exiting goes on either way: a callback over the limit is a documented
+    // risk, and there is nobody left to report it to.
+    let _ = py.detach(|| GATE.close(EXIT_WAIT));
+}
+
+/// Register the `atexit` handler, when the module is imported.
+///
+/// `atexit` runs after `threading._shutdown()` has joined the non-daemon
+/// threads, so a blocking `connect()` that keeps the program running (#383)
+/// gets its callbacks until its connection ends. Handlers run last registered
+/// first: those registered after the import still find the gate open.
+pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let handler = wrap_pyfunction!(_close_exit_gate, m)?;
+    m.py().import("atexit")?.call_method1("register", (handler,))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_gate_lets_only_awaited_work_in() {
+        let gate = Gate::new();
+        let running = Arc::new(AtomicBool::new(true));
+        let callback = Origin::Callback(Arc::clone(&running));
+        assert!(gate.enter(&Origin::Other).is_some());
+        assert!(gate.close(Duration::ZERO));
+        assert!(gate.enter(&Origin::Other).is_none());
+        assert!(gate.enter(&Origin::ExitHandler).is_some());
+        assert!(gate.enter(&callback).is_some());
+        running.store(false, Ordering::SeqCst);
+        assert!(gate.enter(&callback).is_none());
+        // Neither a refusal nor a finished entry stays counted.
+        assert_eq!(gate.inside.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn work_started_by_a_callback_is_awaited_while_it_runs() {
+        assert!(matches!(Origin::current(), Origin::Other));
+        let running = RunningCallback::start();
+        let origin = Origin::current();
+        assert!(matches!(origin, Origin::Callback(_)));
+        assert!(origin.is_awaited());
+        drop(running);
+        assert!(!origin.is_awaited());
+        assert!(matches!(Origin::current(), Origin::Other));
+    }
+
+    #[test]
+    fn close_waits_for_a_thread_inside() {
+        let gate = Gate::new();
+        std::thread::scope(|s| {
+            let inside = gate.enter(&Origin::Other).unwrap();
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                drop(inside);
+            });
+            assert!(gate.close(Duration::from_secs(10)));
+        });
+    }
+
+    #[test]
+    fn close_gives_up_after_the_timeout() {
+        let gate = Gate::new();
+        let _inside = gate.enter(&Origin::Other).unwrap();
+        assert!(!gate.close(Duration::from_millis(20)));
+    }
+}

@@ -97,6 +97,7 @@ use pyo3::prelude::*;
 mod callback;
 mod client;
 mod errors;
+mod exit_gate;
 mod handoff;
 mod kwargs;
 pub mod iterator;
@@ -111,6 +112,8 @@ mod websocket;
 /// the published wheels are abi3, which free-threaded interpreters cannot load.
 #[pymodule(gil_used = true)]
 fn fugle_marketdata(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    exit_gate::register(m)?;
+
     // Register the main RestClient class
     m.add_class::<client::RestClient>()?;
 

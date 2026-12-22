@@ -27,7 +27,6 @@
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3::{PyTraverseError, PyVisit};
-use pyo3_async_runtimes::tokio::future_into_py;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -37,6 +36,7 @@ use marketdata_core::aio::admission::{admit, Admission, ConnectClaim, ConnectGat
 
 use crate::callback::CallbackRegistry;
 use crate::errors;
+use crate::exit_gate::{self, future_into_py};
 use crate::handoff::Handoff;
 
 // ---------------------------------------------------------------------------
@@ -1233,9 +1233,8 @@ impl Drop for CloseOnDrop {
         if !ended {
             // Usually on the thread that frees the client, which is attached;
             // on a runtime thread if an awaitable held the state last.
-            // `None` only if the interpreter is not initialized: an abi3-py38
-            // build does not check whether it is finalizing (#395).
-            let _ = Python::try_attach(warn_unclosed);
+            // There it is not issued once the program is exiting (#395).
+            let _ = exit_gate::attach(warn_unclosed);
         }
     }
 }
@@ -1304,10 +1303,16 @@ struct KeepaliveWaiter {
 
 #[pymethods]
 impl KeepaliveWaiter {
-    /// Return once the connection has ended, waiting without the GIL.
+    /// Return once the connection has ended, waiting without the GIL. Never
+    /// returns once the program is exiting: nobody joins this thread any more
+    /// (Ctrl+C interrupted the join), and it is not to take the GIL back while
+    /// the interpreter is finalized (#395).
     fn wait(&self, py: Python<'_>) {
         let signal = self.signal.clone();
-        py.detach(move || signal.wait());
+        let _inside = py.detach(move || {
+            signal.wait();
+            exit_gate::pass_or_park()
+        });
     }
 }
 
@@ -1616,7 +1621,7 @@ fn handoff_capacity(config: &marketdata_core::ConnectionConfig) -> Option<usize>
 /// (#246); otherwise the message waits in `handoff` for a `messages()`
 /// iterator. A message in flight while `off()` removes the last callback may
 /// reach neither. Once `abandoned` is set no callback runs; iterators still
-/// get the messages left.
+/// get the messages left. Nor does one run once the program is exiting (#395).
 fn spawn_stream_reader(
     name: &str,
     stream: Arc<marketdata_core::StreamReceiver>,
@@ -1661,7 +1666,7 @@ fn spawn_stream_reader(
                                 ConnectionEvent::Disconnected { will_reconnect: false, .. }
                                     | ConnectionEvent::ReconnectFailed { .. }
                             );
-                            Python::attach(|py| {
+                            exit_gate::attach(|py| {
                                 forward_event(py, &callbacks, &last_disconnect, event)
                             });
                             // After the callbacks: the program may exit
@@ -1684,7 +1689,7 @@ fn spawn_stream_reader(
                             if abandoned.load(Ordering::SeqCst) {
                                 continue;
                             }
-                            Python::attach(|py| {
+                            exit_gate::attach(|py| {
                                 if wants_raw {
                                     let args = pyo3::types::PyTuple::new(py, [msg.raw.as_str()])
                                         .expect("Failed to create tuple");
@@ -1740,7 +1745,7 @@ fn report_thread_panic(
         marketdata_core::ErrorKind::Protocol,
         message,
     );
-    Python::attach(|py| callbacks.invoke_error(py, &info));
+    exit_gate::attach(|py| callbacks.invoke_error(py, &info));
 }
 
 /// `FUGLE_MARKETDATA_TEST_PANIC`, naming where a test wants a WebSocket

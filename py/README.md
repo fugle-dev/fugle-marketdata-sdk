@@ -536,6 +536,32 @@ own (`disconnect()` still ends it). With `connect_async()` and
 `async with`, the event loop decides how long the program runs, as for any
 asyncio code.
 
+When the program exits with a connection still open, the SDK stops calling
+callbacks, waiting up to 1 second for one that is running. A callback that
+runs longer may be cut off, and can still crash the process on its way out, so
+disconnect before exiting if yours are slow. This happens in an `atexit`
+handler registered when `fugle_marketdata` is imported, and `atexit` runs the
+last registered handler first:
+
+- Handlers registered after the import run before it, and see no difference.
+- Handlers registered before the import run after it. There, `disconnect()`
+  and `disconnect_async()` still close the connection, but no callback runs,
+  `disconnect` included. Do not wait there for an awaitable created before the
+  program began to exit, such as a pending `measure_latency_async()`: it never
+  completes.
+
+Register handlers that use a client after importing `fugle_marketdata`.
+
+Once the program is exiting, awaitables complete only for code the exit waits
+for:
+
+- In a daemon thread, `*_async()` calls and `messages()` waits that are still
+  pending, or that start from then on, never complete.
+- A callback can still run one to completion with `asyncio.run()`. Do not hand
+  it to an event loop on another thread and wait for the result there
+  (`asyncio.run_coroutine_threadsafe(..., other_loop).result()`): it never
+  completes, and the callback holds the exit up for the full second.
+
 Both clients also have async versions, which do not block the event loop:
 
 ```python
