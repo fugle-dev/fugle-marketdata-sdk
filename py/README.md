@@ -508,12 +508,30 @@ client.ping(state=None)                    # Send a ping frame
 client.measure_latency(timeout_ms=None)    # Round trip to the server, in milliseconds
 ```
 
-Call `disconnect()` before letting go of a client: dropping it does not
-close the connection. While connected, the client's background thread keeps
-its callbacks alive and keeps calling them, so a callback that refers to the
-client (a closure over `ws`, say) keeps the client alive as well. Once
-`disconnect()` has returned, the garbage collector frees such a client (after
-a `disconnect()` from a callback, once that thread has finished).
+Call `disconnect()` before letting go of a client. What dropping it does
+depends on how it connected: a client connected with the blocking
+`connect()` that nothing else refers to is freed by the garbage collector,
+which closes the connection without a `disconnect` callback; after
+`connect_async()`, the connection stays open. While connected, the
+client's background thread keeps its callbacks alive and keeps calling them,
+so a callback that refers to the client (a closure over `ws`, say) keeps the
+client, and its connection, alive as well. Once `disconnect()` has returned,
+the garbage collector frees such a client (after a `disconnect()` from a
+callback, once that thread has finished).
+
+As in 2.x, a connection opened with the blocking `connect()` keeps the
+program running: a script that connects, subscribes and reaches its end
+goes on receiving. It exits once `disconnect()` is called, the connection
+closes with no reconnect to follow, an automatic reconnect gives up, or the
+client is garbage-collected, which closes the connection as above; while a
+reconnect is in progress the program keeps running. An uncaught exception
+in the main module does not end the program either while the connection
+lasts, as in 2.x. Ctrl+C ends the wait. With `messages()`, keep reading:
+once unread messages fill its buffer, the end of the connection is not
+noticed, so the program does not exit when the connection closes on its
+own (`disconnect()` still ends it). With `connect_async()` and
+`async with`, the event loop decides how long the program runs, as for any
+asyncio code.
 
 Both clients also have async versions, which do not block the event loop:
 
