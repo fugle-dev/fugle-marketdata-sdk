@@ -95,8 +95,11 @@ describe.each(PRODUCTS)('%s unsubscribe()', (product, modifier, suffix) => {
     ws.subscribe({ channel: 'books', symbols: ['2330', '2317'] });
     ws.unsubscribe({ channel: 'books', symbols: ['2330', '2317'] });
 
-    await waitFor(() => unsubscribes.length > 0);
-    expect(unsubscribes).toEqual([{ ids: ['id-books-2330', 'id-books-2317'] }]);
+    // One frame, or one per symbol when the ack arrives while the call is
+    // working through the list; each id is sent exactly once either way.
+    const sent = () => unsubscribes.flatMap((data) => data.ids ?? [data.id]);
+    await waitFor(() => sent().length >= 2);
+    expect(sent().sort()).toEqual(['id-books-2317', 'id-books-2330']);
   });
 
   test(`${modifier} names its own subscription`, async () => {
