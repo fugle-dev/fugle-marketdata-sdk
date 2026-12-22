@@ -74,8 +74,8 @@ repository mise activates `py/.venv`, and `maturin develop` would install into
 that 3.12 virtualenv instead.
 
 These versions follow `.github/workflows/ci.yml`. **When a version changes
-there, change `mise.toml` too.** `test.yml` and `benchmark.yml` run their own
-version matrices and are not tracked here.
+there, change `mise.toml` too.** `benchmark.yml` runs its own version matrix
+and is not tracked here.
 
 ## Running the tests
 

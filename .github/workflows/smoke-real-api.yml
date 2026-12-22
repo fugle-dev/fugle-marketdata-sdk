@@ -1,0 +1,423 @@
+name: Smoke (real API)
+
+# Install the published packages the way a user would (PyPI, npm, NuGet, the
+# Go module proxy) and run one REST and one WebSocket check per language
+# against the public Fugle MarketData API (https://developer.fugle.tw), with
+# the FUGLE_API_KEY secret. The run summary is a table meant for the release
+# PR. Sources of the checks: .github/smoke/.
+#
+# Manual only. This repository is public: do not add pull_request,
+# pull_request_target, push or schedule triggers, which would hand the key to
+# code nobody reviewed or spend it unattended.
+#
+# Key handling: FUGLE_API_KEY is a secret of the `smoke` environment, which
+# only main may deploy to, so only this workflow as merged on main can read
+# it. Every job that uses it names `environment: smoke`, and the workflow
+# pins its actions to a commit SHA. The secret goes to the one step that
+# needs it, as an environment variable. It is never echoed, written to a file or an artifact,
+# or put on a command line. The checks print only pass/fail flags, which
+# fields exist and counts: no response body and no error message.
+#
+# Market hours: REST asks for the 2330 ticker and quote, which answer at any
+# hour. WebSocket passes once connected, authenticated and subscribed;
+# whether a snapshot/data frame arrived within 20 s is reported on top, since
+# after hours or on a holiday there may be none.
+on:
+  workflow_dispatch:
+    inputs:
+      bindings_version:
+        description: 'Python / Node.js version, e.g. 3.0.0-rc.16 (empty: the newer of npm `latest` and `next`)'
+        required: false
+        type: string
+        default: ''
+      uniffi_version:
+        description: 'C# / Go version, e.g. 0.2.0-rc.14 (empty: the one released with the bindings version)'
+        required: false
+        type: string
+        default: ''
+      prod_smoke:
+        description: 'Also run core/examples/prod_smoke.rs (every endpoint, built from this ref; endpoints outside the key''s plan report errors)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# The basic plan allows one WebSocket connection per key: never run two
+# smokes at once, and run the languages one after another (see `needs`).
+concurrency:
+  group: smoke-real-api
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      python_version: ${{ steps.v.outputs.python_version }}
+      uniffi_version: ${{ steps.u.outputs.uniffi_version }}
+    steps:
+      - name: Bindings version
+        id: b
+        env:
+          INPUT: ${{ inputs.bindings_version }}
+        # Empty input: the newer of the npm `latest` and `next` tags, so a
+        # stable release is picked once `next` stays behind on an old rc.
+        run: |
+          v="$INPUT"
+          if [[ -z "$v" ]]; then
+            v="$(npm view @fugle/marketdata dist-tags --json | node -e '
+              const t = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              const key = (v) => {
+                const m = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(v || "");
+                return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? Infinity : +m[4]] : null;
+              };
+              const newer = (a, b) => {
+                const ka = key(a), kb = key(b);
+                if (!kb) return a;
+                if (!ka) return b;
+                for (let i = 0; i < 4; i++) if (ka[i] !== kb[i]) return ka[i] > kb[i] ? a : b;
+                return a;
+              };
+              console.log(newer(t.latest, t.next) || "");
+            ')"
+          fi
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::bindings version '$v' is not X.Y.Z or X.Y.Z-rc.N"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # The release tag records which versions shipped together.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: v${{ steps.b.outputs.version }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - id: v
+        env:
+          TAG: v${{ steps.b.outputs.version }}
+        run: python3 scripts/release-versions.py resolve --tag "$TAG" --github-output "$GITHUB_OUTPUT"
+
+      - name: UniFFI version
+        id: u
+        env:
+          INPUT: ${{ inputs.uniffi_version }}
+          RELEASED: ${{ steps.v.outputs.uniffi_version }}
+        run: |
+          v="${INPUT:-$RELEASED}"
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::uniffi version '$v' is not X.Y.Z or X.Y.Z-rc.N"; exit 1
+          fi
+          echo "uniffi_version=$v" >> "$GITHUB_OUTPUT"
+
+  python:
+    name: Python
+    environment: smoke
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.smoke.outputs.result }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/smoke
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install from PyPI
+        env:
+          VERSION: ${{ needs.resolve.outputs.python_version }}
+        run: pip install --no-cache-dir --pre "fugle-marketdata==$VERSION"
+      - name: REST + WebSocket
+        id: smoke
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+        run: |
+          set +e
+          out="$(python .github/smoke/python/smoke.py)"; rc=$?
+          set -e
+          printf '%s\n' "$out"
+          echo "result=$(printf '%s\n' "$out" | sed -n 's/^SMOKE_RESULT //p' | tail -n 1)" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  nodejs:
+    name: Node.js
+    environment: smoke
+    needs: [resolve, python]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.smoke.outputs.result }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/smoke
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install from npm
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          mkdir run && cp .github/smoke/node/smoke.js run/ && cd run
+          npm init -y >/dev/null
+          npm install "@fugle/marketdata@$VERSION"
+      - name: REST + WebSocket
+        id: smoke
+        working-directory: run
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+        run: |
+          set +e
+          out="$(node smoke.js)"; rc=$?
+          set -e
+          printf '%s\n' "$out"
+          echo "result=$(printf '%s\n' "$out" | sed -n 's/^SMOKE_RESULT //p' | tail -n 1)" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  csharp:
+    name: C#
+    environment: smoke
+    needs: [resolve, nodejs]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.smoke.outputs.result }}
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/smoke
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Install from NuGet
+        env:
+          VERSION: ${{ needs.resolve.outputs.uniffi_version }}
+        run: |
+          dotnet new console --framework net8.0 -o run
+          cp .github/smoke/csharp/Program.cs run/Program.cs
+          cd run
+          dotnet add package Fugle.MarketData --version "$VERSION"
+          dotnet build -c Release
+      - name: REST + WebSocket
+        id: smoke
+        working-directory: run
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+        run: |
+          set +e
+          out="$(dotnet run -c Release --no-build)"; rc=$?
+          set -e
+          printf '%s\n' "$out"
+          echo "result=$(printf '%s\n' "$out" | sed -n 's/^SMOKE_RESULT //p' | tail -n 1)" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  go:
+    name: Go
+    environment: smoke
+    needs: [resolve, csharp]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.smoke.outputs.result }}
+    env:
+      CGO_ENABLED: '1'
+      # Straight from GitHub, as verify-release.yml does: this tests the tag
+      # on github.com/fugle-dev/fugle-marketdata-go itself, visible as soon
+      # as it is pushed, not a copy cached by proxy.golang.org.
+      GOPROXY: direct
+      GONOSUMDB: github.com/fugle-dev/*
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/smoke
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.23'
+          cache: false
+      - name: go get and build
+        env:
+          VERSION: v${{ needs.resolve.outputs.uniffi_version }}
+        run: |
+          mkdir run && cp .github/smoke/go/main.go run/ && cd run
+          go mod init smoke
+          go get "github.com/fugle-dev/fugle-marketdata-go@$VERSION"
+          go build -o smoke .
+      - name: REST + WebSocket
+        id: smoke
+        working-directory: run
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+        run: |
+          set +e
+          out="$(./smoke)"; rc=$?
+          set -e
+          printf '%s\n' "$out"
+          echo "result=$(printf '%s\n' "$out" | sed -n 's/^SMOKE_RESULT //p' | tail -n 1)" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  # Optional: the Rust core's sweep of every REST endpoint and WebSocket
+  # channel, built from the ref this workflow runs on (not from a registry).
+  # Only each probe's name and outcome kind (Pass / NoData / Schema /
+  # HttpErr / ...) is kept; the probes' messages are dropped.
+  # It opens the stock and futopt WebSockets at the same time. With a key
+  # that allows one connection, one of the two is expected to be refused;
+  # its probes then show up under "other" in the summary.
+  prod-smoke:
+    name: Rust core prod_smoke
+    environment: smoke
+    needs: [resolve, go]
+    if: ${{ !cancelled() && inputs.prod_smoke }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      result: ${{ steps.smoke.outputs.result }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: smoke-prod
+      - name: Build
+        run: cargo build --locked -p fugle-marketdata-core --example prod_smoke --features tokio-comp
+      - name: Run
+        id: smoke
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+          # Empty means the public hosts. Set here so a repository variable
+          # or runner environment can never point the sweep (and the URLs it
+          # prints to stderr) at another host.
+          FUGLE_REST_BASE_URL: ''
+          FUGLE_WS_BASE_URL: ''
+          FUGLE_SDK_TOKEN: ''
+        run: |
+          set +e -o pipefail
+          # stderr carries the resolved public URLs and progress; stdout is
+          # one JSON record per probe, reduced here to name and outcome kind.
+          out="$(cargo run --locked -q -p fugle-marketdata-core --example prod_smoke --features tokio-comp \
+            | jq -c '{name, outcome: (.outcome | if type == "string" then . else (keys[0]) end)}')"
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          summary="$(printf '%s\n' "$out" | jq -sc '{
+            total: length,
+            pass: map(select(.outcome == "Pass")) | length,
+            nodata: map(select(.outcome == "NoData")) | length,
+            failed: map(select(.outcome != "Pass" and .outcome != "NoData") | "\(.name) (\(.outcome))")
+          }')"
+          echo "result=$summary" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  summary:
+    name: Summary
+    needs: [resolve, python, nodejs, csharp, go, prod-smoke]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write the summary
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          PY_VERSION: ${{ needs.resolve.outputs.python_version }}
+          UNIFFI_VERSION: ${{ needs.resolve.outputs.uniffi_version }}
+          RESOLVE_RESULT: ${{ needs.resolve.result }}
+          PY_JOB: ${{ needs.python.result }}
+          PY_RESULT: ${{ needs.python.outputs.result }}
+          NODE_JOB: ${{ needs.nodejs.result }}
+          NODE_RESULT: ${{ needs.nodejs.outputs.result }}
+          CS_JOB: ${{ needs.csharp.result }}
+          CS_RESULT: ${{ needs.csharp.outputs.result }}
+          GO_JOB: ${{ needs.go.result }}
+          GO_RESULT: ${{ needs.go.outputs.result }}
+          PROD_JOB: ${{ needs.prod-smoke.result }}
+          PROD_RESULT: ${{ needs.prod-smoke.outputs.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          failed=0
+          {
+            echo "### 真實 API smoke"
+            echo
+            echo "- 執行時間：$(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M') (Asia/Taipei)"
+            echo "- 執行紀錄：$RUN_URL"
+            echo "- 版本：Python \`fugle-marketdata==${PY_VERSION:-?}\`、Node.js \`@fugle/marketdata@${VERSION:-?}\`、C# \`Fugle.MarketData ${UNIFFI_VERSION:-?}\`、Go \`fugle-marketdata-go v${UNIFFI_VERSION:-?}\`"
+            echo "- REST：2330 \`intraday/ticker\` 與 \`intraday/quote\`。WebSocket：連線、認證、訂閱 2330 \`aggregates\` 即通過；20 秒內收到 snapshot／data 另外標示（盤後或非交易日可能收不到）。"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$RESOLVE_RESULT" != success ]]; then
+            echo "❌ 版本解析失敗（${RESOLVE_RESULT}），沒有執行任何 smoke。" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          {
+            echo "| 語言 | 安裝 | REST | WebSocket | 即時資料 |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          row() { # label, job result, result JSON
+            local label="$1" job="$2" json="$3"
+            if [[ -z "$json" ]]; then
+              echo "| $label | ❌ 未完成（job: ${job}） | — | — | — |" >> "$GITHUB_STEP_SUMMARY"
+              failed=1; return
+            fi
+            jq -r --arg label "$label" '
+              def mark(b): if b then "✅" else "❌" end;
+              def err(e): if e == null then "" else "：`\(e)`" end;
+              "| \($label) `\(.version)` | ✅"
+              + " | \(mark(.rest_ok)) ticker \(mark(.ticker_ok and .ticker_name))、quote \(mark(.quote_ok))"
+              + (if .quote_ok then (if .quote_close then "（有成交價）" else "（無成交價）" end) else "" end)
+              + err(.rest_error)
+              + " | \(mark(.ws_ok)) 認證 \(mark(.ws_auth))、訂閱 \(mark(.ws_subscribed))" + err(.ws_error)
+              + " | " + (if .ws_data then "✅ \(.ws_first_event)（訂閱後 \(.ws_data_ms) ms）" else "— 未收到" end)
+              + " |"' <<<"$json" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$(jq -r '.rest_ok and .ws_ok' <<<"$json")" != true ]]; then failed=1; fi
+          }
+          row Python "$PY_JOB" "$PY_RESULT"
+          row Node.js "$NODE_JOB" "$NODE_RESULT"
+          row 'C#' "$CS_JOB" "$CS_RESULT"
+          row Go "$GO_JOB" "$GO_RESULT"
+
+          if [[ "$PROD_JOB" != skipped ]]; then
+            {
+              echo
+              echo "**Rust core \`prod_smoke\`**（從 \`${SHA:0:7}\` 建置）："
+              if [[ -n "$PROD_RESULT" ]]; then
+                jq -r '"共 \(.total) 項：Pass \(.pass)、NoData \(.nodata)、其他 \(.failed | length)（stock 與 futopt 兩條 WebSocket 同時連線；金鑰只允許一條連線時，其中一邊被拒是預期現象）"
+                  + (if (.failed | length) > 0 then "\n\n" + (.failed | map("- `\(.)`") | join("\n")) else "" end)' <<<"$PROD_RESULT"
+              else
+                echo "❌ 未完成（job: ${PROD_JOB}）"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+            [[ "$PROD_JOB" == success ]] || failed=1
+          fi
+
+          echo >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$failed" == 0 ]]; then
+            echo "**結果：全部通過**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**結果：有項目失敗**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

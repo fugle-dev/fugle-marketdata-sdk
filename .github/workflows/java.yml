@@ -64,16 +64,6 @@ jobs:
           cd bindings/java
           ./gradlew test --no-daemon -PexcludeTags=integration
 
-      - name: Run integration tests (main branch only)
-        shell: bash
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
-        run: |
-          cd bindings/java
-          ./gradlew test --no-daemon -PincludeTags=integration
-        continue-on-error: true
-
   verify-generation:
     name: Verify Java Binding Generation
     runs-on: ubuntu-latest
