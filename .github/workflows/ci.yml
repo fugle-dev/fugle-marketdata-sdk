@@ -95,6 +95,8 @@ jobs:
       - run: python3 scripts/test_check_ci_coverage.py
       # The script `make gen-go` runs on uniffi-bindgen-go's output (#340).
       - run: python3 scripts/test_patch_go_bindings.py
+      # release.yml refuses a tag that is not on main (#301).
+      - run: python3 scripts/test_check_tag_on_main.py
       - run: python3 scripts/check-ci-coverage.py
       # Docs, comments and examples cite only public information (#370).
       - run: python3 scripts/test_check_public_info.py

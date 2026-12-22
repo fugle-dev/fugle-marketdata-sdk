@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version of all of them: C#, Go and C++ are offered from 3.0, with no 1.x or
   2.x, and the Rust crates go from 0.9 straight to 3.0.
   `scripts/release-versions.py bump` takes a single version.
+- **A release tag must be on `main`** (#301). A `v*` tag whose commit is not on
+  `main` is rejected before anything is built. The
+  [support policy](docs/support-policy.md#compatibility) states what 3.x keeps
+  compatible.
 - **The Rust crates are published by the release** (#301). After a `v*` tag's
   Release succeeds it starts `release-rust.yml` on that tag, which publishes to
   crates.io; `rust-v*` tags no longer publish anything. Verify Release also

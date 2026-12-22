@@ -4,6 +4,98 @@ Which runtimes and platforms the SDK supports, how that changes over time,
 and how long the legacy SDKs are maintained. For reporting a vulnerability,
 see [SECURITY.md](../SECURITY.md).
 
+## Compatibility
+
+3.x follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Python, Node.js, C#, Go and Rust share one version number, so a breaking
+change in any one of them raises the major version of all of them. C# and Go
+start at 3.0; they have no 1.x or 2.x releases. Release candidates are not
+covered.
+
+### What is covered
+
+- **Python** (`fugle-marketdata`) and **Node.js** (`@fugle/marketdata`): the
+  documented public API and the shipped type declarations.
+- **C#** and **Go**: the hand-written wrapper, plus the
+  [generated types](#generated-types-covered-in-c-and-go) you cannot use the
+  wrapper without.
+- **Rust**: the public items of the `fugle-marketdata` crate.
+- **Error codes**: the numeric `code` values, which never change once
+  released, and the error fields and `source_kind` values in the
+  [error reference](errors.md).
+
+### What is not covered
+
+These may change in any release:
+
+- All other code UniFFI generates for C# and Go, including the low-level
+  constructors and TLS factories the [C#](../bindings/csharp/README.md) and
+  [Go](../bindings/go/README.md) READMEs describe.
+- The `fugle-marketdata-core` crate. Depend on `fugle-marketdata` instead.
+- The text of error and log messages. Branch on `code` or `source_kind`.
+- The contents of server responses, including fields the Fugle API adds.
+- C++, which is experimental.
+- Java, which is not published yet.
+
+### What counts as compatible
+
+Compatible means that source code written against an earlier 3.x release
+still builds and works after you rebuild it. Binary compatibility between
+releases is not promised. A minor release may:
+
+- add an optional parameter or an option;
+- add an optional field to a parameter, options or result type. In Go, write
+  struct literals with field names; in C#, do not construct or deconstruct
+  the generated records by position;
+- add a value to an enum, including a new error code or `source_kind`. Handle
+  unknown values, for example with a `default` branch.
+
+Adding a method to an interface you implement, such as the C#
+`IWebSocketListener` or the Go `WebSocketListener`, is a breaking change.
+Raising a minimum runtime or toolchain version follows
+[Raising a minimum version](#raising-a-minimum-version) and does not by itself
+raise the major version.
+
+### Generated types covered in C# and Go
+
+The covered part of each type is its public properties or fields, its enum
+values, and, for the Go client types, their methods. Functions and helpers
+UniFFI adds to these types for its own use are not covered.
+
+**C#** (namespace `uniffi.marketdata_uniffi`):
+
+- WebSocket events and state: `StreamMessage`, `ErrorInfo`,
+  `ErrorSourceKind`, `DisconnectInfo`, `DisconnectIntent`.
+- Errors: `MarketDataException` and its nested classes `ConnectionException`,
+  `AuthException`, `RateLimitException`, `InvalidSymbol`, `ParseException`,
+  `TimeoutException`, `WebSocketException`, `ClientClosed`, `ConfigException`,
+  `ApiException` and `Other`.
+
+**Go** (module `github.com/fugle-dev/fugle-marketdata-go/v3`):
+
+- REST clients, from `NewFugleRestClient`: `RestClient`, `StockClient`,
+  `StockIntradayClient`, `StockHistoricalClient`, `StockSnapshotClient`,
+  `StockTechnicalClient`, `StockCorporateActionsClient`,
+  `StockOwnershipClient`, `FutOptClient`, `FutOptIntradayClient` and
+  `FutOptHistoricalClient`.
+- REST parameters: `OddLotParams`, `StockCandlesParams`, `StockTradesParams`,
+  `StockTickersParams`, `StockHistoricalCandlesParams`, `SnapshotParams`,
+  `MoversParams`, `TechnicalParams`, `CorporateActionsParams`,
+  `OwnershipParams`, `AfterHoursParams`, `FutOptProductsParams`,
+  `FutOptTickersParams`, `FutOptCandlesParams`, `FutOptTradesParams`,
+  `FutOptDailyParams` and `FutOptHistoricalCandlesParams`.
+- WebSocket: `WebSocketListener`, `StreamMessage`, `DisconnectInfo`,
+  `DisconnectIntent` (and its constants), `WebSocketEndpoint` (and its
+  constants) and `CredentialsRecord`.
+- Errors: `ErrorInfo`, `ErrorSourceKind` (and its constants),
+  `MarketDataError`, its variants `MarketDataErrorConnectionError`,
+  `MarketDataErrorAuthError`, `MarketDataErrorRateLimitError`,
+  `MarketDataErrorInvalidSymbol`, `MarketDataErrorParseError`,
+  `MarketDataErrorTimeoutError`, `MarketDataErrorWebSocketError`,
+  `MarketDataErrorClientClosed`, `MarketDataErrorConfigError`,
+  `MarketDataErrorApiError` and `MarketDataErrorOther`, and the matching
+  `ErrMarketDataError…` values for `errors.Is`.
+
 ## Runtimes
 
 The minimum versions come from each package's own metadata, which is what

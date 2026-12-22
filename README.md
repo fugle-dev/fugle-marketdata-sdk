@@ -45,7 +45,8 @@ lists each release.
   language.
 - [Errors](docs/errors.md): error fields and codes, the same in every language.
 - [Support policy](docs/support-policy.md): supported runtimes and platforms,
-  and how long the legacy SDKs are maintained.
+  what [3.x keeps compatible](docs/support-policy.md#compatibility), and how
+  long the legacy SDKs are maintained.
 - [Security policy](SECURITY.md): how to report a vulnerability.
 - [Changelog](CHANGELOG.md).
 - [Development](docs/DEVELOPMENT.md): building and testing from source.

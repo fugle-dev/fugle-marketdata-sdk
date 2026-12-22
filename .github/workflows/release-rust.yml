@@ -91,10 +91,7 @@ jobs:
           fi
           # The tag must equal the version of every manifest.
           python3 scripts/release-versions.py resolve --tag "$GITHUB_REF"
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main"
-            exit 1
-          fi
+          python3 scripts/check-tag-on-main.py "$GITHUB_SHA"
           # A Release run for this tag push, of this repository's release.yml,
           # must have got as far as creating the GitHub Release: every build,
           # smoke test and enabled registry succeeded. A rehearsal (manual
