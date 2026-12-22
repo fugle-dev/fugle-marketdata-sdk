@@ -135,7 +135,7 @@ pub(crate) struct OwnerShared {
 /// Build a fresh TLS-wrapped WebSocket via `tungstenite::client_tls_with_config`.
 ///
 /// Transport failures — DNS, TCP, TLS and the HTTP upgrade — are reported
-/// through `From<tungstenite::Error>` like the async client's, so both
+/// through `MarketDataError::from_tungstenite` like the async client's, so both
 /// clients give a refused connection the same `WebSocketError` (code 3002,
 /// kind `Io`), a rejected upgrade the same `Http(status)` and a connect
 /// that runs out of `connect_timeout` the same `TimeoutError` (#201). Only
@@ -166,14 +166,12 @@ pub(crate) fn do_blocking_connect(
     };
     let addrs: Vec<_> = (host, port)
         .to_socket_addrs()
-        .map_err(|e| io_error(e, "DNS lookup failed"))?
+        .map_err(|e| MarketDataError::from_tungstenite(io_error(e, "DNS lookup failed")))?
         .collect();
     if addrs.is_empty() {
-        return Err(tungstenite::Error::Io(std::io::Error::new(
-            ErrorKind::NotFound,
-            "DNS returned no addresses",
-        ))
-        .into());
+        return Err(MarketDataError::from_tungstenite(tungstenite::Error::Io(
+            std::io::Error::new(ErrorKind::NotFound, "DNS returned no addresses"),
+        )));
     }
 
     // A TCP connect that runs out of `connect_timeout` is a `TimeoutError`,
@@ -184,7 +182,7 @@ pub(crate) fn do_blocking_connect(
                 operation: "WebSocket connect".to_string(),
             }
         } else {
-            io_error(e, "TCP connect failed").into()
+            MarketDataError::from_tungstenite(io_error(e, "TCP connect failed"))
         }
     })?;
     tcp.set_nodelay(true).ok();
@@ -202,7 +200,8 @@ pub(crate) fn do_blocking_connect(
         tungstenite::HandshakeError::Interrupted(_) => tungstenite::Error::Io(
             std::io::Error::new(ErrorKind::WouldBlock, "WebSocket handshake interrupted"),
         ),
-    })?;
+    })
+    .map_err(MarketDataError::from_tungstenite)?;
 
     Ok(ws)
 }
@@ -558,7 +557,7 @@ fn owner_loop(
                 let err_msg = format!("WebSocket read error: {e}");
                 shared.stream.connection_failed(
                     &shared.state,
-                    ConnectionEvent::error_with_message(&MarketDataError::from(e), err_msg.clone()),
+                    ConnectionEvent::error_with_message(&MarketDataError::from_tungstenite(e), err_msg.clone()),
                     err_msg,
                     will_reconnect(shared, DisconnectIntent::Network, no_code(last_error_code)),
                 );
@@ -669,7 +668,7 @@ fn report_write_error(shared: &OwnerShared, e: tungstenite::Error, last_error_co
     let err_msg = format!("WebSocket write error: {e}");
     shared.stream.connection_failed(
         &shared.state,
-        ConnectionEvent::error_with_message(&MarketDataError::from(e), err_msg.clone()),
+        ConnectionEvent::error_with_message(&MarketDataError::from_tungstenite(e), err_msg.clone()),
         err_msg,
         will_reconnect(
             shared,

@@ -38,7 +38,7 @@ fn assert_auth_timeout(result: &Result<(), MarketDataError>, elapsed: Duration) 
     assert!(
         matches!(
             result,
-            Err(MarketDataError::TimeoutError { operation }) if operation == "WebSocket authentication"
+            Err(MarketDataError::TimeoutError { operation, .. }) if operation == "WebSocket authentication"
         ),
         "{result:?}"
     );
@@ -76,7 +76,7 @@ fn recv_until_reconnect_failed(rx: &common::EventReceiver) -> Vec<ConnectionEven
 /// which is what the wall clock from the drop to `ReconnectFailed` shows.
 fn assert_reconnect_timed_out(events: &[ConnectionEvent], elapsed: Duration) {
     assert!(
-        matches!(events.last(), Some(ConnectionEvent::ReconnectFailed { attempts: 1 })),
+        matches!(events.last(), Some(ConnectionEvent::ReconnectFailed { attempts: 1, .. })),
         "{events:?}"
     );
     assert!(elapsed >= AUTH_TIMEOUT, "gave up before the timeout: {elapsed:?}");

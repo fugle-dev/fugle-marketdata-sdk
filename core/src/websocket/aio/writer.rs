@@ -113,7 +113,7 @@ async fn run_writer_task(
             // Same wording as the sync client's write error.
             let failure = WriteFailure {
                 message: format!("WebSocket write error: {e}"),
-                error: e.into(),
+                error: crate::MarketDataError::from_tungstenite(e),
             };
             if let Err(failure) = write_failed.send(failure) {
                 // Not after the client's close has been reported (#159).

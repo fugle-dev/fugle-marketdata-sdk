@@ -44,8 +44,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FutOptTicker` and `ProductsResponse` (see Added) break code that builds
   these structs field by field without `..Default::default()`.
 
+### Breaking (Rust crate only)
+
+Python, Node.js and the UniFFI bindings are unaffected.
+
+- **The `builder()` constructors of `RetryPolicy`, `ReconnectionConfig` and
+  `SubscribeRequest` are removed**, along with the `bon` dependency.
+  `ConnectionConfig::builder` is unchanged.
+
+  ```rust
+  // Before
+  let reconnect = ReconnectionConfig::builder().max_attempts(10).build();
+  let retry = RetryPolicy::builder()
+      .max_attempts(5)
+      .initial_backoff(initial)
+      .max_backoff(max)
+      .build();
+  let request = SubscribeRequest::builder()
+      .channel("trades".to_string())
+      .symbol("2330".to_string())
+      .build();
+
+  // After
+  use fugle_marketdata::models::SubscribeRequest;
+  use fugle_marketdata::{Channel, ReconnectionConfig, RetryPolicy};
+
+  let mut reconnect = ReconnectionConfig::default();
+  reconnect.max_attempts = 10;
+  let retry = RetryPolicy::new(5, initial, max);
+  let request = SubscribeRequest::new(Channel::Trades, "2330");
+  ```
+
+- **`ConnectionConfig`, `HealthCheckConfig`, `ReconnectionConfig`, `TlsConfig`,
+  `RetryPolicy`, `StockSubscription`, `FutOptSubscription`, `AuthRequest`,
+  `SubscribeRequest`, `UnsubscribeRequest` and `WebSocketRequest` are
+  `#[non_exhaustive]`.** Struct literals, including `..Default::default()`, no
+  longer compile. Fields stay public: call the constructor or `Default`, then
+  assign. A custom event is sent with `WebSocketRequest::new(event, data)`.
+
+  ```rust
+  // Before
+  let tls = TlsConfig { accept_invalid_certs: true, ..Default::default() };
+
+  // After
+  let mut tls = TlsConfig::default();
+  tls.accept_invalid_certs = true;
+  ```
+
+- **`ConnectionState`, `DisconnectIntent`, `Channel`, `FutOptChannel`, `Auth`,
+  `FutOptType` and `ContractType` are `#[non_exhaustive]`.** A `match` on them
+  needs a `_` arm.
+- **The named-field variants of `MarketDataError`, `ConnectionEvent` and
+  `ConnectionState` are `#[non_exhaustive]`.** Add `..` to patterns
+  (`MarketDataError::TimeoutError { operation, .. }`); they can no longer be
+  constructed outside the core crate.
+- **`From<tungstenite::Error> for MarketDataError` is removed**, so the
+  `tungstenite` dependency is no longer part of the public API. Errors the SDK
+  returns are classified as before.
+- **`ReconnectConflictHandle` and `WebSocketClient::{reconnect_conflict_handle,
+  use_reconnect_conflict_handle, is_closed_sync, state_async}` are hidden from
+  the documentation.** They are for the language bindings' internal use.
+
 ### Added
 
+- `WebSocketRequest::new(event, data)`.
+- `HistoricalClient`, `CorporateActionsClient` and `OwnershipClient` are
+  exported from `rest`, so the return types of `StockClient`'s methods can be
+  named.
 - Index fields on `TotalStats` (`bidOrders`, `askOrders`, `bidVolume`,
   `askVolume`, `totalBidMatch`, `totalAskMatch`).
 - Futopt ticker fields: `market`, `contractDate`, `settleDate`, `listType`,
@@ -91,9 +156,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Node: an event thread panic rejects `connect()` with the panic** (#386):
   code -1, `WebSocket event thread panicked: …`. Rarely it rejected with
   `ConnectionAborted` (2010) instead.
-
-### Fixed
-
 - **Python: a blocking `connect()` keeps the program running again while its
   connection lasts, as in 2.x** (#383). In the 3.0 release
   candidates, a script that called `connect()` and `subscribe()` and then

@@ -85,7 +85,7 @@ pub(crate) async fn authenticate(
         Err(e) => return AuthHandshake::Failed(e),
     };
     if let Err(e) = ws_sink.send(Message::Text(auth_json.into())).await {
-        return AuthHandshake::Failed(e.into());
+        return AuthHandshake::Failed(MarketDataError::from_tungstenite(e));
     }
     let handshake = await_auth_response(ws_read, config.auth_timeout).await;
     if !matches!(handshake, AuthHandshake::Authenticated { .. }) {
@@ -124,7 +124,7 @@ pub(crate) async fn await_auth_response(
                 Ok(Message::Close(frame)) => {
                     return AuthHandshake::Failed(closed_during_auth(frame.as_ref()))
                 }
-                Err(e) => return AuthHandshake::Failed(MarketDataError::from(e)),
+                Err(e) => return AuthHandshake::Failed(MarketDataError::from_tungstenite(e)),
                 _ => {}
             }
         }
@@ -403,7 +403,7 @@ pub(crate) async fn try_connect(
     let (ws_stream, _response) = match connect_result {
         Ok(Ok(connected)) => connected,
         Ok(Err(e)) => {
-            let err: MarketDataError = e.into();
+            let err = MarketDataError::from_tungstenite(e);
             if !stream.reconnect_step(&state, ConnectionState::Disconnected, None) {
                 return Err(MarketDataError::ClientClosed);
             }

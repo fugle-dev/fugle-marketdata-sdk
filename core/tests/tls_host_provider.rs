@@ -16,13 +16,9 @@ fn host_installed_provider_is_used() {
     provider.install_default().expect("no default installed yet");
     assert!(CryptoProvider::get_default().is_some());
 
-    for tls in [
-        TlsConfig::default(),
-        TlsConfig {
-            accept_invalid_certs: true,
-            ..Default::default()
-        },
-    ] {
+    let mut insecure = TlsConfig::default();
+    insecure.accept_invalid_certs = true;
+    for tls in [TlsConfig::default(), insecure] {
         let cfg: Arc<_> = build_rustls_config(&tls).expect("should build");
         let suites = &cfg.crypto_provider().cipher_suites;
         assert_eq!(suites.len(), 1);

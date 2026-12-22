@@ -91,7 +91,10 @@ pub mod params;
 
 // Re-export public types
 pub use auth::Auth;
-pub use client::{IntradayClient, RestClient, StockClient};
+pub use client::{
+    CorporateActionsClient, HistoricalClient, IntradayClient, OwnershipClient, RestClient,
+    StockClient,
+};
 pub use futopt::{FutOptClient, FutOptIntradayClient};
 pub use retry::RetryPolicy;
 pub use stock::snapshot::SnapshotClient;

@@ -200,8 +200,8 @@ while let Ok(item) = stream.receive() {
                 break; // no reconnect follows; this client is done
             }
         }
-        ConnectionEvent::Reconnecting { attempt } => println!("reconnect attempt {attempt}"),
-        ConnectionEvent::ReconnectFailed { attempts } => {
+        ConnectionEvent::Reconnecting { attempt, .. } => println!("reconnect attempt {attempt}"),
+        ConnectionEvent::ReconnectFailed { attempts, .. } => {
             eprintln!("gave up after {attempts} attempts");
             break;
         }
@@ -557,7 +557,7 @@ match client.stock().intraday().quote().symbol("2330").send() {
         let info = e.info();
         eprintln!("API {:?}: {:?} (headers: {:?})", info.status, info.body, info.headers)
     }
-    Err(MarketDataError::TimeoutError { operation }) => eprintln!("Timeout: {}", operation),
+    Err(MarketDataError::TimeoutError { operation, .. }) => eprintln!("Timeout: {}", operation),
     Err(e) => eprintln!("Error: {}", e),
 }
 # }

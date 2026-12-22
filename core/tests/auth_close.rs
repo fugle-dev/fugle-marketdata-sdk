@@ -174,7 +174,7 @@ fn assert_closed_during_auth(result: &Result<(), MarketDataError>, expected: &st
         panic!("connect succeeded")
     };
     assert!(
-        matches!(err, MarketDataError::ConnectionError { msg } if msg == expected),
+        matches!(err, MarketDataError::ConnectionError { msg, .. } if msg == expected),
         "{err:?}"
     );
     assert_eq!(err.to_error_code(), error_code::CONNECTION);
@@ -186,7 +186,7 @@ fn assert_connection_limit(result: &Result<(), MarketDataError>, expected: &str)
         panic!("connect succeeded")
     };
     assert!(
-        matches!(err, MarketDataError::ConnectionLimit { msg } if msg == expected),
+        matches!(err, MarketDataError::ConnectionLimit { msg, .. } if msg == expected),
         "{err:?}"
     );
     assert_eq!(err.to_error_code(), error_code::CONNECTION_LIMIT);
@@ -219,7 +219,7 @@ fn assert_reconnect_reports_limit(events: &[ConnectionEvent], expected: &str) {
     assert!(
         matches!(
             events.last(),
-            Some(ConnectionEvent::ReconnectFailed { attempts: 2 })
+            Some(ConnectionEvent::ReconnectFailed { attempts: 2, .. })
         ),
         "{events:?}"
     );

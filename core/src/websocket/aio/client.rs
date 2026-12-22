@@ -254,6 +254,7 @@ impl WebSocketClient {
     /// connect again, so code that builds a new client for each connection
     /// hands this to the next one with
     /// [`use_reconnect_conflict_handle`](Self::use_reconnect_conflict_handle).
+    #[doc(hidden)]
     pub fn reconnect_conflict_handle(&self) -> ReconnectConflictHandle {
         self.stream.reconnect_conflict_handle()
     }
@@ -262,6 +263,7 @@ impl WebSocketClient {
     /// reconnect-conflict record. Call it before [`connect`](Self::connect):
     /// that `connect()` then warns about the earlier client's close, and the
     /// warning is given once across all clients sharing the handle.
+    #[doc(hidden)]
     pub fn use_reconnect_conflict_handle(&self, handle: &ReconnectConflictHandle) {
         self.stream.use_reconnect_conflict_handle(handle.clone());
     }
@@ -331,6 +333,7 @@ impl WebSocketClient {
     }
 
     /// Get current connection state. Same as [`state`](Self::state).
+    #[doc(hidden)]
     pub async fn state_async(&self) -> ConnectionState {
         let state = read_state(&self.state);
         state.clone()
@@ -364,6 +367,7 @@ impl WebSocketClient {
     /// Sync version of [`is_closed`](Self::is_closed) for FFI.
     ///
     /// Callable from any thread, on or off a tokio runtime.
+    #[doc(hidden)]
     pub fn is_closed_sync(&self) -> bool {
         matches!(*read_state(&self.state), ConnectionState::Closed { .. })
     }
@@ -597,7 +601,7 @@ impl WebSocketClient {
         let (ws_stream, _response) = match connect_result {
             Ok(Ok((stream, response))) => (stream, response),
             Ok(Err(e)) => {
-                let err: MarketDataError = e.into();
+                let err = MarketDataError::from_tungstenite(e);
                 {
                     let mut state = write_state(&self.state);
                     *state = ConnectionState::Disconnected;
@@ -1814,10 +1818,11 @@ mod tests {
 
         let config =
             ConnectionConfig::fugle_stock(AuthRequest::with_api_key("test-key"));
-        let reconnection_config = ReconnectionConfig::builder()
-            .max_attempts(10)
-            .initial_delay(Duration::from_secs(2))
-            .build();
+        let reconnection_config = ReconnectionConfig {
+            max_attempts: 10,
+            initial_delay: Duration::from_secs(2),
+            ..ReconnectionConfig::default()
+        };
 
         let client = WebSocketClient::with_reconnection_config(config, reconnection_config);
 

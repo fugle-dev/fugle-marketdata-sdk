@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 /// let odd = StockSubscription::new(Channel::Trades, "2330").with_odd_lot(true);
 /// assert_eq!(odd.keys(), vec!["trades:2330:oddlot".to_string()]);
 /// ```
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct StockSubscription {
     /// Channel to subscribe to.

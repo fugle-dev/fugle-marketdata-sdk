@@ -273,26 +273,20 @@ pub const DEFAULT_LATENCY_TIMEOUT_MS: u64 = 5000; // measure_latency()
 
 The SDK exposes four distinct construction paths. They look similar; this section pins which to reach for in which situation.
 
-**1. `bon`-derived builders** — default-filled construction, `maybe_*` setters for `Option<T>` fields, no validation. Use for:
+**1. Default, then assign fields** — no validation. The config structs are `#[non_exhaustive]`, so struct literals do not compile outside this crate. Use for:
 
-- `SubscribeRequest::builder()`
-- `RetryPolicy::builder()`
-- `ReconnectionConfig::builder()`
+- `ReconnectionConfig::default()`, `HealthCheckConfig::default()`, `TlsConfig::default()`, `SubscribeRequest::default()`
+- `RetryPolicy::new(max_attempts, initial_backoff, max_backoff)` (it has no `Default`)
 
 ```rust,ignore
 use marketdata_core::{ReconnectionConfig, RetryPolicy};
 use std::time::Duration;
 
-let reconnect = ReconnectionConfig::builder()
-    .max_attempts(10)
-    .initial_delay(Duration::from_secs(2))
-    .build();
+let mut reconnect = ReconnectionConfig::default();
+reconnect.max_attempts = 10;
+reconnect.initial_delay = Duration::from_secs(2);
 
-let retry = RetryPolicy::builder()
-    .max_attempts(5)
-    .initial_backoff(Duration::from_millis(250))
-    .max_backoff(Duration::from_secs(10))
-    .build();
+let retry = RetryPolicy::new(5, Duration::from_millis(250), Duration::from_secs(10));
 ```
 
 **2. Validating positional constructors** — return `Result<Self, MarketDataError>` and reject bad inputs at construction. Use when validation matters:
@@ -336,7 +330,7 @@ use marketdata_core::AuthRequest;
 let cfg = ConnectionConfig::fugle_stock(AuthRequest::with_api_key("k"));
 ```
 
-**Rule of thumb:** Reach for the `bon` builder by default. If your inputs come from external configuration (env vars, JSON, a CLI flag) and you want bounds-checking at the boundary, use the positional `new(...)` constructor. Use the typestate factory when one auth credential drives multiple endpoint configurations.
+**Rule of thumb:** Start from the default and assign the fields you need. If your inputs come from external configuration (env vars, JSON, a CLI flag) and you want bounds-checking at the boundary, use the positional `new(...)` constructor. Use the typestate factory when one auth credential drives multiple endpoint configurations.
 
 **Independent endpoints**: `RestClient::base_url(...)` and `WebSocketFactory::base_url(...)` are independent. The two clients can target different hosts (REST on the public API, WebSocket on a separate edge / staging / private host) — see `MIGRATION-0.7.md` for the dual-host pattern.
 
@@ -369,7 +363,7 @@ match client.stock().intraday().quote().symbol("2330").send() {
         let info = e.info();
         eprintln!("API error {:?}: {:?} (headers: {:?})", info.status, info.body, info.headers);
     }
-    Err(MarketDataError::TimeoutError { operation }) => {
+    Err(MarketDataError::TimeoutError { operation, .. }) => {
         eprintln!("Timeout during: {}", operation);
     }
     Err(e) => eprintln!("Error: {}", e),

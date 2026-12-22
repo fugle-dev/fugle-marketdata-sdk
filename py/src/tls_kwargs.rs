@@ -50,8 +50,8 @@ pub fn parse_tls_kwargs(
         )?;
     }
 
-    Ok(TlsConfig {
-        root_cert_pem,
-        accept_invalid_certs: tls_accept_invalid_certs,
-    })
+    let mut tls = TlsConfig::default();
+    tls.root_cert_pem = root_cert_pem;
+    tls.accept_invalid_certs = tls_accept_invalid_certs;
+    Ok(tls)
 }

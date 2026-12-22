@@ -186,9 +186,9 @@ ConnectionEvent::Unauthenticated { message } => {}
 ConnectionEvent::Disconnected { code, reason, intent } => {}
 
 // After
-ConnectionEvent::Authenticated { data } => {}          // server frame's `data`, or Null
-ConnectionEvent::Unauthenticated { message, data } => {}
-ConnectionEvent::Disconnected { code, reason, intent, will_reconnect } => {}
+ConnectionEvent::Authenticated { data, .. } => {}      // server frame's `data`, or Null
+ConnectionEvent::Unauthenticated { message, data, .. } => {}
+ConnectionEvent::Disconnected { code, reason, intent, will_reconnect, .. } => {}
 ```
 
 Patterns that already end in `..` keep compiling.
@@ -423,7 +423,8 @@ as well; it was already a `MarketDataError` with code `1004`, so
 
 - `MarketDataError::ApiError` and `MarketDataError::AuthError` gain
   `http: Option<Box<HttpErrorContext>>` (status, raw body, headers). Add `..`
-  to patterns, and `http: None` where you construct them.
+  to patterns. They can no longer be constructed outside the core crate
+  ([§23](#23-rust-builders-removed-and-public-types-are-non_exhaustive)).
 - A REST 401 / 403 is still `AuthError`, now with `http` set.
 - `ConnectionEvent::Error { message, code }` is now
   `ConnectionEvent::Error(ErrorInfo)`:
@@ -1040,6 +1041,29 @@ let msg = WebSocketMessage::parse(&frame)?;     // replaces struct literals
   parsed message read from the new string: expect `None`, never a panic.
 - `Serialize` writes the same JSON as before. `Debug` prints `data` as the
   text of the frame until `data()` has parsed it.
+
+## 23. Rust: builders removed, and public types are `#[non_exhaustive]`
+
+`RetryPolicy::builder()`, `ReconnectionConfig::builder()` and
+`SubscribeRequest::builder()` are gone. Use the constructor or `Default`, then
+assign fields:
+
+```rust,ignore
+// Before
+let reconnect = ReconnectionConfig::builder().max_attempts(10).build();
+
+// After
+let mut reconnect = ReconnectionConfig::default();
+reconnect.max_attempts = 10;
+let retry = RetryPolicy::new(5, initial, max);
+let request = SubscribeRequest::new(Channel::Trades, "2330");
+```
+
+The config, subscription and request structs, several enums, and the variants
+with named fields are now `#[non_exhaustive]`: struct literals outside the
+core crate no longer compile, a `match` on those enums needs a `_` arm, and
+patterns on those variants need `..`. The full list, with before / after
+examples, is in [CHANGELOG.md](CHANGELOG.md#unreleased).
 
 ## Fields you could not reach before
 

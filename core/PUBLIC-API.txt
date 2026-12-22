@@ -86,7 +86,6 @@ pub async fn marketdata_core::websocket::aio::client::WebSocketClient::disconnec
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::events_dropped_total(&self) -> u64
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::force_close(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed(&self) -> bool
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed_sync(&self) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_connected(&self) -> bool
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_subscribed(&self, &marketdata_core::Channel, &str) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::measure_latency(&self, core::option::Option<core::time::Duration>) -> core::result::Result<core::time::Duration, marketdata_core::errors::MarketDataError>
@@ -94,12 +93,10 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_droppe
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_dropped_total(&self) -> u64
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::new(marketdata_core::websocket::config::ConnectionConfig) -> Self
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect_conflict_handle(&self) -> marketdata_core::ReconnectConflictHandle
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::send(&self, marketdata_core::WebSocketRequest) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::set_credentials(&self, marketdata_core::Auth) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::shutdown_with_timeout(&self, core::time::Duration) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state(&self) -> marketdata_core::websocket::connection_event::ConnectionState
-pub async fn marketdata_core::websocket::aio::client::WebSocketClient::state_async(&self) -> marketdata_core::websocket::connection_event::ConnectionState
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state_handle(&self) -> marketdata_core::websocket::connection_event::ConnectionStateHandle
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream(&self) -> marketdata_core::websocket::stream::ConnectionStream
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream_receiver(&self) -> alloc::sync::Arc<marketdata_core::websocket::stream::StreamReceiver>
@@ -110,7 +107,6 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscription_ke
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscriptions(&self) -> alloc::vec::Vec<marketdata_core::models::SubscribeRequest>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::unsubscribe(&self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_credentials_handle(&self, &marketdata_core::websocket::credentials::CredentialsHandle)
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_reconnect_conflict_handle(&self, &marketdata_core::ReconnectConflictHandle)
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::wait_connected(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_full_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::reconnection::ReconnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_health_check_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
@@ -166,7 +162,6 @@ pub async fn marketdata_core::websocket::aio::client::WebSocketClient::disconnec
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::events_dropped_total(&self) -> u64
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::force_close(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed(&self) -> bool
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed_sync(&self) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_connected(&self) -> bool
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_subscribed(&self, &marketdata_core::Channel, &str) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::measure_latency(&self, core::option::Option<core::time::Duration>) -> core::result::Result<core::time::Duration, marketdata_core::errors::MarketDataError>
@@ -174,12 +169,10 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_droppe
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_dropped_total(&self) -> u64
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::new(marketdata_core::websocket::config::ConnectionConfig) -> Self
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect_conflict_handle(&self) -> marketdata_core::ReconnectConflictHandle
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::send(&self, marketdata_core::WebSocketRequest) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::set_credentials(&self, marketdata_core::Auth) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::shutdown_with_timeout(&self, core::time::Duration) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state(&self) -> marketdata_core::websocket::connection_event::ConnectionState
-pub async fn marketdata_core::websocket::aio::client::WebSocketClient::state_async(&self) -> marketdata_core::websocket::connection_event::ConnectionState
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state_handle(&self) -> marketdata_core::websocket::connection_event::ConnectionStateHandle
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream(&self) -> marketdata_core::websocket::stream::ConnectionStream
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream_receiver(&self) -> alloc::sync::Arc<marketdata_core::websocket::stream::StreamReceiver>
@@ -190,7 +183,6 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscription_ke
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscriptions(&self) -> alloc::vec::Vec<marketdata_core::models::SubscribeRequest>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::unsubscribe(&self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_credentials_handle(&self, &marketdata_core::websocket::credentials::CredentialsHandle)
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_reconnect_conflict_handle(&self, &marketdata_core::ReconnectConflictHandle)
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::wait_connected(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_full_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::reconnection::ReconnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_health_check_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
@@ -274,37 +266,37 @@ impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::errors::ErrorK
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::errors::ErrorKind
 #[non_exhaustive] pub enum marketdata_core::errors::MarketDataError
 pub marketdata_core::errors::MarketDataError::AlreadyConnected
-pub marketdata_core::errors::MarketDataError::ApiError
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::ApiError
 pub marketdata_core::errors::MarketDataError::ApiError::http: core::option::Option<alloc::boxed::Box<marketdata_core::errors::HttpErrorContext>>
 pub marketdata_core::errors::MarketDataError::ApiError::message: alloc::string::String
 pub marketdata_core::errors::MarketDataError::ApiError::status: u16
-pub marketdata_core::errors::MarketDataError::AuthError
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::AuthError
 pub marketdata_core::errors::MarketDataError::AuthError::http: core::option::Option<alloc::boxed::Box<marketdata_core::errors::HttpErrorContext>>
 pub marketdata_core::errors::MarketDataError::AuthError::msg: alloc::string::String
 pub marketdata_core::errors::MarketDataError::ClientClosed
 pub marketdata_core::errors::MarketDataError::ConfigError(alloc::string::String)
 pub marketdata_core::errors::MarketDataError::ConnectionAborted
-pub marketdata_core::errors::MarketDataError::ConnectionError
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::ConnectionError
 pub marketdata_core::errors::MarketDataError::ConnectionError::msg: alloc::string::String
-pub marketdata_core::errors::MarketDataError::ConnectionLimit
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::ConnectionLimit
 pub marketdata_core::errors::MarketDataError::ConnectionLimit::msg: alloc::string::String
-pub marketdata_core::errors::MarketDataError::DeserializationError
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::DeserializationError
 pub marketdata_core::errors::MarketDataError::DeserializationError::source: serde_json::error::Error
-pub marketdata_core::errors::MarketDataError::HeartbeatTimeout
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::HeartbeatTimeout
 pub marketdata_core::errors::MarketDataError::HeartbeatTimeout::elapsed: core::time::Duration
-pub marketdata_core::errors::MarketDataError::InvalidParameter
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::InvalidParameter
 pub marketdata_core::errors::MarketDataError::InvalidParameter::name: alloc::string::String
 pub marketdata_core::errors::MarketDataError::InvalidParameter::reason: alloc::string::String
-pub marketdata_core::errors::MarketDataError::InvalidSymbol
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::InvalidSymbol
 pub marketdata_core::errors::MarketDataError::InvalidSymbol::symbol: alloc::string::String
 pub marketdata_core::errors::MarketDataError::Other(anyhow::Error)
-pub marketdata_core::errors::MarketDataError::ReconnectFailed
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::ReconnectFailed
 pub marketdata_core::errors::MarketDataError::ReconnectFailed::attempts: u32
-pub marketdata_core::errors::MarketDataError::RuntimeError
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::RuntimeError
 pub marketdata_core::errors::MarketDataError::RuntimeError::msg: alloc::string::String
-pub marketdata_core::errors::MarketDataError::TimeoutError
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::TimeoutError
 pub marketdata_core::errors::MarketDataError::TimeoutError::operation: alloc::string::String
-pub marketdata_core::errors::MarketDataError::WebSocketError
+#[non_exhaustive] pub marketdata_core::errors::MarketDataError::WebSocketError
 pub marketdata_core::errors::MarketDataError::WebSocketError::kind: marketdata_core::errors::WebSocketErrorKind
 pub marketdata_core::errors::MarketDataError::WebSocketError::msg: alloc::string::String
 impl marketdata_core::errors::MarketDataError
@@ -316,8 +308,6 @@ impl core::convert::From<anyhow::Error> for marketdata_core::errors::MarketDataE
 pub fn marketdata_core::errors::MarketDataError::from(anyhow::Error) -> Self
 impl core::convert::From<serde_json::error::Error> for marketdata_core::errors::MarketDataError
 pub fn marketdata_core::errors::MarketDataError::from(serde_json::error::Error) -> Self
-impl core::convert::From<tungstenite::error::Error> for marketdata_core::errors::MarketDataError
-pub fn marketdata_core::errors::MarketDataError::from(tungstenite::error::Error) -> Self
 impl core::error::Error for marketdata_core::errors::MarketDataError
 pub fn marketdata_core::errors::MarketDataError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for marketdata_core::errors::MarketDataError
@@ -407,7 +397,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::errors::HttpEr
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::errors::HttpErrorContext
 pub mod marketdata_core::models
 pub mod marketdata_core::models::futopt
-pub enum marketdata_core::models::futopt::ContractType
+#[non_exhaustive] pub enum marketdata_core::models::futopt::ContractType
 pub marketdata_core::models::futopt::ContractType::Bond
 pub marketdata_core::models::futopt::ContractType::Currency
 pub marketdata_core::models::futopt::ContractType::Etf
@@ -441,7 +431,7 @@ impl core::marker::Unpin for marketdata_core::ContractType
 impl core::marker::UnsafeUnpin for marketdata_core::ContractType
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::ContractType
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::ContractType
-pub enum marketdata_core::models::futopt::FutOptChannel
+#[non_exhaustive] pub enum marketdata_core::models::futopt::FutOptChannel
 pub marketdata_core::models::futopt::FutOptChannel::Aggregates
 pub marketdata_core::models::futopt::FutOptChannel::Books
 pub marketdata_core::models::futopt::FutOptChannel::Candles
@@ -507,7 +497,7 @@ impl core::marker::Unpin for marketdata_core::FutOptSession
 impl core::marker::UnsafeUnpin for marketdata_core::FutOptSession
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::FutOptSession
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::FutOptSession
-pub enum marketdata_core::models::futopt::FutOptType
+#[non_exhaustive] pub enum marketdata_core::models::futopt::FutOptType
 pub marketdata_core::models::futopt::FutOptType::Future
 pub marketdata_core::models::futopt::FutOptType::Option
 impl marketdata_core::FutOptType
@@ -1388,7 +1378,7 @@ impl core::marker::UnsafeUnpin for marketdata_core::models::symbols::Symbols
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::models::symbols::Symbols
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::models::symbols::Symbols
 pub const marketdata_core::models::symbols::SUBSCRIPTION_BATCH_LIMIT: core::option::Option<usize>
-pub enum marketdata_core::models::Channel
+#[non_exhaustive] pub enum marketdata_core::models::Channel
 pub marketdata_core::models::Channel::Aggregates
 pub marketdata_core::models::Channel::Books
 pub marketdata_core::models::Channel::Candles
@@ -1511,7 +1501,7 @@ impl core::marker::Unpin for marketdata_core::models::ActivesResponse
 impl core::marker::UnsafeUnpin for marketdata_core::models::ActivesResponse
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::models::ActivesResponse
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::models::ActivesResponse
-pub struct marketdata_core::models::AuthRequest
+#[non_exhaustive] pub struct marketdata_core::models::AuthRequest
 pub marketdata_core::models::AuthRequest::apikey: core::option::Option<alloc::string::String>
 pub marketdata_core::models::AuthRequest::heartbeat_interval_ms: core::option::Option<u64>
 pub marketdata_core::models::AuthRequest::sdk_token: core::option::Option<alloc::string::String>
@@ -2498,7 +2488,7 @@ impl core::marker::Unpin for marketdata_core::models::StatsResponse
 impl core::marker::UnsafeUnpin for marketdata_core::models::StatsResponse
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::models::StatsResponse
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::models::StatsResponse
-pub struct marketdata_core::models::SubscribeRequest
+#[non_exhaustive] pub struct marketdata_core::models::SubscribeRequest
 pub marketdata_core::models::SubscribeRequest::after_hours: core::option::Option<bool>
 pub marketdata_core::models::SubscribeRequest::channel: alloc::string::String
 pub marketdata_core::models::SubscribeRequest::intraday_odd_lot: core::option::Option<bool>
@@ -2518,8 +2508,6 @@ pub fn marketdata_core::models::SubscribeRequest::default() -> marketdata_core::
 impl core::fmt::Debug for marketdata_core::models::SubscribeRequest
 pub fn marketdata_core::models::SubscribeRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for marketdata_core::models::SubscribeRequest
-impl marketdata_core::models::SubscribeRequest
-pub fn marketdata_core::models::SubscribeRequest::builder() -> marketdata_core::models::subscription::SubscribeRequestBuilder
 impl serde_core::ser::Serialize for marketdata_core::models::SubscribeRequest
 pub fn marketdata_core::models::SubscribeRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for marketdata_core::models::SubscribeRequest
@@ -2812,7 +2800,7 @@ impl core::marker::Unpin for marketdata_core::TradingHalt
 impl core::marker::UnsafeUnpin for marketdata_core::TradingHalt
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::TradingHalt
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::TradingHalt
-pub struct marketdata_core::models::UnsubscribeRequest
+#[non_exhaustive] pub struct marketdata_core::models::UnsubscribeRequest
 pub marketdata_core::models::UnsubscribeRequest::id: core::option::Option<alloc::string::String>
 pub marketdata_core::models::UnsubscribeRequest::ids: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 impl marketdata_core::UnsubscribeRequest
@@ -2933,11 +2921,12 @@ impl core::marker::Unpin for marketdata_core::WebSocketMessage
 impl core::marker::UnsafeUnpin for marketdata_core::WebSocketMessage
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::WebSocketMessage
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::WebSocketMessage
-pub struct marketdata_core::models::WebSocketRequest
+#[non_exhaustive] pub struct marketdata_core::models::WebSocketRequest
 pub marketdata_core::models::WebSocketRequest::data: core::option::Option<serde_json::value::Value>
 pub marketdata_core::models::WebSocketRequest::event: alloc::string::String
 impl marketdata_core::WebSocketRequest
 pub fn marketdata_core::WebSocketRequest::auth(marketdata_core::AuthRequest) -> Self
+pub fn marketdata_core::WebSocketRequest::new(impl core::convert::Into<alloc::string::String>, core::option::Option<serde_json::value::Value>) -> Self
 pub fn marketdata_core::WebSocketRequest::ping(core::option::Option<alloc::string::String>) -> Self
 pub fn marketdata_core::WebSocketRequest::subscribe(marketdata_core::models::SubscribeRequest) -> Self
 pub fn marketdata_core::WebSocketRequest::subscriptions() -> Self
@@ -3495,7 +3484,7 @@ impl<'a> core::marker::Unpin for marketdata_core::rest::stock::technical::Techni
 impl<'a> core::marker::UnsafeUnpin for marketdata_core::rest::stock::technical::TechnicalClient<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::rest::stock::technical::TechnicalClient<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for marketdata_core::rest::stock::technical::TechnicalClient<'a>
-pub enum marketdata_core::rest::Auth
+#[non_exhaustive] pub enum marketdata_core::rest::Auth
 pub marketdata_core::rest::Auth::ApiKey(alloc::string::String)
 pub marketdata_core::rest::Auth::BearerToken(alloc::string::String)
 pub marketdata_core::rest::Auth::SdkToken(alloc::string::String)
@@ -3516,6 +3505,18 @@ impl core::marker::Unpin for marketdata_core::Auth
 impl core::marker::UnsafeUnpin for marketdata_core::Auth
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::Auth
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::Auth
+pub struct marketdata_core::rest::CorporateActionsClient<'a>
+impl<'a> marketdata_core::rest::CorporateActionsClient<'a>
+pub fn marketdata_core::rest::CorporateActionsClient<'a>::capital_changes(&self) -> marketdata_core::rest::stock::corporate_actions::CapitalChangesRequestBuilder<'_>
+pub fn marketdata_core::rest::CorporateActionsClient<'a>::dividends(&self) -> marketdata_core::rest::stock::corporate_actions::DividendsRequestBuilder<'_>
+pub fn marketdata_core::rest::CorporateActionsClient<'a>::listing_applicants(&self) -> marketdata_core::rest::stock::corporate_actions::ListingApplicantsRequestBuilder<'_>
+impl<'a> core::marker::Freeze for marketdata_core::rest::CorporateActionsClient<'a>
+impl<'a> core::marker::Send for marketdata_core::rest::CorporateActionsClient<'a>
+impl<'a> core::marker::Sync for marketdata_core::rest::CorporateActionsClient<'a>
+impl<'a> core::marker::Unpin for marketdata_core::rest::CorporateActionsClient<'a>
+impl<'a> core::marker::UnsafeUnpin for marketdata_core::rest::CorporateActionsClient<'a>
+impl<'a> !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::rest::CorporateActionsClient<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for marketdata_core::rest::CorporateActionsClient<'a>
 pub struct marketdata_core::rest::FutOptClient<'a>
 impl<'a> marketdata_core::rest::futopt::FutOptClient<'a>
 pub fn marketdata_core::rest::futopt::FutOptClient<'a>::historical(&self) -> marketdata_core::rest::futopt::FutOptHistoricalClient<'a>
@@ -3544,6 +3545,17 @@ impl<'a> core::marker::Unpin for marketdata_core::rest::futopt::FutOptIntradayCl
 impl<'a> core::marker::UnsafeUnpin for marketdata_core::rest::futopt::FutOptIntradayClient<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::rest::futopt::FutOptIntradayClient<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for marketdata_core::rest::futopt::FutOptIntradayClient<'a>
+pub struct marketdata_core::rest::HistoricalClient<'a>
+impl<'a> marketdata_core::rest::HistoricalClient<'a>
+pub fn marketdata_core::rest::HistoricalClient<'a>::candles(&self) -> marketdata_core::rest::stock::historical::HistoricalCandlesRequestBuilder<'_>
+pub fn marketdata_core::rest::HistoricalClient<'a>::stats(&self) -> marketdata_core::rest::stock::historical::StatsRequestBuilder<'_>
+impl<'a> core::marker::Freeze for marketdata_core::rest::HistoricalClient<'a>
+impl<'a> core::marker::Send for marketdata_core::rest::HistoricalClient<'a>
+impl<'a> core::marker::Sync for marketdata_core::rest::HistoricalClient<'a>
+impl<'a> core::marker::Unpin for marketdata_core::rest::HistoricalClient<'a>
+impl<'a> core::marker::UnsafeUnpin for marketdata_core::rest::HistoricalClient<'a>
+impl<'a> !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::rest::HistoricalClient<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for marketdata_core::rest::HistoricalClient<'a>
 pub struct marketdata_core::rest::IntradayClient<'a>
 impl<'a> marketdata_core::rest::IntradayClient<'a>
 pub fn marketdata_core::rest::IntradayClient<'a>::candles(&self) -> marketdata_core::rest::stock::intraday::CandlesRequestBuilder<'_>
@@ -3559,6 +3571,19 @@ impl<'a> core::marker::Unpin for marketdata_core::rest::IntradayClient<'a>
 impl<'a> core::marker::UnsafeUnpin for marketdata_core::rest::IntradayClient<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::rest::IntradayClient<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for marketdata_core::rest::IntradayClient<'a>
+pub struct marketdata_core::rest::OwnershipClient<'a>
+impl<'a> marketdata_core::rest::OwnershipClient<'a>
+pub fn marketdata_core::rest::OwnershipClient<'a>::director_holdings(&self) -> marketdata_core::rest::stock::ownership::DirectorHoldingsRequestBuilder<'_>
+pub fn marketdata_core::rest::OwnershipClient<'a>::etf_holdings(&self) -> marketdata_core::rest::stock::ownership::EtfHoldingsRequestBuilder<'_>
+pub fn marketdata_core::rest::OwnershipClient<'a>::institutional_trades(&self) -> marketdata_core::rest::stock::ownership::InstitutionalTradesRequestBuilder<'_>
+pub fn marketdata_core::rest::OwnershipClient<'a>::tdcc_distribution(&self) -> marketdata_core::rest::stock::ownership::TdccDistributionRequestBuilder<'_>
+impl<'a> core::marker::Freeze for marketdata_core::rest::OwnershipClient<'a>
+impl<'a> core::marker::Send for marketdata_core::rest::OwnershipClient<'a>
+impl<'a> core::marker::Sync for marketdata_core::rest::OwnershipClient<'a>
+impl<'a> core::marker::Unpin for marketdata_core::rest::OwnershipClient<'a>
+impl<'a> core::marker::UnsafeUnpin for marketdata_core::rest::OwnershipClient<'a>
+impl<'a> !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::rest::OwnershipClient<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for marketdata_core::rest::OwnershipClient<'a>
 pub struct marketdata_core::rest::RestClient
 impl marketdata_core::RestClient
 pub fn marketdata_core::RestClient::base_url(self, &str) -> Self
@@ -3579,7 +3604,7 @@ impl core::marker::Unpin for marketdata_core::RestClient
 impl core::marker::UnsafeUnpin for marketdata_core::RestClient
 impl !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::RestClient
 impl !core::panic::unwind_safe::UnwindSafe for marketdata_core::RestClient
-pub struct marketdata_core::rest::RetryPolicy
+#[non_exhaustive] pub struct marketdata_core::rest::RetryPolicy
 pub marketdata_core::rest::RetryPolicy::initial_backoff: core::time::Duration
 pub marketdata_core::rest::RetryPolicy::max_attempts: u32
 pub marketdata_core::rest::RetryPolicy::max_backoff: core::time::Duration
@@ -3592,8 +3617,6 @@ pub fn marketdata_core::RetryPolicy::clone(&self) -> marketdata_core::RetryPolic
 impl core::fmt::Debug for marketdata_core::RetryPolicy
 pub fn marketdata_core::RetryPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for marketdata_core::RetryPolicy
-impl marketdata_core::RetryPolicy
-pub fn marketdata_core::RetryPolicy::builder() -> marketdata_core::rest::retry::RetryPolicyBuilder
 impl core::marker::Freeze for marketdata_core::RetryPolicy
 impl core::marker::Send for marketdata_core::RetryPolicy
 impl core::marker::Sync for marketdata_core::RetryPolicy
@@ -3615,10 +3638,10 @@ impl<'a> !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::rest::sto
 impl<'a> !core::panic::unwind_safe::UnwindSafe for marketdata_core::rest::stock::snapshot::SnapshotClient<'a>
 pub struct marketdata_core::rest::StockClient<'a>
 impl<'a> marketdata_core::rest::StockClient<'a>
-pub fn marketdata_core::rest::StockClient<'a>::corporate_actions(&self) -> marketdata_core::rest::client::CorporateActionsClient<'a>
-pub fn marketdata_core::rest::StockClient<'a>::historical(&self) -> marketdata_core::rest::client::HistoricalClient<'a>
+pub fn marketdata_core::rest::StockClient<'a>::corporate_actions(&self) -> marketdata_core::rest::CorporateActionsClient<'a>
+pub fn marketdata_core::rest::StockClient<'a>::historical(&self) -> marketdata_core::rest::HistoricalClient<'a>
 pub fn marketdata_core::rest::StockClient<'a>::intraday(&self) -> marketdata_core::rest::IntradayClient<'a>
-pub fn marketdata_core::rest::StockClient<'a>::ownership(&self) -> marketdata_core::rest::client::OwnershipClient<'a>
+pub fn marketdata_core::rest::StockClient<'a>::ownership(&self) -> marketdata_core::rest::OwnershipClient<'a>
 pub fn marketdata_core::rest::StockClient<'a>::resolved_base_url(&self) -> alloc::string::String
 pub fn marketdata_core::rest::StockClient<'a>::snapshot(&self) -> marketdata_core::rest::stock::snapshot::SnapshotClient<'a>
 pub fn marketdata_core::rest::StockClient<'a>::technical(&self) -> marketdata_core::rest::stock::technical::TechnicalClient<'a>
@@ -3660,7 +3683,7 @@ impl !core::panic::unwind_safe::UnwindSafe for marketdata_core::testing::MockWsS
 pub async fn marketdata_core::testing::aio_pair() -> (marketdata_core::testing::MockWsServer, marketdata_core::websocket::aio::client::WebSocketClient)
 pub async fn marketdata_core::testing::aio_pair_n(usize) -> (marketdata_core::testing::MockWsServer, alloc::vec::Vec<marketdata_core::websocket::aio::client::WebSocketClient>)
 pub mod marketdata_core::tls
-pub struct marketdata_core::tls::TlsConfig
+#[non_exhaustive] pub struct marketdata_core::tls::TlsConfig
 pub marketdata_core::tls::TlsConfig::accept_invalid_certs: bool
 pub marketdata_core::tls::TlsConfig::root_cert_pem: core::option::Option<alloc::vec::Vec<u8>>
 impl core::clone::Clone for marketdata_core::tls::TlsConfig
@@ -3773,7 +3796,6 @@ pub async fn marketdata_core::websocket::aio::client::WebSocketClient::disconnec
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::events_dropped_total(&self) -> u64
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::force_close(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed(&self) -> bool
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed_sync(&self) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_connected(&self) -> bool
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_subscribed(&self, &marketdata_core::Channel, &str) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::measure_latency(&self, core::option::Option<core::time::Duration>) -> core::result::Result<core::time::Duration, marketdata_core::errors::MarketDataError>
@@ -3781,12 +3803,10 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_droppe
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_dropped_total(&self) -> u64
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::new(marketdata_core::websocket::config::ConnectionConfig) -> Self
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect_conflict_handle(&self) -> marketdata_core::ReconnectConflictHandle
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::send(&self, marketdata_core::WebSocketRequest) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::set_credentials(&self, marketdata_core::Auth) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::shutdown_with_timeout(&self, core::time::Duration) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state(&self) -> marketdata_core::websocket::connection_event::ConnectionState
-pub async fn marketdata_core::websocket::aio::client::WebSocketClient::state_async(&self) -> marketdata_core::websocket::connection_event::ConnectionState
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state_handle(&self) -> marketdata_core::websocket::connection_event::ConnectionStateHandle
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream(&self) -> marketdata_core::websocket::stream::ConnectionStream
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream_receiver(&self) -> alloc::sync::Arc<marketdata_core::websocket::stream::StreamReceiver>
@@ -3797,7 +3817,6 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscription_ke
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscriptions(&self) -> alloc::vec::Vec<marketdata_core::models::SubscribeRequest>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::unsubscribe(&self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_credentials_handle(&self, &marketdata_core::websocket::credentials::CredentialsHandle)
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_reconnect_conflict_handle(&self, &marketdata_core::ReconnectConflictHandle)
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::wait_connected(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_full_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::reconnection::ReconnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_health_check_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
@@ -3853,7 +3872,6 @@ pub async fn marketdata_core::websocket::aio::client::WebSocketClient::disconnec
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::events_dropped_total(&self) -> u64
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::force_close(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed(&self) -> bool
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_closed_sync(&self) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::is_connected(&self) -> bool
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::is_subscribed(&self, &marketdata_core::Channel, &str) -> bool
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::measure_latency(&self, core::option::Option<core::time::Duration>) -> core::result::Result<core::time::Duration, marketdata_core::errors::MarketDataError>
@@ -3861,12 +3879,10 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_droppe
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::messages_dropped_total(&self) -> u64
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::new(marketdata_core::websocket::config::ConnectionConfig) -> Self
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::reconnect_conflict_handle(&self) -> marketdata_core::ReconnectConflictHandle
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::send(&self, marketdata_core::WebSocketRequest) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::set_credentials(&self, marketdata_core::Auth) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::shutdown_with_timeout(&self, core::time::Duration) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state(&self) -> marketdata_core::websocket::connection_event::ConnectionState
-pub async fn marketdata_core::websocket::aio::client::WebSocketClient::state_async(&self) -> marketdata_core::websocket::connection_event::ConnectionState
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::state_handle(&self) -> marketdata_core::websocket::connection_event::ConnectionStateHandle
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream(&self) -> marketdata_core::websocket::stream::ConnectionStream
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::stream_receiver(&self) -> alloc::sync::Arc<marketdata_core::websocket::stream::StreamReceiver>
@@ -3877,7 +3893,6 @@ pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscription_ke
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::subscriptions(&self) -> alloc::vec::Vec<marketdata_core::models::SubscribeRequest>
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::unsubscribe(&self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_credentials_handle(&self, &marketdata_core::websocket::credentials::CredentialsHandle)
-pub fn marketdata_core::websocket::aio::client::WebSocketClient::use_reconnect_conflict_handle(&self, &marketdata_core::ReconnectConflictHandle)
 pub async fn marketdata_core::websocket::aio::client::WebSocketClient::wait_connected(&self) -> core::result::Result<(), marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_full_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::reconnection::ReconnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
 pub fn marketdata_core::websocket::aio::client::WebSocketClient::with_health_check_config(marketdata_core::websocket::config::ConnectionConfig, marketdata_core::websocket::health_check::HealthCheckConfig) -> Self
@@ -3913,7 +3928,7 @@ impl core::marker::Unpin for marketdata_core::ChannelData
 impl core::marker::UnsafeUnpin for marketdata_core::ChannelData
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::ChannelData
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::ChannelData
-pub struct marketdata_core::websocket::channels::FutOptSubscription
+#[non_exhaustive] pub struct marketdata_core::websocket::channels::FutOptSubscription
 pub marketdata_core::websocket::channels::FutOptSubscription::after_hours: bool
 pub marketdata_core::websocket::channels::FutOptSubscription::channel: marketdata_core::FutOptChannel
 pub marketdata_core::websocket::channels::FutOptSubscription::symbols: marketdata_core::models::symbols::Symbols
@@ -3934,7 +3949,7 @@ impl core::marker::Unpin for marketdata_core::FutOptSubscription
 impl core::marker::UnsafeUnpin for marketdata_core::FutOptSubscription
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::FutOptSubscription
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::FutOptSubscription
-pub struct marketdata_core::websocket::channels::StockSubscription
+#[non_exhaustive] pub struct marketdata_core::websocket::channels::StockSubscription
 pub marketdata_core::websocket::channels::StockSubscription::channel: marketdata_core::Channel
 pub marketdata_core::websocket::channels::StockSubscription::intraday_odd_lot: bool
 pub marketdata_core::websocket::channels::StockSubscription::symbols: marketdata_core::models::symbols::Symbols
@@ -3980,7 +3995,7 @@ impl core::marker::Unpin for marketdata_core::websocket::config::MessageOverflow
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::config::MessageOverflow
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::config::MessageOverflow
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::config::MessageOverflow
-pub struct marketdata_core::websocket::config::ConnectionConfig
+#[non_exhaustive] pub struct marketdata_core::websocket::config::ConnectionConfig
 pub marketdata_core::websocket::config::ConnectionConfig::auth: marketdata_core::AuthRequest
 pub marketdata_core::websocket::config::ConnectionConfig::auth_timeout: core::time::Duration
 pub marketdata_core::websocket::config::ConnectionConfig::client_id: core::option::Option<alloc::string::String>
@@ -4036,27 +4051,27 @@ pub const marketdata_core::websocket::config::DEFAULT_MESSAGE_BUFFER: usize
 pub fn marketdata_core::websocket::config::auth_timeout_from_millis(u64) -> core::result::Result<core::time::Duration, marketdata_core::errors::MarketDataError>
 pub mod marketdata_core::websocket::connection_event
 #[non_exhaustive] pub enum marketdata_core::websocket::connection_event::ConnectionEvent
-pub marketdata_core::websocket::connection_event::ConnectionEvent::Authenticated
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionEvent::Authenticated
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Authenticated::data: serde_json::value::Value
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Authenticated::frame: alloc::string::String
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Connected
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Connecting
-pub marketdata_core::websocket::connection_event::ConnectionEvent::Disconnected
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionEvent::Disconnected
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Disconnected::code: core::option::Option<u16>
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Disconnected::intent: marketdata_core::websocket::connection_event::DisconnectIntent
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Disconnected::reason: alloc::string::String
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Disconnected::will_reconnect: bool
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Error(marketdata_core::errors::ErrorInfo)
-pub marketdata_core::websocket::connection_event::ConnectionEvent::HeartbeatTimeout
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionEvent::HeartbeatTimeout
 pub marketdata_core::websocket::connection_event::ConnectionEvent::HeartbeatTimeout::elapsed: core::time::Duration
-pub marketdata_core::websocket::connection_event::ConnectionEvent::MessagesDropped
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionEvent::MessagesDropped
 pub marketdata_core::websocket::connection_event::ConnectionEvent::MessagesDropped::dropped: u64
 pub marketdata_core::websocket::connection_event::ConnectionEvent::MessagesDropped::total: u64
-pub marketdata_core::websocket::connection_event::ConnectionEvent::ReconnectFailed
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionEvent::ReconnectFailed
 pub marketdata_core::websocket::connection_event::ConnectionEvent::ReconnectFailed::attempts: u32
-pub marketdata_core::websocket::connection_event::ConnectionEvent::Reconnecting
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionEvent::Reconnecting
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Reconnecting::attempt: u32
-pub marketdata_core::websocket::connection_event::ConnectionEvent::Unauthenticated
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionEvent::Unauthenticated
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Unauthenticated::data: serde_json::value::Value
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Unauthenticated::frame: alloc::string::String
 pub marketdata_core::websocket::connection_event::ConnectionEvent::Unauthenticated::message: alloc::string::String
@@ -4074,16 +4089,16 @@ impl core::marker::Unpin for marketdata_core::websocket::connection_event::Conne
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::connection_event::ConnectionEvent
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::connection_event::ConnectionEvent
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::connection_event::ConnectionEvent
-pub enum marketdata_core::websocket::connection_event::ConnectionState
+#[non_exhaustive] pub enum marketdata_core::websocket::connection_event::ConnectionState
 pub marketdata_core::websocket::connection_event::ConnectionState::Authenticating
-pub marketdata_core::websocket::connection_event::ConnectionState::Closed
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionState::Closed
 pub marketdata_core::websocket::connection_event::ConnectionState::Closed::code: core::option::Option<u16>
 pub marketdata_core::websocket::connection_event::ConnectionState::Closed::intent: marketdata_core::websocket::connection_event::DisconnectIntent
 pub marketdata_core::websocket::connection_event::ConnectionState::Closed::reason: alloc::string::String
 pub marketdata_core::websocket::connection_event::ConnectionState::Connected
 pub marketdata_core::websocket::connection_event::ConnectionState::Connecting
 pub marketdata_core::websocket::connection_event::ConnectionState::Disconnected
-pub marketdata_core::websocket::connection_event::ConnectionState::Reconnecting
+#[non_exhaustive] pub marketdata_core::websocket::connection_event::ConnectionState::Reconnecting
 pub marketdata_core::websocket::connection_event::ConnectionState::Reconnecting::attempt: u32
 impl core::clone::Clone for marketdata_core::websocket::connection_event::ConnectionState
 pub fn marketdata_core::websocket::connection_event::ConnectionState::clone(&self) -> marketdata_core::websocket::connection_event::ConnectionState
@@ -4099,7 +4114,7 @@ impl core::marker::Unpin for marketdata_core::websocket::connection_event::Conne
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::connection_event::ConnectionState
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::connection_event::ConnectionState
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::connection_event::ConnectionState
-pub enum marketdata_core::websocket::connection_event::DisconnectIntent
+#[non_exhaustive] pub enum marketdata_core::websocket::connection_event::DisconnectIntent
 pub marketdata_core::websocket::connection_event::DisconnectIntent::Client
 pub marketdata_core::websocket::connection_event::DisconnectIntent::Network
 pub marketdata_core::websocket::connection_event::DisconnectIntent::Server
@@ -4228,7 +4243,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::fac
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::factory::WithAuth
 pub fn marketdata_core::websocket::factory::stream_config(&marketdata_core::AuthRequest, core::option::Option<&str>, marketdata_core::websocket::factory::StreamProduct, marketdata_core::websocket::version::StockVersion, marketdata_core::websocket::version::FutOptVersion) -> core::result::Result<marketdata_core::websocket::config::ConnectionConfig, marketdata_core::errors::MarketDataError>
 pub mod marketdata_core::websocket::health_check
-pub struct marketdata_core::websocket::health_check::HealthCheckConfig
+#[non_exhaustive] pub struct marketdata_core::websocket::health_check::HealthCheckConfig
 pub marketdata_core::websocket::health_check::HealthCheckConfig::enabled: bool
 pub marketdata_core::websocket::health_check::HealthCheckConfig::heartbeat_timeout: core::time::Duration
 pub marketdata_core::websocket::health_check::HealthCheckConfig::idle_probe_after: core::option::Option<core::time::Duration>
@@ -4262,7 +4277,7 @@ pub const marketdata_core::websocket::health_check::MIN_HEARTBEAT_TIMEOUT_MS: u6
 pub const marketdata_core::websocket::health_check::MIN_IDLE_PROBE_AFTER_MS: u64
 pub const marketdata_core::websocket::health_check::MIN_PROBE_TIMEOUT_MS: u64
 pub mod marketdata_core::websocket::reconnection
-pub struct marketdata_core::websocket::reconnection::ReconnectionConfig
+#[non_exhaustive] pub struct marketdata_core::websocket::reconnection::ReconnectionConfig
 pub marketdata_core::websocket::reconnection::ReconnectionConfig::enabled: bool
 pub marketdata_core::websocket::reconnection::ReconnectionConfig::initial_delay: core::time::Duration
 pub marketdata_core::websocket::reconnection::ReconnectionConfig::max_attempts: u32
@@ -4276,8 +4291,6 @@ impl core::default::Default for marketdata_core::websocket::reconnection::Reconn
 pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::default() -> Self
 impl core::fmt::Debug for marketdata_core::websocket::reconnection::ReconnectionConfig
 pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl marketdata_core::websocket::reconnection::ReconnectionConfig
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::builder() -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder
 impl core::marker::Freeze for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::marker::Send for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::marker::Sync for marketdata_core::websocket::reconnection::ReconnectionConfig
@@ -4285,24 +4298,6 @@ impl core::marker::Unpin for marketdata_core::websocket::reconnection::Reconnect
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::reconnection::ReconnectionConfig
-pub struct marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S: marketdata_core::websocket::reconnection::reconnection_config_builder::State>
-impl<S: marketdata_core::websocket::reconnection::reconnection_config_builder::State> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::build(self) -> marketdata_core::websocket::reconnection::ReconnectionConfig where S: marketdata_core::websocket::reconnection::reconnection_config_builder::IsComplete
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::enabled(self, bool) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetEnabled<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::Enabled: bon::builder_state::IsUnset
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::initial_delay(self, core::time::Duration) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetInitialDelay<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::InitialDelay: bon::builder_state::IsUnset
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::max_attempts(self, u32) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetMaxAttempts<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::MaxAttempts: bon::builder_state::IsUnset
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::max_delay(self, core::time::Duration) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetMaxDelay<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::MaxDelay: bon::builder_state::IsUnset
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::maybe_enabled(self, core::option::Option<bool>) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetEnabled<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::Enabled: bon::builder_state::IsUnset
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::maybe_initial_delay(self, core::option::Option<core::time::Duration>) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetInitialDelay<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::InitialDelay: bon::builder_state::IsUnset
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::maybe_max_attempts(self, core::option::Option<u32>) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetMaxAttempts<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::MaxAttempts: bon::builder_state::IsUnset
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>::maybe_max_delay(self, core::option::Option<core::time::Duration>) -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<marketdata_core::websocket::reconnection::reconnection_config_builder::SetMaxDelay<S>> where <S as marketdata_core::websocket::reconnection::reconnection_config_builder::State>::MaxDelay: bon::builder_state::IsUnset
-impl<S> core::marker::Freeze for marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
-impl<S> core::marker::Send for marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
-impl<S> core::marker::Sync for marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
-impl<S> core::marker::Unpin for marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
-impl<S> core::marker::UnsafeUnpin for marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
-impl<S> core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
-impl<S> core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::reconnection::ReconnectionConfigBuilder<S>
 pub struct marketdata_core::websocket::reconnection::ReconnectionManager
 impl marketdata_core::websocket::reconnection::ReconnectionManager
 pub fn marketdata_core::websocket::reconnection::ReconnectionManager::attempts_remaining(&self) -> core::option::Option<u32>
@@ -4554,27 +4549,27 @@ impl core::marker::UnsafeUnpin for marketdata_core::websocket::version::StockVer
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::version::StockVersion
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::version::StockVersion
 #[non_exhaustive] pub enum marketdata_core::websocket::ConnectionEvent
-pub marketdata_core::websocket::ConnectionEvent::Authenticated
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionEvent::Authenticated
 pub marketdata_core::websocket::ConnectionEvent::Authenticated::data: serde_json::value::Value
 pub marketdata_core::websocket::ConnectionEvent::Authenticated::frame: alloc::string::String
 pub marketdata_core::websocket::ConnectionEvent::Connected
 pub marketdata_core::websocket::ConnectionEvent::Connecting
-pub marketdata_core::websocket::ConnectionEvent::Disconnected
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionEvent::Disconnected
 pub marketdata_core::websocket::ConnectionEvent::Disconnected::code: core::option::Option<u16>
 pub marketdata_core::websocket::ConnectionEvent::Disconnected::intent: marketdata_core::websocket::connection_event::DisconnectIntent
 pub marketdata_core::websocket::ConnectionEvent::Disconnected::reason: alloc::string::String
 pub marketdata_core::websocket::ConnectionEvent::Disconnected::will_reconnect: bool
 pub marketdata_core::websocket::ConnectionEvent::Error(marketdata_core::errors::ErrorInfo)
-pub marketdata_core::websocket::ConnectionEvent::HeartbeatTimeout
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionEvent::HeartbeatTimeout
 pub marketdata_core::websocket::ConnectionEvent::HeartbeatTimeout::elapsed: core::time::Duration
-pub marketdata_core::websocket::ConnectionEvent::MessagesDropped
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionEvent::MessagesDropped
 pub marketdata_core::websocket::ConnectionEvent::MessagesDropped::dropped: u64
 pub marketdata_core::websocket::ConnectionEvent::MessagesDropped::total: u64
-pub marketdata_core::websocket::ConnectionEvent::ReconnectFailed
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionEvent::ReconnectFailed
 pub marketdata_core::websocket::ConnectionEvent::ReconnectFailed::attempts: u32
-pub marketdata_core::websocket::ConnectionEvent::Reconnecting
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionEvent::Reconnecting
 pub marketdata_core::websocket::ConnectionEvent::Reconnecting::attempt: u32
-pub marketdata_core::websocket::ConnectionEvent::Unauthenticated
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionEvent::Unauthenticated
 pub marketdata_core::websocket::ConnectionEvent::Unauthenticated::data: serde_json::value::Value
 pub marketdata_core::websocket::ConnectionEvent::Unauthenticated::frame: alloc::string::String
 pub marketdata_core::websocket::ConnectionEvent::Unauthenticated::message: alloc::string::String
@@ -4592,16 +4587,16 @@ impl core::marker::Unpin for marketdata_core::websocket::connection_event::Conne
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::connection_event::ConnectionEvent
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::connection_event::ConnectionEvent
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::connection_event::ConnectionEvent
-pub enum marketdata_core::websocket::ConnectionState
+#[non_exhaustive] pub enum marketdata_core::websocket::ConnectionState
 pub marketdata_core::websocket::ConnectionState::Authenticating
-pub marketdata_core::websocket::ConnectionState::Closed
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionState::Closed
 pub marketdata_core::websocket::ConnectionState::Closed::code: core::option::Option<u16>
 pub marketdata_core::websocket::ConnectionState::Closed::intent: marketdata_core::websocket::connection_event::DisconnectIntent
 pub marketdata_core::websocket::ConnectionState::Closed::reason: alloc::string::String
 pub marketdata_core::websocket::ConnectionState::Connected
 pub marketdata_core::websocket::ConnectionState::Connecting
 pub marketdata_core::websocket::ConnectionState::Disconnected
-pub marketdata_core::websocket::ConnectionState::Reconnecting
+#[non_exhaustive] pub marketdata_core::websocket::ConnectionState::Reconnecting
 pub marketdata_core::websocket::ConnectionState::Reconnecting::attempt: u32
 impl core::clone::Clone for marketdata_core::websocket::connection_event::ConnectionState
 pub fn marketdata_core::websocket::connection_event::ConnectionState::clone(&self) -> marketdata_core::websocket::connection_event::ConnectionState
@@ -4617,7 +4612,7 @@ impl core::marker::Unpin for marketdata_core::websocket::connection_event::Conne
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::connection_event::ConnectionState
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::connection_event::ConnectionState
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::connection_event::ConnectionState
-pub enum marketdata_core::websocket::DisconnectIntent
+#[non_exhaustive] pub enum marketdata_core::websocket::DisconnectIntent
 pub marketdata_core::websocket::DisconnectIntent::Client
 pub marketdata_core::websocket::DisconnectIntent::Network
 pub marketdata_core::websocket::DisconnectIntent::Server
@@ -4741,7 +4736,7 @@ impl core::marker::Unpin for marketdata_core::websocket::factory::StreamProduct
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::factory::StreamProduct
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::factory::StreamProduct
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::factory::StreamProduct
-pub struct marketdata_core::websocket::ConnectionConfig
+#[non_exhaustive] pub struct marketdata_core::websocket::ConnectionConfig
 pub marketdata_core::websocket::ConnectionConfig::auth: marketdata_core::AuthRequest
 pub marketdata_core::websocket::ConnectionConfig::auth_timeout: core::time::Duration
 pub marketdata_core::websocket::ConnectionConfig::client_id: core::option::Option<alloc::string::String>
@@ -4837,7 +4832,7 @@ impl core::marker::Unpin for marketdata_core::websocket::credentials::Credential
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::credentials::CredentialsHandle
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::credentials::CredentialsHandle
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::credentials::CredentialsHandle
-pub struct marketdata_core::websocket::HealthCheckConfig
+#[non_exhaustive] pub struct marketdata_core::websocket::HealthCheckConfig
 pub marketdata_core::websocket::HealthCheckConfig::enabled: bool
 pub marketdata_core::websocket::HealthCheckConfig::heartbeat_timeout: core::time::Duration
 pub marketdata_core::websocket::HealthCheckConfig::idle_probe_after: core::option::Option<core::time::Duration>
@@ -4877,21 +4872,7 @@ impl core::marker::Unpin for marketdata_core::websocket::stream::MessagesDropped
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::stream::MessagesDroppedHandle
 impl !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::stream::MessagesDroppedHandle
 impl !core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::stream::MessagesDroppedHandle
-pub struct marketdata_core::websocket::ReconnectConflictHandle
-impl core::clone::Clone for marketdata_core::ReconnectConflictHandle
-pub fn marketdata_core::ReconnectConflictHandle::clone(&self) -> marketdata_core::ReconnectConflictHandle
-impl core::default::Default for marketdata_core::ReconnectConflictHandle
-pub fn marketdata_core::ReconnectConflictHandle::default() -> marketdata_core::ReconnectConflictHandle
-impl core::fmt::Debug for marketdata_core::ReconnectConflictHandle
-pub fn marketdata_core::ReconnectConflictHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Freeze for marketdata_core::ReconnectConflictHandle
-impl core::marker::Send for marketdata_core::ReconnectConflictHandle
-impl core::marker::Sync for marketdata_core::ReconnectConflictHandle
-impl core::marker::Unpin for marketdata_core::ReconnectConflictHandle
-impl core::marker::UnsafeUnpin for marketdata_core::ReconnectConflictHandle
-impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::ReconnectConflictHandle
-impl core::panic::unwind_safe::UnwindSafe for marketdata_core::ReconnectConflictHandle
-pub struct marketdata_core::websocket::ReconnectionConfig
+#[non_exhaustive] pub struct marketdata_core::websocket::ReconnectionConfig
 pub marketdata_core::websocket::ReconnectionConfig::enabled: bool
 pub marketdata_core::websocket::ReconnectionConfig::initial_delay: core::time::Duration
 pub marketdata_core::websocket::ReconnectionConfig::max_attempts: u32
@@ -4905,8 +4886,6 @@ impl core::default::Default for marketdata_core::websocket::reconnection::Reconn
 pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::default() -> Self
 impl core::fmt::Debug for marketdata_core::websocket::reconnection::ReconnectionConfig
 pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl marketdata_core::websocket::reconnection::ReconnectionConfig
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::builder() -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder
 impl core::marker::Freeze for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::marker::Send for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::marker::Sync for marketdata_core::websocket::reconnection::ReconnectionConfig
@@ -4950,7 +4929,7 @@ impl core::marker::Unpin for marketdata_core::websocket::report_throttle::Report
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::report_throttle::ReportThrottle
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::report_throttle::ReportThrottle
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::report_throttle::ReportThrottle
-pub struct marketdata_core::websocket::StockSubscription
+#[non_exhaustive] pub struct marketdata_core::websocket::StockSubscription
 pub marketdata_core::websocket::StockSubscription::channel: marketdata_core::Channel
 pub marketdata_core::websocket::StockSubscription::intraday_odd_lot: bool
 pub marketdata_core::websocket::StockSubscription::symbols: marketdata_core::models::symbols::Symbols
@@ -5075,7 +5054,7 @@ pub const marketdata_core::websocket::DEFAULT_MESSAGE_BUFFER: usize
 pub const marketdata_core::websocket::REPORT_INTERVAL: core::time::Duration
 pub fn marketdata_core::websocket::auth_timeout_from_millis(u64) -> core::result::Result<core::time::Duration, marketdata_core::errors::MarketDataError>
 pub fn marketdata_core::websocket::stream_config(&marketdata_core::AuthRequest, core::option::Option<&str>, marketdata_core::websocket::factory::StreamProduct, marketdata_core::websocket::version::StockVersion, marketdata_core::websocket::version::FutOptVersion) -> core::result::Result<marketdata_core::websocket::config::ConnectionConfig, marketdata_core::errors::MarketDataError>
-pub enum marketdata_core::Auth
+#[non_exhaustive] pub enum marketdata_core::Auth
 pub marketdata_core::Auth::ApiKey(alloc::string::String)
 pub marketdata_core::Auth::BearerToken(alloc::string::String)
 pub marketdata_core::Auth::SdkToken(alloc::string::String)
@@ -5096,7 +5075,7 @@ impl core::marker::Unpin for marketdata_core::Auth
 impl core::marker::UnsafeUnpin for marketdata_core::Auth
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::Auth
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::Auth
-pub enum marketdata_core::Channel
+#[non_exhaustive] pub enum marketdata_core::Channel
 pub marketdata_core::Channel::Aggregates
 pub marketdata_core::Channel::Books
 pub marketdata_core::Channel::Candles
@@ -5152,27 +5131,27 @@ impl core::marker::UnsafeUnpin for marketdata_core::ChannelData
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::ChannelData
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::ChannelData
 #[non_exhaustive] pub enum marketdata_core::ConnectionEvent
-pub marketdata_core::ConnectionEvent::Authenticated
+#[non_exhaustive] pub marketdata_core::ConnectionEvent::Authenticated
 pub marketdata_core::ConnectionEvent::Authenticated::data: serde_json::value::Value
 pub marketdata_core::ConnectionEvent::Authenticated::frame: alloc::string::String
 pub marketdata_core::ConnectionEvent::Connected
 pub marketdata_core::ConnectionEvent::Connecting
-pub marketdata_core::ConnectionEvent::Disconnected
+#[non_exhaustive] pub marketdata_core::ConnectionEvent::Disconnected
 pub marketdata_core::ConnectionEvent::Disconnected::code: core::option::Option<u16>
 pub marketdata_core::ConnectionEvent::Disconnected::intent: marketdata_core::websocket::connection_event::DisconnectIntent
 pub marketdata_core::ConnectionEvent::Disconnected::reason: alloc::string::String
 pub marketdata_core::ConnectionEvent::Disconnected::will_reconnect: bool
 pub marketdata_core::ConnectionEvent::Error(marketdata_core::errors::ErrorInfo)
-pub marketdata_core::ConnectionEvent::HeartbeatTimeout
+#[non_exhaustive] pub marketdata_core::ConnectionEvent::HeartbeatTimeout
 pub marketdata_core::ConnectionEvent::HeartbeatTimeout::elapsed: core::time::Duration
-pub marketdata_core::ConnectionEvent::MessagesDropped
+#[non_exhaustive] pub marketdata_core::ConnectionEvent::MessagesDropped
 pub marketdata_core::ConnectionEvent::MessagesDropped::dropped: u64
 pub marketdata_core::ConnectionEvent::MessagesDropped::total: u64
-pub marketdata_core::ConnectionEvent::ReconnectFailed
+#[non_exhaustive] pub marketdata_core::ConnectionEvent::ReconnectFailed
 pub marketdata_core::ConnectionEvent::ReconnectFailed::attempts: u32
-pub marketdata_core::ConnectionEvent::Reconnecting
+#[non_exhaustive] pub marketdata_core::ConnectionEvent::Reconnecting
 pub marketdata_core::ConnectionEvent::Reconnecting::attempt: u32
-pub marketdata_core::ConnectionEvent::Unauthenticated
+#[non_exhaustive] pub marketdata_core::ConnectionEvent::Unauthenticated
 pub marketdata_core::ConnectionEvent::Unauthenticated::data: serde_json::value::Value
 pub marketdata_core::ConnectionEvent::Unauthenticated::frame: alloc::string::String
 pub marketdata_core::ConnectionEvent::Unauthenticated::message: alloc::string::String
@@ -5190,16 +5169,16 @@ impl core::marker::Unpin for marketdata_core::websocket::connection_event::Conne
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::connection_event::ConnectionEvent
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::connection_event::ConnectionEvent
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::connection_event::ConnectionEvent
-pub enum marketdata_core::ConnectionState
+#[non_exhaustive] pub enum marketdata_core::ConnectionState
 pub marketdata_core::ConnectionState::Authenticating
-pub marketdata_core::ConnectionState::Closed
+#[non_exhaustive] pub marketdata_core::ConnectionState::Closed
 pub marketdata_core::ConnectionState::Closed::code: core::option::Option<u16>
 pub marketdata_core::ConnectionState::Closed::intent: marketdata_core::websocket::connection_event::DisconnectIntent
 pub marketdata_core::ConnectionState::Closed::reason: alloc::string::String
 pub marketdata_core::ConnectionState::Connected
 pub marketdata_core::ConnectionState::Connecting
 pub marketdata_core::ConnectionState::Disconnected
-pub marketdata_core::ConnectionState::Reconnecting
+#[non_exhaustive] pub marketdata_core::ConnectionState::Reconnecting
 pub marketdata_core::ConnectionState::Reconnecting::attempt: u32
 impl core::clone::Clone for marketdata_core::websocket::connection_event::ConnectionState
 pub fn marketdata_core::websocket::connection_event::ConnectionState::clone(&self) -> marketdata_core::websocket::connection_event::ConnectionState
@@ -5215,7 +5194,7 @@ impl core::marker::Unpin for marketdata_core::websocket::connection_event::Conne
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::connection_event::ConnectionState
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::connection_event::ConnectionState
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::connection_event::ConnectionState
-pub enum marketdata_core::ContractType
+#[non_exhaustive] pub enum marketdata_core::ContractType
 pub marketdata_core::ContractType::Bond
 pub marketdata_core::ContractType::Currency
 pub marketdata_core::ContractType::Etf
@@ -5249,7 +5228,7 @@ impl core::marker::Unpin for marketdata_core::ContractType
 impl core::marker::UnsafeUnpin for marketdata_core::ContractType
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::ContractType
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::ContractType
-pub enum marketdata_core::DisconnectIntent
+#[non_exhaustive] pub enum marketdata_core::DisconnectIntent
 pub marketdata_core::DisconnectIntent::Client
 pub marketdata_core::DisconnectIntent::Network
 pub marketdata_core::DisconnectIntent::Server
@@ -5301,7 +5280,7 @@ impl core::marker::Unpin for marketdata_core::errors::ErrorKind
 impl core::marker::UnsafeUnpin for marketdata_core::errors::ErrorKind
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::errors::ErrorKind
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::errors::ErrorKind
-pub enum marketdata_core::FutOptChannel
+#[non_exhaustive] pub enum marketdata_core::FutOptChannel
 pub marketdata_core::FutOptChannel::Aggregates
 pub marketdata_core::FutOptChannel::Books
 pub marketdata_core::FutOptChannel::Candles
@@ -5367,7 +5346,7 @@ impl core::marker::Unpin for marketdata_core::FutOptSession
 impl core::marker::UnsafeUnpin for marketdata_core::FutOptSession
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::FutOptSession
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::FutOptSession
-pub enum marketdata_core::FutOptType
+#[non_exhaustive] pub enum marketdata_core::FutOptType
 pub marketdata_core::FutOptType::Future
 pub marketdata_core::FutOptType::Option
 impl marketdata_core::FutOptType
@@ -5398,37 +5377,37 @@ impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::FutOptType
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::FutOptType
 #[non_exhaustive] pub enum marketdata_core::MarketDataError
 pub marketdata_core::MarketDataError::AlreadyConnected
-pub marketdata_core::MarketDataError::ApiError
+#[non_exhaustive] pub marketdata_core::MarketDataError::ApiError
 pub marketdata_core::MarketDataError::ApiError::http: core::option::Option<alloc::boxed::Box<marketdata_core::errors::HttpErrorContext>>
 pub marketdata_core::MarketDataError::ApiError::message: alloc::string::String
 pub marketdata_core::MarketDataError::ApiError::status: u16
-pub marketdata_core::MarketDataError::AuthError
+#[non_exhaustive] pub marketdata_core::MarketDataError::AuthError
 pub marketdata_core::MarketDataError::AuthError::http: core::option::Option<alloc::boxed::Box<marketdata_core::errors::HttpErrorContext>>
 pub marketdata_core::MarketDataError::AuthError::msg: alloc::string::String
 pub marketdata_core::MarketDataError::ClientClosed
 pub marketdata_core::MarketDataError::ConfigError(alloc::string::String)
 pub marketdata_core::MarketDataError::ConnectionAborted
-pub marketdata_core::MarketDataError::ConnectionError
+#[non_exhaustive] pub marketdata_core::MarketDataError::ConnectionError
 pub marketdata_core::MarketDataError::ConnectionError::msg: alloc::string::String
-pub marketdata_core::MarketDataError::ConnectionLimit
+#[non_exhaustive] pub marketdata_core::MarketDataError::ConnectionLimit
 pub marketdata_core::MarketDataError::ConnectionLimit::msg: alloc::string::String
-pub marketdata_core::MarketDataError::DeserializationError
+#[non_exhaustive] pub marketdata_core::MarketDataError::DeserializationError
 pub marketdata_core::MarketDataError::DeserializationError::source: serde_json::error::Error
-pub marketdata_core::MarketDataError::HeartbeatTimeout
+#[non_exhaustive] pub marketdata_core::MarketDataError::HeartbeatTimeout
 pub marketdata_core::MarketDataError::HeartbeatTimeout::elapsed: core::time::Duration
-pub marketdata_core::MarketDataError::InvalidParameter
+#[non_exhaustive] pub marketdata_core::MarketDataError::InvalidParameter
 pub marketdata_core::MarketDataError::InvalidParameter::name: alloc::string::String
 pub marketdata_core::MarketDataError::InvalidParameter::reason: alloc::string::String
-pub marketdata_core::MarketDataError::InvalidSymbol
+#[non_exhaustive] pub marketdata_core::MarketDataError::InvalidSymbol
 pub marketdata_core::MarketDataError::InvalidSymbol::symbol: alloc::string::String
 pub marketdata_core::MarketDataError::Other(anyhow::Error)
-pub marketdata_core::MarketDataError::ReconnectFailed
+#[non_exhaustive] pub marketdata_core::MarketDataError::ReconnectFailed
 pub marketdata_core::MarketDataError::ReconnectFailed::attempts: u32
-pub marketdata_core::MarketDataError::RuntimeError
+#[non_exhaustive] pub marketdata_core::MarketDataError::RuntimeError
 pub marketdata_core::MarketDataError::RuntimeError::msg: alloc::string::String
-pub marketdata_core::MarketDataError::TimeoutError
+#[non_exhaustive] pub marketdata_core::MarketDataError::TimeoutError
 pub marketdata_core::MarketDataError::TimeoutError::operation: alloc::string::String
-pub marketdata_core::MarketDataError::WebSocketError
+#[non_exhaustive] pub marketdata_core::MarketDataError::WebSocketError
 pub marketdata_core::MarketDataError::WebSocketError::kind: marketdata_core::errors::WebSocketErrorKind
 pub marketdata_core::MarketDataError::WebSocketError::msg: alloc::string::String
 impl marketdata_core::errors::MarketDataError
@@ -5440,8 +5419,6 @@ impl core::convert::From<anyhow::Error> for marketdata_core::errors::MarketDataE
 pub fn marketdata_core::errors::MarketDataError::from(anyhow::Error) -> Self
 impl core::convert::From<serde_json::error::Error> for marketdata_core::errors::MarketDataError
 pub fn marketdata_core::errors::MarketDataError::from(serde_json::error::Error) -> Self
-impl core::convert::From<tungstenite::error::Error> for marketdata_core::errors::MarketDataError
-pub fn marketdata_core::errors::MarketDataError::from(tungstenite::error::Error) -> Self
 impl core::error::Error for marketdata_core::errors::MarketDataError
 pub fn marketdata_core::errors::MarketDataError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for marketdata_core::errors::MarketDataError
@@ -5672,7 +5649,7 @@ impl core::marker::Unpin for marketdata_core::websocket::aio::runtime::AsyncRunt
 impl core::marker::UnsafeUnpin for marketdata_core::websocket::aio::runtime::AsyncRuntime
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::websocket::aio::runtime::AsyncRuntime
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::websocket::aio::runtime::AsyncRuntime
-pub struct marketdata_core::AuthRequest
+#[non_exhaustive] pub struct marketdata_core::AuthRequest
 pub marketdata_core::AuthRequest::apikey: core::option::Option<alloc::string::String>
 pub marketdata_core::AuthRequest::heartbeat_interval_ms: core::option::Option<u64>
 pub marketdata_core::AuthRequest::sdk_token: core::option::Option<alloc::string::String>
@@ -5792,7 +5769,7 @@ impl core::marker::Unpin for marketdata_core::models::streaming::CandlesSnapshot
 impl core::marker::UnsafeUnpin for marketdata_core::models::streaming::CandlesSnapshot
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::models::streaming::CandlesSnapshot
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::models::streaming::CandlesSnapshot
-pub struct marketdata_core::ConnectionConfig
+#[non_exhaustive] pub struct marketdata_core::ConnectionConfig
 pub marketdata_core::ConnectionConfig::auth: marketdata_core::AuthRequest
 pub marketdata_core::ConnectionConfig::auth_timeout: core::time::Duration
 pub marketdata_core::ConnectionConfig::client_id: core::option::Option<alloc::string::String>
@@ -6064,7 +6041,7 @@ impl core::marker::Unpin for marketdata_core::FutOptQuote
 impl core::marker::UnsafeUnpin for marketdata_core::FutOptQuote
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::FutOptQuote
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::FutOptQuote
-pub struct marketdata_core::FutOptSubscription
+#[non_exhaustive] pub struct marketdata_core::FutOptSubscription
 pub marketdata_core::FutOptSubscription::after_hours: bool
 pub marketdata_core::FutOptSubscription::channel: marketdata_core::FutOptChannel
 pub marketdata_core::FutOptSubscription::symbols: marketdata_core::models::symbols::Symbols
@@ -6164,7 +6141,7 @@ impl core::marker::Unpin for marketdata_core::FutOptTotalStats
 impl core::marker::UnsafeUnpin for marketdata_core::FutOptTotalStats
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::FutOptTotalStats
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::FutOptTotalStats
-pub struct marketdata_core::HealthCheckConfig
+#[non_exhaustive] pub struct marketdata_core::HealthCheckConfig
 pub marketdata_core::HealthCheckConfig::enabled: bool
 pub marketdata_core::HealthCheckConfig::heartbeat_timeout: core::time::Duration
 pub marketdata_core::HealthCheckConfig::idle_probe_after: core::option::Option<core::time::Duration>
@@ -6548,21 +6525,7 @@ impl core::marker::Unpin for marketdata_core::Quote
 impl core::marker::UnsafeUnpin for marketdata_core::Quote
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::Quote
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::Quote
-pub struct marketdata_core::ReconnectConflictHandle
-impl core::clone::Clone for marketdata_core::ReconnectConflictHandle
-pub fn marketdata_core::ReconnectConflictHandle::clone(&self) -> marketdata_core::ReconnectConflictHandle
-impl core::default::Default for marketdata_core::ReconnectConflictHandle
-pub fn marketdata_core::ReconnectConflictHandle::default() -> marketdata_core::ReconnectConflictHandle
-impl core::fmt::Debug for marketdata_core::ReconnectConflictHandle
-pub fn marketdata_core::ReconnectConflictHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Freeze for marketdata_core::ReconnectConflictHandle
-impl core::marker::Send for marketdata_core::ReconnectConflictHandle
-impl core::marker::Sync for marketdata_core::ReconnectConflictHandle
-impl core::marker::Unpin for marketdata_core::ReconnectConflictHandle
-impl core::marker::UnsafeUnpin for marketdata_core::ReconnectConflictHandle
-impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::ReconnectConflictHandle
-impl core::panic::unwind_safe::UnwindSafe for marketdata_core::ReconnectConflictHandle
-pub struct marketdata_core::ReconnectionConfig
+#[non_exhaustive] pub struct marketdata_core::ReconnectionConfig
 pub marketdata_core::ReconnectionConfig::enabled: bool
 pub marketdata_core::ReconnectionConfig::initial_delay: core::time::Duration
 pub marketdata_core::ReconnectionConfig::max_attempts: u32
@@ -6576,8 +6539,6 @@ impl core::default::Default for marketdata_core::websocket::reconnection::Reconn
 pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::default() -> Self
 impl core::fmt::Debug for marketdata_core::websocket::reconnection::ReconnectionConfig
 pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl marketdata_core::websocket::reconnection::ReconnectionConfig
-pub fn marketdata_core::websocket::reconnection::ReconnectionConfig::builder() -> marketdata_core::websocket::reconnection::ReconnectionConfigBuilder
 impl core::marker::Freeze for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::marker::Send for marketdata_core::websocket::reconnection::ReconnectionConfig
 impl core::marker::Sync for marketdata_core::websocket::reconnection::ReconnectionConfig
@@ -6631,7 +6592,7 @@ impl core::marker::Unpin for marketdata_core::RestClient
 impl core::marker::UnsafeUnpin for marketdata_core::RestClient
 impl !core::panic::unwind_safe::RefUnwindSafe for marketdata_core::RestClient
 impl !core::panic::unwind_safe::UnwindSafe for marketdata_core::RestClient
-pub struct marketdata_core::RetryPolicy
+#[non_exhaustive] pub struct marketdata_core::RetryPolicy
 pub marketdata_core::RetryPolicy::initial_backoff: core::time::Duration
 pub marketdata_core::RetryPolicy::max_attempts: u32
 pub marketdata_core::RetryPolicy::max_backoff: core::time::Duration
@@ -6644,8 +6605,6 @@ pub fn marketdata_core::RetryPolicy::clone(&self) -> marketdata_core::RetryPolic
 impl core::fmt::Debug for marketdata_core::RetryPolicy
 pub fn marketdata_core::RetryPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for marketdata_core::RetryPolicy
-impl marketdata_core::RetryPolicy
-pub fn marketdata_core::RetryPolicy::builder() -> marketdata_core::rest::retry::RetryPolicyBuilder
 impl core::marker::Freeze for marketdata_core::RetryPolicy
 impl core::marker::Send for marketdata_core::RetryPolicy
 impl core::marker::Sync for marketdata_core::RetryPolicy
@@ -6670,7 +6629,7 @@ impl core::marker::Unpin for marketdata_core::models::streaming::SnapshotPayload
 impl core::marker::UnsafeUnpin for marketdata_core::models::streaming::SnapshotPayload
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::models::streaming::SnapshotPayload
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::models::streaming::SnapshotPayload
-pub struct marketdata_core::StockSubscription
+#[non_exhaustive] pub struct marketdata_core::StockSubscription
 pub marketdata_core::StockSubscription::channel: marketdata_core::Channel
 pub marketdata_core::StockSubscription::intraday_odd_lot: bool
 pub marketdata_core::StockSubscription::symbols: marketdata_core::models::symbols::Symbols
@@ -6805,7 +6764,7 @@ impl core::marker::Unpin for marketdata_core::Ticker
 impl core::marker::UnsafeUnpin for marketdata_core::Ticker
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::Ticker
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::Ticker
-pub struct marketdata_core::TlsConfig
+#[non_exhaustive] pub struct marketdata_core::TlsConfig
 pub marketdata_core::TlsConfig::accept_invalid_certs: bool
 pub marketdata_core::TlsConfig::root_cert_pem: core::option::Option<alloc::vec::Vec<u8>>
 impl core::clone::Clone for marketdata_core::tls::TlsConfig
@@ -6993,7 +6952,7 @@ impl core::marker::Unpin for marketdata_core::TradingHalt
 impl core::marker::UnsafeUnpin for marketdata_core::TradingHalt
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::TradingHalt
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::TradingHalt
-pub struct marketdata_core::UnsubscribeRequest
+#[non_exhaustive] pub struct marketdata_core::UnsubscribeRequest
 pub marketdata_core::UnsubscribeRequest::id: core::option::Option<alloc::string::String>
 pub marketdata_core::UnsubscribeRequest::ids: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 impl marketdata_core::UnsubscribeRequest
@@ -7177,11 +7136,12 @@ impl core::marker::Unpin for marketdata_core::WebSocketMessage
 impl core::marker::UnsafeUnpin for marketdata_core::WebSocketMessage
 impl core::panic::unwind_safe::RefUnwindSafe for marketdata_core::WebSocketMessage
 impl core::panic::unwind_safe::UnwindSafe for marketdata_core::WebSocketMessage
-pub struct marketdata_core::WebSocketRequest
+#[non_exhaustive] pub struct marketdata_core::WebSocketRequest
 pub marketdata_core::WebSocketRequest::data: core::option::Option<serde_json::value::Value>
 pub marketdata_core::WebSocketRequest::event: alloc::string::String
 impl marketdata_core::WebSocketRequest
 pub fn marketdata_core::WebSocketRequest::auth(marketdata_core::AuthRequest) -> Self
+pub fn marketdata_core::WebSocketRequest::new(impl core::convert::Into<alloc::string::String>, core::option::Option<serde_json::value::Value>) -> Self
 pub fn marketdata_core::WebSocketRequest::ping(core::option::Option<alloc::string::String>) -> Self
 pub fn marketdata_core::WebSocketRequest::subscribe(marketdata_core::models::SubscribeRequest) -> Self
 pub fn marketdata_core::WebSocketRequest::subscriptions() -> Self

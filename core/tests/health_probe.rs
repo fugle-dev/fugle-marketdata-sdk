@@ -32,19 +32,17 @@ fn config(server: &MockWsServer) -> ConnectionConfig {
 
 /// Probe mode with test-sized windows (below the public floors).
 fn probe() -> HealthCheckConfig {
-    HealthCheckConfig {
-        probe_enabled: true,
-        idle_probe_after: Some(IDLE),
-        probe_timeout: Some(PROBE_TIMEOUT),
-        ..HealthCheckConfig::default()
-    }
+    let mut config = HealthCheckConfig::default();
+    config.probe_enabled = true;
+    config.idle_probe_after = Some(IDLE);
+    config.probe_timeout = Some(PROBE_TIMEOUT);
+    config
 }
 
 fn passive() -> HealthCheckConfig {
-    HealthCheckConfig {
-        heartbeat_timeout: Duration::from_millis(300),
-        ..HealthCheckConfig::default()
-    }
+    let mut config = HealthCheckConfig::default();
+    config.heartbeat_timeout = Duration::from_millis(300);
+    config
 }
 
 fn probe_pings(server: &MockWsServer) -> usize {
@@ -83,9 +81,12 @@ fn assert_probe_timeout(events: &[ConnectionEvent]) {
         .iter()
         .position(|e| matches!(e, ConnectionEvent::HeartbeatTimeout { .. }))
         .unwrap_or_else(|| panic!("no HeartbeatTimeout in {events:?}"));
-    assert_eq!(
-        events[idx],
-        ConnectionEvent::HeartbeatTimeout { elapsed: IDLE + PROBE_TIMEOUT },
+    assert!(
+        matches!(
+            events[idx],
+            ConnectionEvent::HeartbeatTimeout { elapsed, .. } if elapsed == IDLE + PROBE_TIMEOUT
+        ),
+        "{events:?}"
     );
     assert!(
         matches!(

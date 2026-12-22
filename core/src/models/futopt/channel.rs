@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// FutOpt does not have an `Indices` channel. The indices channel is
 /// stock-market specific (e.g., TAIEX weighted index).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FutOptChannel {

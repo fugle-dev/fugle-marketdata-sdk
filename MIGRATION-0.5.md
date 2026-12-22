@@ -4,6 +4,10 @@ The Rust `fugle-marketdata` / `fugle-marketdata-core` crates at 0.5.0
 adopt three patterns observed in databento-rs that improve compile-time
 safety and reduce builder boilerplate:
 
+> **Removed in 3.0.** The `bon` builders described below (`RetryPolicy`,
+> `ReconnectionConfig`, `SubscribeRequest`) no longer exist; see the
+> `[Unreleased]` entry in [CHANGELOG.md](CHANGELOG.md) for the replacement.
+
 1. **`SymbolSpec` → `Symbols`** rename, with a normalization +
    deduplication contract.
 2. **Typestate `WebSocketFactory`** that compile-checks `auth(...)` is

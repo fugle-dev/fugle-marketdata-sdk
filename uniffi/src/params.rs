@@ -67,14 +67,14 @@ pub(crate) fn to_query(spec: &EndpointSpec, fields: Vec<Field>) -> Result<Vec<Pa
     for (canonical, value) in fields {
         let Some(resolved) = spec.resolve(canonical) else {
             let accepted: Vec<&str> = spec.names().collect();
-            return Err(marketdata_core::MarketDataError::InvalidParameter {
-                name: canonical.to_string(),
-                reason: format!(
+            return Err(marketdata_core::MarketDataError::invalid_parameter(
+                canonical,
+                format!(
                     "`{}` does not accept `{canonical}`; accepted keys: {}",
                     spec.path.join("."),
                     accepted.join(", ")
                 ),
-            }
+            )
             .into());
         };
         let name = resolved.spec.name;

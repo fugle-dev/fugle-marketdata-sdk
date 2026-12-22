@@ -57,6 +57,29 @@ PR number and listing the new/changed/removed symbols.
 - `-` `Product::exchange`, `ProductsResponse::date`: the API does not return
   them.
 
+### Unreleased — 3.0 stability surface (breaking)
+
+- `+` `WebSocketRequest::new(event, data)`.
+- `+` `rest::{CorporateActionsClient, HistoricalClient, OwnershipClient}` —
+  already returned by public `StockClient` methods, now nameable.
+- `-` `impl From<tungstenite::Error> for MarketDataError`.
+- `-` `RetryPolicy::builder`, `ReconnectionConfig::builder`,
+  `SubscribeRequest::builder` and their generated builder types; `bon` is no
+  longer a dependency.
+- `~` `#[non_exhaustive]` on `ConnectionConfig`, `HealthCheckConfig`,
+  `ReconnectionConfig`, `TlsConfig`, `RetryPolicy`, `StockSubscription`,
+  `FutOptSubscription`, `AuthRequest`, `SubscribeRequest`,
+  `UnsubscribeRequest`, `WebSocketRequest`, `ConnectionState`,
+  `DisconnectIntent`, `Channel`, `FutOptChannel`, `Auth`, `FutOptType`,
+  `ContractType`, and on the named-field variants of `ConnectionEvent`,
+  `ConnectionState` and `MarketDataError`.
+- `-` `WebSocketClient::{reconnect_conflict_handle,
+  use_reconnect_conflict_handle, is_closed_sync, state_async}` leave the
+  snapshot, as does the `ReconnectConflictHandle` type: they are now
+  `#[doc(hidden)]`, still callable by the bindings.
+- The `MarketDataError` constructors the bindings use are `#[doc(hidden)]` and
+  not listed.
+
 ### Unreleased — message queue latency bound: `DropOldest` and `message_max_age` (#336)
 
 - `+` `MessageOverflow::DropOldest` — a full queue drops its oldest unread

@@ -1254,10 +1254,10 @@ fn unsubscribe_ids(env: &Env, options: &serde_json::Value) -> napi::Result<Optio
     let has_ids = options.get("id").is_some() || options.get("ids").is_some();
     if options.get("channel").is_some() {
         if has_ids {
-            let err = marketdata_core::MarketDataError::InvalidParameter {
-                name: "channel".to_string(),
-                reason: "cannot be combined with 'id' or 'ids'".to_string(),
-            };
+            let err = marketdata_core::MarketDataError::invalid_parameter(
+                "channel",
+                "cannot be combined with 'id' or 'ids'",
+            );
             return Err(crate::errors::to_napi_error(env, err));
         }
         return Ok(None);
@@ -1456,10 +1456,10 @@ async fn measure_latency(slot: &WorkerSlot, timeout_ms: Option<f64>) -> napi::Re
         None => None,
         Some(ms) if ms.is_finite() && ms >= 0.0 => Some(Duration::from_millis(ms as u64)),
         Some(_) => {
-            return Ok(Settled::from(Err(marketdata_core::MarketDataError::InvalidParameter {
-                name: "timeoutMs".to_string(),
-                reason: "must be a positive number".to_string(),
-            })));
+            return Ok(Settled::from(Err(marketdata_core::MarketDataError::invalid_parameter(
+                "timeoutMs",
+                "must be a positive number",
+            ))));
         }
     };
     let (reply, rx) = tokio::sync::oneshot::channel();
@@ -1961,10 +1961,9 @@ impl WebSocketClient {
         // Build TLS config from options. Default config matches previous
         // behaviour (OS trust store, no overrides); custom CA / accept_invalid
         // flow through to the worker thread's ConnectionConfig.
-        let tls_config = marketdata_core::TlsConfig {
-            root_cert_pem: options.tls_root_cert_pem.map(|arr| arr.to_vec()),
-            accept_invalid_certs: options.tls_accept_invalid_certs.unwrap_or(false),
-        };
+        let mut tls_config = marketdata_core::TlsConfig::default();
+        tls_config.root_cert_pem = options.tls_root_cert_pem.map(|arr| arr.to_vec());
+        tls_config.accept_invalid_certs = options.tls_accept_invalid_certs.unwrap_or(false);
 
         let credentials = || {
             marketdata_core::CredentialsHandle::new(auth.clone())
@@ -2564,10 +2563,7 @@ impl StockWebSocketClient {
                                 let _ = rt.block_on(client.unsubscribe(ids));
                             }
                             Ok(WsCommand::Ping { data }) => {
-                                let request = marketdata_core::WebSocketRequest {
-                                    event: "ping".to_string(),
-                                    data,
-                                };
+                                let request = marketdata_core::WebSocketRequest::new("ping", data);
                                 let _ = rt.block_on(client.send(request));
                             }
                             Ok(WsCommand::QuerySubscriptions) => {
@@ -3210,10 +3206,7 @@ impl FutOptWebSocketClient {
                                 let _ = rt.block_on(client.unsubscribe(ids));
                             }
                             Ok(WsCommand::Ping { data }) => {
-                                let request = marketdata_core::WebSocketRequest {
-                                    event: "ping".to_string(),
-                                    data,
-                                };
+                                let request = marketdata_core::WebSocketRequest::new("ping", data);
                                 let _ = rt.block_on(client.send(request));
                             }
                             Ok(WsCommand::QuerySubscriptions) => {
@@ -3529,7 +3522,7 @@ fn spawn_stream_reader(
                     ConnectionEvent::Connected => {
                         sink.emit("connect", EventArgs::None);
                     }
-                    ConnectionEvent::Authenticated { data, frame } => {
+                    ConnectionEvent::Authenticated { data, frame, .. } => {
                         inject_test_panic(test_panic.as_deref(), "ws_events");
                         // The initial authentication: decide, atomically with the
                         // worker's abort, whether it is reported (#44).
@@ -3599,7 +3592,7 @@ fn spawn_stream_reader(
                             Some(&ending),
                         );
                     }
-                    ConnectionEvent::Disconnected { code, reason, intent, will_reconnect } => {
+                    ConnectionEvent::Disconnected { code, reason, intent, will_reconnect, .. } => {
                         reported = false;
                         lock_auth(&auth).last_auth = None;
                         if panic_reported.load(Ordering::SeqCst) {
@@ -3629,21 +3622,21 @@ fn spawn_stream_reader(
                             None,
                         );
                     }
-                    ConnectionEvent::MessagesDropped { dropped, total } => {
+                    ConnectionEvent::MessagesDropped { dropped, total, .. } => {
                         sink.emit(
                             "messagesDropped",
                             EventArgs::Json(serde_json::json!({ "dropped": dropped, "total": total })),
                         );
                     }
-                    ConnectionEvent::Reconnecting { attempt } => {
+                    ConnectionEvent::Reconnecting { attempt, .. } => {
                         sink.emit(
                             "reconnect",
                             EventArgs::Json(serde_json::json!({ "attempt": attempt })),
                         );
                     }
-                    ConnectionEvent::ReconnectFailed { attempts } => {
+                    ConnectionEvent::ReconnectFailed { attempts, .. } => {
                         ending.store(true, Ordering::SeqCst);
-                        let info = marketdata_core::MarketDataError::ReconnectFailed { attempts }.info();
+                        let info = marketdata_core::MarketDataError::reconnect_failed(attempts).info();
                         fallback = AuthOutcome::Failed(Failure::Coded(info.clone()));
                         fire_and_settle(
                             &sink,

@@ -9,6 +9,9 @@ use std::fmt;
 /// an `Auth` (directly or via `tracing::debug!(?config)`) emits
 /// `Auth::ApiKey(***)` instead of the raw token, preventing accidental
 /// secret leakage to logs.
+// A new variant must also be mapped in uniffi/src/lib.rs
+// (`validate_credentials`), whose `_` arm rejects it with a `ConfigError`.
+#[non_exhaustive]
 #[derive(Clone)]
 pub enum Auth {
     /// API Key authentication (X-API-KEY header)

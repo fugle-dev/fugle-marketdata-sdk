@@ -14,11 +14,11 @@ use std::time::Duration;
 
 /// Configuration for transparent retry of REST requests.
 ///
-/// Construct via the derived [`RetryPolicy::builder`] for full control, use
-/// [`RetryPolicy::conservative`] / [`RetryPolicy::aggressive`] for typical
-/// presets, or keep [`RetryPolicy::new`] for the legacy positional form. Pass
+/// Use [`RetryPolicy::conservative`] / [`RetryPolicy::aggressive`] for typical
+/// presets, or [`RetryPolicy::new`] for a custom one. Pass
 /// to [`RestClient::with_retry`](super::RestClient::with_retry) to enable.
-#[derive(Debug, Clone, Copy, bon::Builder)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
 pub struct RetryPolicy {
     /// Maximum number of attempts (including the first). A value of `1`
     /// disables retry behaviour.
@@ -34,9 +34,6 @@ pub struct RetryPolicy {
 
 impl RetryPolicy {
     /// Build a custom policy via positional arguments.
-    ///
-    /// Equivalent to the derived
-    /// `RetryPolicy::builder().max_attempts(..).initial_backoff(..).max_backoff(..).build()`.
     pub fn new(max_attempts: u32, initial_backoff: Duration, max_backoff: Duration) -> Self {
         Self {
             max_attempts,
@@ -145,16 +142,11 @@ mod tests {
     }
 
     #[test]
-    fn test_bon_builder_matches_new() {
-        let via_builder = RetryPolicy::builder()
-            .max_attempts(4)
-            .initial_backoff(Duration::from_millis(50))
-            .max_backoff(Duration::from_secs(5))
-            .build();
-        let via_new = RetryPolicy::new(4, Duration::from_millis(50), Duration::from_secs(5));
-        assert_eq!(via_builder.max_attempts, via_new.max_attempts);
-        assert_eq!(via_builder.initial_backoff, via_new.initial_backoff);
-        assert_eq!(via_builder.max_backoff, via_new.max_backoff);
+    fn test_new_sets_every_field() {
+        let p = RetryPolicy::new(4, Duration::from_millis(50), Duration::from_secs(5));
+        assert_eq!(p.max_attempts, 4);
+        assert_eq!(p.initial_backoff, Duration::from_millis(50));
+        assert_eq!(p.max_backoff, Duration::from_secs(5));
     }
 
     #[test]

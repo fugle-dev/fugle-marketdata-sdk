@@ -140,15 +140,15 @@ mod tests {
     // Here we pin what the object is built from.
     #[test]
     fn api_error_info_has_http_fields_and_no_code_prefix() {
-        let err = MarketDataError::ApiError {
-            status: 404,
-            message: "not found".to_string(),
-            http: Some(Box::new(HttpErrorContext::new(
+        let err = MarketDataError::api_error(
+            404,
+            "not found",
+            Some(Box::new(HttpErrorContext::new(
                 404,
                 Some("not found".to_string()),
                 [("x-request-id", "r1")],
             ))),
-        };
+        );
         let info = err.info();
         assert_eq!(info.code, error_code::API);
         assert_eq!(info.source_kind, ErrorKind::Client);

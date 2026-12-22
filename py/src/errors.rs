@@ -196,35 +196,22 @@ mod tests {
 
     #[test]
     fn test_error_code_mapping() {
-        let err = CoreError::InvalidSymbol {
-            symbol: "TEST".to_string(),
-        };
+        let err = CoreError::invalid_symbol("TEST");
         assert_eq!(get_error_code(&err), 1001);
 
-        let err = CoreError::AuthError {
-            msg: "test".to_string(),
-            http: None,
-        };
+        let err = CoreError::auth_error("test", None);
         assert_eq!(get_error_code(&err), 2002);
 
-        let err = CoreError::ApiError {
-            status: 404,
-            message: "not found".to_string(),
-            http: None,
-        };
+        let err = CoreError::api_error(404, "not found", None);
         assert_eq!(get_error_code(&err), 2003);
 
-        let err = CoreError::TimeoutError {
-            operation: "test".to_string(),
-        };
+        let err = CoreError::timeout_error("test");
         assert_eq!(get_error_code(&err), 3001);
     }
 
     #[test]
     fn test_error_message() {
-        let err = CoreError::InvalidSymbol {
-            symbol: "BAD".to_string(),
-        };
+        let err = CoreError::invalid_symbol("BAD");
         assert_eq!(err.to_string(), "Invalid symbol: BAD");
     }
 

@@ -16,6 +16,7 @@ use crate::errors::MarketDataError;
 
 /// Optional TLS customization. When all fields are default the SDK uses
 /// the OS trust store loaded by `rustls-native-certs`.
+#[non_exhaustive]
 #[derive(Clone, Debug, Default)]
 pub struct TlsConfig {
     /// PEM-encoded additional root CA. Added to the rustls `RootCertStore`

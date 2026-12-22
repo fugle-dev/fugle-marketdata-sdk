@@ -33,35 +33,37 @@ const JITTER_PPM_CEILING: u64 = 500_000;
 ///
 /// Controls automatic reconnection behavior after connection drops.
 ///
-/// Construct via the derived [`ReconnectionConfig::builder`] (no validation,
-/// fields default to the [`DEFAULT_*`](DEFAULT_MAX_ATTEMPTS) constants) or
-/// via the validating positional constructor [`ReconnectionConfig::new`].
+/// Construct via the validating constructor [`ReconnectionConfig::new`], or
+/// start from [`Default`] (the [`DEFAULT_*`](DEFAULT_MAX_ATTEMPTS) constants)
+/// and assign fields. Assigned values are not validated.
 ///
 /// `enabled` defaults to **`true`** and `max_attempts` to `0` (unlimited), in
 /// every language: bindings pass the core default through when the caller
 /// configures nothing (#149). Use [`ReconnectionConfig::disabled`] to turn
 /// auto-reconnect off.
-#[derive(Debug, Clone, bon::Builder)]
+#[non_exhaustive]
+#[derive(Debug, Clone)]
 pub struct ReconnectionConfig {
     /// Whether auto-reconnect is active. When `false`, [`ReconnectionManager::should_reconnect`]
     /// always returns `false` regardless of how the connection ended.
-    #[builder(default = true)]
     pub enabled: bool,
     /// Maximum reconnection attempts before giving up; `0` means unlimited
     /// (the default). `ReconnectFailed` is only emitted when this is non-zero.
-    #[builder(default = DEFAULT_MAX_ATTEMPTS)]
     pub max_attempts: u32,
     /// Initial delay before first reconnection attempt
-    #[builder(default = Duration::from_millis(DEFAULT_INITIAL_DELAY_MS))]
     pub initial_delay: Duration,
     /// Maximum delay between reconnection attempts
-    #[builder(default = Duration::from_millis(DEFAULT_MAX_DELAY_MS))]
     pub max_delay: Duration,
 }
 
 impl Default for ReconnectionConfig {
     fn default() -> Self {
-        Self::builder().build()
+        Self {
+            enabled: true,
+            max_attempts: DEFAULT_MAX_ATTEMPTS,
+            initial_delay: Duration::from_millis(DEFAULT_INITIAL_DELAY_MS),
+            max_delay: Duration::from_millis(DEFAULT_MAX_DELAY_MS),
+        }
     }
 }
 
@@ -318,30 +320,32 @@ mod tests {
     }
 
     #[test]
-    fn test_reconnection_config_builder() {
-        let config = ReconnectionConfig::builder()
-            .max_attempts(10)
-            .initial_delay(Duration::from_secs(2))
-            .max_delay(Duration::from_secs(120))
-            .build();
+    fn test_reconnection_config_field_assignment() {
+        let config = ReconnectionConfig {
+            max_attempts: 10,
+            initial_delay: Duration::from_secs(2),
+            max_delay: Duration::from_secs(120),
+            ..ReconnectionConfig::default()
+        };
 
         assert_eq!(config.max_attempts, 10);
         assert_eq!(config.initial_delay, Duration::from_secs(2));
         assert_eq!(config.max_delay, Duration::from_secs(120));
-        assert!(
-            config.enabled,
-            "builder defaults `enabled` to true, matching Default"
-        );
+        assert!(config.enabled, "`enabled` defaults to true");
     }
 
     #[test]
-    fn test_reconnection_config_builder_defaults_match_default() {
-        let via_builder = ReconnectionConfig::builder().build();
-        let via_default = ReconnectionConfig::default();
-        assert_eq!(via_builder.enabled, via_default.enabled);
-        assert_eq!(via_builder.max_attempts, via_default.max_attempts);
-        assert_eq!(via_builder.initial_delay, via_default.initial_delay);
-        assert_eq!(via_builder.max_delay, via_default.max_delay);
+    fn test_reconnection_config_default_values() {
+        let config = ReconnectionConfig::default();
+        assert!(config.enabled);
+        assert_eq!(config.max_attempts, DEFAULT_MAX_ATTEMPTS);
+        assert_eq!(config.initial_delay, Duration::from_millis(DEFAULT_INITIAL_DELAY_MS));
+        assert_eq!(config.max_delay, Duration::from_millis(DEFAULT_MAX_DELAY_MS));
+    }
+
+    /// `ReconnectionConfig::default()` with `max_attempts` set.
+    fn with_max_attempts(max_attempts: u32) -> ReconnectionConfig {
+        ReconnectionConfig { max_attempts, ..ReconnectionConfig::default() }
     }
 
     /// The full decision table (#201). Not reconnecting is the enumerated
@@ -388,7 +392,7 @@ mod tests {
 
     #[test]
     fn test_exponential_backoff_delays() {
-        let config = ReconnectionConfig::builder().max_attempts(5).build();
+        let config = with_max_attempts(5);
         let mut manager = ReconnectionManager::new(config);
 
         // First delay should be returned
@@ -413,7 +417,7 @@ mod tests {
 
     #[test]
     fn test_reset_clears_attempts() {
-        let config = ReconnectionConfig::builder().max_attempts(5).build();
+        let config = with_max_attempts(5);
         let mut manager = ReconnectionManager::new(config);
 
         // Exhaust attempts
@@ -433,7 +437,7 @@ mod tests {
 
     #[test]
     fn test_max_attempts_reached() {
-        let config = ReconnectionConfig::builder().max_attempts(3).build();
+        let config = with_max_attempts(3);
         let mut manager = ReconnectionManager::new(config);
 
         // Get 3 delays
@@ -448,7 +452,7 @@ mod tests {
 
     #[test]
     fn test_attempts_remaining() {
-        let config = ReconnectionConfig::builder().max_attempts(5).build();
+        let config = with_max_attempts(5);
         let mut manager = ReconnectionManager::new(config);
 
         assert_eq!(manager.attempts_remaining(), Some(5));
@@ -667,10 +671,8 @@ mod tests {
         assert_eq!(config.max_delay, Duration::from_secs(30));
     }
 
-    // Validation is now exclusively on `ReconnectionConfig::new(...)`.
-    // The `with_*` chainable validators were replaced by the unvalidated
-    // bon-derived `ReconnectionConfig::builder()` setters; users who want
-    // validation construct via `new()` and surface `MarketDataError` to
-    // their caller. The `test_new_rejects_*` tests above already cover
+    // Validation is exclusively on `ReconnectionConfig::new(...)`; fields
+    // assigned afterwards are not checked. Users who want validation
+    // construct via `new()` and surface `MarketDataError` to their caller. The `test_new_rejects_*` tests above already cover
     // the validation matrix.
 }
