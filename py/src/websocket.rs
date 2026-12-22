@@ -1182,6 +1182,75 @@ struct WebSocketState {
     /// What keeps the interpreter from exiting while a blocking `connect()`'s
     /// connection lasts (#383); `None` after `connect_async()`.
     keepalive: Option<KeepaliveSignal>,
+    /// Closes the connection if this state is dropped without a disconnect
+    /// (#388); `None` after the blocking `connect()`, whose connection ends
+    /// with the client's own runtime.
+    close_on_drop: Option<CloseOnDrop>,
+}
+
+impl WebSocketState {
+    /// The connection is being closed, or is gone: dropping this state no
+    /// longer has anything to close.
+    fn disarm(&mut self) {
+        if let Some(guard) = self.close_on_drop.as_mut() {
+            guard.client = None;
+        }
+    }
+}
+
+/// Closes an async connection whose client was dropped — garbage-collected,
+/// or let go before `connect_async()` finished — and warns about it (#388).
+///
+/// Its tasks run on pyo3-async-runtimes' runtime, which outlives every
+/// client, and hold no reference to the core client: without this they would
+/// keep the connection open, reconnect included. The close runs on that
+/// runtime, needing neither the GIL nor an event loop, and is not waited for.
+struct CloseOnDrop {
+    /// `None` once disarmed. Taken rather than flagged, so a disarmed guard
+    /// does not keep the core client, and with it its stream, alive.
+    client: Option<Arc<marketdata_core::aio::WebSocketClient>>,
+    stop: Arc<AtomicBool>,
+    /// Tells the stream reader to run no more callbacks, as when the client
+    /// of a blocking `connect()` is collected.
+    abandoned: Arc<AtomicBool>,
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        use marketdata_core::websocket::ConnectionState;
+
+        let Some(client) = self.client.take() else { return };
+        let ended =
+            matches!(client.state(), ConnectionState::Closed { .. } | ConnectionState::Disconnected);
+        self.abandoned.store(true, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
+        // Even if it ended: `Disconnected` is also the state just before an
+        // automatic reconnect.
+        pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
+            let _ = client.disconnect().await;
+        });
+        if !ended {
+            // Dropped by the garbage collector, or on a runtime thread.
+            // `None`: the interpreter is not there to warn.
+            let _ = Python::try_attach(warn_unclosed);
+        }
+    }
+}
+
+/// Issue the `ResourceWarning` of [`CloseOnDrop`]. It may run in a
+/// deallocator, so an exception being raised is kept, and one the warning
+/// turns into (`-W error`) goes to `sys.unraisablehook`.
+fn warn_unclosed(py: Python<'_>) {
+    let raised = PyErr::take(py);
+    let category = py.get_type::<pyo3::exceptions::PyResourceWarning>();
+    let message = c"unclosed WebSocket connection: its client was dropped without disconnect_async(); \
+        keep a reference to the client, and use `async with` or `await client.disconnect_async()`";
+    if let Err(e) = PyErr::warn(py, &category, message, 1) {
+        e.write_unraisable(py, None);
+    }
+    if let Some(raised) = raised {
+        raised.restore(py);
+    }
 }
 
 /// Keeps the program running while a connection made by the blocking
@@ -1371,7 +1440,11 @@ fn take_close_target(
         Some(p) => (Some(p.client), Some(p.reader_thread), Some(p.stop)),
         None => (None, None, None),
     };
-    Ok((CloseTarget { live: state.take(), connecting, connecting_stop }, reader))
+    let mut live = state.take();
+    if let Some(live) = live.as_mut() {
+        live.disarm();
+    }
+    Ok((CloseTarget { live, connecting, connecting_stop }, reader))
 }
 
 /// How a `connect()` ended, once its pending entry is settled.
@@ -1424,6 +1497,7 @@ fn settle_connect(
         // `disconnect` callback, after the main module ended, would let the
         // program exit before its own keepalive starts (#383).
         lost_keepalive = lost.keepalive.take();
+        lost.disarm();
         // Its stop is left unset: until a `disconnect()` waits for the reader,
         // iterators still get what core queued for them.
         if let Some(reader) = lost.reader.take() {
@@ -1528,7 +1602,8 @@ fn handoff_capacity(config: &marketdata_core::ConnectionConfig) -> Option<usize>
 /// text, then `message`, with the dict built only when one is registered
 /// (#246); otherwise the message waits in `handoff` for a `messages()`
 /// iterator. A message in flight while `off()` removes the last callback may
-/// reach neither.
+/// reach neither. Once `abandoned` is set no callback runs; iterators still
+/// get the messages left.
 fn spawn_stream_reader(
     name: &str,
     stream: Arc<marketdata_core::StreamReceiver>,
@@ -1538,6 +1613,7 @@ fn spawn_stream_reader(
     delivered: Delivered,
     last_disconnect: LastDisconnect,
     keepalive: Option<KeepaliveSignal>,
+    abandoned: Arc<AtomicBool>,
     test_panic: Option<String>,
 ) -> PyResult<std::thread::JoinHandle<()>> {
     use crate::callback::EventType;
@@ -1564,6 +1640,9 @@ fn spawn_stream_reader(
                                 _ => {}
                             }
                             delivered.observe(&event);
+                            if abandoned.load(Ordering::SeqCst) {
+                                continue;
+                            }
                             let ended = matches!(
                                 event,
                                 ConnectionEvent::Disconnected { will_reconnect: false, .. }
@@ -1587,6 +1666,9 @@ fn spawn_stream_reader(
                             let wants_dict = callbacks.count(EventType::Message) > 0;
                             if !wants_raw && !wants_dict {
                                 handoff.push(msg, &stop);
+                                continue;
+                            }
+                            if abandoned.load(Ordering::SeqCst) {
                                 continue;
                             }
                             Python::attach(|py| {
@@ -1928,6 +2010,7 @@ impl AsyncConnect {
 
         let handoff = Arc::new(Handoff::new(capacity));
         let stop = Arc::new(AtomicBool::new(false));
+        let abandoned = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
         let reader_thread = spawn_stream_reader(
             reader_name,
@@ -1939,6 +2022,7 @@ impl AsyncConnect {
             last_disconnect,
             // The event loop decides how long the program runs (#383).
             None,
+            Arc::clone(&abandoned),
             test_panic,
         )?;
 
@@ -1949,6 +2033,7 @@ impl AsyncConnect {
             stop: Arc::clone(&stop),
         });
         let _cancelled = ClearPendingOnDrop(Arc::clone(&pending));
+        let stop_on_drop = Arc::clone(&stop);
 
         // Connect without holding GIL
         let result = ws_client.connect().await;
@@ -1965,6 +2050,11 @@ impl AsyncConnect {
                 delivered,
                 reader: Some(reader),
                 keepalive: None,
+                close_on_drop: Some(CloseOnDrop {
+                    client: Some(Arc::clone(&ws_client)),
+                    stop: stop_on_drop,
+                    abandoned,
+                }),
             },
         )?;
         match outcome {
@@ -2404,6 +2494,7 @@ impl ProductClient {
             delivered.clone(),
             Arc::clone(&self.last_disconnect),
             Some(keepalive.clone()),
+            Arc::default(),
             test_panic,
         )?;
 
@@ -2438,6 +2529,7 @@ impl ProductClient {
                 delivered,
                 reader: Some(reader),
                 keepalive: Some(keepalive.clone()),
+                close_on_drop: None,
             },
         )?;
         match outcome {
