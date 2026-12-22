@@ -226,6 +226,30 @@ def test_exit_does_not_wait_forever_for_a_callback(server):
 
 
 @pytest.mark.timeout(60, method="thread")
+def test_stuck_callback_does_not_hold_up_an_exit_handler(server):
+    """The exit has given up on the callback by then. What an ``atexit``
+    handler awaits must not wait for it again, let alone once per call (#397)."""
+    script = (
+        textwrap.dedent("""
+            def registered_before_import():
+                async def subscribe():
+                    await asyncio.gather(*(ws.subscribe_async(SUBSCRIPTION) for _ in range(20)))
+                started = time.monotonic()
+                asyncio.run(subscribe())
+                print("within limit", time.monotonic() - started < 0.9, flush=True)
+            atexit.register(registered_before_import)
+            SLEEP = 25
+        """)
+        + SLOW_CALLBACK
+    )
+    started = time.monotonic()
+    result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1].splitlines() == ["within limit True"]
+    assert time.monotonic() - started < 15
+
+
+@pytest.mark.timeout(60, method="thread")
 def test_daemon_thread_gets_no_messages_after_the_exit_handler():
     """A daemon thread goes on running its event loop while the program exits.
     A ``messages()`` wait it starts by then must not be resolved: nothing holds

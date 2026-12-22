@@ -232,7 +232,8 @@ impl Deliver {
             None if wait.handoff.is_finished() => Err(
                 pyo3::exceptions::PyStopAsyncIteration::new_err("Message channel closed"),
             ),
-            // Another reader took it first: wait for the next one.
+            // Another reader took it first: wait for the next one. Somebody
+            // may await `future` by now, which `spawn_wait` allows here.
             None => {
                 return Arc::clone(wait).spawn(py);
             }
