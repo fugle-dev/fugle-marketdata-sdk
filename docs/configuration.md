@@ -922,7 +922,8 @@ token or SDK token is sent only to the scheme, host and port of the original
 URL, or to the same host over `https` when the original was `http` on the
 default ports. It is never sent from an `https` address to an `http` one, and
 once a redirect has left it out it stays out. A user name or password in a
-`Location` is not used. Any other 3xx response is an API error (code 2003).
+`Location` is not used; one in your base URL follows the credential's rule.
+Any other 3xx response is an API error (code 2003).
 
 ---
 

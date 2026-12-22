@@ -359,7 +359,7 @@ mod sync_client {
 
     #[test]
     fn disconnect_aborts_a_handshake_with_a_silent_target() {
-        for (url, settings, _proxy, _listener) in silent_targets() {
+        for (url, settings, proxy, listener) in silent_targets() {
             let client = Arc::new(WebSocketClient::new(config(
                 &url,
                 settings,
@@ -369,7 +369,12 @@ mod sync_client {
                 let client = Arc::clone(&client);
                 thread::spawn(move || client.connect())
             };
-            thread::sleep(Duration::from_millis(300));
+            // The connect is under way once the peer has heard from it.
+            let _accepted = listener.map(|listener| listener.accept().unwrap());
+            while proxy.as_ref().is_some_and(|proxy| proxy.lines().is_empty()) {
+                assert!(!connecting.is_finished(), "{url}: connect() returned");
+                thread::sleep(Duration::from_millis(5));
+            }
             let started = Instant::now();
             client.disconnect().unwrap();
             let result = connecting.join().unwrap();

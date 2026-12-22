@@ -745,6 +745,51 @@ fn a_redirect_within_the_origin_keeps_the_credential() {
     }
 }
 
+/// A user name and password in the base URL follow the same rule.
+#[test]
+fn base_url_userinfo_is_kept_within_the_origin_only() {
+    let other = server(vec![Some(raw("200 OK", QUOTE))]);
+    let srv = server(vec![
+        Some(redirect(302, "/here")),
+        Some(redirect(302, &format!("{}/away", other.base))),
+    ]);
+    let base = srv.base.replace("http://", "http://gw:pw%40x@");
+    quote(&RestClient::new(Auth::ApiKey("k".into())).base_url(&base)).expect("followed");
+    let basic = |srv: &Server| -> Vec<bool> {
+        let heads = srv.heads.lock().unwrap();
+        heads.iter().map(|h| h.to_ascii_lowercase().contains("authorization: basic ")).collect()
+    };
+    assert_eq!(basic(&srv), [true, true]);
+    assert_eq!(basic(&other), [false]);
+}
+
+/// A redirect whose body stalls ends the request instead of holding every hop.
+#[test]
+fn a_stalled_redirect_body_times_out() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/marketdata", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        let mut held = Vec::new();
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 100\r\n\r\nabc",
+            );
+            held.push(stream);
+        }
+    });
+    let c = RestClient::with_tls_and_timeout(
+        Auth::ApiKey("k".into()),
+        crate::tls::TlsConfig::default(),
+        Duration::from_millis(300),
+    )
+    .unwrap()
+    .base_url(&base);
+    let started = Instant::now();
+    assert!(matches!(quote(&c), Err(MarketDataError::TimeoutError { .. })));
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
 #[test]
 fn a_dropped_credential_is_not_sent_again() {
     let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();

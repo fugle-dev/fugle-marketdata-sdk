@@ -420,17 +420,26 @@ impl RestClient {
             let Ok(from) = url::Url::parse(target) else {
                 return Ok((response, proxy));
             };
-            let Some(next) = redirect_target(&from, &response) else {
+            let Some(mut next) = redirect_target(&from, &response) else {
                 return Ok((response, proxy));
             };
             if redirects == MAX_REDIRECTS {
                 return Err(Failure::Transport(ureq::Error::TooManyRedirects, proxy));
             }
             redirects += 1;
-            // Read so that the connection can be used again.
-            let _ = response.body_mut().with_config().limit(64 * 1024).read_to_vec();
+            // Read so that the connection can be used again. A body that
+            // stalls fails the request, or every hop could wait as long.
+            let body = response.body_mut().with_config().limit(64 * 1024).read_to_vec();
+            if let Err(e @ ureq::Error::Timeout(_)) = body {
+                return Err(Failure::Transport(e, proxy));
+            }
             let original = original.get_or_insert_with(|| from.clone());
             with_credential = with_credential && may_send_credential(original, &from, &next);
+            if with_credential {
+                // The base URL's own user name and password, for a gateway.
+                let _ = next.set_username(original.username());
+                let _ = next.set_password(original.password());
+            }
             current = Some(next);
         }
     }
