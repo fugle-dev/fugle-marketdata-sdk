@@ -3,6 +3,7 @@
 //! Provides Python-friendly interface to marketdata-core RestClient.
 //! Mirrors the official SDK's API: `client.stock.intraday.quote()` pattern.
 
+use crate::kwargs::BoolParam;
 use pyo3::prelude::*;
 use pyo3_async_runtimes::tokio::future_into_py;
 
@@ -601,7 +602,7 @@ impl StockIntradayClient {
     ///     print(f"Change: {quote['change']}")
     ///     ```
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
-    pub fn quote_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>) -> PyResult<Bound<'py, PyAny>> {
+    pub fn quote_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.quote", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
@@ -630,7 +631,7 @@ impl StockIntradayClient {
     /// Sync sibling of `quote()` for callers migrating from the legacy
     /// fugle-marketdata Python SDK. Releases the GIL during the network call.
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
-    pub fn quote(&self, py: Python<'_>, symbol: String, odd_lot: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>) -> PyResult<Py<pyo3::types::PyDict>> {
+    pub fn quote(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.quote", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
@@ -666,7 +667,7 @@ impl StockIntradayClient {
     ///     ticker = await client.stock.intraday.ticker_async("2330")
     ///     ```
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
-    pub fn ticker_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn ticker_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.ticker", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
@@ -693,7 +694,7 @@ impl StockIntradayClient {
 
     /// Sync sibling of `ticker()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
-    pub fn ticker(&self, py: Python<'_>, symbol: String, odd_lot: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn ticker(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.ticker", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
@@ -731,7 +732,7 @@ impl StockIntradayClient {
     ///     candles = await client.stock.intraday.candles_async("2330", timeframe="5")
     ///     ```
     #[pyo3(signature = (symbol, *, timeframe=None, odd_lot=None, sort=None, **_extra))]
-    pub fn candles_async<'py>(&self, py: Python<'py>, symbol: String, timeframe: Option<String>, odd_lot: Option<bool>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn candles_async<'py>(&self, py: Python<'py>, symbol: String, timeframe: Option<String>, odd_lot: Option<BoolParam>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.candles", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
@@ -765,7 +766,7 @@ impl StockIntradayClient {
 
     /// Sync sibling of `candles()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, timeframe=None, odd_lot=None, sort=None, **_extra))]
-    pub fn candles(&self, py: Python<'_>, symbol: String, timeframe: Option<String>, odd_lot: Option<bool>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn candles(&self, py: Python<'_>, symbol: String, timeframe: Option<String>, odd_lot: Option<BoolParam>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.candles", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
@@ -810,14 +811,14 @@ impl StockIntradayClient {
     ///     ```
     #[pyo3(signature = (symbol, *, odd_lot=None, offset=None, limit=None, sort=None, is_trial=None, **_extra))]
     #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
-    pub fn trades_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<bool>, offset: Option<u32>, limit: Option<u32>, sort: Option<String>, is_trial: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn trades_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, offset: Option<u32>, limit: Option<u32>, sort: Option<String>, is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.trades", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         let offset = kw.take("offset", offset)?;
         let limit = kw.take("limit", limit)?;
         let sort = kw.take_string("sort", sort)?;
-        let is_trial = kw.take("is_trial", is_trial)?;
+        let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let client = self.inner.clone();
         future_into_py(py, async move {
@@ -854,14 +855,14 @@ impl StockIntradayClient {
     /// Sync sibling of `trades()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, odd_lot=None, offset=None, limit=None, sort=None, is_trial=None, **_extra))]
     #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
-    pub fn trades(&self, py: Python<'_>, symbol: String, odd_lot: Option<bool>, offset: Option<u32>, limit: Option<u32>, sort: Option<String>, is_trial: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn trades(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, offset: Option<u32>, limit: Option<u32>, sort: Option<String>, is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.trades", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         let offset = kw.take("offset", offset)?;
         let limit = kw.take("limit", limit)?;
         let sort = kw.take_string("sort", sort)?;
-        let is_trial = kw.take("is_trial", is_trial)?;
+        let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let inner = self.inner.clone();
         let result = py.detach(|| {
@@ -907,7 +908,7 @@ impl StockIntradayClient {
     ///     volumes = await client.stock.intraday.volumes_async("2330")
     ///     ```
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
-    pub fn volumes_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn volumes_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.volumes", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
@@ -934,7 +935,7 @@ impl StockIntradayClient {
 
     /// Sync sibling of `volumes()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
-    pub fn volumes(&self, py: Python<'_>, symbol: String, odd_lot: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn volumes(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.volumes", &_extra)?;
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
@@ -980,15 +981,15 @@ impl StockIntradayClient {
         exchange: Option<String>,
         market: Option<String>,
         industry: Option<String>,
-        is_normal: Option<bool>,is_attention: Option<bool>, is_disposition: Option<bool>, is_halted: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_normal: Option<BoolParam>,is_attention: Option<BoolParam>, is_disposition: Option<BoolParam>, is_halted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.tickers", &_extra)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let industry = kw.take_string("industry", industry)?;
-        let is_normal = kw.take("is_normal", is_normal)?;
-        let is_attention = kw.take("is_attention", is_attention)?;
-        let is_disposition = kw.take("is_disposition", is_disposition)?;
-        let is_halted = kw.take("is_halted", is_halted)?;
+        let is_normal = kw.take_bool("is_normal", is_normal)?;
+        let is_attention = kw.take_bool("is_attention", is_attention)?;
+        let is_disposition = kw.take_bool("is_disposition", is_disposition)?;
+        let is_halted = kw.take_bool("is_halted", is_halted)?;
         kw.finish()?;
         let client = self.inner.clone();
         future_into_py(py, async move {
@@ -1042,15 +1043,15 @@ impl StockIntradayClient {
         exchange: Option<String>,
         market: Option<String>,
         industry: Option<String>,
-        is_normal: Option<bool>,is_attention: Option<bool>, is_disposition: Option<bool>, is_halted: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_normal: Option<BoolParam>,is_attention: Option<BoolParam>, is_disposition: Option<BoolParam>, is_halted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.tickers", &_extra)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let industry = kw.take_string("industry", industry)?;
-        let is_normal = kw.take("is_normal", is_normal)?;
-        let is_attention = kw.take("is_attention", is_attention)?;
-        let is_disposition = kw.take("is_disposition", is_disposition)?;
-        let is_halted = kw.take("is_halted", is_halted)?;
+        let is_normal = kw.take_bool("is_normal", is_normal)?;
+        let is_attention = kw.take_bool("is_attention", is_attention)?;
+        let is_disposition = kw.take_bool("is_disposition", is_disposition)?;
+        let is_halted = kw.take_bool("is_halted", is_halted)?;
         kw.finish()?;
         let inner = self.inner.clone();
         let result = py.detach(|| {
@@ -1134,7 +1135,7 @@ impl StockHistoricalClient {
         timeframe: Option<String>,
         fields: Option<String>,
         sort: Option<String>,
-        adjusted: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        adjusted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.historical.candles", &_extra)?;
         let from_date = kw.take_string("from", from_date)?;
@@ -1142,7 +1143,7 @@ impl StockHistoricalClient {
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let fields = kw.take_string("fields", fields)?;
         let sort = kw.take_string("sort", sort)?;
-        let adjusted = kw.take("adjusted", adjusted)?;
+        let adjusted = kw.take_bool("adjusted", adjusted)?;
         kw.finish()?;
         let client = self.inner.clone();
         future_into_py(py, async move {
@@ -1191,7 +1192,7 @@ impl StockHistoricalClient {
         timeframe: Option<String>,
         fields: Option<String>,
         sort: Option<String>,
-        adjusted: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        adjusted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.historical.candles", &_extra)?;
         let from_date = kw.take_string("from", from_date)?;
@@ -1199,7 +1200,7 @@ impl StockHistoricalClient {
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let fields = kw.take_string("fields", fields)?;
         let sort = kw.take_string("sort", sort)?;
-        let adjusted = kw.take("adjusted", adjusted)?;
+        let adjusted = kw.take_bool("adjusted", adjusted)?;
         kw.finish()?;
         let inner = self.inner.clone();
         let result = py.detach(|| {
@@ -2458,7 +2459,7 @@ impl FutOptIntradayClient {
     ///     ah_quote = await client.futopt.intraday.quote_async("TXFC4", after_hours=True)
     ///     ```
     #[pyo3(signature = (symbol, *, after_hours=None, **_extra))]
-    pub fn quote_async<'py>(&self, py: Python<'py>, symbol: String, after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn quote_async<'py>(&self, py: Python<'py>, symbol: String, after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.quote", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -2504,15 +2505,15 @@ impl FutOptIntradayClient {
         py: Python<'py>,
         r#type: String,
         exchange: Option<String>,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         contract_type: Option<String>,
-        is_spread: Option<bool>,product: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_spread: Option<BoolParam>,product: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.tickers", &_extra)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         let contract_type = kw.take_string("contract_type", contract_type)?;
-        let is_spread = kw.take("is_spread", is_spread)?;
+        let is_spread = kw.take_bool("is_spread", is_spread)?;
         let product = kw.take_string("product", product)?;
         kw.finish()?;
         let client = self.inner.clone();
@@ -2576,7 +2577,7 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'py>,
         r#type: String,
-        contract_type: Option<String>,exchange: Option<String>, after_hours: Option<bool>, status: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        contract_type: Option<String>,exchange: Option<String>, after_hours: Option<BoolParam>, status: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.products", &_extra)?;
         let contract_type = kw.take_string("contract_type", contract_type)?;
@@ -2624,7 +2625,7 @@ impl FutOptIntradayClient {
 
     /// Sync sibling of `quote()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, after_hours=None, **_extra))]
-    pub fn quote(&self, py: Python<'_>, symbol: String, after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+    pub fn quote(&self, py: Python<'_>, symbol: String, after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.quote", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -2652,15 +2653,15 @@ impl FutOptIntradayClient {
         py: Python<'_>,
         r#type: String,
         exchange: Option<String>,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         contract_type: Option<String>,
-        is_spread: Option<bool>,product: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_spread: Option<BoolParam>,product: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.tickers", &_extra)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         let contract_type = kw.take_string("contract_type", contract_type)?;
-        let is_spread = kw.take("is_spread", is_spread)?;
+        let is_spread = kw.take_bool("is_spread", is_spread)?;
         let product = kw.take_string("product", product)?;
         kw.finish()?;
         let typ = parse_futopt_type(&r#type)?;
@@ -2707,7 +2708,7 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'_>,
         r#type: String,
-        contract_type: Option<String>,exchange: Option<String>, after_hours: Option<bool>, status: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        contract_type: Option<String>,exchange: Option<String>, after_hours: Option<BoolParam>, status: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.products", &_extra)?;
         let contract_type = kw.take_string("contract_type", contract_type)?;
@@ -2763,7 +2764,7 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.ticker", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -2800,7 +2801,7 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.ticker", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -2833,7 +2834,7 @@ impl FutOptIntradayClient {
         py: Python<'py>,
         symbol: String,
         timeframe: Option<String>,
-        after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.candles", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -2869,7 +2870,7 @@ impl FutOptIntradayClient {
         py: Python<'_>,
         symbol: String,
         timeframe: Option<String>,
-        after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.candles", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -2899,16 +2900,16 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         offset: Option<i32>,
         limit: Option<i32>,
-        is_trial: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.trades", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         let offset = kw.take("offset", offset)?;
         let limit = kw.take("limit", limit)?;
-        let is_trial = kw.take("is_trial", is_trial)?;
+        let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let client = self.inner.clone();
         future_into_py(py, async move {
@@ -2946,16 +2947,16 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         offset: Option<i32>,
         limit: Option<i32>,
-        is_trial: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.trades", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         let offset = kw.take("offset", offset)?;
         let limit = kw.take("limit", limit)?;
-        let is_trial = kw.take("is_trial", is_trial)?;
+        let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let inner = self.inner.clone();
         let result = py.detach(|| {
@@ -2988,7 +2989,7 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.volumes", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -3020,7 +3021,7 @@ impl FutOptIntradayClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        after_hours: Option<bool>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.volumes", &_extra)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
@@ -3116,7 +3117,7 @@ impl FutOptHistoricalClient {
         from_date: Option<String>,
         to_date: Option<String>,
         timeframe: Option<String>,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         contract_month: Option<String>,
         fields: Option<String>,
         sort: Option<String>,
@@ -3162,7 +3163,7 @@ impl FutOptHistoricalClient {
         from_date: Option<String>,
         to_date: Option<String>,
         timeframe: Option<String>,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         contract_month: Option<String>,
         fields: Option<String>,
         sort: Option<String>,
@@ -3218,7 +3219,7 @@ impl FutOptHistoricalClient {
         py: Python<'py>,
         product: Option<String>,
         date: Option<String>,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         contract_month: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
@@ -3251,7 +3252,7 @@ impl FutOptHistoricalClient {
         py: Python<'_>,
         product: Option<String>,
         date: Option<String>,
-        after_hours: Option<bool>,
+        after_hours: Option<BoolParam>,
         contract_month: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {

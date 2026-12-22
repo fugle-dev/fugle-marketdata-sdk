@@ -70,6 +70,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Only a `v*` tag release uploads** (#301). Running a `publish-*.yml`
   workflow by hand is a rehearsal. A release candidate number with a leading
   zero (`rc.018`) is refused.
+- **[py]** REST boolean query parameters (`adjusted`, `odd_lot`, `after_hours`,
+  `is_trial`, `is_normal`, `is_attention`, `is_disposition`, `is_halted`,
+  `is_spread`, and their `isTrial` / `oddLot` style spellings) also accept the
+  strings `"true"` / `"false"` in any case, so 2.x calls such as
+  `candles(symbol="2412", adjusted="true")` work again. Other strings and
+  numbers still raise `TypeError`. Constructor and WebSocket booleans are
+  unchanged.
 
 ## [3.0.0] - Unreleased
 

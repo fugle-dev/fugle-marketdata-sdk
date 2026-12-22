@@ -14,18 +14,56 @@
 //! reserved word — and raises `TypeError` for anything else. Each method then
 //! merges the resolved values into its typed arguments with the `take_*`
 //! methods, which raise `TypeError` when the same parameter arrived under two
-//! spellings. Values are passed through as given; only the two boolean flags
-//! (`type="oddlot"`, `session="afterhours"`) are interpreted, because the
-//! typed arguments behind them are booleans. Those are `Option<bool>` so that
-//! "not given" is distinct from `False` and the conflict check covers them
-//! like every other parameter.
+//! spellings. Values are passed through as given; only the booleans are
+//! interpreted. A boolean argument, under any spelling, is a [`BoolParam`]:
+//! `True` / `False` or the string `"true"` / `"false"` (2.x put `**params`
+//! into the query string, so callers wrote `adjusted="true"`). The wire
+//! spellings of the two flags (`type="oddlot"`, `session="afterhours"`) take
+//! the API's literal. All are `Option` so that "not given" is distinct from
+//! `False` and the conflict check covers them like every other parameter.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 
 use marketdata_core::rest::params::{EndpointSpec, ParamSpec};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+
+/// The value of a boolean REST query parameter: a Python `bool`, or the
+/// string `"true"` / `"false"` in any case. Nothing else is coerced — `1`,
+/// `"yes"`, `""` and padded strings are `TypeError`.
+///
+/// Extraction never fails: it keeps the reason, and [`Kwargs::take_bool`] /
+/// [`Kwargs::take_flag`] raise it with the method and the argument named,
+/// which pyo3's own extraction errors do not do.
+///
+/// REST only; constructor, TLS and WebSocket booleans take `bool`.
+pub struct BoolParam(Result<bool, String>);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for BoolParam {
+    type Error = Infallible;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> Result<Self, Infallible> {
+        let err = match value.extract::<bool>() {
+            Ok(flag) => return Ok(Self(Ok(flag))),
+            Err(err) => err,
+        };
+        if let Ok(text) = value.extract::<String>() {
+            if text.eq_ignore_ascii_case("true") {
+                return Ok(Self(Ok(true)));
+            }
+            if text.eq_ignore_ascii_case("false") {
+                return Ok(Self(Ok(false)));
+            }
+        }
+        // pyo3's wording stays first.
+        Ok(Self(Err(format!(
+            "{}; expected True, False, 'true' or 'false' (any case)",
+            err.value(value.py())
+        ))))
+    }
+}
 
 /// The 3.x keyword for a table parameter, where the signature spells it
 /// differently: `from_date` / `to_date` for the reserved word and its pair,
@@ -150,14 +188,32 @@ impl<'py> Kwargs<'py> {
             .map_err(|err| self.bad_value(&given.key, &given.value, err))
     }
 
+    /// Merge into a typed boolean argument that the API takes as a boolean
+    /// (`adjusted`, `is_trial`, ...).
+    pub fn take_bool(&mut self, canonical: &str, typed: Option<BoolParam>) -> PyResult<Option<bool>> {
+        let typed = self.check_bool(canonical, typed)?;
+        let Some(given) = self.given.remove(canonical) else { return Ok(typed) };
+        self.no_conflict(canonical, typed.is_some(), &given.key)?;
+        self.check_bool(&given.key, extract::<Option<BoolParam>>(&given.value)?)
+    }
+
+    /// Raise what [`BoolParam`] extraction recorded, under the caller's
+    /// spelling `key`.
+    fn check_bool(&self, key: &str, value: Option<BoolParam>) -> PyResult<Option<bool>> {
+        value.map(|BoolParam(flag)| flag).transpose().map_err(|reason| {
+            PyTypeError::new_err(format!("{}() argument '{key}': {reason}", self.method))
+        })
+    }
+
     /// Merge into a typed boolean flag (`odd_lot`, `after_hours`), `None`
     /// when the keyword was not given.
     ///
-    /// The flag spelling takes a boolean. The wire spelling takes the literal
+    /// The flag spelling takes a [`BoolParam`]. The wire spelling takes the literal
     /// the API documents: `type="oddlot"` exactly, since the server is
     /// case-sensitive there; `session` case-insensitively, since the server
     /// is, with `"regular"` meaning off.
-    pub fn take_flag(&mut self, canonical: &str, typed: Option<bool>) -> PyResult<Option<bool>> {
+    pub fn take_flag(&mut self, canonical: &str, typed: Option<BoolParam>) -> PyResult<Option<bool>> {
+        let typed = self.check_bool(canonical, typed)?;
         let Some(given) = self.given.remove(canonical) else { return Ok(typed) };
         self.no_conflict(canonical, typed.is_some(), &given.key)?;
         if given.value.is_none() {
@@ -166,11 +222,7 @@ impl<'py> Kwargs<'py> {
         let spec = self.param(canonical);
         let literal = spec.flag.expect("take_flag is called for a flag parameter");
         if given.as_flag {
-            return given
-                .value
-                .extract::<bool>()
-                .map(Some)
-                .map_err(|err| self.bad_value(&given.key, &given.value, err));
+            return self.check_bool(&given.key, extract::<Option<BoolParam>>(&given.value)?);
         }
         let value: String = given.value.extract().map_err(|err| self.bad_value(&given.key, &given.value, err))?;
         let on = match spec.name {
