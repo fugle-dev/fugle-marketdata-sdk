@@ -115,7 +115,7 @@ impl<'a> MacdRequestBuilder<'a> {
             url.push_str(&query_params.join("&"));
         }
 
-        let response = self.client.get(&url)?;
-        crate::rest::read_json(response)
+        let body = self.client.get(&url)?;
+        crate::rest::parse_json(&body)
     }
 }

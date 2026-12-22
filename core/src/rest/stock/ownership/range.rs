@@ -64,8 +64,8 @@ pub(super) fn send<T: DeserializeOwned>(
     client: &RestClient,
     url: &str,
 ) -> Result<T, MarketDataError> {
-    let response = client.get(url)?;
-    crate::rest::read_json(response)
+    let body = client.get(url)?;
+    crate::rest::parse_json(&body)
 }
 
 #[cfg(test)]

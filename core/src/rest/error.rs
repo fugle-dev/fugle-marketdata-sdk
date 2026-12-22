@@ -37,6 +37,28 @@ pub(crate) fn transport_error(url: &str, error: ureq::Error) -> MarketDataError 
     }
 }
 
+/// Map a failure while reading a response body to a `MarketDataError`.
+///
+/// A timeout or a lost connection is classified by [`transport_error`], as
+/// before the header. Bodies are normally gzip-encoded, and ureq reports a
+/// connection lost inside one as a decompression failure, so the I/O error
+/// is taken back out of it. Only data that arrived but is not valid gzip is
+/// `Other`, like a body that is not valid JSON: flate2 reports that as
+/// `InvalidInput` or `InvalidData` without an OS error code (macOS also uses
+/// `InvalidInput`, with a code, for a socket the peer has reset).
+pub(crate) fn body_error(url: &str, error: ureq::Error) -> MarketDataError {
+    match error {
+        ureq::Error::Decompress(_, ref io)
+            if io.raw_os_error().is_none()
+                && matches!(io.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData) =>
+        {
+            MarketDataError::Other(error.into())
+        }
+        ureq::Error::Decompress(_, io) => transport_error(url, ureq::Error::Io(io)),
+        error => transport_error(url, error),
+    }
+}
+
 /// Whether the peer closed the connection before a full response header
 /// arrived, so an idempotent request can safely be sent once more.
 ///

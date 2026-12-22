@@ -61,8 +61,8 @@ impl<'a> VolumesRequestBuilder<'a> {
         }
 
         // Make request
-        let response = self.client.get(&url)?;
-        crate::rest::read_json(response)
+        let body = self.client.get(&url)?;
+        crate::rest::parse_json(&body)
     }
 }
 
