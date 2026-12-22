@@ -275,6 +275,32 @@ describe.each(['stock', 'futopt'])('%s event order (#62)', (product) => {
     expect({ code, stderr, result }).toEqual({ code: 0, stderr: '', result: ['LATE'] });
   });
 
+  test('connect() resolves after the authenticated frame has reached message (#381)', async () => {
+    await setup();
+    // The reader pauses after `authenticated`, before it reads the frame:
+    // connect() must still wait for the frame, as in 1.x.
+    const { code, result, stderr } = await runChild(
+      `
+      const { WebSocketClient } = require('./');
+      const ws = new WebSocketClient({ apiKey: 'test-key', baseUrl: process.env.URL })[${JSON.stringify(product)}];
+      const events = [];
+      ws.on('authenticated', () => events.push('authenticated'));
+      ws.on('message', (raw) => events.push('message:' + JSON.parse(raw).event));
+      ws.connect().then(() => {
+        events.push('resolved');
+        console.log('RESULT ' + JSON.stringify(events));
+        ws.disconnect();
+      });
+    `,
+      { URL: `ws://127.0.0.1:${wss.address().port}`, FUGLE_MARKETDATA_TEST_DELAY_AFTER_AUTH_MS: '300' },
+    );
+    expect({ code, stderr, result }).toEqual({
+      code: 0,
+      stderr: '',
+      result: ['authenticated', 'message:authenticated', 'resolved'],
+    });
+  });
+
   test('every message arrives between authenticated and disconnect (#68)', async () => {
     const FRAMES = 2000;
     await setup({ floodThenClose: FRAMES });

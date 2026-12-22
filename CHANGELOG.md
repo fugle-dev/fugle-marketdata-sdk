@@ -82,6 +82,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   numbers still raise `TypeError`. Constructor and WebSocket booleans are
   unchanged.
 
+### Fixed
+
+- **Node: `connect()` resolves only after the server's `authenticated` frame
+  has reached the `message` listeners** (#381). It could resolve first, so
+  code right after `await connect()` sometimes saw no auth frame yet; 1.x had
+  always delivered it by then.
+- **Node: an event thread panic rejects `connect()` with the panic** (#386):
+  code -1, `WebSocket event thread panicked: …`. Rarely it rejected with
+  `ConnectionAborted` (2010) instead.
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the

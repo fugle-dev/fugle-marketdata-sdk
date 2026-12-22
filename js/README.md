@@ -90,7 +90,9 @@ ws.stock.on('error', (err) => {
 
 async function main() {
   // Connect: resolves with the server's authenticated data, or rejects with
-  // the server's data object when the credentials are rejected
+  // the server's data object when the credentials are rejected. By then the
+  // `authenticated` listeners have run and the server's authenticated frame
+  // has reached the `message` listeners, in that order.
   await ws.stock.connect();
   ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
 
