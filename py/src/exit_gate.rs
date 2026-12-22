@@ -66,8 +66,9 @@ enum Origin {
     /// Anyone else, a daemon thread with its own event loop included.
     Other,
     /// An `atexit` handler that runs after ours, and may be waiting for it:
-    /// finalization cannot start before that handler returns.
-    ExitHandler,
+    /// finalization cannot start before that handler returns. Until the
+    /// awaitable is done, that is; see [`ExitWorkDone`].
+    ExitHandler(Arc<AtomicBool>),
     /// A callback, which may be waiting for it, `asyncio.run(...)` say. The
     /// callback is inside the gate, so exiting waits for it, but only while
     /// it runs.
@@ -87,7 +88,9 @@ impl Origin {
         });
         match running.ok().flatten() {
             Some(running) => Self::Callback(running),
-            None if EXIT_THREAD.get() == Some(&std::thread::current().id()) => Self::ExitHandler,
+            None if EXIT_THREAD.get() == Some(&std::thread::current().id()) => {
+                Self::ExitHandler(Arc::new(AtomicBool::new(true)))
+            }
             None => Self::Other,
         }
     }
@@ -96,9 +99,35 @@ impl Origin {
     fn is_awaited(&self) -> bool {
         match self {
             Self::Other => false,
-            Self::ExitHandler => true,
-            Self::Callback(running) => running.load(Ordering::SeqCst),
+            Self::ExitHandler(awaited) | Self::Callback(awaited) => awaited.load(Ordering::SeqCst),
         }
+    }
+
+    /// Stop holding for this work once `awaitable`, which it resolves, is done.
+    /// Call before anyone else can wait for `awaitable`.
+    fn end_when_done(&self, awaitable: &Bound<'_, PyAny>) -> PyResult<()> {
+        if let Self::ExitHandler(awaited) = self {
+            let done = ExitWorkDone(Arc::clone(awaited));
+            awaitable.call_method1("add_done_callback", (done,))?;
+        }
+        Ok(())
+    }
+}
+
+/// Done callback of an awaitable that an `atexit` handler created. The handler
+/// goes on, and may return and let finalization start, as soon as our thread
+/// has handed over the result, which is before that thread has left Python; and
+/// after a cancellation it has yet to come in. So this runs first, on the
+/// handler's thread: no more entering, and wait for those inside to leave.
+#[pyclass(frozen)]
+struct ExitWorkDone(Arc<AtomicBool>);
+
+#[pymethods]
+impl ExitWorkDone {
+    fn __call__(&self, py: Python<'_>, _awaitable: &Bound<'_, PyAny>) {
+        self.0.store(false, Ordering::SeqCst);
+        // Capped for a callback over the limit, as in `_close_exit_gate`.
+        let _ = py.detach(|| GATE.wait_until_empty(EXIT_WAIT));
     }
 }
 
@@ -155,6 +184,10 @@ impl Gate {
     /// leave. Whether they all did.
     fn close(&self, timeout: Duration) -> bool {
         self.closed.store(true, Ordering::SeqCst);
+        self.wait_until_empty(timeout)
+    }
+
+    fn wait_until_empty(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         while self.inside.load(Ordering::SeqCst) > 0 {
             if Instant::now() >= deadline {
@@ -219,14 +252,23 @@ where
     F: Future<Output = PyResult<T>> + Send + 'static,
     T: for<'py> IntoPyObject<'py> + Send + 'static,
 {
-    generic::future_into_py::<GatedRuntime, F, T>(py, fut)
+    let origin = Origin::current();
+    let awaitable = ORIGIN
+        .sync_scope(origin.clone(), || generic::future_into_py::<GatedRuntime, F, T>(py, fut))?;
+    origin.end_when_done(&awaitable)?;
+    Ok(awaitable)
 }
 
-/// Run `f` on the runtime's blocking pool. `f` is not counted as running
-/// Python code: it uses [`attach`] for the parts that do.
-pub(crate) fn spawn_wait(f: impl FnOnce() + Send + 'static) {
+/// Run `f`, which resolves `awaitable`, on the runtime's blocking pool. `f` is
+/// not counted as running Python code: it uses [`attach`] for the parts that do.
+pub(crate) fn spawn_wait(
+    awaitable: &Bound<'_, PyAny>,
+    f: impl FnOnce() + Send + 'static,
+) -> PyResult<()> {
     let origin = Origin::current();
+    origin.end_when_done(awaitable)?;
     get_runtime().spawn_blocking(move || ORIGIN.sync_scope(origin, f));
+    Ok(())
 }
 
 /// pyo3-async-runtimes' tokio runtime behind the gate.
@@ -302,13 +344,17 @@ mod tests {
         let gate = Gate::new();
         let running = Arc::new(AtomicBool::new(true));
         let callback = Origin::Callback(Arc::clone(&running));
+        let awaited = Arc::new(AtomicBool::new(true));
+        let exit_handler = Origin::ExitHandler(Arc::clone(&awaited));
         assert!(gate.enter(&Origin::Other).is_some());
         assert!(gate.close(Duration::ZERO));
         assert!(gate.enter(&Origin::Other).is_none());
-        assert!(gate.enter(&Origin::ExitHandler).is_some());
+        assert!(gate.enter(&exit_handler).is_some());
         assert!(gate.enter(&callback).is_some());
         running.store(false, Ordering::SeqCst);
         assert!(gate.enter(&callback).is_none());
+        awaited.store(false, Ordering::SeqCst);
+        assert!(gate.enter(&exit_handler).is_none());
         // Neither a refusal nor a finished entry stays counted.
         assert_eq!(gate.inside.load(Ordering::SeqCst), 0);
     }

@@ -357,8 +357,9 @@ these never complete:
 
 - calls in a daemon thread, pending or new;
 - calls made before the program began to exit, when an `atexit` handler
-  registered before importing `fugle_marketdata` waits for them. A call made in
-  that handler completes.
+  registered before importing `fugle_marketdata` waits for them. A call made on
+  that handler's own thread completes; wait for it, or cancel it, before the
+  handler returns, or the program can still crash.
 
 #### Stock
 
@@ -556,7 +557,8 @@ last registered handler first:
   and `disconnect_async()` still close the connection, but no callback runs,
   `disconnect` included. Do not wait there for an awaitable created before the
   program began to exit, such as a pending `measure_latency_async()`: it never
-  completes.
+  completes. One created there does; wait for it, or cancel it, before the
+  handler returns, or the program can still crash.
 
 Register handlers that use a client after importing `fugle_marketdata`.
 

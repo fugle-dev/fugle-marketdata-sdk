@@ -95,6 +95,32 @@ PENDING_ANEXT = textwrap.dedent("""
     loop.run_until_complete(main())
 """)
 
+# In an `atexit` handler that runs after the SDK's, and with it the program,
+# ends as soon as what it awaits is done (#397).
+IN_EXIT_HANDLER = textwrap.dedent("""
+    def registered_before_import():
+        asyncio.run(at_exit())
+        print("handler done", flush=True)
+    atexit.register(registered_before_import)
+    from fugle_marketdata import WebSocketClient
+    clients = [WebSocketClient(api_key="k", base_url=sys.argv[1]).stock for _ in range(4)]
+    async def connect():
+        await asyncio.gather(*(ws.connect_async() for ws in clients))
+    asyncio.run(connect())
+""")
+
+DISCONNECT_IN_EXIT_HANDLER = IN_EXIT_HANDLER + textwrap.dedent("""
+    async def at_exit():
+        await asyncio.gather(*(ws.disconnect_async() for ws in clients))
+""")
+
+ANEXT_IN_EXIT_HANDLER = IN_EXIT_HANDLER + textwrap.dedent("""
+    async def at_exit():
+        waits = [asyncio.ensure_future(ws.messages().__anext__()) for ws in clients]
+        await asyncio.gather(*(ws.subscribe_async(SUBSCRIPTION) for ws in clients))
+        await asyncio.gather(*waits)
+""")
+
 
 @pytest.fixture(scope="module")
 def server():
@@ -120,6 +146,8 @@ def run_child(script, url, ctrl_c=False):
         pytest.param("DROP = False" + PENDING_AWAITABLES, False, id="pending-awaitables"),
         pytest.param("DROP = True" + PENDING_AWAITABLES, False, id="pending-awaitables-client-dropped"),
         pytest.param(PENDING_ANEXT, False, id="pending-anext"),
+        pytest.param(DISCONNECT_IN_EXIT_HANDLER, False, id="disconnect-in-atexit"),
+        pytest.param(ANEXT_IN_EXIT_HANDLER, False, id="anext-in-atexit"),
     ],
 )
 def test_exit_does_not_crash(server, script, ctrl_c):
@@ -130,6 +158,8 @@ def test_exit_does_not_crash(server, script, ctrl_c):
     allowed = (0, -signal.SIGINT) if ctrl_c else (0,)
     for result in results:
         assert_clean(result, allowed)
+        if script.startswith(IN_EXIT_HANDLER):
+            assert result[1] == "handler done\n"
 
 
 @pytest.mark.timeout(60, method="thread")

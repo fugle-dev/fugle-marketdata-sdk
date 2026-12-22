@@ -57,10 +57,36 @@ DAEMON_THREAD = CLIENT + textwrap.dedent("""
     assert answered.wait(15)
 """)
 
+# In an `atexit` handler that runs after the SDK's, and with it the program,
+# ends as soon as its calls are done.
+IN_EXIT_HANDLER = textwrap.dedent("""
+    import atexit
+    def registered_before_import():
+        asyncio.run(main())
+        print("handler done", flush=True)
+    atexit.register(registered_before_import)
+""") + CLIENT
+
+AWAITED_IN_EXIT_HANDLER = IN_EXIT_HANDLER + textwrap.dedent("""
+    async def main():
+        await asyncio.gather(*(quote("fast") for _ in range(4)))
+""")
+
+TIMED_OUT_IN_EXIT_HANDLER = IN_EXIT_HANDLER + textwrap.dedent("""
+    async def main():
+        calls = asyncio.gather(*(quote("stuck") for _ in range(4)))
+        try:
+            await asyncio.wait_for(calls, 0.02)
+        except asyncio.TimeoutError:
+            pass
+""")
+
 
 def delay_slow(path):
     if path.endswith("slow"):
         time.sleep(random.uniform(0.002, 0.06))
+    elif path.endswith("stuck"):
+        time.sleep(0.5)
 
 
 @pytest.mark.timeout(180, method="thread")
@@ -72,6 +98,8 @@ def delay_slow(path):
         pytest.param(ANSWERED, 200, QUOTE, id="answered"),
         pytest.param(ANSWERED, 401, UNAUTHORIZED, id="answered-with-an-error"),
         pytest.param(DAEMON_THREAD, 200, QUOTE, id="daemon-thread"),
+        pytest.param(AWAITED_IN_EXIT_HANDLER, 200, QUOTE, id="awaited-in-atexit"),
+        pytest.param(TIMED_OUT_IN_EXIT_HANDLER, 200, QUOTE, id="timed-out-in-atexit"),
     ],
 )
 def test_exit_does_not_crash(script, status, body):
@@ -80,6 +108,8 @@ def test_exit_does_not_crash(script, status, body):
             results = list(pool.map(lambda _: run_child(script, server.url), range(RUNS)))
     for result in results:
         assert_clean(result)
+        if script.startswith(IN_EXIT_HANDLER):
+            assert result[1] == "handler done\n"
 
 
 @pytest.mark.timeout(60, method="thread")
@@ -88,12 +118,20 @@ def test_pending_call_stays_pending_after_the_exit_handler():
     A call from before the exit is not completed there; a new one is. Does not
     depend on the timing of a crash."""
     released = threading.Event()
+    answered = threading.Event()
 
-    def hold(path):
+    def before_reply(path):
         if path.endswith("held"):
             released.wait(CHILD_TIMEOUT_S)
         elif path.endswith("release"):
+            # Returns to the child only once the held call has its answer, so
+            # that a slow server is not what keeps that call pending.
             released.set()
+            answered.wait(CHILD_TIMEOUT_S)
+
+    def after_reply(path):
+        if path.endswith("held"):
+            answered.set()
 
     script = (
         textwrap.dedent("""
@@ -112,7 +150,8 @@ def test_pending_call_stays_pending_after_the_exit_handler():
             calls = loop.run_until_complete(first_of("fast", "held"))
         """)
     )
-    with RestLoopbackServer(200, QUOTE, before_reply=hold) as server:
+    with RestLoopbackServer(200, QUOTE, before_reply=before_reply, after_reply=after_reply) as server:
         result = run_child(script, server.url)
+    assert answered.is_set()
     assert_clean(result)
     assert result[1].splitlines() == ["done [True, False]", "new 2330"]

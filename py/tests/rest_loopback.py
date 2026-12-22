@@ -25,10 +25,13 @@ class RestLoopbackServer:
     ``url`` is the ``base_url`` to hand the client; ``requests`` lists the
     paths received, in order, and ``headers`` their headers, as dicts with
     lower-case names. ``before_reply``, if given, is called with the path on the
-    request's own thread before it is answered, and may block to delay that.
+    request's own thread before it is answered, and may block to delay that;
+    ``after_reply`` likewise, once the answer has been written. A client that
+    disconnects before its answer is ignored, for every test: it is not an error
+    here, and ``after_reply`` is not called.
     """
 
-    def __init__(self, status=401, body=UNAUTHORIZED, before_reply=None):
+    def __init__(self, status=401, body=UNAUTHORIZED, before_reply=None, after_reply=None):
         payload = json.dumps(body).encode()
         requests = self.requests = []
         headers = self.headers = []
@@ -42,7 +45,9 @@ class RestLoopbackServer:
                 try:
                     self.reply()
                 except ConnectionError:
-                    pass  # the client has gone
+                    return  # the client has gone
+                if after_reply is not None:
+                    after_reply(self.path)
 
             def reply(self):
                 self.send_response(status)
