@@ -11,6 +11,10 @@ C# bindings for Fugle Market Data API. Built with UniFFI for native integration.
 dotnet add package Fugle.MarketData --prerelease
 ```
 
+`Fugle.MarketData` shares its version number with every other package of the
+SDK and is offered from 3.0: there is no 1.x or 2.x (earlier pre-releases were
+numbered `0.x`).
+
 The package ships native libraries for `linux-x64`, `linux-arm64`, `osx-arm64`,
 `osx-x64` and `win-x64`.
 

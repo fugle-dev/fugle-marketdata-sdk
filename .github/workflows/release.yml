@@ -1,11 +1,10 @@
 name: Release
 
-# Pushing a tag `vX.Y.Z` or `vX.Y.Z-rc.N` releases the language bindings.
-# The tag must equal the bindings version in js/package.json; every other
-# version (PEP 440 Python, UniFFI track for C#/Go/C++) is read from its
-# manifest by scripts/release-versions.py. Rust crates are published by hand
-# and tagged `rust-vX.Y.Z`, which does not match this trigger's intent; the
-# resolve job rejects any tag that is not the bindings version.
+# Pushing a tag `vX.Y.Z` or `vX.Y.Z-rc.N` releases every package: they all
+# share that one version (PyPI in its PEP 440 spelling), and the resolve job
+# rejects a tag that is not it (scripts/release-versions.py). The Rust crates
+# go last: once the GitHub Release exists, this run starts release-rust.yml on
+# the tag, which publishes them to crates.io.
 #
 # Prereleases go to the same public registries as stable releases, but on
 # channels that are never selected by default: pip needs --pre, npm uses the
@@ -62,8 +61,6 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       python_version: ${{ steps.v.outputs.python_version }}
-      uniffi_version: ${{ steps.v.outputs.uniffi_version }}
-      rust_version: ${{ steps.v.outputs.rust_version }}
       channel: ${{ steps.v.outputs.channel }}
       npm_tag: ${{ steps.v.outputs.npm_tag }}
       previous_tag: ${{ steps.notes.outputs.previous_tag }}
@@ -89,7 +86,7 @@ jobs:
           fi
 
       # A rehearsal has no tag, so it resolves as if tagging the current
-      # bindings version.
+      # version.
       - id: v
         run: |
           if [[ "${{ steps.mode.outputs.dry_run }}" == "true" ]]; then
@@ -159,12 +156,7 @@ jobs:
               echo "## Release ${{ steps.v.outputs.version }} (${{ steps.v.outputs.channel }})"
             fi
             echo ""
-            echo "| Track | Version |"
-            echo "|---|---|"
-            echo "| Python | ${{ steps.v.outputs.python_version }} |"
-            echo "| Node.js | ${{ steps.v.outputs.version }} (npm tag \`${{ steps.v.outputs.npm_tag }}\`) |"
-            echo "| C# / Go / C++ | ${{ steps.v.outputs.uniffi_version }} |"
-            echo "| Rust core (built against) | ${{ steps.v.outputs.rust_version }} |"
+            echo "Version \`${{ steps.v.outputs.version }}\` (PyPI \`${{ steps.v.outputs.python_version }}\`, npm tag \`${{ steps.v.outputs.npm_tag }}\`)."
             echo ""
             echo "| Registry | Publish |"
             echo "|---|---|"
@@ -404,7 +396,7 @@ jobs:
     if: needs.resolve.outputs.publish_nuget == 'true' && inputs.simulate_skipped_publish != 'nuget'
     uses: ./.github/workflows/publish-nuget.yml
     with:
-      version: ${{ needs.resolve.outputs.uniffi_version }}
+      version: ${{ needs.resolve.outputs.version }}
       dry-run: ${{ needs.resolve.outputs.dry_run == 'true' }}
     secrets: inherit
 
@@ -414,7 +406,7 @@ jobs:
     if: needs.resolve.outputs.publish_go == 'true' && inputs.simulate_skipped_publish != 'go'
     uses: ./.github/workflows/publish-go.yml
     with:
-      version: ${{ needs.resolve.outputs.uniffi_version }}
+      version: ${{ needs.resolve.outputs.version }}
       dry-run: ${{ needs.resolve.outputs.dry_run == 'true' }}
     secrets: inherit
 
@@ -427,7 +419,7 @@ jobs:
     if: needs.resolve.outputs.publish_java == 'true'
     uses: ./.github/workflows/publish-java.yml
     with:
-      version: ${{ needs.resolve.outputs.uniffi_version }}
+      version: ${{ needs.resolve.outputs.version }}
 
   # ==============================================================
   # C++ tarballs (attached to the GitHub Release)
@@ -451,7 +443,7 @@ jobs:
 
       - name: Assemble tarballs
         env:
-          VERSION: ${{ needs.resolve.outputs.uniffi_version }}
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           mkdir -p cpp-dist
           # Map rid → source artifact dir + lib filename pattern
@@ -522,7 +514,7 @@ jobs:
 
       - name: Compile, link and run
         env:
-          VERSION: ${{ needs.resolve.outputs.uniffi_version }}
+          VERSION: ${{ needs.resolve.outputs.version }}
           RID: ${{ matrix.rid }}
         run: |
           work=$(mktemp -d)
@@ -615,8 +607,6 @@ jobs:
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
           PY: ${{ needs.resolve.outputs.python_version }}
-          UNIFFI: ${{ needs.resolve.outputs.uniffi_version }}
-          RUST: ${{ needs.resolve.outputs.rust_version }}
           NPM_TAG: ${{ needs.resolve.outputs.npm_tag }}
           CHANNEL: ${{ needs.resolve.outputs.channel }}
           REPO: ${{ github.repository }}
@@ -637,8 +627,8 @@ jobs:
           add_row() { ROWS+="${ROWS:+$'\n'}$1"; }
           [[ "$ON_PYPI" == "true" ]] && add_row "| Python | [\`fugle-marketdata\`](https://pypi.org/project/fugle-marketdata/${PY}/) | ${PY} | \`pip install ${PIP_PRE}\"fugle-marketdata==${PY}\"\` |"
           [[ "$ON_NPM" == "true" ]] && add_row "| Node.js | [\`@fugle/marketdata\`](https://www.npmjs.com/package/@fugle/marketdata/v/${VERSION}) | ${VERSION} | \`npm install @fugle/marketdata@${NPM_TAG}\` |"
-          [[ "$ON_NUGET" == "true" ]] && add_row "| C# | [\`Fugle.MarketData\`](https://www.nuget.org/packages/Fugle.MarketData/${UNIFFI}) | ${UNIFFI} | \`dotnet add package Fugle.MarketData --version ${UNIFFI}\` |"
-          [[ "$ON_GO" == "true" ]] && add_row "| Go | [\`github.com/fugle-dev/fugle-marketdata-go\`](https://pkg.go.dev/github.com/fugle-dev/fugle-marketdata-go@v${UNIFFI}) | v${UNIFFI} | \`go get github.com/fugle-dev/fugle-marketdata-go@v${UNIFFI}\` |"
+          [[ "$ON_NUGET" == "true" ]] && add_row "| C# | [\`Fugle.MarketData\`](https://www.nuget.org/packages/Fugle.MarketData/${VERSION}) | ${VERSION} | \`dotnet add package Fugle.MarketData --version ${VERSION}\` |"
+          [[ "$ON_GO" == "true" ]] && add_row "| Go | [\`github.com/fugle-dev/fugle-marketdata-go/v3\`](https://pkg.go.dev/github.com/fugle-dev/fugle-marketdata-go/v3@v${VERSION}) | v${VERSION} | \`go get github.com/fugle-dev/fugle-marketdata-go/v3@v${VERSION}\` |"
 
           cat > notes.md <<EOF
           ## Fugle Market Data SDK ${VERSION}
@@ -648,9 +638,9 @@ jobs:
           | Language | Package | Version | Install |
           |---|---|---|---|
           ${ROWS}
-          | C++ | tarballs attached below | ${UNIFFI} | see [docs/INSTALL.md](https://github.com/${REPO}/blob/${SHA}/docs/INSTALL.md#c-1) |
+          | C++ | tarballs attached below | ${VERSION} | see [docs/INSTALL.md](https://github.com/${REPO}/blob/${SHA}/docs/INSTALL.md#c-1) |
 
-          Built against Rust core \`fugle-marketdata-core\` ${RUST}. Rust crates are released separately on crates.io.
+          Every package above, and the Rust crates \`fugle-marketdata\` and \`fugle-marketdata-core\`, is version ${VERSION}. The crates are published to crates.io after this Release is created (\`Release Rust crates\` workflow).
 
           See [CHANGELOG.md](https://github.com/${REPO}/blob/${SHA}/CHANGELOG.md) for details.
           EOF
@@ -666,6 +656,33 @@ jobs:
           prerelease: ${{ needs.resolve.outputs.channel == 'prerelease' }}
           make_latest: ${{ needs.resolve.outputs.channel == 'stable' }}
           files: release-assets/*
+
+  # ==============================================================
+  # Wave 4: Rust crates
+  # ==============================================================
+  # A crates.io upload cannot be withdrawn, so it comes after every binding
+  # and the GitHub Release. release-rust.yml is started rather than called or
+  # chained with `workflow_run`: crates.io's trusted publisher names that file
+  # (a called workflow would present release.yml), and crates.io refuses
+  # tokens from a `workflow_run` event. `workflow_dispatch` is one of the two
+  # events GITHUB_TOKEN may start. It checks the tag, the version, `main` and
+  # this run's Release before uploading. This job only starts it: the result
+  # is in the "Release Rust crates" run.
+  publish-crates:
+    name: Start the Rust crates release
+    needs: [resolve, create-release]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.create-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start release-rust.yml on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh workflow run release-rust.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f publish=true
+          echo "Started **Release Rust crates** on \`$TAG\`: check that run before calling the release complete." >> "$GITHUB_STEP_SUMMARY"
 
   rehearsal-summary:
     name: Rehearsal summary

@@ -25,13 +25,8 @@ name: Smoke (real API)
 on:
   workflow_dispatch:
     inputs:
-      bindings_version:
-        description: 'Python / Node.js version, e.g. 3.0.0-rc.16 (empty: the newer of npm `latest` and `next`)'
-        required: false
-        type: string
-        default: ''
-      uniffi_version:
-        description: 'C# / Go version, e.g. 0.2.0-rc.14 (empty: the one released with the bindings version)'
+      version:
+        description: 'Release version, e.g. 3.0.0-rc.18 (empty: the newer of npm `latest` and `next`)'
         required: false
         type: string
         default: ''
@@ -58,12 +53,14 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       python_version: ${{ steps.v.outputs.python_version }}
-      uniffi_version: ${{ steps.u.outputs.uniffi_version }}
+      # C# / Go: the release's version. Up to 3.0.0-rc.17 they had their own,
+      # which the script at such a tag reports as `uniffi_version`.
+      uniffi_version: ${{ steps.v.outputs.uniffi_version || steps.v.outputs.version }}
     steps:
-      - name: Bindings version
+      - name: Release version
         id: b
         env:
-          INPUT: ${{ inputs.bindings_version }}
+          INPUT: ${{ inputs.version }}
         # Empty input: the newer of the npm `latest` and `next` tags, so a
         # stable release is picked once `next` stays behind on an old rc.
         run: |
@@ -72,7 +69,7 @@ jobs:
             v="$(npm view @fugle/marketdata dist-tags --json | node -e '
               const t = JSON.parse(require("fs").readFileSync(0, "utf8"));
               const key = (v) => {
-                const m = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(v || "");
+                const m = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(0|[1-9]\d*))?$/.exec(v || "");
                 return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? Infinity : +m[4]] : null;
               };
               const newer = (a, b) => {
@@ -85,8 +82,8 @@ jobs:
               console.log(newer(t.latest, t.next) || "");
             ')"
           fi
-          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "::error::bindings version '$v' is not X.Y.Z or X.Y.Z-rc.N"; exit 1
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::version '$v' is not X.Y.Z or X.Y.Z-rc.N"; exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
@@ -104,18 +101,6 @@ jobs:
         env:
           TAG: v${{ steps.b.outputs.version }}
         run: python3 scripts/release-versions.py resolve --tag "$TAG" --github-output "$GITHUB_OUTPUT"
-
-      - name: UniFFI version
-        id: u
-        env:
-          INPUT: ${{ inputs.uniffi_version }}
-          RELEASED: ${{ steps.v.outputs.uniffi_version }}
-        run: |
-          v="${INPUT:-$RELEASED}"
-          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "::error::uniffi version '$v' is not X.Y.Z or X.Y.Z-rc.N"; exit 1
-          fi
-          echo "uniffi_version=$v" >> "$GITHUB_OUTPUT"
 
   python:
     name: Python
@@ -259,9 +244,16 @@ jobs:
         env:
           VERSION: v${{ needs.resolve.outputs.uniffi_version }}
         run: |
-          mkdir run && cp .github/smoke/go/main.go run/ && cd run
+          # main.go imports the /v3 path; the 0.2.0-rc.N versions of the
+          # earlier releases have no suffix.
+          MODULE=github.com/fugle-dev/fugle-marketdata-go
+          MAJOR=${VERSION#v}; MAJOR=${MAJOR%%.*}
+          if [[ "$MAJOR" -ge 2 ]]; then MODULE="$MODULE/v$MAJOR"; fi
+          mkdir run
+          sed "s|github.com/fugle-dev/fugle-marketdata-go/v3|$MODULE|g" .github/smoke/go/main.go > run/main.go
+          cd run
           go mod init smoke
-          go get "github.com/fugle-dev/fugle-marketdata-go@$VERSION"
+          go get "$MODULE@$VERSION"
           go build -o smoke .
       - name: REST + WebSocket
         id: smoke

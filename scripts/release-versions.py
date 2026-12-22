@@ -1,59 +1,51 @@
 #!/usr/bin/env python3
-"""Single source of truth for the SDK's three independent version tracks.
+"""Single source of truth for the SDK's version.
 
-Tracks
-------
-* bindings : Python (py/pyproject.toml, PEP 440) + Node.js (js/package.json,
-             SemVer) + the Cargo workspace version the py/js crates inherit.
-* rust     : crates.io crates fugle-marketdata-core and fugle-marketdata,
-             plus the workspace dependency alias that pins core.
-* uniffi   : C# / Go / Java / C++ (uniffi/Cargo.toml, the .csproj and the
-             Gradle default).
+Every package ships the same version, released by one `vX.Y.Z` or
+`vX.Y.Z-rc.N` tag: Python, Node.js, C#, Go, C++, the Rust crates (and Java,
+which is not published). MANIFEST_SLOTS below lists the manifests.
 
 Usage
 -----
     scripts/release-versions.py check
-        Verify every manifest agrees within its track, then verify the
-        *derived* locations (generated files and hand-written docs that embed
-        a version) agree with the manifests. Exit 1 on drift; every error
+        Verify every manifest carries the same version (py/pyproject.toml in
+        PEP 440 spelling), then verify the *derived* locations (generated
+        files, hand-written docs that embed a version, the Go module path's
+        major-version suffix) agree with it. Exit 1 on drift; every error
         names the command or file that fixes it.
 
-    scripts/release-versions.py bump [--bindings V] [--rust V] [--uniffi V] [--dry-run]
-        Rewrite the manifests (and the docs with a fixed version slot) for
-        the given tracks. V is an explicit version (3.0.0-rc.5, 3.0.0) or the
-        literal `rc`, meaning "current rc number + 1". Tracks not given are
-        untouched. A version lower than the current one is refused.
-        Generated files (js/index.js, Cargo.lock, js/package-lock.json) are
-        never edited; the command ends with the list of commands that
-        regenerate them. Afterwards re-reads the manifests and docs the way
-        `check` does and restores every file if anything disagrees, so a
-        failed bump leaves no half-applied state. (A full `check` is expected
-        to fail until the generated files are regenerated.)
+    scripts/release-versions.py bump VERSION|rc [--dry-run]
+        Rewrite the manifests (and the docs with a fixed version slot). The
+        argument is an explicit version (3.0.0-rc.18, 3.0.0) or the literal
+        `rc`, meaning "current rc number + 1". A version lower than the
+        current one is refused. Generated files (js/index.js, Cargo.lock,
+        js/package-lock.json) are never edited; the command ends with the list
+        of commands that regenerate them. Afterwards re-reads the manifests
+        and docs the way `check` does and restores every file if anything
+        disagrees, so a failed bump leaves no half-applied state. (A full
+        `check` is expected to fail until the generated files are
+        regenerated.)
 
     scripts/release-versions.py resolve --tag v3.0.0-rc.1 [--github-output FILE]
-        Run `check`, then require the tag to equal the bindings version.
-        Prints (and optionally appends to $GITHUB_OUTPUT) the values the
-        release workflow needs.
+        Run `check`, require the version to be publishable (see below) and the
+        tag to equal it. Prints (and optionally appends to $GITHUB_OUTPUT) the
+        values the release workflows need.
 
-    scripts/release-versions.py require-releasable --track rust
-        Fail unless the given track's version may be published (see below).
+    scripts/release-versions.py require-releasable
+        Fail unless the version may be published (see below).
 
     scripts/release-versions.py inputs
         Print every repo file `check` reads, one per line. A workflow that
         runs this script behind a `paths` filter must list all of them;
         scripts/check-ci-coverage.py verifies that (#184).
 
-The tag names a *bindings* release. Rust crates are tagged `rust-vX.Y.Z` and
-released by .github/workflows/release-rust.yml; see docs/RELEASING.md.
-
 Release policy: only stable versions (`X.Y.Z`) and release candidates
-(`X.Y.Z-rc.N`) may be published, on every registry; alpha and beta versions
-are not. `resolve` enforces this for the bindings and UniFFI tracks,
-`require-releasable` for the Rust track, and `bump` refuses to write anything
-else. The publish workflows repeat the check with the same pattern
-(RELEASABLE below; scripts/test_release_versions.py keeps them in step).
-A release candidate goes to the prerelease channel of every registry (npm
-`next`), a stable version to the default one (npm `latest`).
+(`X.Y.Z-rc.N`, N without leading zeros) may be published, on every registry;
+alpha and beta versions are not. `resolve` and `require-releasable` enforce this, and `bump` refuses
+to write anything else. The publish workflows repeat the check with the same
+pattern (RELEASABLE below; scripts/test_release_versions.py keeps them in
+step). A release candidate goes to the prerelease channel of every registry
+(npm `next`), a stable version to the default one (npm `latest`).
 
 Principle for the file lists below: what the tool can locate structurally it
 rewrites itself; what a generator produces it only checks and tells you how to
@@ -73,14 +65,17 @@ ROOT = Path(__file__).resolve().parent.parent
 RC = re.compile(r"^(\d+\.\d+\.\d+)-rc\.(\d+)$")
 # Publishing policy: stable or release candidate. See the module docstring.
 # The publish workflows guard with this exact pattern.
-RELEASABLE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$")
+RELEASABLE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-rc\.(0|[1-9][0-9]*))?$")
 
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$")
 PEP440_PRE = {"alpha": "a", "beta": "b", "rc": "rc"}
 
-TRACKS = ("bindings", "rust", "uniffi")
-# The manifest each track's version is read from when a single value is needed.
-TRACK_REF = {"bindings": "js/package.json", "rust": "core/Cargo.toml", "uniffi": "uniffi/Cargo.toml"}
+# The manifest the version is read from when a single value is needed.
+REF = "js/package.json"
+
+# The Go module path (bindings/go/marketdata/go.mod) carries the major version.
+GO_MOD = "bindings/go/marketdata/go.mod"
+GO_MODULE = "github.com/fugle-dev/fugle-marketdata-go"
 
 
 def read(path: str) -> str:
@@ -106,56 +101,47 @@ def semver_to_pep440(v: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Manifests: the nine files that *define* the three tracks.
+# Manifests: the nine places that *define* the version.
 # --------------------------------------------------------------------------- #
 
 
-def collect() -> dict[str, dict[str, str]]:
+def collect() -> dict[str, str]:
     workspace = toml("Cargo.toml")
     csproj = read("bindings/csharp/MarketdataUniffi/MarketdataUniffi.csproj")
     gradle = read("bindings/java/build.gradle.kts")
     cs = re.search(r"<Version>([^<]+)</Version>", csproj)
     java = re.search(r'gradleProperty\("projectVersion"\)\.getOrElse\("([^"]+)"\)', gradle)
     return {
-        "bindings": {
-            "js/package.json": json.loads(read("js/package.json"))["version"],
-            "Cargo.toml [workspace.package]": workspace["workspace"]["package"]["version"],
-            "py/pyproject.toml (PEP 440)": toml("py/pyproject.toml")["project"]["version"],
-        },
-        "rust": {
-            "core/Cargo.toml": toml("core/Cargo.toml")["package"]["version"],
-            "rust/Cargo.toml": toml("rust/Cargo.toml")["package"]["version"],
-            "Cargo.toml marketdata-core alias": workspace["workspace"]["dependencies"]["marketdata-core"]["version"],
-        },
-        "uniffi": {
-            "uniffi/Cargo.toml": toml("uniffi/Cargo.toml")["package"]["version"],
-            "MarketdataUniffi.csproj <Version>": cs.group(1) if cs else "<missing>",
-            "build.gradle.kts projectVersion default": java.group(1) if java else "<missing>",
-        },
+        REF: json.loads(read(REF))["version"],
+        "Cargo.toml [workspace.package]": workspace["workspace"]["package"]["version"],
+        "py/pyproject.toml (PEP 440)": toml("py/pyproject.toml")["project"]["version"],
+        "core/Cargo.toml": toml("core/Cargo.toml")["package"]["version"],
+        "rust/Cargo.toml": toml("rust/Cargo.toml")["package"]["version"],
+        "Cargo.toml marketdata-core alias": workspace["workspace"]["dependencies"]["marketdata-core"]["version"],
+        "uniffi/Cargo.toml": toml("uniffi/Cargo.toml")["package"]["version"],
+        "MarketdataUniffi.csproj <Version>": cs.group(1) if cs else "<missing>",
+        "build.gradle.kts projectVersion default": java.group(1) if java else "<missing>",
     }
 
 
-def check(versions: dict[str, dict[str, str]]) -> list[str]:
+def check(versions: dict[str, str]) -> list[str]:
+    ref = versions[REF]
+    if not SEMVER.match(ref):
+        return [f"{REF} = {ref!r} is not a supported SemVer version"]
     errors = []
-    for track, sources in versions.items():
-        items = list(sources.items())
-        ref_name, ref = items[0]
-        if not SEMVER.match(ref):
-            errors.append(f"[{track}] {ref_name} = {ref!r} is not a supported SemVer version")
-            continue
-        for name, value in items[1:]:
-            expected = semver_to_pep440(ref) if "PEP 440" in name else ref
-            if value != expected:
-                errors.append(f"[{track}] {name} = {value!r}, expected {expected!r} (from {ref_name})")
+    for name, value in versions.items():
+        expected = semver_to_pep440(ref) if "PEP 440" in name else ref
+        if value != expected:
+            errors.append(f"{name} = {value!r}, expected {expected!r} (from {REF})")
     return errors
 
 
-def releasable_errors(versions: dict[str, dict[str, str]], tracks: list[str]) -> list[str]:
+def releasable_errors(versions: dict[str, str]) -> list[str]:
+    if RELEASABLE.match(versions[REF]):
+        return []
     return [
-        f"[{t}] {TRACK_REF[t]} = {versions[t][TRACK_REF[t]]!r} may not be published. "
+        f"{REF} = {versions[REF]!r} may not be published. "
         "Only stable versions (X.Y.Z) and release candidates (X.Y.Z-rc.N) are published."
-        for t in tracks
-        if not RELEASABLE.match(versions[t][TRACK_REF[t]])
     ]
 
 
@@ -165,10 +151,6 @@ def precedence(v: str) -> tuple:
     order = {"alpha": 0, "beta": 1, "rc": 2}
     pre = (order[m.group(4)], int(m.group(5))) if m.group(4) else (3, 0)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)), *pre)
-
-
-def track_versions(versions: dict[str, dict[str, str]]) -> dict[str, str]:
-    return {t: versions[t][TRACK_REF[t]] for t in TRACKS}
 
 
 # --------------------------------------------------------------------------- #
@@ -187,17 +169,14 @@ class Slot:
     path: str  # repo-relative
     label: str  # shown in output
     pattern: str  # one capture group = the version; compiled with re.MULTILINE
-    track: str
     pep440: bool = False  # the slot spells the version the PyPI way
     table: str | None = None  # TOML table the pattern is confined to
-    first_line_only: bool = False  # only the file's first line is inspected
 
     def regex(self) -> re.Pattern:
         return re.compile(self.pattern, re.MULTILINE)
 
-    def expected(self, tracks: dict[str, str]) -> str:
-        v = tracks[self.track]
-        return semver_to_pep440(v) if self.pep440 else v
+    def expected(self, version: str) -> str:
+        return semver_to_pep440(version) if self.pep440 else version
 
 
 def _toml_table_span(text: str, table: str) -> tuple[int, int]:
@@ -211,8 +190,6 @@ def _toml_table_span(text: str, table: str) -> tuple[int, int]:
 
 
 def _slot_region(text: str, slot: Slot) -> tuple[int, int]:
-    if slot.first_line_only:
-        return 0, len(text.split("\n", 1)[0])
     if slot.table:
         return _toml_table_span(text, slot.table)
     return 0, len(text)
@@ -237,57 +214,46 @@ def slot_replace(text: str, slot: Slot, new: str) -> str:
 # The write side of collect(). Same nine locations, addressed by pattern so
 # bump can rewrite them; collect() re-reads them structurally afterwards.
 MANIFEST_SLOTS = [
-    Slot("js/package.json", "js/package.json", r'^  "version": "([^"]+)",$', "bindings"),
-    Slot("Cargo.toml", "Cargo.toml [workspace.package]", r'^version = "([^"]+)"$', "bindings", table="workspace.package"),
-    Slot("py/pyproject.toml", "py/pyproject.toml (PEP 440)", r'^version = "([^"]+)"$', "bindings", pep440=True, table="project"),
-    Slot("core/Cargo.toml", "core/Cargo.toml", r'^version = "([^"]+)"$', "rust", table="package"),
-    Slot("rust/Cargo.toml", "rust/Cargo.toml", r'^version = "([^"]+)"$', "rust", table="package"),
+    Slot("js/package.json", "js/package.json", r'^  "version": "([^"]+)",$'),
+    Slot("Cargo.toml", "Cargo.toml [workspace.package]", r'^version = "([^"]+)"$', table="workspace.package"),
+    Slot("py/pyproject.toml", "py/pyproject.toml (PEP 440)", r'^version = "([^"]+)"$', pep440=True, table="project"),
+    Slot("core/Cargo.toml", "core/Cargo.toml", r'^version = "([^"]+)"$', table="package"),
+    Slot("rust/Cargo.toml", "rust/Cargo.toml", r'^version = "([^"]+)"$', table="package"),
     Slot(
         "Cargo.toml",
         "Cargo.toml marketdata-core alias",
         r'^marketdata-core = \{.*\bversion = "([^"]+)".*\}$',
-        "rust",
         table="workspace.dependencies",
     ),
-    Slot("uniffi/Cargo.toml", "uniffi/Cargo.toml", r'^version = "([^"]+)"$', "uniffi", table="package"),
+    Slot("uniffi/Cargo.toml", "uniffi/Cargo.toml", r'^version = "([^"]+)"$', table="package"),
     Slot(
         "bindings/csharp/MarketdataUniffi/MarketdataUniffi.csproj",
         "MarketdataUniffi.csproj <Version>",
         r"<Version>([^<]+)</Version>",
-        "uniffi",
     ),
     Slot(
         "bindings/java/build.gradle.kts",
         "build.gradle.kts projectVersion default",
         r'gradleProperty\("projectVersion"\)\.getOrElse\("([^"]+)"\)',
-        "uniffi",
     ),
 ]
 
-# Hand-written docs that quote a version at a fixed place. bump rewrites these
-# too; check reports drift and points at the file. VER is the character class
-# of a version string, so trailing punctuation (a closing backtick, a period)
-# stays outside the capture group and survives a rewrite.
+# Hand-written docs that quote the version at a fixed place. bump rewrites
+# these too; check reports drift and points at the file. VER is the character
+# class of a version string, so trailing punctuation (a closing backtick, a
+# period) stays outside the capture group and survives a rewrite.
 VER = r"[0-9A-Za-z.\-]+"
+GO_GET = rf"fugle-marketdata-go(?:/v[0-9]+)?@v({VER})"
 DOC_SLOTS = [
-    Slot("docs/INSTALL.md", "INSTALL.md track table, Bindings", r"^\| Bindings \|[^|]*\| `([^`]+)` \(PyPI", "bindings"),
-    Slot("docs/INSTALL.md", "INSTALL.md track table, Bindings (PEP 440)", r"^\| Bindings \|.*\(PyPI spells it `([^`]+)`\)", "bindings", pep440=True),
-    Slot("docs/INSTALL.md", "INSTALL.md track table, UniFFI", r"^\| UniFFI \|[^|]*\| `([^`]+)` \|$", "uniffi"),
-    Slot("docs/INSTALL.md", "INSTALL.md track table, Rust crates", r"^\| Rust crates \|[^|]*\| `([^`]+)` \|$", "rust"),
-    Slot("docs/INSTALL.md", "INSTALL.md fugle-marketdata==<PEP 440>", rf"fugle-marketdata==({VER})", "bindings", pep440=True),
-    Slot("docs/INSTALL.md", "INSTALL.md go get ...@v<uniffi>", rf"fugle-marketdata-go@v({VER})", "uniffi"),
-    Slot("docs/INSTALL.md", "INSTALL.md VERSION=<uniffi>", rf"^VERSION=({VER})", "uniffi"),
-    Slot("docs/INSTALL.md", "INSTALL.md TAG=v<bindings>", rf"^TAG=v({VER})", "bindings"),
-    Slot("bindings/go/README.md", "Go README go get ...@v<uniffi>", rf"fugle-marketdata-go@v({VER})", "uniffi"),
-    Slot("bindings/go/README.md", "Go README assemble-go-module.sh <uniffi>", rf"assemble-go-module\.sh \S+ \S+ ({VER})$", "uniffi"),
-    # MIGRATION-0.9.md: ONLY the title line carries the current versions.
-    # The body is a historical narrative that names old versions on purpose
-    # ("3.0.0-rc.1 to rc.4 dropped all of these", "examples that rc.4 silently
-    # mishandled", ...). Those mentions are correct as written and must never
-    # be flagged or rewritten, so these slots are pinned to line 1 via
-    # first_line_only. Do not widen them to the whole file.
-    Slot("MIGRATION-0.9.md", "MIGRATION-0.9.md title, bindings", r"^# Migrating to 0\.9\.0 \(bindings ([^,]+), uniffi [^)]+\)$", "bindings", first_line_only=True),
-    Slot("MIGRATION-0.9.md", "MIGRATION-0.9.md title, uniffi", r"^# Migrating to 0\.9\.0 \(bindings [^,]+, uniffi ([^)]+)\)$", "uniffi", first_line_only=True),
+    Slot("docs/INSTALL.md", "INSTALL.md current version", r"^Current version: `([^`]+)`"),
+    Slot("docs/INSTALL.md", "INSTALL.md current version (PEP 440)", r"^Current version: .*\(PyPI spells it `([^`]+)`\)", pep440=True),
+    Slot("docs/INSTALL.md", "INSTALL.md fugle-marketdata==<PEP 440>", rf"fugle-marketdata==({VER})", pep440=True),
+    Slot("docs/INSTALL.md", "INSTALL.md go get ...@v<version>", GO_GET),
+    Slot("docs/INSTALL.md", "INSTALL.md VERSION=<version>", rf"^VERSION=({VER})"),
+    # `=` pins a release candidate exactly; a stable release may drop it.
+    Slot("rust/README.md", "Rust README cargo add ...@=<version>", rf"cargo add (?:--dev )?fugle-marketdata@=?({VER})"),
+    Slot("bindings/go/README.md", "Go README go get ...@v<version>", GO_GET),
+    Slot("bindings/go/README.md", "Go README assemble-go-module.sh <version>", rf"assemble-go-module\.sh \S+ \S+ ({VER})$"),
 ]
 
 
@@ -295,7 +261,6 @@ DOC_SLOTS = [
 class Derived:
     """One derived location: what it says, what it should say, how to fix it."""
 
-    track: str
     label: str
     found: list[str]  # every version the location carries ([] = pattern not found)
     expected: str
@@ -307,35 +272,47 @@ class Derived:
 
     def error(self) -> str:
         if not self.found:
-            return f"[{self.track}] {self.label}: no version found where one was expected. {self.fix}"
+            return f"{self.label}: nothing found where a version was expected. {self.fix}"
         got = ", ".join(sorted(set(self.found)))
         n = f" ({len(self.found)} sites)" if len(self.found) > 1 else ""
-        return f"[{self.track}] {self.label} = {got!r}{n}, expected {self.expected!r}. {self.fix}"
+        return f"{self.label} = {got!r}{n}, expected {self.expected!r}. {self.fix}"
 
 
-def derived_docs(tracks: dict[str, str]) -> list[Derived]:
+def derived_docs(version: str) -> list[Derived]:
     texts = {p: read(p) for p in {s.path for s in DOC_SLOTS}}
     return [
-        Derived(s.track, s.label, slot_values(texts[s.path], s), s.expected(tracks), f"Edit {s.path} by hand.")
+        Derived(s.label, slot_values(texts[s.path], s), s.expected(version), f"Edit {s.path} by hand.")
         for s in DOC_SLOTS
     ]
 
 
+def derived_go_module(version: str) -> Derived:
+    """Go requires the module path to end in /vN from major version 2 on."""
+    major = int(version.split(".", 1)[0])
+    return Derived(
+        "go.mod module path",
+        re.findall(r"^module (\S+)$", read(GO_MOD), re.MULTILINE),
+        GO_MODULE + (f"/v{major}" if major >= 2 else ""),
+        f"Change the module path in {GO_MOD} and every import of it.",
+    )
+
+
 # Generated files that embed a version, and the workspace crates whose
-# Cargo.lock entry is checked (crate directory -> track).
+# Cargo.lock entry is checked (by crate directory).
 INDEX_JS, PACKAGE_LOCK, CARGO_LOCK = GENERATED = ("js/index.js", "js/package-lock.json", "Cargo.lock")
-CRATE_TRACKS = {"core": "rust", "rust": "rust", "uniffi": "uniffi", "py": "bindings", "js": "bindings"}
+CRATE_DIRS = ("core", "rust", "uniffi", "py", "js")
 
 
 def inputs() -> list[str]:
     """Every repo file `check` reads, this script included."""
     files = {s.path for s in MANIFEST_SLOTS} | {s.path for s in DOC_SLOTS} | set(GENERATED)
-    files |= {f"{d}/Cargo.toml" for d in CRATE_TRACKS}
+    files |= {f"{d}/Cargo.toml" for d in CRATE_DIRS}
+    files.add(GO_MOD)
     files.add(f"scripts/{Path(__file__).name}")
     return sorted(files)
 
 
-def derived_generated(tracks: dict[str, str]) -> list[Derived]:
+def derived_generated(version: str) -> list[Derived]:
     """Generated files. Checked only; the fix is always to re-run the generator."""
     out = []
 
@@ -346,10 +323,9 @@ def derived_generated(tracks: dict[str, str]) -> list[Derived]:
     found += re.findall(r"expected (\S+) but got ", index_js)
     out.append(
         Derived(
-            "bindings",
             "js/index.js napi version check",
             found,
-            tracks["bindings"],
+            version,
             "Run `npm run build:debug` (in js/) to regenerate js/index.js.",
         )
     )
@@ -359,38 +335,35 @@ def derived_generated(tracks: dict[str, str]) -> list[Derived]:
     found = [lock.get("version", "<missing>"), lock.get("packages", {}).get("", {}).get("version", "<missing>")]
     out.append(
         Derived(
-            "bindings",
             "js/package-lock.json root version",
             found,
-            tracks["bindings"],
+            version,
             "Run `npm install --package-lock-only` (in js/) to refresh js/package-lock.json.",
         )
     )
 
     # Cargo.lock: one [[package]] entry per workspace crate.
     lock_pkgs = {p["name"]: p["version"] for p in toml(CARGO_LOCK).get("package", [])}
-    for crate_dir, track in CRATE_TRACKS.items():
+    for crate_dir in CRATE_DIRS:
         name = toml(f"{crate_dir}/Cargo.toml")["package"]["name"]
         out.append(
             Derived(
-                track,
                 f"Cargo.lock {name}",
                 [lock_pkgs[name]] if name in lock_pkgs else [],
-                tracks[track],
+                version,
                 "Run `cargo update --workspace` to refresh Cargo.lock.",
             )
         )
     return out
 
 
-def derived_all(tracks: dict[str, str]) -> list[Derived]:
-    return derived_docs(tracks) + derived_generated(tracks)
+def derived_all(version: str) -> list[Derived]:
+    return derived_docs(version) + [derived_go_module(version)] + derived_generated(version)
 
 
-def print_versions(versions: dict[str, dict[str, str]], derived: list[Derived]) -> None:
-    for track, sources in versions.items():
-        for name, value in sources.items():
-            print(f"{track:<9} {name:<42} {value}")
+def print_versions(versions: dict[str, str], derived: list[Derived]) -> None:
+    for name, value in versions.items():
+        print(f"manifest  {name:<42} {value}")
     for d in derived:
         shown = ", ".join(sorted(set(d.found))) if d.found else "<missing>"
         if len(d.found) > 1 and len(set(d.found)) == 1:
@@ -398,16 +371,16 @@ def print_versions(versions: dict[str, dict[str, str]], derived: list[Derived]) 
         print(f"derived   {d.label:<42} {shown}")
 
 
-def full_check() -> tuple[dict[str, dict[str, str]], list[str]]:
+def full_check() -> tuple[dict[str, str], list[str]]:
     """Manifest check, then the derived locations. Prints the table; returns errors."""
     versions = collect()
     errors = check(versions)
     derived: list[Derived] = []
     if not errors:
-        # The manifests agree, so the track versions are well defined and the
-        # derived locations can be compared against them.
+        # The manifests agree, so the version is well defined and the derived
+        # locations can be compared against it.
         try:
-            derived = derived_all(track_versions(versions))
+            derived = derived_all(versions[REF])
         except FileNotFoundError as e:
             return versions, [f"{Path(e.filename).relative_to(ROOT)} is missing; it is a derived version location"]
         except (tomllib.TOMLDecodeError, json.JSONDecodeError, KeyError) as e:
@@ -422,22 +395,22 @@ def full_check() -> tuple[dict[str, dict[str, str]], list[str]]:
 # --------------------------------------------------------------------------- #
 
 
-def next_version(track: str, current: str, requested: str) -> str:
-    """Resolve `rc` or an explicit version for one track; raises ValueError."""
+def next_version(current: str, requested: str) -> str:
+    """Resolve `rc` or an explicit version; raises ValueError."""
     if requested == "rc":
         m = RC.match(current)
         if not m:
-            raise ValueError(f"[{track}] current version {current!r} is not an rc; pass an explicit version")
+            raise ValueError(f"current version {current!r} is not an rc; pass an explicit version")
         return f"{m.group(1)}-rc.{int(m.group(2)) + 1}"
     if not SEMVER.match(requested):
-        raise ValueError(f"[{track}] {requested!r} is not a supported SemVer version (X.Y.Z or X.Y.Z-{{alpha,beta,rc}}.N)")
+        raise ValueError(f"{requested!r} is not a supported SemVer version (X.Y.Z or X.Y.Z-{{alpha,beta,rc}}.N)")
     if not RELEASABLE.match(requested):
         raise ValueError(
-            f"[{track}] {requested!r} may not be published. Only stable versions (X.Y.Z) and "
+            f"{requested!r} may not be published. Only stable versions (X.Y.Z) and "
             "release candidates (X.Y.Z-rc.N) are; bump refuses to write anything else."
         )
     if SEMVER.match(current) and precedence(requested) < precedence(current):
-        raise ValueError(f"[{track}] {requested!r} is lower than the current version {current!r}")
+        raise ValueError(f"{requested!r} is lower than the current version {current!r}")
     return requested
 
 
@@ -449,33 +422,28 @@ class Edit:
     new: str
 
 
-def plan_edits(targets: dict[str, str], current: dict[str, str]) -> tuple[dict[str, str], list[Edit]]:
-    """Apply every slot of a bumped track to in-memory copies of the files."""
-    new_tracks = {**current, **targets}
+def plan_edits(version: str) -> tuple[dict[str, str], list[Edit]]:
+    """Apply every slot to in-memory copies of the files."""
     texts: dict[str, str] = {}
     edits: list[Edit] = []
     for slot in MANIFEST_SLOTS + DOC_SLOTS:
-        if slot.track not in targets:
-            continue
         text = texts.setdefault(slot.path, read(slot.path))
         old = slot_values(text, slot)
         if not old:
             raise ValueError(f"{slot.path}: {slot.label} not found; update the slot table in {Path(__file__).name}")
-        new = slot.expected(new_tracks)
+        new = slot.expected(version)
         texts[slot.path] = slot_replace(text, slot, new)
         edits.append(Edit(slot.path, slot.label, old, new))
     return texts, edits
 
 
-def next_steps(targets: dict[str, str]) -> list[str]:
-    steps = []
-    if "bindings" in targets:
-        steps.append("cd js && npm run build:debug            # regenerates js/index.js (napi embeds the version per platform)")
-        steps.append("cd js && npm install --package-lock-only  # refreshes js/package-lock.json")
-    steps.append("cargo update --workspace                  # refreshes Cargo.lock for the workspace crates")
-    steps.append("Write the CHANGELOG.md entry by hand.")
-    steps.append("python3 scripts/release-versions.py check  # must pass before tagging")
-    return steps
+NEXT_STEPS = [
+    "cd js && npm run build:debug              # regenerates js/index.js (napi embeds the version per platform)",
+    "cd js && npm install --package-lock-only  # refreshes js/package-lock.json",
+    "cargo update --workspace                  # refreshes Cargo.lock for the workspace crates",
+    "Write the CHANGELOG.md entry by hand.",
+    "python3 scripts/release-versions.py check  # must pass before tagging",
+]
 
 
 def bump(args: argparse.Namespace) -> int:
@@ -486,37 +454,19 @@ def bump(args: argparse.Namespace) -> int:
             print(f"::error::{e}")
         print("Manifests disagree; fix them (or `git checkout` them) before bumping.")
         return 1
-    current = track_versions(versions)
-
-    targets: dict[str, str] = {}
-    try:
-        for track in TRACKS:
-            requested = getattr(args, track)
-            if requested is None:
-                continue
-            new = next_version(track, current[track], requested)
-            if new != current[track]:
-                targets[track] = new
-            else:
-                print(f"{track}: already {new}, nothing to do")
-    except ValueError as e:
-        print(f"::error::{e}")
-        return 1
-    if not targets:
-        if any(getattr(args, t) is not None for t in TRACKS):
-            print("Nothing to bump; every requested track is already at its target.")
-        else:
-            print("Nothing to bump (pass --bindings/--rust/--uniffi with a version or `rc`).")
-        return 0
+    current = versions[REF]
 
     try:
-        texts, edits = plan_edits(targets, current)
+        target = next_version(current, args.version)
+        if target == current:
+            print(f"Already {target}, nothing to do.")
+            return 0
+        texts, edits = plan_edits(target)
     except ValueError as e:
         print(f"::error::{e}")
         return 1
 
-    for track, new in targets.items():
-        print(f"{track:<9} {current[track]} -> {new}")
+    print(f"version   {current} -> {target}")
     print()
     for e in edits:
         old = ", ".join(sorted(set(e.old)))
@@ -536,10 +486,9 @@ def bump(args: argparse.Namespace) -> int:
             after = collect()
             errors = check(after)
             if not errors:
-                got = track_versions(after)
-                expected = {**current, **targets}
-                errors += [f"[{t}] manifests read back {got[t]!r}, expected {expected[t]!r}" for t in TRACKS if got[t] != expected[t]]
-                errors += [d.error() for d in derived_docs(got) if not d.ok]
+                if after[REF] != target:
+                    errors.append(f"manifests read back {after[REF]!r}, expected {target!r}")
+                errors += [d.error() for d in derived_docs(after[REF]) if not d.ok]
         except Exception as e:  # noqa: BLE001 - anything wrong means roll back
             errors = [f"{type(e).__name__}: {e}"]
         except BaseException as e:  # Ctrl-C mid-write must not leave half the files bumped
@@ -558,7 +507,7 @@ def bump(args: argparse.Namespace) -> int:
 
     print()
     print("Next steps (not done by this tool; generated files are only checked, never edited):")
-    for i, step in enumerate(next_steps(targets), 1):
+    for i, step in enumerate(NEXT_STEPS, 1):
         print(f"  {i}. {step}")
     return 0
 
@@ -573,14 +522,12 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
     b = sub.add_parser("bump")
-    for track in TRACKS:
-        b.add_argument(f"--{track}", metavar="VERSION|rc", help=f"new {track} version, or `rc` for rc number + 1")
+    b.add_argument("version", metavar="VERSION|rc", help="new version, or `rc` for rc number + 1")
     b.add_argument("--dry-run", action="store_true", help="print the planned edits without writing")
     r = sub.add_parser("resolve")
     r.add_argument("--tag", required=True)
     r.add_argument("--github-output")
-    rc = sub.add_parser("require-releasable")
-    rc.add_argument("--track", required=True, choices=list(TRACKS), action="append")
+    sub.add_parser("require-releasable")
     sub.add_parser("inputs")
     args = ap.parse_args()
 
@@ -596,35 +543,26 @@ def main() -> int:
     if errors:
         return 1
     if args.cmd == "check":
-        print("All version tracks are internally consistent.")
+        print("Every version location agrees.")
         return 0
-    if args.cmd == "require-releasable":
-        policy_errs = releasable_errors(versions, args.track)
-        for e in policy_errs:
-            print(f"::error::{e}")
-        return 1 if policy_errs else 0
 
-    policy_errs = releasable_errors(versions, ["bindings", "uniffi"])
+    policy_errs = releasable_errors(versions)
     for e in policy_errs:
         print(f"::error::{e}")
     if policy_errs:
         return 1
+    if args.cmd == "require-releasable":
+        return 0
 
-    bindings = versions["bindings"]["js/package.json"]
+    version = versions[REF]
     tag_version = args.tag.removeprefix("refs/tags/").removeprefix("v")
-    if tag_version != bindings:
-        print(
-            f"::error::Tag {args.tag} does not match the bindings version {bindings}. "
-            "Release tags name the bindings track (py/js); Rust crates use rust-vX.Y.Z tags."
-        )
+    if tag_version != version:
+        print(f"::error::Tag {args.tag} does not match the version {version}. Release tags are v{version}.")
         return 1
-    uniffi = versions["uniffi"]["uniffi/Cargo.toml"]
-    prerelease = "-" in bindings
+    prerelease = "-" in version
     out = {
-        "version": bindings,
-        "python_version": semver_to_pep440(bindings),
-        "uniffi_version": uniffi,
-        "rust_version": versions["rust"]["core/Cargo.toml"],
+        "version": version,
+        "python_version": semver_to_pep440(version),
         "channel": "prerelease" if prerelease else "stable",
         "npm_tag": "next" if prerelease else "latest",
     }

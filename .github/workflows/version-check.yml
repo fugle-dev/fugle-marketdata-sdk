@@ -1,6 +1,6 @@
 name: Version Check
 
-# The SDK ships three independent version tracks (bindings / rust / uniffi).
+# Every package of the SDK ships the same version.
 # scripts/release-versions.py owns the rules; this workflow only runs it.
 #
 # Called from ci.yml on every pull request and push to main, so there is no
@@ -32,7 +32,7 @@ jobs:
       - name: Test previous-release-tag.py
         run: python3 scripts/test_previous_release_tag.py
 
-      - name: Check bindings / rust / uniffi tracks
+      - name: Check every version location
         run: python3 scripts/release-versions.py check | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Guard against a hardcoded Java version

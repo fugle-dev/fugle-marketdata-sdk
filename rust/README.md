@@ -19,23 +19,28 @@ Rust SDK for [Fugle](https://developer.fugle.tw) market data. Provides REST API 
 
 ## Installation
 
-```toml
+The crates go from 0.9 straight to 3.0 and from then on carry the same version
+number as the Python, Node.js, C#, Go and C++ packages. Cargo selects a release
+candidate only when it is named, so pin it exactly with `=`. The first one
+published under the shared number is the one after 3.0.0-rc.17.
+
+```bash
 # sync (no tokio in the dependency tree)
-fugle-marketdata = "0.7"
+cargo add fugle-marketdata@=3.0.0-rc.17
 
 # async (tokio + tokio-tungstenite)
-fugle-marketdata = { version = "0.7", features = ["tokio-comp"] }
+cargo add fugle-marketdata@=3.0.0-rc.17 --features tokio-comp
 
 # opt in to structured tracing (no-op when off; zero binary cost)
-fugle-marketdata = { version = "0.7", features = ["tokio-comp", "tracing"] }
+cargo add fugle-marketdata@=3.0.0-rc.17 --features tokio-comp,tracing
 
 # opt in to the `metrics` crate integration for Prometheus / OTLP / statsd
 # exporters. Registers `fugle_marketdata_ws_messages_dropped_total` +
 # `fugle_marketdata_ws_events_dropped_total` counters automatically.
-fugle-marketdata = { version = "0.7", features = ["tokio-comp", "metrics"] }
+cargo add fugle-marketdata@=3.0.0-rc.17 --features tokio-comp,metrics
 
 # in-process WebSocket mock server (`testing::MockWsServer`) for tests
-fugle-marketdata = { version = "0.7", features = ["test-utils"] }
+cargo add --dev fugle-marketdata@=3.0.0-rc.17 --features test-utils
 ```
 
 Upgrading from 0.6? See [MIGRATION-0.7.md](../MIGRATION-0.7.md). Zero

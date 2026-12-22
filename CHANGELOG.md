@@ -7,12 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [Bindings 3.0.0 / uniffi 1.0.0] - Unreleased
+### Breaking
+
+- **Go: the module path is now `github.com/fugle-dev/fugle-marketdata-go/v3`**
+  (#301). Go requires the major version in the path, so change every `import`
+  and run `go get github.com/fugle-dev/fugle-marketdata-go/v3@<version>`. The
+  `0.2.0-rc.N` pre-releases stay at the old path, which gets no new versions.
+  The repository the module is published to is unchanged.
+
+### Changed
+
+- **One version for every package** (#301). Python, Node.js, C#, Go, C++ and
+  the Rust crates (and Java, which is not published) carry the same number and
+  are released by one `vX.Y.Z` / `vX.Y.Z-rc.N` tag. 3.0.0 is the stable
+  version of all of them: C#, Go and C++ are offered from 3.0, with no 1.x or
+  2.x, and the Rust crates go from 0.9 straight to 3.0.
+  `scripts/release-versions.py bump` takes a single version.
+- **The Rust crates are published by the release** (#301). After a `v*` tag's
+  Release succeeds it starts `release-rust.yml` on that tag, which publishes to
+  crates.io; `rust-v*` tags no longer publish anything. Verify Release also
+  installs the crates.
+- **Only a `v*` tag release uploads** (#301). Running a `publish-*.yml`
+  workflow by hand is a rehearsal. A release candidate number with a leading
+  zero (`rc.018`) is refused.
+
+## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
-> stable release will carry, and its date and Rust core version are filled in
-> when 3.0.0 is tagged. The release-candidate entries below list every change
-> rc by rc.
+> stable release will carry, and its date is filled in when 3.0.0 is tagged.
+> The release-candidate entries below list every change rc by rc.
+
+Every package is version 3.0.0, from one `v3.0.0` tag. C#, Go and C++ are
+offered from 3.0 (there is no 1.x or 2.x), and the Rust crates go from 0.9
+straight to 3.0; from now on they all share the version number.
 
 ### Python and Node.js 3.0.0, compared with `fugle-marketdata` 2.x and `@fugle/marketdata` 1.x
 
@@ -58,16 +85,16 @@ It compares 3.0 with 2.8.0 / 1.8.0.
 How long 2.x and 1.x are maintained is in the
 [support policy](docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x).
 
-### C#, Go and C++ 1.0.0 (UniFFI track)
+### C#, Go and C++ 3.0.0
 
-The first stable release of the UniFFI track, whose pre-releases were
-numbered 0.1.0-rc.1 to 0.2.0-rc.N. The three languages run on the same Rust
+Their first stable release; the earlier pre-releases were numbered 0.1.0-rc.1
+to 0.2.0-rc.N. The three languages run on the same Rust
 core as Python and Node.js, with the same reconnect, health check, message
 queue options and [error codes](docs/errors.md).
 
 - **C#**: [`Fugle.MarketData`](bindings/csharp/README.md) on NuGet, for
   .NET Standard 2.0, .NET 8 and .NET 10.
-- **Go**: [`github.com/fugle-dev/fugle-marketdata-go`](bindings/go/README.md),
+- **Go**: [`github.com/fugle-dev/fugle-marketdata-go/v3`](bindings/go/README.md),
   linked statically against a prebuilt library; Go 1.23.4+ with cgo.
 - **C++**: experimental. Tarballs attached to the GitHub Release; sync API
   only, C++20 ([install](docs/INSTALL.md#c-1)).
@@ -77,6 +104,11 @@ queue options and [error codes](docs/errors.md).
 
 Code written against a 0.x pre-release: the **Breaking** sections under
 [Unreleased] and in the entries below list every change since.
+
+### Rust crates 3.0.0
+
+`fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
+candidates straight to 3.0.0.
 
 ## [Bindings 3.0.0-rc.17 / core 0.9.0-rc.14 / uniffi 0.2.0-rc.15] - 2026-12-22
 

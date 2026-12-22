@@ -2,8 +2,9 @@ name: Verify Release
 
 # After a Release run succeeds, install every binding the way a user would:
 # from PyPI, npm, NuGet and the Go module proxy, on Linux, macOS and Windows,
-# then load the native library and construct a client. No network calls to
-# the market data API and no credentials.
+# then load the native library and construct a client. The Rust crates are
+# checked the same way from crates.io, which receives them a while after the
+# Release run. No network calls to the market data API and no credentials.
 #
 # This catches packaging bugs (missing platform binaries, wrong dist-tags,
 # stale UniFFI checksums, broken static linking), not SDK logic bugs.
@@ -33,7 +34,10 @@ jobs:
       tag: ${{ steps.t.outputs.tag }}
       version: ${{ steps.v.outputs.version }}
       python_version: ${{ steps.v.outputs.python_version }}
-      uniffi_version: ${{ steps.v.outputs.uniffi_version }}
+      # C#, Go and C++. Up to 3.0.0-rc.17 they had a version of their own,
+      # which the script at such a tag reports as `uniffi_version`; since then
+      # they carry the release's version.
+      uniffi_version: ${{ steps.v.outputs.uniffi_version || steps.v.outputs.version }}
       channel: ${{ steps.v.outputs.channel }}
       npm_tag: ${{ steps.v.outputs.npm_tag }}
     steps:
@@ -335,15 +339,20 @@ jobs:
           GOPROXY: direct
           GONOSUMDB: github.com/fugle-dev/*
         run: |
+          # From major version 2 the module path ends in /vN; the 0.2.0-rc.N
+          # versions of the earlier releases have no suffix.
+          MODULE=github.com/fugle-dev/fugle-marketdata-go
+          MAJOR=${VERSION#v}; MAJOR=${MAJOR%%.*}
+          if [[ "$MAJOR" -ge 2 ]]; then MODULE="$MODULE/v$MAJOR"; fi
           mkdir smoke && cd smoke
           go mod init smoke
-          cat > main.go <<'GO'
+          sed "s|@MODULE@|$MODULE|" > main.go <<'GO'
           package main
 
           import (
           	"fmt"
 
-          	marketdata "github.com/fugle-dev/fugle-marketdata-go"
+          	marketdata "@MODULE@"
           )
 
           func main() {
@@ -357,8 +366,89 @@ jobs:
           	fmt.Println("OK: fugle-marketdata-go links statically and constructs a client")
           }
           GO
-          go get "github.com/fugle-dev/fugle-marketdata-go@$VERSION"
+          go get "$MODULE@$VERSION"
           go run .
+
+  # release-rust.yml is started at the end of the Release run, so the crates
+  # reach crates.io after this workflow has already begun: wait for them, then
+  # use them the way a user would.
+  crates:
+    name: crates.io
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      # Up to 3.0.0-rc.17 the crates had a version of their own (0.9.0-rc.N)
+      # and were released by a `rust-v*` tag, so this tag says nothing about
+      # them.
+      - name: Check that the crates share this version
+        id: shared
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          CRATES=$(python3 -c 'import tomllib; print(tomllib.load(open("core/Cargo.toml","rb"))["package"]["version"])')
+          if [[ "$CRATES" == "$VERSION" ]]; then
+            echo "verify=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "verify=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipped: at this tag the Rust crates are version $CRATES, not $VERSION (before they shared the version)."
+            echo "crates.io check skipped: the crates at this tag are $CRATES, not $VERSION." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Up to 45 minutes each: the crates run compiles both crates twice, and waits
+      # for an approval if the `release` environment requires one.
+      - name: Wait for both crates on crates.io
+        if: steps.shared.outputs.verify == 'true'
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          for crate in fugle-marketdata-core fugle-marketdata; do
+            status=
+            for i in $(seq 1 90); do
+              status=$(curl -s -o /dev/null -w '%{http_code}' -A "fugle-dev/fugle-marketdata-sdk verify" \
+                "https://crates.io/api/v1/crates/$crate/$VERSION" || true)
+              [[ "$status" == "200" ]] && break
+              echo "$crate $VERSION not on crates.io yet (HTTP $status, attempt $i), retrying in 30s"; sleep 30
+            done
+            if [[ "$status" != "200" ]]; then
+              echo "::error::$crate $VERSION is not on crates.io. Check the Release Rust crates run of v$VERSION (docs/RELEASING.md), then re-run this job."
+              exit 1
+            fi
+          done
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.shared.outputs.verify == 'true'
+
+      - name: cargo add, build and run
+        if: steps.shared.outputs.verify == 'true'
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP"
+          cargo new smoke && cd smoke
+          # The index cargo reads can lag behind the crates.io API.
+          added=
+          for i in $(seq 1 20); do
+            if cargo add "fugle-marketdata@=$VERSION"; then added=1; break; fi
+            echo "Attempt $i failed, retrying in 30s"; sleep 30
+          done
+          [[ -n "$added" ]] || exit 1
+          cat > src/main.rs <<'RS'
+          use fugle_marketdata::{Auth, RestClient};
+
+          fn main() {
+              let client = RestClient::new(Auth::ApiKey("smoke-test-token".to_string()));
+              let _ = client.stock().intraday().quote().symbol("2330");
+              let _ = client.futopt();
+              println!("OK: fugle-marketdata builds and constructs a client");
+          }
+          RS
+          cargo run
+          cargo tree -p fugle-marketdata
 
   cpp:
     name: C++ tarball (${{ matrix.rid }})

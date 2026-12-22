@@ -33,9 +33,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/bindings/go/marketdata"
 DIST="$ROOT/bindings/go/dist"
 PLATFORMS="${GO_PLATFORMS:-darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64}"
+# The module path (".../v3") is not the repository URL: Go requires the major
+# version as a path suffix from v2 on.
+MODULE_PATH="$(awk '$1 == "module" { print $2; exit }' "$SRC/go.mod")"
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   echo "error: version '$VERSION' is not semver (expected e.g. 0.1.0-rc.1)" >&2
+  exit 2
+fi
+MAJOR="${VERSION%%.*}"
+if [[ "$MAJOR" -ge 2 && "$MODULE_PATH" != */v"$MAJOR" ]]; then
+  echo "error: version '$VERSION' needs a module path ending in /v$MAJOR, but go.mod declares '$MODULE_PATH'" >&2
   exit 2
 fi
 if [[ -e "$OUT" && -n "$(ls -A "$OUT" 2>/dev/null)" ]]; then
@@ -88,7 +96,7 @@ done
 sed "s|@VERSION@|$VERSION|g" "$DIST/README.md" > "$OUT/README.md"
 cp "$ROOT/LICENSE-MIT" "$ROOT/LICENSE-APACHE" "$OUT/"
 
-echo "Assembled github.com/fugle-dev/fugle-marketdata-go v$VERSION in $OUT"
+echo "Assembled $MODULE_PATH v$VERSION in $OUT"
 ( cd "$OUT" && find . -type f | sort | while read -r f; do
     printf '  %10s  %s\n' "$(wc -c < "$f" | tr -d ' ')" "${f#./}"
   done )

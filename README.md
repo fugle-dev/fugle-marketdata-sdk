@@ -13,31 +13,27 @@ behaviour is consistent across languages.
 
 ## Packages
 
-| Language | Package | Registry | Version track | Support | Docs |
-|---|---|---|---|---|---|
-| Python | `fugle-marketdata` | [PyPI](https://pypi.org/project/fugle-marketdata/) | Bindings 3.x | Supported | [py/README.md](py/README.md) |
-| Node.js | `@fugle/marketdata` | [npm](https://www.npmjs.com/package/@fugle/marketdata) | Bindings 3.x | Supported | [js/README.md](js/README.md) |
-| C# | `Fugle.MarketData` | [NuGet](https://www.nuget.org/packages/Fugle.MarketData) | UniFFI 1.x | Supported | [bindings/csharp/README.md](bindings/csharp/README.md) |
-| Go | `github.com/fugle-dev/fugle-marketdata-go` | Go modules | UniFFI 1.x | Supported | [bindings/go/README.md](bindings/go/README.md) |
-| C++ | tarball | [GitHub Releases](https://github.com/fugle-dev/fugle-marketdata-sdk/releases) | UniFFI 1.x | Experimental | [docs/INSTALL.md](docs/INSTALL.md#c-1) |
-| Rust | `fugle-marketdata` | [crates.io](https://crates.io/crates/fugle-marketdata) | Rust crates 0.9.x | Published | [rust/README.md](rust/README.md) |
-| Java | — | — | — | Not published | [bindings/java/README.md](bindings/java/README.md) |
+| Language | Package | Registry | Support | Docs |
+|---|---|---|---|---|
+| Python | `fugle-marketdata` | [PyPI](https://pypi.org/project/fugle-marketdata/) | Supported | [py/README.md](py/README.md) |
+| Node.js | `@fugle/marketdata` | [npm](https://www.npmjs.com/package/@fugle/marketdata) | Supported | [js/README.md](js/README.md) |
+| C# | `Fugle.MarketData` | [NuGet](https://www.nuget.org/packages/Fugle.MarketData) | Supported | [bindings/csharp/README.md](bindings/csharp/README.md) |
+| Go | `github.com/fugle-dev/fugle-marketdata-go/v3` | Go modules | Supported | [bindings/go/README.md](bindings/go/README.md) |
+| C++ | tarball | [GitHub Releases](https://github.com/fugle-dev/fugle-marketdata-sdk/releases) | Experimental | [docs/INSTALL.md](docs/INSTALL.md#c-1) |
+| Rust | `fugle-marketdata` | [crates.io](https://crates.io/crates/fugle-marketdata) | Published | [rust/README.md](rust/README.md) |
+| Java | — | — | Not published | [bindings/java/README.md](bindings/java/README.md) |
 
 The C++ API is sync-only; see [docs/INSTALL.md](docs/INSTALL.md#c-1).
 
 ## Versions
 
-Versions follow three independent tracks:
-
-| Track | Languages | Versions |
-|---|---|---|
-| Bindings | Python, Node.js | 3.x |
-| UniFFI | C#, Go, C++ | 1.x (pre-releases before 1.0.0 use 0.x) |
-| Rust crates | Rust (`fugle-marketdata`, `fugle-marketdata-core`) | 0.9.x |
-
-Each release on the
+Every package has the same version number and is released from the same tag:
+3.0.0 means the same core in Python, Node.js, C#, Go, C++ and Rust. C#, Go and
+C++ are offered from 3.0, with no 1.x or 2.x. The Rust crates go from 0.9
+straight to 3.0. A breaking change in any one language raises the major
+version of all of them. The
 [Releases page](https://github.com/fugle-dev/fugle-marketdata-sdk/releases)
-lists the versions that ship together.
+lists each release.
 
 ## Documentation
 

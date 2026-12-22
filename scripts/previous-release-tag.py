@@ -15,9 +15,10 @@ tag, and this script chooses it:
 Rule
 ----
 Read the published Releases (one tag name per line on stdin) and print the
-highest bindings version below --tag. Bindings tags are `vX.Y.Z` and
+highest release version below --tag. Release tags are `vX.Y.Z` and
 `vX.Y.Z-rc.N`, the versions release-versions.py accepts as releasable;
-anything else, `rust-v*` included, is ignored. rc numbers
+anything else is ignored, the `rust-v*` tags the Rust crates had before they
+shared the version included. rc numbers
 compare as numbers (rc.10 follows rc.9), and X.Y.Z follows every X.Y.Z-rc.N,
 so a stable release starts from its last release candidate, and the first rc
 after it from the stable release.
@@ -28,7 +29,7 @@ instead of in none. --tag itself is excluded, so re-running a release that
 already has its Release picks the same tag as the first run.
 
 Prints an empty line when nothing is below --tag; release.yml then leaves
-the choice to GitHub. Exits 2 when --tag is not a bindings version.
+the choice to GitHub. Exits 2 when --tag is not a release tag.
 """
 from __future__ import annotations
 
@@ -37,13 +38,13 @@ import re
 import sys
 
 # The same versions as RELEASABLE in release-versions.py, behind a `v`: a tag
-# the pipeline can release must not be skipped here. Numbers compare as
-# integers, so a zero-padded `rc.01` sorts as rc.1.
-TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc\.([0-9]+))?")
+# the pipeline can release must not be skipped here. An rc number with a
+# leading zero is not releasable.
+TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc\.(0|[1-9][0-9]*))?")
 
 
 def version_key(tag: str) -> tuple[int, int, int, int, int] | None:
-    """Sort key of a bindings tag, or None for any other tag."""
+    """Sort key of a release tag, or None for any other tag."""
     m = TAG.fullmatch(tag)
     if m is None:
         return None
@@ -56,7 +57,7 @@ def version_key(tag: str) -> tuple[int, int, int, int, int] | None:
 def previous_tag(tag: str, released: list[str]) -> str | None:
     current = version_key(tag)
     if current is None:
-        raise ValueError(f"{tag!r} is not a bindings tag (vX.Y.Z or vX.Y.Z-rc.N)")
+        raise ValueError(f"{tag!r} is not a release tag (vX.Y.Z or vX.Y.Z-rc.N)")
     below = [(key, t) for t in released if (key := version_key(t)) is not None and key < current]
     return max(below)[1] if below else None
 

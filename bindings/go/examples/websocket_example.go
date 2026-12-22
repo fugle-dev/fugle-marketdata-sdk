@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go"
+	mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {

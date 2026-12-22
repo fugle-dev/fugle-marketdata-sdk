@@ -1,10 +1,8 @@
 [package]
 name = "marketdata-uniffi"
-# Decoupled from the workspace version on purpose. The C#/Go/Java/C++
-# bindings have never been published and share no namespace with the official
-# SDK, so they start their own 0.x track rather than inheriting the 3.x that
-# py/js need in order to supersede the official packages.
-version = "0.2.0-rc.15"
+# The one version every package shares; scripts/release-versions.py keeps it
+# equal to the workspace version and bumps both.
+version = "3.0.0-rc.17"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true

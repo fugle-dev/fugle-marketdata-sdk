@@ -14,6 +14,11 @@ package, jump to section 2.
 
 ## Per-release migration guides (Rust crates)
 
+The Rust crates go from 0.9 straight to 3.0 and from then on carry the same
+version number as every other package. C#, Go and C++ are offered from 3.0
+(no 1.x or 2.x); the Go module path is
+`github.com/fugle-dev/fugle-marketdata-go/v3`.
+
 | Release | Guide | Headline |
 |---|---|---|
 | 0.9.0 | [MIGRATION-0.9.md](MIGRATION-0.9.md) | responses are passed through verbatim; typed response models leave the return path (**all languages**) |
@@ -1381,7 +1386,7 @@ client, err := marketdata.NewRestClientWithApiKey("your-api-key")
 **After (v0.3.0):**
 
 ```go
-import marketdata "github.com/fugle-dev/fugle-marketdata-go"
+import marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 
 client, err := marketdata.NewFugleRestClient(
     marketdata.WithApiKey("your-api-key"),
@@ -1403,7 +1408,7 @@ ws, err := marketdata.NewFugleWebSocketClient(
 2. Replace `NewRestClientWithBearerToken(token)` with `NewFugleRestClient(WithBearerToken(token))`
 3. (Optional) Add `WithReconnect(ReconnectConfig{...})` and `WithHealthCheck(HealthCheckConfig{...})` to the WebSocket client
 4. `NewStreamingClient` and `NewStreamingClientWithEndpoint` are removed
-   before Go 1.0.0. Create the WebSocket client with
+   before Go 3.0.0. Create the WebSocket client with
    `NewFugleWebSocketClient(WithApiKey(key))`, adding
    `WithEndpoint(WebSocketEndpointFutOpt)` for futures and options and
    `WithChannelBuffer(n)` for the old `bufferSize` argument
