@@ -67,7 +67,8 @@ func main() {
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
 	// 5. 接收訊息 (Go 風格: 用 channel + range)
-	fmt.Println("4. 等待訊息 (按 Ctrl+C 停止)...\n")
+	fmt.Println("4. 等待訊息 (按 Ctrl+C 停止)...")
+	fmt.Println()
 
 	messageCount := 0
 	timeout := time.After(30 * time.Second) // 30 秒後自動結束

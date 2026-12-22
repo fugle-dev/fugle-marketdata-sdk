@@ -115,8 +115,7 @@ func main() {
     // Every REST method takes its required parameters positionally and an
     // optional `*Params` record for the rest: nil means "no filters", or
     // build one with field literals using the Bool/String/Uint32/Float64
-    // pointer helpers (a plain Go struct literal takes an address of an
-    // untyped constant just fine too).
+    // pointer helpers.
     body, err := client.Stock().Intraday().GetQuote("2330", nil)
     if err != nil {
         log.Fatal(err)
@@ -124,9 +123,13 @@ func main() {
     if err := json.Unmarshal([]byte(body), &quote); err != nil {
         log.Fatal(err)
     }
-    fmt.Printf("TSMC Price: %.2f\n", *quote.ClosePrice)
-    fmt.Printf("Change: %.2f\n", *quote.Change)
-    fmt.Printf("Volume: %d\n", quote.Total.TradeVolume)
+    // A field the server leaves out (no trade yet today, say) stays nil.
+    if quote.ClosePrice != nil && quote.Change != nil {
+        fmt.Printf("TSMC Price: %.2f (%+.2f)\n", *quote.ClosePrice, *quote.Change)
+    }
+    if quote.Total != nil {
+        fmt.Printf("Volume: %d\n", quote.Total.TradeVolume)
+    }
 
     // Get stock ticker info
     var ticker struct {
@@ -770,6 +773,7 @@ SDK or a `*StreamError` read from `StreamingClient.Errors()`:
 package main
 
 import (
+    "encoding/json"
     "fmt"
     "log"
     "os"
@@ -883,7 +887,8 @@ func main() {
     signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
     // Receive messages
-    fmt.Println("Waiting for messages (Ctrl+C to stop)...\n")
+    fmt.Println("Waiting for messages (Ctrl+C to stop)...")
+    fmt.Println()
     messageCount := 0
     timeout := time.After(30 * time.Second)
 

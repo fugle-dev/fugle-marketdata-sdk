@@ -4,8 +4,8 @@
 //!
 //! # Architecture
 //!
-//! All methods return TYPED models (not JSON strings) for compile-time safety.
-//! This enables native IDE support in target languages (IntelliSense in C#, etc.)
+//! REST methods return the response body as a JSON string, as the server sent
+//! it. WebSocket messages, options and errors are typed records.
 //!
 //! # Error Handling
 //!

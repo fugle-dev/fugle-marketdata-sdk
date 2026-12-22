@@ -210,10 +210,10 @@ For connecting to servers with a private CA (enterprise deployments) or
 self-signed certs (dev / staging), the underlying UniFFI bindings expose
 TLS-aware factory functions. `FugleRestClient.builder()` will gain
 builder-style support in a future release; for now use the raw
-`com.fugle.marketdata.uniffi` factories:
+`tw.com.fugle.marketdata.generated` factories:
 
 ```java
-import com.fugle.marketdata.uniffi.*;
+import tw.com.fugle.marketdata.generated.*;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -222,18 +222,17 @@ import java.nio.file.Paths;
 // issued by this CA and has matching SANs).
 byte[] caPem = Files.readAllBytes(Paths.get("/path/to/ca.crt"));
 TlsConfigRecord tls = new TlsConfigRecord(caPem, false);
-RestClient client = Marketdata.newRestClientWithApiKeyAndTls(
+RestClient client = MarketdataUniffi.newRestClientWithApiKeyAndTls(
     "your-api-key", null /* baseUrl */, tls);
 
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
 TlsConfigRecord insecure = new TlsConfigRecord(null, true);
-RestClient devClient = Marketdata.newRestClientWithApiKeyAndTls(
+RestClient devClient = MarketdataUniffi.newRestClientWithApiKeyAndTls(
     "your-api-key", "https://192.0.2.1/marketdata", insecure);
 ```
 
-For WebSocket use `Marketdata.newWebsocketClientWithFullConfig(...)` —
-same pattern, accepts `Option<TlsConfigRecord>` plus reconnect/health
-check configs.
+For WebSocket use `WebSocketClient.newWithFullConfig(...)` — same pattern,
+accepts a `TlsConfigRecord` (or `null`) plus reconnect/health check configs.
 
 ## API Reference
 
