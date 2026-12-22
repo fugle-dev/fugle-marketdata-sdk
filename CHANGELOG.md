@@ -31,9 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RestStockIntradayCandlesParams.timeframe` (new `StockIntradayTimeframe`)
   and C# `IntradayTimeFrame.ThreeMin`. Futopt intraday candles are
   unchanged.
-
-### Fixed
-
 - **`js/README.md`: the TLS example's `RestClient` used
   `baseUrl: 'wss://192.0.2.1/v1.0'`**, a WebSocket URL with a version
   segment, which throws when copied (#377). It is now `https://192.0.2.1`.
@@ -140,8 +137,8 @@ queue options and [error codes](docs/errors.md).
 - Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64
   ([support policy](docs/support-policy.md#platforms)).
 
-Code written against a 0.x pre-release: the **Breaking** sections of the
-entries below list every change since.
+Code written against a 0.x pre-release: the **Breaking** sections under
+[Unreleased] and in the entries below list every change since.
 
 ## [Bindings 3.0.0-rc.16 / core 0.9.0-rc.13 / uniffi 0.2.0-rc.14] - 2026-12-22
 

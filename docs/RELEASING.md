@@ -64,7 +64,9 @@ edited by the script; it only tells you which generator to run.
   what merged since the previous rc, a stable version what merged since its
   last rc. A tag whose Release was never created is skipped, so its pull
   requests appear in the next Release. The **Resolve versions** summary of a
-  rehearsal shows the range.
+  rehearsal shows the range. Push the next tag only after the previous tag's
+  Release exists: otherwise the next Release starts from an earlier one and
+  lists the previous tag's pull requests again.
 - To publish a registry that was disabled when a version was tagged, enable it
   and re-run **all jobs** of that tag's **Release** run (`gh run rerun
   <run-id>`). The variables are read once, by the first job, so re-running

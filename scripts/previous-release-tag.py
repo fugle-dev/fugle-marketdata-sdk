@@ -16,7 +16,8 @@ Rule
 ----
 Read the published Releases (one tag name per line on stdin) and print the
 highest bindings version below --tag. Bindings tags are `vX.Y.Z` and
-`vX.Y.Z-rc.N`; anything else, `rust-v*` included, is ignored. rc numbers
+`vX.Y.Z-rc.N`, the versions release-versions.py accepts as releasable;
+anything else, `rust-v*` included, is ignored. rc numbers
 compare as numbers (rc.10 follows rc.9), and X.Y.Z follows every X.Y.Z-rc.N,
 so a stable release starts from its last release candidate, and the first rc
 after it from the stable release.
@@ -35,7 +36,10 @@ import argparse
 import re
 import sys
 
-TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?")
+# The same versions as RELEASABLE in release-versions.py, behind a `v`: a tag
+# the pipeline can release must not be skipped here. Numbers compare as
+# integers, so a zero-padded `rc.01` sorts as rc.1.
+TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc\.([0-9]+))?")
 
 
 def version_key(tag: str) -> tuple[int, int, int, int, int] | None:

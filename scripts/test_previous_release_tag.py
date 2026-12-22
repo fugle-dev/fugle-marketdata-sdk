@@ -49,6 +49,7 @@ class TestPreviousTag(unittest.TestCase):
         released = ["v3.0.0", *RELEASED]
         self.assertEqual(prt.previous_tag("v3.1.0-rc.1", released), "v3.0.0")
         self.assertEqual(prt.previous_tag("v3.0.1", released), "v3.0.0")
+        self.assertEqual(prt.previous_tag("v3.0.1-rc.1", released), "v3.0.0")
         self.assertEqual(prt.previous_tag("v3.1.0", ["v3.1.0-rc.2", "v3.1.0-rc.1", *released]), "v3.1.0-rc.2")
         self.assertEqual(prt.previous_tag("v10.0.0", ["v9.9.9", "v3.0.0"]), "v9.9.9")
 
@@ -63,8 +64,28 @@ class TestPreviousTag(unittest.TestCase):
         self.assertEqual(prt.previous_tag("v3.0.0-rc.16", released), "v3.0.0-rc.14")
 
     def test_other_tags_are_ignored(self):
-        released = ["rust-v0.9.0-rc.13", "v3.0.0-alpha.1", "v3.0.0-rc.01", "3.0.0-rc.2", "v3.0.0-rc.3-x", "v3.0.0-rc.4"]
+        released = ["rust-v0.9.0-rc.13", "v3.0.0-alpha.1", "v3.0.0-beta.2", "3.0.0-rc.2", "v3.0.0-rc.3-x", "v3.0.0-rc.4"]
         self.assertEqual(prt.previous_tag("v3.0.0-rc.5", released), "v3.0.0-rc.4")
+
+    def test_accepts_what_release_versions_accepts(self):
+        # RELEASABLE in release-versions.py allows rc.0 and zero padding; a
+        # tag the pipeline can release must not be skipped here (#379).
+        self.assertEqual(prt.previous_tag("v3.0.0-rc.1", ["v3.0.0-rc.0"]), "v3.0.0-rc.0")
+        self.assertEqual(prt.previous_tag("v3.0.0", ["v3.0.0-rc.0"]), "v3.0.0-rc.0")
+        # Padded numbers compare as integers: rc.09 is rc.9, below rc.10.
+        self.assertEqual(prt.previous_tag("v3.0.0-rc.10", ["v3.0.0-rc.09", "v3.0.0-rc.8"]), "v3.0.0-rc.09")
+        self.assertEqual(prt.previous_tag("v3.0.0-rc.02", ["v3.0.0-rc.1", "v3.0.0-rc.3"]), "v3.0.0-rc.1")
+        self.assertEqual(prt.previous_tag("v03.0.0", ["v2.9.9"]), "v2.9.9")
+
+    def test_matches_release_versions_releasable(self):
+        spec = importlib.util.spec_from_file_location("release_versions", SCRIPT.with_name("release-versions.py"))
+        rv = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = rv
+        spec.loader.exec_module(rv)
+        for version in ("3.0.0", "3.0.0-rc.1", "3.0.0-rc.0", "3.0.0-rc.01", "03.0.0", "10.20.30-rc.40",
+                        "3.0.0-alpha.1", "3.0.0-beta.1", "3.0", "3.0.0-rc", "3.0.0-rc.1-x", "v3.0.0", " 3.0.0"):
+            with self.subTest(version=version):
+                self.assertEqual(prt.version_key("v" + version) is not None, bool(rv.RELEASABLE.match(version)))
 
     def test_nothing_below(self):
         self.assertIsNone(prt.previous_tag("v3.0.0-rc.1", RELEASED))
@@ -72,7 +93,7 @@ class TestPreviousTag(unittest.TestCase):
         self.assertIsNone(prt.previous_tag("v3.0.0-rc.1", ["v3.0.0-rc.2"]))
 
     def test_tag_must_be_a_bindings_version(self):
-        for tag in ("rust-v0.9.0", "3.0.0", "v3.0.0-beta.1", "v3.0", "refs/tags/v3.0.0"):
+        for tag in ("rust-v0.9.0", "3.0.0", "v3.0.0-beta.1", "v3.0", "refs/tags/v3.0.0", "v3.0.0-rc.1\n"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 prt.previous_tag(tag, RELEASED)
 

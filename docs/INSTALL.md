@@ -11,7 +11,7 @@ existing users of the legacy `fugle-marketdata` (PyPI) and
 | Node.js | `@fugle/marketdata` | npm | `npm install @fugle/marketdata@next` |
 | C# | `Fugle.MarketData` | NuGet | `dotnet add package Fugle.MarketData --prerelease` |
 | Go | `github.com/fugle-dev/fugle-marketdata-go` | Go modules | `go get github.com/fugle-dev/fugle-marketdata-go@<version>` |
-| C++ (experimental) | tarball | GitHub Release | see [C++](#c) |
+| C++ (experimental) | tarball | GitHub Release | see [C++](#c-1) |
 | Rust | `fugle-marketdata` | crates.io | `cargo add fugle-marketdata@<version>` |
 
 Versions follow three independent tracks. Check the
@@ -25,7 +25,7 @@ the numbers that belong together.
 | Rust crates | Rust | `0.9.0-rc.13` |
 
 Java bindings exist in the repository but are not published yet. C++ is
-experimental (see [C++](#c)).
+experimental (see [C++](#c-1)).
 
 ---
 
