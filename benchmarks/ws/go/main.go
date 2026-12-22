@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+	marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {
@@ -48,7 +48,7 @@ func main() {
 
 	// Create raw WebSocket client (bypass channel wrapper for max perf)
 	listener := &benchListener{
-		onMsg: func(msg mkt.StreamMessage) {
+		onMsg: func(msg marketdata.StreamMessage) {
 			ev := msg.Event
 
 			if ev == "warmup" {
@@ -89,7 +89,7 @@ func main() {
 				}
 			}
 		},
-		onErr: func(err mkt.ErrorInfo) {
+		onErr: func(err marketdata.ErrorInfo) {
 			fmt.Fprintf(os.Stderr, "error: %s\n", err.Message)
 		},
 	}
@@ -97,10 +97,10 @@ func main() {
 	// Unbounded queue: the default drops messages (and possibly bench_done)
 	// while OnMessage lags a burst, and the benchmark measures full delivery.
 	apiKey := "bench-key"
-	client, err := mkt.WebSocketClientNewWithCredentials(
-		mkt.CredentialsRecord{ApiKey: &apiKey}, listener, mkt.WebSocketEndpointStock,
+	client, err := marketdata.WebSocketClientNewWithCredentials(
+		marketdata.CredentialsRecord{ApiKey: &apiKey}, listener, marketdata.WebSocketEndpointStock,
 		url, nil, nil, nil, nil,
-		&mkt.MessageQueueConfigRecord{Overflow: mkt.MessageOverflowRecordUnbounded},
+		&marketdata.MessageQueueConfigRecord{Overflow: marketdata.MessageOverflowRecordUnbounded},
 		nil,
 	)
 	if err != nil {
@@ -212,19 +212,19 @@ func main() {
 // benchListener implements WebSocketListener directly (not channel-based)
 // for maximum performance in benchmarking
 type benchListener struct {
-	onMsg func(mkt.StreamMessage)
-	onErr func(mkt.ErrorInfo)
+	onMsg func(marketdata.StreamMessage)
+	onErr func(marketdata.ErrorInfo)
 }
 
-func (l *benchListener) OnConnected()                        {}
-func (l *benchListener) OnAuthenticated(dataJson *string)    {}
-func (l *benchListener) OnUnauthenticated(dataJson *string)  {}
-func (l *benchListener) OnDisconnected(willReconnect bool)   {}
-func (l *benchListener) OnMessage(message mkt.StreamMessage) { l.onMsg(message) }
-func (l *benchListener) OnError(err mkt.ErrorInfo)           { l.onErr(err) }
-func (l *benchListener) OnReconnecting(attempt uint32)       {}
-func (l *benchListener) OnReconnectFailed(attempts uint32)   {}
-func (l *benchListener) OnMessagesDropped(count uint64)      {} // reported from MessagesDroppedTotal
+func (l *benchListener) OnConnected()                               {}
+func (l *benchListener) OnAuthenticated(dataJson *string)           {}
+func (l *benchListener) OnUnauthenticated(dataJson *string)         {}
+func (l *benchListener) OnDisconnected(willReconnect bool)          {}
+func (l *benchListener) OnMessage(message marketdata.StreamMessage) { l.onMsg(message) }
+func (l *benchListener) OnError(err marketdata.ErrorInfo)           { l.onErr(err) }
+func (l *benchListener) OnReconnecting(attempt uint32)              {}
+func (l *benchListener) OnReconnectFailed(attempts uint32)          {}
+func (l *benchListener) OnMessagesDropped(count uint64)             {} // reported from MessagesDroppedTotal
 
 // timevalMs converts a getrusage Timeval to milliseconds.
 func timevalMs(tv syscall.Timeval) float64 {

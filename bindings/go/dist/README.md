@@ -38,6 +38,9 @@ copy the `lib/` directories.
 
 ## Quick start
 
+The package is named `marketdata`, which differs from the last part of the
+module path, so the examples write the name on the import line. It is optional.
+
 ```go
 package main
 
@@ -45,11 +48,11 @@ import (
     "fmt"
     "log"
 
-    mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+    marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {
-    client, err := mkt.NewFugleRestClient(mkt.WithApiKey("your-api-key"))
+    client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("your-api-key"))
     if err != nil {
         log.Fatal(err)
     }

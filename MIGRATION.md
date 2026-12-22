@@ -1437,7 +1437,7 @@ var client = new RestClient("your-api-key");
 **After (v0.3.0):**
 
 ```csharp
-using MarketdataUniffi;
+using FugleMarketData;
 
 var client = new RestClient(new RestClientOptions {
     ApiKey = "your-api-key"

@@ -98,7 +98,6 @@ pub fugle_marketdata::ConnectionConfig::event_buffer: usize
 pub fugle_marketdata::ConnectionConfig::message_buffer: usize
 pub fugle_marketdata::ConnectionConfig::message_max_age: core::option::Option<core::time::Duration>
 pub fugle_marketdata::ConnectionConfig::message_overflow: fugle_marketdata::MessageOverflow
-pub fugle_marketdata::ConnectionConfig::read_timeout: core::time::Duration
 pub fugle_marketdata::ConnectionConfig::tls: fugle_marketdata::TlsConfig
 pub fugle_marketdata::ConnectionConfig::url: alloc::string::String
 impl fugle_marketdata::ConnectionConfig
@@ -1252,7 +1251,7 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::rest::futop
 
 pub struct fugle_marketdata::rest::futopt::intraday::CandlesRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::CandlesRequestBuilder<'a>
-pub fn fugle_marketdata::rest::futopt::intraday::CandlesRequestBuilder<'a>::after_hours(self) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::CandlesRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::CandlesRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::rest::futopt::intraday::CandlesRequestBuilder<'a>::symbol(self, &str) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::CandlesRequestBuilder<'a>::timeframe(self, &str) -> Self
@@ -1266,7 +1265,7 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::rest::futop
 
 pub struct fugle_marketdata::rest::futopt::intraday::ProductsRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::ProductsRequestBuilder<'a>
-pub fn fugle_marketdata::rest::futopt::intraday::ProductsRequestBuilder<'a>::after_hours(self) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::ProductsRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::ProductsRequestBuilder<'a>::contract_type(self, fugle_marketdata::ContractType) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::ProductsRequestBuilder<'a>::exchange(self, &str) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::ProductsRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, fugle_marketdata::MarketDataError>
@@ -1282,7 +1281,7 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::rest::futop
 
 pub struct fugle_marketdata::rest::futopt::intraday::QuoteRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::QuoteRequestBuilder<'a>
-pub fn fugle_marketdata::rest::futopt::intraday::QuoteRequestBuilder<'a>::after_hours(self) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::QuoteRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::QuoteRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::rest::futopt::intraday::QuoteRequestBuilder<'a>::symbol(self, &str) -> Self
 impl<'a> core::marker::Freeze for fugle_marketdata::rest::futopt::intraday::QuoteRequestBuilder<'a>
@@ -1295,7 +1294,7 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::rest::futop
 
 pub struct fugle_marketdata::rest::futopt::intraday::TickerRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::TickerRequestBuilder<'a>
-pub fn fugle_marketdata::rest::futopt::intraday::TickerRequestBuilder<'a>::after_hours(self) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::TickerRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TickerRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::rest::futopt::intraday::TickerRequestBuilder<'a>::symbol(self, &str) -> Self
 impl<'a> core::marker::Freeze for fugle_marketdata::rest::futopt::intraday::TickerRequestBuilder<'a>
@@ -1308,7 +1307,7 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::rest::futop
 
 pub struct fugle_marketdata::rest::futopt::intraday::TickersRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::TickersRequestBuilder<'a>
-pub fn fugle_marketdata::rest::futopt::intraday::TickersRequestBuilder<'a>::after_hours(self) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::TickersRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TickersRequestBuilder<'a>::contract_type(self, fugle_marketdata::ContractType) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TickersRequestBuilder<'a>::exchange(self, &str) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TickersRequestBuilder<'a>::is_spread(self, bool) -> Self
@@ -1325,10 +1324,10 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::rest::futop
 
 pub struct fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>
-pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::after_hours(self) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::is_trial(self, bool) -> Self
-pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::limit(self, i32) -> Self
-pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::offset(self, i32) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::limit(self, u32) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::offset(self, u32) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::symbol(self, &str) -> Self
 impl<'a> core::marker::Freeze for fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>
@@ -1341,7 +1340,7 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::rest::futop
 
 pub struct fugle_marketdata::rest::futopt::intraday::VolumesRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::VolumesRequestBuilder<'a>
-pub fn fugle_marketdata::rest::futopt::intraday::VolumesRequestBuilder<'a>::after_hours(self) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::VolumesRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::VolumesRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::rest::futopt::intraday::VolumesRequestBuilder<'a>::symbol(self, &str) -> Self
 impl<'a> core::marker::Freeze for fugle_marketdata::rest::futopt::intraday::VolumesRequestBuilder<'a>
@@ -1730,7 +1729,6 @@ pub fn fugle_marketdata::websocket::ConnectionConfigBuilder::maybe_client_id(sel
 pub fn fugle_marketdata::websocket::ConnectionConfigBuilder::message_buffer(self, usize) -> Self
 pub fn fugle_marketdata::websocket::ConnectionConfigBuilder::message_max_age(self, core::time::Duration) -> Self
 pub fn fugle_marketdata::websocket::ConnectionConfigBuilder::message_overflow(self, fugle_marketdata::MessageOverflow) -> Self
-pub fn fugle_marketdata::websocket::ConnectionConfigBuilder::read_timeout(self, core::time::Duration) -> Self
 pub fn fugle_marketdata::websocket::ConnectionConfigBuilder::tls(self, fugle_marketdata::TlsConfig) -> Self
 impl core::marker::Freeze for fugle_marketdata::websocket::ConnectionConfigBuilder
 impl core::marker::Send for fugle_marketdata::websocket::ConnectionConfigBuilder

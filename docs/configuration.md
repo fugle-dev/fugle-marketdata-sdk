@@ -180,17 +180,17 @@ FugleWebSocketClient client = FugleWebSocketClient.builder()
 #### Go
 
 ```go
-import mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+import marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 
 // Default: auto-reconnect on, unlimited attempts
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
 )
 
 // Custom reconnect configuration
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
-    mkt.WithReconnect(mkt.ReconnectConfig{
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithReconnect(marketdata.ReconnectConfig{
         MaxAttempts:    10,
         InitialDelayMs: 2000,
         MaxDelayMs:     120000,
@@ -198,9 +198,9 @@ client, err := mkt.NewFugleWebSocketClient(
 )
 
 // Turn auto-reconnect off
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
-    mkt.WithoutReconnect(),
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithoutReconnect(),
 )
 ```
 
@@ -421,13 +421,13 @@ FugleWebSocketClient client = FugleWebSocketClient.builder()
 
 ```go
 // Longer timeout (default: enabled, 35s)
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
-    mkt.WithHealthCheck(mkt.HealthCheckConfig{HeartbeatTimeoutMs: 60000}),
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithHealthCheck(marketdata.HealthCheckConfig{HeartbeatTimeoutMs: 60000}),
 )
 
-// Turn it off: mkt.WithoutHealthCheck()
-// Probe mode: mkt.HealthCheckConfig{ProbeEnabled: true, IdleProbeAfterMs: 10000}
+// Turn it off: marketdata.WithoutHealthCheck()
+// Probe mode: marketdata.HealthCheckConfig{ProbeEnabled: true, IdleProbeAfterMs: 10000}
 ```
 
 #### C\#
@@ -507,9 +507,9 @@ let config = ConnectionConfig::builder(url, AuthRequest::with_api_key("your-api-
 #### Go
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
-    mkt.WithAuthTimeout(15*time.Second),
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithAuthTimeout(15*time.Second),
 )
 ```
 
@@ -673,7 +673,7 @@ All clients require exactly one authentication method. An empty or whitespace-on
 #### Python
 
 ```python
-from marketdata_py import RestClient
+from fugle_marketdata import RestClient
 
 # API key authentication
 client = RestClient(api_key="your-api-key")
@@ -754,7 +754,7 @@ client, err := marketdata.NewFugleRestClient(
 #### C\#
 
 ```csharp
-using MarketdataUniffi;
+using FugleMarketData;
 
 // API key authentication
 var client = new RestClient(new RestClientOptions {
@@ -818,8 +818,8 @@ client.SetCredentials(sdkToken: newToken);  // RestClient
 ```
 
 ```go
-err := stream.SetCredentialsWith(mkt.WithSdkToken(newToken)) // StreamingClient
-err = client.SetCredentialsWith(mkt.WithSdkToken(newToken))  // RestClient
+err := stream.SetCredentialsWith(marketdata.WithSdkToken(newToken)) // StreamingClient
+err = client.SetCredentialsWith(marketdata.WithSdkToken(newToken))  // RestClient
 // or SetCredentials(CredentialsRecord{...}) on either
 ```
 

@@ -9,7 +9,7 @@
 // Run: CGO_ENABLED=1 go test -run ListenerHandle -short .
 //      CGO_ENABLED=1 go test -run ListenerHandle -short -gcflags=-d=checkptr .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"reflect"

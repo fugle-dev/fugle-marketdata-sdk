@@ -1,6 +1,6 @@
 // credentials.go - Replacing a client's credential (#322)
 
-package marketdata_uniffi
+package marketdata
 
 // credentialsFrom reads the credential options WithApiKey, WithBearerToken
 // and WithSdkToken into the record core checks. Any other option is a
@@ -36,7 +36,7 @@ func credentialsFrom(opts []Option) (CredentialsRecord, error) {
 // SetCredentialsWith replaces the credential later requests send, like
 // SetCredentials, taking the constructor's credential options:
 //
-//	err := client.SetCredentialsWith(marketdata_uniffi.WithSdkToken(newToken))
+//	err := client.SetCredentialsWith(marketdata.WithSdkToken(newToken))
 //
 // Exactly one non-empty credential must be given; otherwise, or if it cannot
 // be sent in an HTTP header, it returns a ConfigError (code 1004) and the
@@ -80,7 +80,7 @@ func (sc *StreamingClient) SetCredentials(credentials CredentialsRecord) error {
 // SetCredentialsWith is SetCredentials taking the constructor's credential
 // options:
 //
-//	err := client.SetCredentialsWith(marketdata_uniffi.WithSdkToken(newToken))
+//	err := client.SetCredentialsWith(marketdata.WithSdkToken(newToken))
 func (sc *StreamingClient) SetCredentialsWith(opts ...Option) error {
 	record, err := credentialsFrom(opts)
 	if err != nil {

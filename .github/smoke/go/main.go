@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+	marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 const (
@@ -36,7 +36,7 @@ const (
 // describe reports the error kind and numeric codes only: messages may echo
 // response text.
 func describe(err error) string {
-	if info, ok := mkt.ErrorInfoOf(err); ok {
+	if info, ok := marketdata.ErrorInfoOf(err); ok {
 		s := fmt.Sprintf("MarketDataError code=%d", info.Code)
 		if info.Status != nil {
 			s += fmt.Sprintf(" status=%d", *info.Status)
@@ -53,7 +53,7 @@ func rest(key string, r map[string]any) {
 		r["rest_ok"] = r["ticker_ok"] == true && r["ticker_name"] == true && r["quote_ok"] == true
 	}()
 
-	client, err := mkt.NewFugleRestClient(mkt.WithApiKey(key))
+	client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(key))
 	if err != nil {
 		r["rest_error"] = describe(err)
 		return
@@ -97,10 +97,10 @@ func ws(key string, r map[string]any) {
 	r["ws_first_event"], r["ws_data_ms"], r["ws_error"] = nil, nil, nil
 	defer func() { r["ws_ok"] = r["ws_auth"] == true && r["ws_subscribed"] == true }()
 
-	client, err := mkt.NewFugleWebSocketClient(
-		mkt.WithApiKey(key),
-		mkt.WithoutReconnect(),
-		mkt.WithAuthTimeout(15*time.Second),
+	client, err := marketdata.NewFugleWebSocketClient(
+		marketdata.WithApiKey(key),
+		marketdata.WithoutReconnect(),
+		marketdata.WithAuthTimeout(15*time.Second),
 	)
 	if err != nil {
 		r["ws_error"] = describe(err)

@@ -9,8 +9,8 @@ use crate::{
 pub struct TradesRequestBuilder<'a> {
     client: &'a RestClient,
     symbol: Option<String>,
-    offset: Option<i32>,
-    limit: Option<i32>,
+    offset: Option<u32>,
+    limit: Option<u32>,
     session: Option<String>,
     is_trial: Option<bool>,
 }
@@ -35,22 +35,23 @@ impl<'a> TradesRequestBuilder<'a> {
     }
 
     /// Set the offset for pagination
-    pub fn offset(mut self, offset: i32) -> Self {
+    pub fn offset(mut self, offset: u32) -> Self {
         self.offset = Some(offset);
         self
     }
 
     /// Set the limit for number of results
-    pub fn limit(mut self, limit: i32) -> Self {
+    pub fn limit(mut self, limit: u32) -> Self {
         self.limit = Some(limit);
         self
     }
 
     /// Query after-hours session data
     ///
-    /// Sets `session=afterhours` query parameter
-    pub fn after_hours(mut self) -> Self {
-        self.session = Some("afterhours".to_string());
+    /// `true` sets the `session=afterhours` query parameter; `false` (the
+    /// default) sends no `session` and queries the regular session.
+    pub fn after_hours(mut self, after_hours: bool) -> Self {
+        self.session = after_hours.then(|| "afterhours".to_string());
         self
     }
 
@@ -135,12 +136,24 @@ mod tests {
         assert_eq!(builder.limit, Some(50));
     }
 
+    /// Same count type as the stock trades builder.
+    #[test]
+    fn test_trades_builder_pagination_is_unsigned() {
+        let client = RestClient::new(Auth::SdkToken("test".to_string()));
+        let builder = TradesRequestBuilder::new(&client)
+            .offset(u32::MAX)
+            .limit(0u32);
+
+        assert_eq!(builder.offset, Some(u32::MAX));
+        assert_eq!(builder.limit, Some(0));
+    }
+
     #[test]
     fn test_trades_builder_with_after_hours() {
         let client = RestClient::new(Auth::SdkToken("test".to_string()));
         let builder = TradesRequestBuilder::new(&client)
             .symbol("TXFC4")
-            .after_hours();
+            .after_hours(true);
 
         assert_eq!(builder.symbol, Some("TXFC4".to_string()));
         assert_eq!(builder.session, Some("afterhours".to_string()));
@@ -175,10 +188,21 @@ mod tests {
         let client = RestClient::new(Auth::SdkToken("test".to_string()));
         let builder = TradesRequestBuilder::new(&client)
             .symbol("TXFC4")
-            .after_hours()
+            .after_hours(true)
             .is_trial(true);
 
         assert_eq!(builder.session, Some("afterhours".to_string()));
         assert_eq!(builder.is_trial, Some(true));
+    }
+
+    #[test]
+    fn test_after_hours_false_leaves_session_unset() {
+        let client = RestClient::new(Auth::SdkToken("test".to_string()));
+        let builder = TradesRequestBuilder::new(&client)
+            .symbol("TXFC4")
+            .after_hours(false);
+        assert_eq!(builder.session, None);
+        let builder = builder.after_hours(true).after_hours(false);
+        assert_eq!(builder.session, None);
     }
 }

@@ -1,4 +1,4 @@
-package marketdata_uniffi
+package marketdata
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func isClosed(ch *MessageChannel) bool {
+func isClosed(ch *messageChannel) bool {
 	select {
 	case <-ch.done:
 		return true
@@ -17,7 +17,7 @@ func isClosed(ch *MessageChannel) bool {
 }
 
 func TestChannelListener_DisconnectWithReconnectKeepsChannelsOpen(t *testing.T) {
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 
 	l.OnDisconnected(true)
@@ -40,7 +40,7 @@ func TestChannelListener_DisconnectWithReconnectKeepsChannelsOpen(t *testing.T) 
 }
 
 func TestChannelListener_ReconnectFailedReportsAndCloses(t *testing.T) {
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 
 	l.OnDisconnected(true)
@@ -58,7 +58,7 @@ func TestChannelListener_ReconnectFailedReportsAndCloses(t *testing.T) {
 }
 
 func TestChannelListener_MessagesDroppedReportsErrorWithoutClosing(t *testing.T) {
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 
 	l.OnMessagesDropped(3)
@@ -82,7 +82,7 @@ func TestChannelListener_MessagesDroppedNeverHoldsUpMessages(t *testing.T) {
 	// A caller that reads only Messages(): drop reports pile up on Errors()
 	// but must not stop delivery.
 	const n = 100
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 
 	go func() {
@@ -106,7 +106,7 @@ func TestChannelListener_MessagesDroppedNeverHoldsUpMessages(t *testing.T) {
 }
 
 func TestChannelListener_OnErrorDeliversStreamError(t *testing.T) {
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 
 	l.OnError(ErrorInfo{Code: 3002, Message: "boom"})
@@ -130,7 +130,7 @@ func TestChannelListener_OnErrorDeliversStreamError(t *testing.T) {
 }
 
 func TestChannelListener_UnauthenticatedReportsError(t *testing.T) {
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 
 	data := `{"message":"Invalid token"}`
@@ -148,7 +148,7 @@ func TestChannelListener_UnauthenticatedReportsError(t *testing.T) {
 // panic, including when the buffer is full.
 func TestMessageChannel_CloseWhileSending(t *testing.T) {
 	for i := 0; i < 50; i++ {
-		ch := NewMessageChannel(1)
+		ch := newMessageChannel(1)
 		l := &channelListener{ch: ch}
 		var wg sync.WaitGroup
 		for j := 0; j < 8; j++ {

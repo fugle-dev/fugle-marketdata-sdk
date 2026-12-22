@@ -75,6 +75,10 @@ gen-csharp:
 # Generate Go bindings from UniFFI (library mode - proc-macro approach)
 # patch-go-bindings.py passes the WebSocketListener handle as an integer
 # (#340); drop it when uniffi is upgraded to 0.30+, see its header.
+# The generator names the Go package after the UniFFI namespace and has no
+# setting for it (`package_name` only moves the output and renames the C
+# header), so the last step renames the package clause (#417); the grep fails
+# if the generator stops emitting the line the sed expects.
 gen-go:
 	cargo build -p marketdata-uniffi --release
 	mkdir -p bindings/go/marketdata
@@ -82,6 +86,10 @@ gen-go:
 	mv bindings/go/tmp/marketdata_uniffi/* bindings/go/marketdata/
 	rmdir bindings/go/tmp/marketdata_uniffi bindings/go/tmp
 	python3 scripts/patch-go-bindings.py bindings/go/marketdata
+	cd bindings/go/marketdata && \
+		sed 's/^package marketdata_uniffi$$/package marketdata/' marketdata_uniffi.go > marketdata_uniffi.go.tmp && \
+		mv marketdata_uniffi.go.tmp marketdata_uniffi.go && \
+		grep -qx 'package marketdata' marketdata_uniffi.go
 
 # ============================================================
 # Java Bindings (via UniFFI)

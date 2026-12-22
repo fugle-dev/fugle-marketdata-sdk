@@ -4,8 +4,8 @@
 //!
 //! # Architecture
 //!
-//! All methods return TYPED models (not JSON strings) for compile-time safety.
-//! This enables native IDE support in target languages (IntelliSense in C#, etc.)
+//! REST methods return the response body as a JSON string, as the server sent
+//! it. WebSocket messages, options and errors are typed records.
 //!
 //! # Error Handling
 //!
@@ -17,11 +17,11 @@
 //! # Example (C#)
 //!
 //! ```csharp
-//! using MarketdataUniffi;
+//! using uniffi.marketdata_uniffi;
 //!
-//! var client = MarketdataUniffi.NewRestClientWithSdkToken("your-token");
-//! var quote = await client.Stock().Intraday().GetQuoteAsync("2330");
-//! Console.WriteLine(quote.LastPrice); // Strongly typed access
+//! var client = MarketdataUniffiMethods.NewRestClientWithSdkToken("your-token");
+//! string json = await client.Stock().Intraday().GetQuote("2330");
+//! Console.WriteLine(json); // The response body, as JSON
 //! ```
 
 // The WebSocket factories take every option positionally: they predate the

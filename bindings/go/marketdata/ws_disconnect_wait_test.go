@@ -3,7 +3,7 @@
 //
 // Run: CGO_ENABLED=1 go test -run DisconnectWait -short .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"sync/atomic"
@@ -116,7 +116,7 @@ func TestDisconnectWait_FromListenerDoesNotWaitForItself(t *testing.T) {
 
 func TestDisconnectWait_CloseWithUnreadMessagesReturns(t *testing.T) {
 	srv := newAuthFrameServer(t)
-	ch := NewMessageChannel(1)
+	ch := newMessageChannel(1)
 	// Full, so delivering the `authenticated` message waits for a reader.
 	ch.messages <- StreamMessage{Event: "unread"}
 	listener := &channelListener{ch: ch}

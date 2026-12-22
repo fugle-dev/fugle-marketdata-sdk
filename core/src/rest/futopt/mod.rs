@@ -30,7 +30,7 @@
 //! // Get after-hours quote
 //! let ah_quote = client.futopt().intraday().quote()
 //!     .symbol("TXFC4")
-//!     .after_hours()
+//!     .after_hours(true)
 //!     .send()?;
 //!
 //! // Get historical candles

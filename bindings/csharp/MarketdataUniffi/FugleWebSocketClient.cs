@@ -222,8 +222,11 @@ namespace FugleMarketData
     ///     public void OnAuthenticated(string? dataJson) => Console.WriteLine("Authenticated");
     ///     public void OnUnauthenticated(string? dataJson) => Console.WriteLine($"Rejected: {dataJson}");
     ///     public void OnDisconnected(bool willReconnect) => Console.WriteLine($"Disconnected (will reconnect: {willReconnect})");
-    ///     public void OnMessage(StreamMessage msg) => Console.WriteLine($"{msg.Channel}: {msg.Symbol}");
+    ///     public void OnMessage(uniffi.marketdata_uniffi.StreamMessage msg) => Console.WriteLine($"{msg.channel}: {msg.symbol}");
     ///     public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) => Console.WriteLine($"Error: {error.message}");
+    ///     public void OnReconnecting(uint attempt) => Console.WriteLine($"Reconnecting (attempt {attempt})");
+    ///     public void OnReconnectFailed(uint attempts) => Console.WriteLine($"Gave up after {attempts} attempts");
+    ///     public void OnMessagesDropped(ulong count) => Console.WriteLine($"Dropped {count} messages");
     /// }
     ///
     /// var listener = new MyListener();

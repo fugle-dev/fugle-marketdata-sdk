@@ -44,13 +44,14 @@ import (
 	"fmt"
 	"os"
 
-	mkt "@MODULE_PATH@"
+	// No alias: the package is named marketdata, not after the import path.
+	"@MODULE_PATH@"
 )
 
 func main() {
 	// The hand-written constructor, not the generated one: it is what
 	// users call, and it once returned a typed-nil error on success.
-	client, err := mkt.NewFugleRestClient(mkt.WithApiKey("smoke-test-key"))
+	client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("smoke-test-key"))
 	if err != nil {
 		fmt.Println("constructor error:", err)
 		os.Exit(1)

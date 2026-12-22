@@ -144,4 +144,6 @@ CI runs the checkptr variant on every pull request. Both used to fail on the
 first WebSocket client, because uniffi-bindgen-go v0.5.0 passed the listener
 handle as an `unsafe.Pointer`; `scripts/patch-go-bindings.py` now passes it as
 an integer (#340). `make gen-go` runs that script after regenerating the
-bindings, so regenerate through `make gen-go`, not `uniffi-bindgen-go` alone.
+bindings, then renames the generated package clause to `package marketdata`
+(the generator has no setting for it), so regenerate through `make gen-go`, not
+`uniffi-bindgen-go` alone.

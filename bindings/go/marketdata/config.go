@@ -1,4 +1,4 @@
-package marketdata_uniffi
+package marketdata
 
 // ReconnectConfig tunes WebSocket auto-reconnect, which is on by default;
 // pass it with WithReconnect. Zero values for fields mean "use default". To

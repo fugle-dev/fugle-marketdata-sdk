@@ -62,8 +62,10 @@ raise the major version.
 ### Generated types covered in C# and Go
 
 The covered part of each type is its public properties or fields, its enum
-values, and, for the Go client types, their methods. Functions and helpers
-UniFFI adds to these types for its own use are not covered.
+values, and, for the Go client types, their methods, `Destroy()` included.
+Not covered: the `…Sync` methods of the Go REST clients, which do the same as
+the `Get…` methods (use those), and the other functions and helpers UniFFI
+adds to these types for its own use.
 
 **C#** (namespace `uniffi.marketdata_uniffi`):
 

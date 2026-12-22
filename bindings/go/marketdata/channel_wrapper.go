@@ -1,4 +1,4 @@
-// Package marketdata_uniffi is the Go SDK for the Fugle Market Data API.
+// Package marketdata is the Go SDK for the Fugle Market Data API.
 //
 // Create clients with NewFugleRestClient and NewFugleWebSocketClient and
 // configure them with options (WithApiKey, WithEndpoint, ...). The generated
@@ -8,9 +8,9 @@
 //
 // WebSocket streaming delivers messages on Go channels by default:
 //
-//	client, err := marketdata_uniffi.NewFugleWebSocketClient(
-//	    marketdata_uniffi.WithApiKey(apiKey),
-//	    marketdata_uniffi.WithChannelBuffer(100),
+//	client, err := marketdata.NewFugleWebSocketClient(
+//	    marketdata.WithApiKey(apiKey),
+//	    marketdata.WithChannelBuffer(100),
 //	)
 //	if err != nil {
 //	    log.Fatal(err)
@@ -31,7 +31,10 @@
 //	        if !ok {
 //	            return
 //	        }
-//	        fmt.Printf("Got: %s %s\n", msg.Event, *msg.Symbol)
+//	        // Symbol is nil on messages that name none, such as heartbeats.
+//	        if msg.Symbol != nil {
+//	            fmt.Printf("Got: %s %s\n", msg.Event, *msg.Symbol)
+//	        }
 //	    case err := <-client.Errors():
 //	        log.Println(err)
 //	    }
@@ -48,15 +51,15 @@
 // Callback mode (NewFugleWebSocketClient with WithListener) skips the channels:
 // Messages() and Errors() are returned already closed and the listener hears
 // every event.
-package marketdata_uniffi
+package marketdata
 
 import (
 	"fmt"
 	"sync"
 )
 
-// MessageChannel provides Go channel-based access to WebSocket messages
-type MessageChannel struct {
+// messageChannel holds the channels behind StreamingClient.Messages and Errors
+type messageChannel struct {
 	messages chan StreamMessage
 	errors   chan error
 	done     chan struct{}
@@ -68,12 +71,12 @@ type MessageChannel struct {
 	mu sync.RWMutex
 }
 
-// NewMessageChannel creates a channel-based message receiver
-func NewMessageChannel(bufferSize int) *MessageChannel {
+// newMessageChannel creates the channels a channelListener delivers to
+func newMessageChannel(bufferSize int) *messageChannel {
 	if bufferSize <= 0 {
 		bufferSize = 100
 	}
-	return &MessageChannel{
+	return &messageChannel{
 		messages: make(chan StreamMessage, bufferSize),
 		errors:   make(chan error, 10),
 		done:     make(chan struct{}),
@@ -81,17 +84,17 @@ func NewMessageChannel(bufferSize int) *MessageChannel {
 }
 
 // Messages returns the channel for receiving messages
-func (mc *MessageChannel) Messages() <-chan StreamMessage {
+func (mc *messageChannel) Messages() <-chan StreamMessage {
 	return mc.messages
 }
 
 // Errors returns the channel for receiving errors
-func (mc *MessageChannel) Errors() <-chan error {
+func (mc *messageChannel) Errors() <-chan error {
 	return mc.errors
 }
 
 // isClosed reports whether Close has been called
-func (mc *MessageChannel) isClosed() bool {
+func (mc *messageChannel) isClosed() bool {
 	select {
 	case <-mc.done:
 		return true
@@ -101,7 +104,7 @@ func (mc *MessageChannel) isClosed() bool {
 }
 
 // Close closes all channels
-func (mc *MessageChannel) Close() {
+func (mc *messageChannel) Close() {
 	mc.once.Do(func() {
 		close(mc.done)
 		mc.mu.Lock()
@@ -112,7 +115,7 @@ func (mc *MessageChannel) Close() {
 }
 
 // sendMessage delivers message unless the channel has been closed.
-func (mc *MessageChannel) sendMessage(message StreamMessage) {
+func (mc *messageChannel) sendMessage(message StreamMessage) {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
 	select {
@@ -128,7 +131,7 @@ func (mc *MessageChannel) sendMessage(message StreamMessage) {
 }
 
 // trySendError delivers err if Errors() has room, and otherwise skips it.
-func (mc *MessageChannel) trySendError(err error) {
+func (mc *messageChannel) trySendError(err error) {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
 	select {
@@ -149,7 +152,7 @@ func (mc *MessageChannel) trySendError(err error) {
 // The read lock is held throughout and Close takes the write lock before
 // closing errors, so the loop never meets a closed channel. Every step is
 // non-blocking, so it ends even with several senders competing for room.
-func (mc *MessageChannel) sendError(err error) {
+func (mc *messageChannel) sendError(err error) {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
 	select {
@@ -172,7 +175,7 @@ func (mc *MessageChannel) sendError(err error) {
 
 // channelListener implements WebSocketListener, forwarding to channels
 type channelListener struct {
-	ch *MessageChannel
+	ch *messageChannel
 }
 
 // Ensure channelListener implements WebSocketListener
@@ -256,7 +259,7 @@ func (l *channelListener) OnMessagesDropped(count uint64) {
 // using channels and range loops instead of callbacks.
 type StreamingClient struct {
 	client  *WebSocketClient
-	channel *MessageChannel
+	channel *messageChannel
 	// listenerMode is true when the caller's WebSocketListener receives the
 	// events (WithListener); channel is then closed from the start.
 	listenerMode bool

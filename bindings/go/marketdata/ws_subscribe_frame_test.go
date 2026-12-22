@@ -6,7 +6,7 @@
 //
 // Run: CGO_ENABLED=1 go test -run SubscribeFrame -short .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"encoding/json"
