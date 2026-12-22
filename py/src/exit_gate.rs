@@ -246,8 +246,12 @@ pub(crate) fn attach_or_err<R>(
 
 /// For a Python thread that waited detached in Rust code, before it takes the
 /// GIL back: hold what this returns until it has. Never returns once the
-/// program is exiting, as CPython would end the thread, before 3.14 by
-/// unwinding it through our frames.
+/// program is exiting: the thread is not to touch the interpreter from then on.
+///
+/// Taking the GIL back while the interpreter is finalized would not return
+/// either: CPython 3.14 hangs the thread, and earlier versions end it, which
+/// pyo3-ffi turns into a hang (`HangThread`) before our frames unwind. Parking
+/// here does not depend on that, nor on finalization having started.
 pub(crate) fn pass_or_park() -> impl Send {
     match GATE.enter(&Origin::Other) {
         Some(inside) => inside,
