@@ -2,29 +2,32 @@
 
 The SDK's own threads used to enter Python while the interpreter was being
 finalized, which crashed the process now and then. Each test runs scripts in
-child processes against a loopback server that floods them with messages. The
-crash tests repeat theirs, as a crash is a matter of timing; the ``atexit``
-tests are deterministic.
+child processes against a loopback server. The crash tests repeat theirs, as a
+crash is a matter of timing; the others look at what still runs once the SDK's
+``atexit`` handler has, and do not depend on it.
 """
 import os
 import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.ws_loopback import LoopbackServer
+from tests.ws_loopback import InProcessLoopbackServer, LoopbackServer
 
 PY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # For a child to start, connect and exit on a slow CI runner.
 CHILD_TIMEOUT_S = 30
 RUNS = 20
 
+NO_SIGINT_ON_WINDOWS = pytest.mark.skipif(sys.platform == "win32", reason="no SIGINT to a child")
+
 PRELUDE = textwrap.dedent("""
-    import asyncio, atexit, signal, sys, time
+    import asyncio, atexit, signal, sys, threading, time
     # The tests may run where SIGINT is ignored, which a child inherits.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     count = 0
@@ -78,6 +81,23 @@ PENDING_AWAITABLES = textwrap.dedent("""
     asyncio.run(main())
 """)
 
+# `__anext__` waits still pending on a loop that is neither running nor closed,
+# with the messages they wait for arriving as the program ends.
+PENDING_ANEXT = textwrap.dedent("""
+    from fugle_marketdata import WebSocketClient
+    clients = [WebSocketClient(api_key="k", base_url=sys.argv[1]).stock for _ in range(4)]
+    waits = []
+    async def main():
+        for ws in clients:
+            await ws.connect_async()
+            waits.extend(asyncio.ensure_future(ws.messages().__anext__()) for _ in range(8))
+        await asyncio.sleep(0)
+        for ws in clients:
+            await ws.subscribe_async(SUBSCRIPTION)
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(main())
+""")
+
 
 @pytest.fixture(scope="module")
 def server():
@@ -110,7 +130,15 @@ def run_child(script, url, ctrl_c=False):
     try:
         first = ""
         if ctrl_c:
+            # Ends the readline() should the child get stuck before "up".
+            watchdog = threading.Timer(CHILD_TIMEOUT_S, proc.kill)
+            watchdog.start()
             first = proc.stdout.readline()
+            watchdog.cancel()
+            if first != "up\n":
+                proc.kill()
+                out, err = proc.communicate()
+                pytest.fail(f"child not up, stdout: {first + out!r}, stderr: {err}")
             out, err = press_ctrl_c(proc)
         else:
             out, err = proc.communicate(timeout=CHILD_TIMEOUT_S)
@@ -129,7 +157,7 @@ def assert_clean(result, allowed=(0,)):
         assert word not in err
 
 
-@pytest.mark.timeout(180)
+@pytest.mark.timeout(180, method="thread")
 @pytest.mark.parametrize(
     "script, ctrl_c",
     [
@@ -138,10 +166,11 @@ def assert_clean(result, allowed=(0,)):
             SYNC_CTRL_C,
             True,
             id="sync-ctrl-c",
-            marks=pytest.mark.skipif(sys.platform == "win32", reason="no SIGINT to a child"),
+            marks=NO_SIGINT_ON_WINDOWS,
         ),
         pytest.param("DROP = False" + PENDING_AWAITABLES, False, id="pending-awaitables"),
         pytest.param("DROP = True" + PENDING_AWAITABLES, False, id="pending-awaitables-client-dropped"),
+        pytest.param(PENDING_ANEXT, False, id="pending-anext"),
     ],
 )
 def test_exit_does_not_crash(server, script, ctrl_c):
@@ -154,7 +183,7 @@ def test_exit_does_not_crash(server, script, ctrl_c):
         assert_clean(result, allowed)
 
 
-@pytest.mark.timeout(60)
+@pytest.mark.timeout(60, method="thread")
 def test_callbacks_stop_at_the_sdk_exit_handler(server):
     """An ``atexit`` handler registered after the import runs before the SDK's
     and still gets callbacks; one registered before it gets none, but can
@@ -201,17 +230,137 @@ SLOW_CALLBACK = CONNECT + textwrap.dedent("""
 """)
 
 
-@pytest.mark.timeout(60)
+@pytest.mark.timeout(60, method="thread")
 def test_exit_waits_for_a_running_callback(server):
     result = run_child("SLEEP = 0.4" + SLOW_CALLBACK, server.url)
     assert_clean(result)
     assert "callback done" in result[1]
 
 
-@pytest.mark.timeout(60)
+@pytest.mark.timeout(60, method="thread")
 def test_exit_does_not_wait_forever_for_a_callback(server):
     started = time.monotonic()
     result = run_child("SLEEP = 25" + SLOW_CALLBACK, server.url)
     assert_clean(result)
     assert "callback done" not in result[1]
     assert time.monotonic() - started < 20
+
+
+@pytest.mark.timeout(60, method="thread")
+def test_daemon_thread_gets_no_messages_after_the_exit_handler():
+    """A daemon thread goes on running its event loop while the program exits.
+    A ``messages()`` wait it starts by then must not be resolved: nothing holds
+    the interpreter back for it."""
+    script = textwrap.dedent("""
+        waits = 0
+        def registered_before_import():
+            # The daemon thread's next wait, started after the SDK's handler.
+            end = time.monotonic() + 15
+            while not (waits and MessageIterator._pending_waits()) and time.monotonic() < end:
+                time.sleep(0.01)
+            async def subscribe():
+                await ws.subscribe_async(SUBSCRIPTION)
+            asyncio.run(subscribe())  # answered with a message
+            time.sleep(0.3)
+            print("waits", waits, "messages", count, flush=True)
+        atexit.register(registered_before_import)
+
+        from fugle_marketdata import MessageIterator, WebSocketClient
+        ws = WebSocketClient(api_key="k", base_url=sys.argv[1]).stock
+        exiting = threading.Event()
+        def daemon():
+            async def consume():
+                global waits
+                await ws.connect_async()
+                await ws.subscribe_async(SUBSCRIPTION)
+                async for msg in ws.messages():
+                    if msg["event"] != "data":
+                        continue
+                    on_message(msg)
+                    exiting.wait()
+                    time.sleep(0.3)  # until the SDK's handler has run
+                    waits += 1
+            asyncio.run(consume())
+        threading.Thread(target=daemon, daemon=True).start()
+        wait_for_messages()
+        atexit.register(exiting.set)
+    """)
+    with InProcessLoopbackServer() as server:
+        result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1].splitlines() == ["waits 1 messages 1"]
+
+
+@NO_SIGINT_ON_WINDOWS
+@pytest.mark.timeout(60, method="thread")
+def test_keepalive_thread_stays_parked_after_the_exit_handler():
+    """Ctrl+C leaves the thread that kept the program running (#383) behind. A
+    connection ending later must not wake it into the interpreter."""
+    script = (
+        textwrap.dedent("""
+            def registered_before_import():
+                ws.disconnect()
+                time.sleep(0.3)
+                alive = [t.name for t in threading.enumerate() if "keepalive" in t.name]
+                print(ws.is_closed(), alive, flush=True)
+            atexit.register(registered_before_import)
+        """)
+        + SYNC_CTRL_C
+    )
+    with InProcessLoopbackServer() as server:
+        result = run_child(script, server.url, ctrl_c=True)
+    assert_clean(result, (0, -signal.SIGINT))
+    assert result[1].splitlines() == ["up", "True ['fugle_marketdata-stock-keepalive']"]
+
+
+@pytest.mark.timeout(60, method="thread")
+@pytest.mark.parametrize("call", ["subscribe", "disconnect"])
+def test_callback_awaiting_the_sdk_finishes_during_exit(call):
+    """A callback may run an SDK awaitable to completion with
+    ``asyncio.run()`` (#280). It still completes while the program exits,
+    instead of holding the exit up to its 1 s limit."""
+    script = (
+        textwrap.dedent("""
+            def registered_before_import():
+                print("within limit", time.monotonic() - exit_started < 0.9, flush=True)
+            atexit.register(registered_before_import)
+        """)
+        + CONNECT
+        + textwrap.dedent("""
+            async def subscribe():
+                # Many, so that some are pending as the SDK's handler runs.
+                end = time.monotonic() + 0.4
+                while time.monotonic() < end:
+                    await asyncio.gather(*(ws.subscribe_async(SUBSCRIPTION) for _ in range(8)))
+            async def disconnect():
+                await ws.disconnect_async()  # the test holds it for 0.3 s
+            def in_callback(msg):
+                global count
+                if msg["event"] != "data" or count:
+                    return
+                count = 1
+                asyncio.run(CALL())
+                print("callback done", flush=True)
+            ws.off("message")
+            ws.on("message", in_callback)
+            asyncio.run(connect())
+            wait_for_messages()
+            def started():
+                global exit_started
+                exit_started = time.monotonic()
+            atexit.register(started)
+        """).replace("CALL", call)
+    )
+    with InProcessLoopbackServer() as server:
+
+        def release():
+            if server.wait_close_held(CHILD_TIMEOUT_S):
+                time.sleep(0.3)
+            server.release_close()
+
+        if call == "disconnect":
+            server.hold_next_close()
+            threading.Thread(target=release, daemon=True).start()
+        result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1].splitlines() == ["callback done", "within limit True"]

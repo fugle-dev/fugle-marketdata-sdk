@@ -1280,13 +1280,7 @@ fn warn_unclosed(py: Python<'_>) {
 struct KeepaliveSignal(Arc<(Mutex<bool>, std::sync::Condvar)>);
 
 impl KeepaliveSignal {
-    /// Does nothing once the program is exiting: nobody joins the waiting
-    /// thread any more (Ctrl+C interrupted the join), and waking it would have
-    /// it take the GIL back while the interpreter is finalized (#395).
     fn release(&self) {
-        if exit_gate::is_exiting() {
-            return;
-        }
         let (released, cond) = &*self.0;
         *released.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         cond.notify_all();
@@ -1309,10 +1303,16 @@ struct KeepaliveWaiter {
 
 #[pymethods]
 impl KeepaliveWaiter {
-    /// Return once the connection has ended, waiting without the GIL.
+    /// Return once the connection has ended, waiting without the GIL. Never
+    /// returns once the program is exiting: nobody joins this thread any more
+    /// (Ctrl+C interrupted the join), and it is not to take the GIL back while
+    /// the interpreter is finalized (#395).
     fn wait(&self, py: Python<'_>) {
         let signal = self.signal.clone();
-        py.detach(move || signal.wait());
+        let _inside = py.detach(move || {
+            signal.wait();
+            exit_gate::pass_or_park()
+        });
     }
 }
 
