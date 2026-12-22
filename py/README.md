@@ -408,6 +408,19 @@ client.base_url                              # https://api.fugle.tw/marketdata/v
 client.stock.base_url                        # .../v1.0/stock (client.futopt.base_url: .../v1.0/futopt)
 ```
 
+`base_url` replaces the host and path prefix (default
+`https://api.fugle.tw/marketdata`) and nothing else: the SDK appends the
+version segment, `v1.0` for REST, which has no option to choose another. A
+`base_url` that ends in a version segment (`.../v1.0`) raises `TypeError`.
+2.5 and later refused it too; 2.4 required it, see
+[MIGRATION.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10).
+
+```python
+client = RestClient(api_key="your-api-key", base_url="https://api.example.com/marketdata")
+client.base_url        # https://api.example.com/marketdata/v1.0
+client.stock.base_url  # https://api.example.com/marketdata/v1.0/stock
+```
+
 #### Query parameters
 
 Every REST method takes the endpoint's query parameters as keyword arguments,
@@ -443,6 +456,23 @@ it works at runtime. Use the snake_case names in code you type-check; the
 other spellings are a runtime compatibility layer for 2.x call sites.
 
 ### WebSocketClient
+
+#### Endpoint
+
+As for `RestClient`, `base_url` is the host and path prefix (default
+`wss://api.fugle.tw/marketdata`) without a version segment; one that ends in
+`.../v1.0` raises `TypeError`. The version comes from `version` instead, per
+product; futopt defaults to `v1.1`, which adds trial-matching (試撮) frames,
+and `version={"futopt": "v1.0"}` keeps the frames 2.4 delivered.
+
+```python
+ws = WebSocketClient(
+    api_key="your-api-key",
+    base_url="wss://api.example.com/marketdata",
+    version={"futopt": "v1.0"},
+)
+ws.futopt.url  # wss://api.example.com/marketdata/v1.0/futopt/streaming
+```
 
 #### Properties
 

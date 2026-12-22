@@ -54,6 +54,9 @@ modification.
 | 4. Slow callbacks drop data | Callbacks share one thread; one that blocks makes the queue overflow ([§15](#15-python-websocket-callbacks-run-one-at-a-time-on-one-thread)) | See row 3: `messageOverflow: 'unbounded'` drops nothing in the SDK (1.x did not drop either, but a listener that fell behind left the backlog on the server, which drops what does not fit, without telling the client) |
 | 5. Health check | `HealthCheckConfig` keeps its name, not its fields; detection is on by default ([drop-in table](#drop-in-compatible-no-changes-needed)) | `healthCheck.pingInterval` / `maxMissedPongs` are ignored with a warning; detection is on by default |
 
+If you set a custom `base_url` / `baseUrl` on Python 2.4 or Node 1.4, it
+must lose its `/v1.0`: see [§22](#22-from-python-24--node-14-base_url-no-longer-includes-v10).
+
 Every other difference is below: the drop-in table lists what keeps working,
 the numbered sections what does not, and
 [Defaults that changed](#defaults-that-changed) what behaves differently
@@ -1084,6 +1087,64 @@ Each of these breaks only code that relied on it:
   `WebSocketClient` (§12): `client.stock === client.stock` is `false`.
   Keep one in a variable to compare it, use it as a `WeakMap` key, or
   attach properties to it.
+
+#### 22. From Python 2.4 / Node 1.4: `base_url` no longer includes `/v1.0`
+
+Only code that sets `base_url` (Python) / `baseUrl` (Node) is affected. The
+legacy SDKs changed the rule twice, going by the releases on PyPI and npm:
+
+| Version | Custom `base_url` / `baseUrl` | Version segment (`/v1.0`) in it |
+|---|---|---|
+| Python 2.0–2.3, Node 1.0–1.3 | not supported | — |
+| Python 2.4, Node 1.4 | supported | **required**, e.g. `https://api.fugle.tw/marketdata/v1.0` |
+| Python 2.5–2.8, Node 1.5–1.8 | supported | refused |
+| 3.x | supported | refused |
+
+Coming from 2.5+ / 1.5+ nothing changes. Coming from 2.4 / 1.4, a
+`base_url` that ends in `/v1.0` makes the constructor fail: Python raises
+`TypeError`, Node throws an `Error` with `code` 1004, both with the message
+`base_url must not include a version segment (found '/v1.0')` (`baseUrl` in
+Node) and the prefix to pass instead. Drop the segment; the SDK appends it:
+
+- **REST** always uses `v1.0`; there is no option to choose it.
+- **WebSocket** takes the version from the `version` option, per product.
+  2.4 / 1.4 streamed futopt from `v1.0`. 3.x (like 2.5+ / 1.5+) defaults
+  futopt to `v1.1`, which adds trial-matching (試撮) frames on `trades` /
+  `books`; pass `version={"futopt": "v1.0"}` /
+  `version: { futopt: 'v1.0' }` to keep the 2.4 / 1.4 frames. Stock has
+  only `v1.0`.
+
+```python
+# Python 2.4
+rest = RestClient(api_key="...", base_url="https://api.fugle.tw/marketdata/v1.0")
+ws = WebSocketClient(api_key="...", base_url="wss://api.fugle.tw/marketdata/v1.0")
+
+# 3.x
+rest = RestClient(api_key="...", base_url="https://api.fugle.tw/marketdata")
+ws = WebSocketClient(
+    api_key="...",
+    base_url="wss://api.fugle.tw/marketdata",
+    version={"futopt": "v1.0"},  # only to keep 2.4's futopt frames
+)
+```
+
+```javascript
+// Node 1.4
+const rest = new RestClient({ apiKey: '...', baseUrl: 'https://api.fugle.tw/marketdata/v1.0' });
+const ws = new WebSocketClient({ apiKey: '...', baseUrl: 'wss://api.fugle.tw/marketdata/v1.0' });
+
+// 3.x
+const rest = new RestClient({ apiKey: '...', baseUrl: 'https://api.fugle.tw/marketdata' });
+const ws = new WebSocketClient({
+  apiKey: '...',
+  baseUrl: 'wss://api.fugle.tw/marketdata',
+  version: { futopt: 'v1.0' }, // only to keep 1.4's futopt frames
+});
+```
+
+The default endpoints are the ones above, so a `base_url` that only
+repeated them can be removed instead. `rest.base_url` / `rest.baseUrl`
+and `ws.futopt.url` show what the client resolved to.
 
 ### New things the legacy SDKs did not have
 
