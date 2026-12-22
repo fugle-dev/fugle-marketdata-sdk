@@ -2265,7 +2265,8 @@ class StockWebSocketClient:
         Returns once the stream readers of the connection it closes, of a
         connect it aborts, and of earlier connections left for it have ended,
         so their "disconnect" callbacks have fired. A connection that another
-        thread's connect() opens meanwhile is not waited for.
+        thread's connect() opens meanwhile is not waited for. A close whose
+        disconnect_async() was cancelled is waited for as well.
 
         Called from a callback of any client, this one or another, it waits
         for no stream reader: no "disconnect" callback is guaranteed to have
@@ -2283,6 +2284,7 @@ class StockWebSocketClient:
         """Disconnect from WebSocket server (async).
 
         Returns an awaitable that completes when disconnection finishes.
+        Cancelling it only stops waiting: the connection is still closed.
 
         Waits for the same stream readers as disconnect(). Created in a
         callback of any client, this one or another — to wait for it with
@@ -2704,7 +2706,8 @@ class FutOptWebSocketClient:
         Returns once the stream readers of the connection it closes, of a
         connect it aborts, and of earlier connections left for it have ended,
         so their "disconnect" callbacks have fired. A connection that another
-        thread's connect() opens meanwhile is not waited for.
+        thread's connect() opens meanwhile is not waited for. A close whose
+        disconnect_async() was cancelled is waited for as well.
 
         Called from a callback of any client, this one or another, it waits
         for no stream reader: no "disconnect" callback is guaranteed to have
@@ -2722,6 +2725,7 @@ class FutOptWebSocketClient:
         """Disconnect from WebSocket server (async).
 
         Returns an awaitable that completes when disconnection finishes.
+        Cancelling it only stops waiting: the connection is still closed.
 
         Waits for the same stream readers as disconnect(). Created in a
         callback of any client, this one or another — to wait for it with

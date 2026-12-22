@@ -82,6 +82,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gives up; call `disconnect()` when done. A connection opened with
   `connect_async()` or `async with` still closes when its client is
   garbage-collected (#416).
+- **Python**: cancelling `disconnect_async()`, for example with
+  `asyncio.wait_for()`, only stops waiting. The close goes on, and a later
+  `disconnect()` or `disconnect_async()` waits for it (#416).
+- **Python**: freeing a client on a runtime thread, when the awaitable of
+  `disconnect_async()` held the last reference to it, no longer raises a Rust
+  panic (#416).
+- **Python**: a connection that is over (a close with no reconnect to follow, a
+  reconnect given up, or a failed `connect()`) keeps no thread or file
+  descriptor, and its `messages()` iterators end once they have read what is
+  queued, without waiting for `disconnect()`. A client whose callbacks referred
+  to it was never freed, so replacing such clients ended in "Too many open
+  files".
 - **Python**: `connect()` returns after the `authenticated` callbacks have
   finished and the `authenticated` message has reached `message`, as in 2.x;
   it could return first (#415).

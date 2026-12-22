@@ -35,6 +35,8 @@ pub(crate) struct Handoff {
     connection: Option<ConnectionStateHandle>,
     /// `messages()` iterators alive, each counted by [`Reader`].
     readers: AtomicUsize,
+    /// Called while `push` waits on a closed connection.
+    stalled_after_close: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// A `messages()` iterator's hold on the queue, counted while it is alive.
@@ -73,6 +75,7 @@ impl Handoff {
             capacity,
             connection: None,
             readers: AtomicUsize::new(0),
+            stalled_after_close: None,
         }
     }
 
@@ -81,6 +84,13 @@ impl Handoff {
     /// so it stays bounded.
     pub(crate) fn unbounded_once_closed(mut self, connection: ConnectionStateHandle) -> Self {
         self.connection = Some(connection);
+        self
+    }
+
+    /// Call `hook` while an idle iterator keeps `push` waiting on a closed
+    /// connection. It runs without the queue's lock, and more than once.
+    pub(crate) fn when_stalled_after_close(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.stalled_after_close = Some(Box::new(hook));
         self
     }
 
@@ -97,11 +107,16 @@ impl Handoff {
             if stop.load(Ordering::SeqCst) || state.closed {
                 return;
             }
-            // Nobody is reading, and an iterator made later gets it all.
-            if self.readers.load(Ordering::SeqCst) == 0
-                && self.connection.as_ref().is_some_and(ConnectionStateHandle::is_closed)
-            {
-                break;
+            if self.connection.as_ref().is_some_and(ConnectionStateHandle::is_closed) {
+                // Nobody is reading, and an iterator made later gets it all.
+                if self.readers.load(Ordering::SeqCst) == 0 {
+                    break;
+                }
+                if let Some(hook) = &self.stalled_after_close {
+                    drop(state);
+                    hook();
+                    state = self.lock();
+                }
             }
             state = self
                 .writable

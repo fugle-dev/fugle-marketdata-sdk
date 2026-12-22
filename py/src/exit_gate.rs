@@ -276,6 +276,12 @@ where
     Ok(awaitable)
 }
 
+/// Run `fut` as a task of its own on the runtime the awaitables run on, with
+/// the standing an awaitable made here would have.
+pub(crate) fn spawn(fut: impl Future<Output = ()> + Send + 'static) {
+    get_runtime().spawn(ORIGIN.scope(Origin::for_new_awaitable(), fut));
+}
+
 /// Run `f`, which resolves `awaitable`, on the runtime's blocking pool. `f` is
 /// not counted as running Python code: it uses [`attach`] for the parts that do.
 pub(crate) fn spawn_wait(

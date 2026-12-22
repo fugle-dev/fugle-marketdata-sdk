@@ -37,6 +37,10 @@ use marketdata_core::aio::admission::{admit, Admission, ConnectClaim, ConnectGat
 
 use crate::callback::CallbackRegistry;
 use crate::errors;
+use crate::client_runtime::{
+    current_thread_runtime, IdleRuntime, RuntimeCell, RuntimeLease, RuntimeSlot, SharedRuntime,
+    Stored,
+};
 use crate::exit_gate::{self, future_into_py};
 use crate::handoff::Handoff;
 
@@ -1417,9 +1421,6 @@ fn start_keepalive(
     }
 }
 
-/// Shared so blocking calls can clone it out of its lock before they block.
-type SharedRuntime = Arc<tokio::runtime::Runtime>;
-
 /// The stored connection, as core's `admit` reads it. Called with the GIL
 /// released, so nothing here may need it: the lock is held only to clone the
 /// client and its `Delivered` out. A poisoned lock is read through, as the
@@ -1449,16 +1450,17 @@ fn admit_blocking(
     py: Python<'_>,
     gate: &ConnectGate,
     state: &Arc<Mutex<Option<WebSocketState>>>,
-    runtime: &Mutex<Option<SharedRuntime>>,
+    runtime: SharedRuntime,
 ) -> PyResult<Option<ConnectClaim>> {
-    let runtime = runtime.lock().map_err(lock_err)?.clone().ok_or_else(|| {
-        pyo3::exceptions::PyRuntimeError::new_err("Runtime not initialized")
-    })?;
     let gate = gate.clone();
     let state = Arc::clone(state);
     admitted(block_on_detached(py, runtime, async move {
         admit(&gate, || read_stored(&state)).await
     }))
+}
+
+fn runtime_err(e: std::io::Error) -> PyErr {
+    pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to create tokio runtime: {e}"))
 }
 
 fn lock_err<T>(e: std::sync::PoisonError<T>) -> PyErr {
@@ -1607,10 +1609,12 @@ fn settle_connect(
 // while the blocked call needs the GIL back to return. Locks are therefore
 // only taken briefly, to clone handles out, and never across `py.detach`.
 
-/// Clone the connected client and its runtime out of their locks.
+/// Clone the connected client and its runtime out of their locks. A
+/// connection that has ended may have no runtime left; the call gets one of
+/// its own, to fail on as core has it.
 fn live_handles(
     state: &Mutex<Option<WebSocketState>>,
-    runtime: &Mutex<Option<SharedRuntime>>,
+    runtime: &Mutex<RuntimeSlot>,
 ) -> PyResult<(Arc<marketdata_core::aio::WebSocketClient>, SharedRuntime)> {
     let inner = state
         .lock()
@@ -1620,9 +1624,11 @@ fn live_handles(
         .ok_or_else(|| {
             pyo3::exceptions::PyRuntimeError::new_err("Not connected. Call connect() first.")
         })?;
-    let runtime = runtime.lock().map_err(lock_err)?.clone().ok_or_else(|| {
-        pyo3::exceptions::PyRuntimeError::new_err("Runtime not initialized")
-    })?;
+    let runtime = runtime.lock().map_err(lock_err)?.runtime.clone();
+    let runtime = match runtime {
+        Some(runtime) => runtime,
+        None => current_thread_runtime().map_err(runtime_err)?,
+    };
     Ok((inner, runtime))
 }
 
@@ -1630,7 +1636,7 @@ fn live_handles(
 /// connection as `ClientClosed` like core does.
 fn latency_handles(
     state: &Mutex<Option<WebSocketState>>,
-    runtime: &Mutex<Option<SharedRuntime>>,
+    runtime: &Mutex<RuntimeSlot>,
 ) -> PyResult<(Arc<marketdata_core::aio::WebSocketClient>, SharedRuntime)> {
     live_handles(state, runtime)
         .map_err(|_| errors::to_py_err(marketdata_core::MarketDataError::ClientClosed))
@@ -1760,6 +1766,7 @@ fn spawn_stream_reader(
     test_panic: Option<String>,
     released: AuthenticatedReleased,
     delivered_first: Option<AuthenticatedDelivered>,
+    idle: IdleRuntime,
 ) -> PyResult<std::thread::JoinHandle<()>> {
     use crate::callback::EventType;
     use marketdata_core::websocket::{ConnectionEvent, StreamItem};
@@ -1779,9 +1786,14 @@ fn spawn_stream_reader(
                 // The text of the first `authenticated` message, until it has
                 // been delivered.
                 let mut auth_frame: Option<String> = None;
+                // The connection is over for good: the reader reads what is
+                // queued and ends, rather than wait for core's client to be
+                // dropped.
+                let mut over = false;
                 loop {
-                    let next = match auth_frame.is_some().then(|| stream.try_receive()) {
+                    let next = match (over || auth_frame.is_some()).then(|| stream.try_receive()) {
                         Some(Some(item)) => Ok(item),
+                        Some(None) if over => break,
                         // Core queued the message with `Authenticated`, so
                         // with nothing queued it was dropped.
                         Some(None) => {
@@ -1814,14 +1826,15 @@ fn spawn_stream_reader(
                                     auth_frame = Some(frame.clone());
                                 }
                             }
-                            if abandoned.load(Ordering::SeqCst) {
-                                continue;
-                            }
                             let ended = matches!(
                                 event,
                                 ConnectionEvent::Disconnected { will_reconnect: false, .. }
                                     | ConnectionEvent::ReconnectFailed { .. }
                             );
+                            over |= ended;
+                            if abandoned.load(Ordering::SeqCst) {
+                                continue;
+                            }
                             exit_gate::attach(|py| {
                                 forward_event(py, &callbacks, &last_disconnect, event)
                             });
@@ -1884,6 +1897,9 @@ fn spawn_stream_reader(
             if let Err(payload) = result {
                 report_thread_panic(&callbacks, handling.get(), &*payload);
             }
+            // Before the client's runtime goes: a connection that ended by
+            // itself leaves it nothing to do.
+            idle.release();
         })
         .map_err(|e| {
             pyo3::exceptions::PyRuntimeError::new_err(format!(
@@ -2167,6 +2183,10 @@ struct AsyncConnect {
     pending: PendingSlot,
     closed: Arc<AtomicBool>,
     test_panic: Option<String>,
+    /// For the sync methods called on the connection, which run on the
+    /// client's own runtime.
+    lease: RuntimeLease,
+    idle: IdleRuntime,
 }
 
 impl AsyncConnect {
@@ -2187,6 +2207,8 @@ impl AsyncConnect {
             pending,
             closed,
             test_panic,
+            lease: _lease,
+            idle,
         } = self;
         let Some(_claim) = admitted(admit(&connect_gate, || read_stored(&state)).await)? else {
             return Ok(());
@@ -2204,7 +2226,7 @@ impl AsyncConnect {
         ws_client.use_reconnect_conflict_handle(&reconnect_conflict);
         ws_client.use_credentials_handle(&credentials);
 
-        let handoff = Arc::new(Handoff::new(capacity));
+        let handoff = connection_handoff(capacity, &ws_client, &idle);
         let stop = Arc::new(AtomicBool::new(false));
         let abandoned = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
@@ -2223,6 +2245,7 @@ impl AsyncConnect {
             test_panic.clone(),
             released,
             None,
+            idle,
         )?;
 
         // From here a `disconnect()` aborts this connect (#143).
@@ -2279,6 +2302,23 @@ impl AsyncConnect {
     }
 }
 
+/// A connection's queue for `messages()`. Once the connection is over for
+/// good the reader no longer waits for an iterator while none is alive: it has
+/// to reach the end, to let the program exit (#416) and the runtime go. With
+/// an idle iterator alive, the runtime goes without waiting for the reader.
+fn connection_handoff(
+    capacity: Option<usize>,
+    client: &marketdata_core::aio::WebSocketClient,
+    idle: &IdleRuntime,
+) -> Arc<Handoff> {
+    let idle = idle.clone();
+    Arc::new(
+        Handoff::new(capacity)
+            .unbounded_once_closed(client.state_handle())
+            .when_stalled_after_close(move || idle.release()),
+    )
+}
+
 /// The awaitable of `connect_async()`.
 fn connect_async_awaitable<'py>(py: Python<'py>, connect: AsyncConnect) -> PyResult<Bound<'py, PyAny>> {
     future_into_py(py, connect.run())
@@ -2298,64 +2338,138 @@ fn aenter_awaitable<'py>(
 }
 
 /// The awaitable of `disconnect_async()`.
+///
+/// The close runs as a task of its own: cancelling the awaitable — with
+/// `asyncio.wait_for()`, say — only stops waiting for it.
 fn disconnect_async_awaitable<'py>(
     py: Python<'py>,
     state_arc: Arc<Mutex<Option<WebSocketState>>>,
     parked_readers: Arc<ParkedReaders>,
     closed: Arc<AtomicBool>,
     pending: PendingSlot,
+    closing: Closing,
 ) -> PyResult<Bound<'py, PyAny>> {
     // Here, not in the task: the task runs on a runtime thread, while a
     // callback awaiting it — with `asyncio.run()`, say — holds its stream
     // reader until it completes (#280).
     let from_callback = on_stream_reader();
-    future_into_py(py, async move {
-        let (mut target, aborted_reader) = take_close_target(&pending, &state_arc)?;
-        // See `disconnect` (#277).
-        let (own_reader, own_stop) = match target.live.as_mut() {
-            Some(state) => (state.reader.take(), Some(Arc::clone(&state.stop))),
-            None => (None, None),
-        };
-        let held = target.live.as_ref().map(|state| state.held.clone());
-        let own_reader = park_reader_if_from_callback(from_callback, own_reader, own_stop, &parked_readers);
-        let aborted_stop = target.connecting_stop.clone();
-        let aborted_reader =
-            park_reader_if_from_callback(from_callback, aborted_reader, aborted_stop, &parked_readers);
-
-        if !target.is_empty() {
-            // See `disconnect`.
-            closed.store(true, Ordering::SeqCst);
-            if let Some(state) = &target.live {
-                state.stop.store(true, Ordering::SeqCst);
-            }
-            if let Some(stop) = &target.connecting_stop {
-                stop.store(true, Ordering::SeqCst);
-            }
-            target.disconnect().await;
-            // Note: do NOT manually invoke_disconnect — core's disconnect()
-            // emits ConnectionEvent::Disconnected on its stream and the
-            // stream reader fires the user callback.
-            //
-            // Nothing else to release: this path runs on
-            // pyo3-async-runtimes' runtime, not `self.runtime`, and
-            // core's disconnect() has already stopped the dispatch and
-            // writer tasks, so dropping the client closes its stream
-            // (#54).
-            drop(target);
+    let (done, finished) = tokio::sync::oneshot::channel::<PyResult<()>>();
+    // First, as it fails without an event loop.
+    let awaitable = future_into_py(py, async move {
+        finished.await.unwrap_or_else(|_| {
+            Err(pyo3::exceptions::PyRuntimeError::new_err("disconnect_async() did not finish"))
+        })
+    })?;
+    // Before this returns, so a `disconnect()` that follows waits for it.
+    let (in_flight, earlier) = closing.start();
+    let close = close_connection(state_arc, parked_readers, closed, pending, from_callback);
+    exit_gate::spawn(async move {
+        let result = close.await;
+        // A close that found nothing to do still returns only once the one
+        // that did has.
+        if !from_callback && !earlier.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                earlier.iter().for_each(Latch::wait);
+            })
+            .await;
         }
+        drop(in_flight);
+        let _ = done.send(result);
+    });
+    Ok(awaitable)
+}
 
-        join_reader_thread_async(own_reader).await;
-        join_reader_thread_async(aborted_reader).await;
-        // See `join_parked_reader_threads`.
-        if !from_callback {
-            join_parked_reader_threads_async(&parked_readers).await;
-            if let Some(held) = held {
-                exit_gate::attach(|py| release_client(py, &held));
-            }
+/// What `disconnect_async()` does; see `ProductClient::disconnect`.
+async fn close_connection(
+    state_arc: Arc<Mutex<Option<WebSocketState>>>,
+    parked_readers: Arc<ParkedReaders>,
+    closed: Arc<AtomicBool>,
+    pending: PendingSlot,
+    from_callback: bool,
+) -> PyResult<()> {
+    let (mut target, aborted_reader) = take_close_target(&pending, &state_arc)?;
+    // See `disconnect` (#277).
+    let (own_reader, own_stop) = match target.live.as_mut() {
+        Some(state) => (state.reader.take(), Some(Arc::clone(&state.stop))),
+        None => (None, None),
+    };
+    let held = target.live.as_ref().map(|state| state.held.clone());
+    let own_reader =
+        park_reader_if_from_callback(from_callback, own_reader, own_stop, &parked_readers);
+    let aborted_stop = target.connecting_stop.clone();
+    let aborted_reader =
+        park_reader_if_from_callback(from_callback, aborted_reader, aborted_stop, &parked_readers);
+
+    if !target.is_empty() {
+        // See `disconnect`.
+        closed.store(true, Ordering::SeqCst);
+        if let Some(state) = &target.live {
+            state.stop.store(true, Ordering::SeqCst);
         }
+        if let Some(stop) = &target.connecting_stop {
+            stop.store(true, Ordering::SeqCst);
+        }
+        target.disconnect().await;
+        // Note: do NOT manually invoke_disconnect — core's disconnect()
+        // emits ConnectionEvent::Disconnected on its stream and the
+        // stream reader fires the user callback.
+        //
+        // Nothing else to release: this path runs on
+        // pyo3-async-runtimes' runtime, not `self.runtime`, and
+        // core's disconnect() has already stopped the dispatch and
+        // writer tasks, so dropping the client closes its stream
+        // (#54).
+        drop(target);
+    }
 
-        Ok(())
-    })
+    join_reader_thread_async(own_reader).await;
+    join_reader_thread_async(aborted_reader).await;
+    // See `join_parked_reader_threads`.
+    if !from_callback {
+        join_parked_reader_threads_async(&parked_readers).await;
+        if let Some(held) = held {
+            exit_gate::attach(|py| release_client(py, &held));
+        }
+    }
+
+    Ok(())
+}
+
+/// The `disconnect_async()` closes still running, for a later disconnect to
+/// wait for.
+#[derive(Clone, Default)]
+struct Closing(Arc<Mutex<Vec<(u32, Latch)>>>);
+
+/// Releases a close's latch when it is over, however it ends.
+struct InFlight(Latch);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+impl Closing {
+    /// Register a close; returns the ones already running too.
+    fn start(&self) -> (InFlight, Vec<Latch>) {
+        let mut closes = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let earlier = Self::running(&mut closes);
+        let latch = Latch::default();
+        closes.push((std::process::id(), latch.clone()));
+        (InFlight(latch), earlier)
+    }
+
+    fn in_flight(&self) -> Vec<Latch> {
+        let mut closes = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::running(&mut closes)
+    }
+
+    fn running(closes: &mut Vec<(u32, Latch)>) -> Vec<Latch> {
+        // A forked child does not have the threads running its parent's.
+        let pid = std::process::id();
+        closes.retain(|(owner, latch)| *owner == pid && !latch.wait_timeout(Duration::ZERO));
+        closes.iter().map(|(_, latch)| latch.clone()).collect()
+    }
 }
 
 /// Resolve `subscribe()` / `subscribe_async()`'s dual-shape input into
@@ -2470,7 +2584,7 @@ pub struct ProductClient {
     callbacks: Arc<CallbackRegistry>,
     // State is wrapped in Mutex<Option<>> for thread-safety
     state: Arc<Mutex<Option<WebSocketState>>>,
-    runtime: Arc<Mutex<Option<SharedRuntime>>>,
+    runtime: RuntimeCell,
     // Background thread control
     parked_readers: Arc<ParkedReaders>,
     message_queue: MessageQueueSettings,
@@ -2498,6 +2612,7 @@ pub struct ProductClient {
     connect_gate: ConnectGate,
     /// The connect in progress, for `disconnect()` to abort (#143).
     pending: PendingSlot,
+    closing: Closing,
 }
 
 /// A blocking connection keeps its client until it ends (#416), so a client
@@ -2541,7 +2656,7 @@ impl ProductClient {
             tls,
             callbacks: Arc::new(CallbackRegistry::new()),
             state: Arc::new(Mutex::new(None)),
-            runtime: Arc::new(Mutex::new(None)),
+            runtime: RuntimeCell::default(),
             parked_readers: Arc::new(Mutex::new(Vec::new())),
             message_queue,
             auth_timeout,
@@ -2552,6 +2667,7 @@ impl ProductClient {
             closed: Arc::new(AtomicBool::new(false)),
             connect_gate: ConnectGate::default(),
             pending: Arc::new(Mutex::new(None)),
+            closing: Closing::default(),
         }
     }
 
@@ -2613,23 +2729,28 @@ impl ProductClient {
         config
     }
 
-    /// Get or create the tokio runtime
-    fn ensure_runtime(&self) -> Result<(), String> {
-        let mut runtime_guard = self.runtime.lock().map_err(|e| e.to_string())?;
-        if runtime_guard.is_none() {
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| format!("Failed to create tokio runtime: {}", e))?;
-            *runtime_guard = Some(Arc::new(rt));
-        }
-        Ok(())
+    /// Frees the runtime once no connection of this client needs it.
+    fn idle_runtime(&self) -> IdleRuntime {
+        let state = Arc::downgrade(&self.state);
+        IdleRuntime::new(&self.runtime, move || {
+            let Some(state) = state.upgrade() else { return Stored::Empty };
+            let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match state.as_ref() {
+                Some(state) if has_ended(&state.inner.state()) => {
+                    Stored::Ended(Arc::clone(&state.inner))
+                }
+                Some(_) => Stored::InUse,
+                None => Stored::Empty,
+            }
+        })
+    }
+
+    fn lease_runtime(&self) -> PyResult<RuntimeLease> {
+        RuntimeLease::new(&self.runtime, self.idle_runtime()).map_err(runtime_err)
     }
 
     /// What `connect_async()` / `__aenter__` take from this client.
     fn async_connect(&self) -> PyResult<AsyncConnect> {
-        // `subscribe()` after an async connect runs on this runtime.
-        self.ensure_runtime().map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
         Ok(AsyncConnect {
             config: self.build_config(),
             reconnect_config: self.reconnect_config.to_core(),
@@ -2646,6 +2767,8 @@ impl ProductClient {
             pending: Arc::clone(&self.pending),
             closed: Arc::clone(&self.closed),
             test_panic: test_panic_site(),
+            lease: self.lease_runtime()?,
+            idle: self.idle_runtime(),
         })
     }
 
@@ -2664,18 +2787,17 @@ impl ProductClient {
     /// `owner` is the Python object holding this client.
     fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
         // Before the admission: it runs on this runtime.
-        self.ensure_runtime().map_err(|e| {
-            pyo3::exceptions::PyRuntimeError::new_err(e)
-        })?;
-        let Some(claim) = admit_blocking(py, &self.connect_gate, &self.state, &self.runtime)? else {
+        let mut lease = self.lease_runtime()?;
+        let admitted = {
+            let runtime = lease.current().map_err(runtime_err)?;
+            admit_blocking(py, &self.connect_gate, &self.state, runtime)?
+        };
+        let Some(claim) = admitted else {
             return Ok(());
         };
         // Again: the admission ran with the GIL released, where a
-        // `disconnect()` may have taken the runtime. From here to the
-        // connect below the GIL is held, so this one stays.
-        self.ensure_runtime().map_err(|e| {
-            pyo3::exceptions::PyRuntimeError::new_err(e)
-        })?;
+        // `disconnect()` may have taken the runtime.
+        let runtime = lease.current().map_err(runtime_err)?;
         let test_panic = test_panic_site();
 
         // Create WebSocket client with full config
@@ -2694,8 +2816,8 @@ impl ProductClient {
         // Once the connection is over for good the reader no longer waits for
         // an iterator: nobody may ever read, and it has to reach the end to
         // let the program exit (#416).
-        let handoff =
-            Arc::new(Handoff::new(capacity).unbounded_once_closed(ws_client.state_handle()));
+        let idle = self.idle_runtime();
+        let handoff = connection_handoff(capacity, &ws_client, &idle);
         let stop = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
         // Given to the reader before the connect: should the connection end
@@ -2717,11 +2839,8 @@ impl ProductClient {
             test_panic.clone(),
             released,
             Some(delivered_first),
+            idle,
         )?;
-
-        let runtime = self.runtime.lock().map_err(lock_err)?.clone().ok_or_else(|| {
-            pyo3::exceptions::PyRuntimeError::new_err("Runtime not initialized")
-        })?;
 
         // From here a `disconnect()` aborts this connect (#143).
         *self.pending.lock().map_err(lock_err)? = Some(PendingConnect {
@@ -2769,7 +2888,8 @@ impl ProductClient {
                 if let Some(lost) = lost_keepalive {
                     lost.release();
                 }
-                started?;
+                // No thread to wait for it: nothing is to hold the latch.
+                started.inspect_err(|_| keepalive.release())?;
                 // Stored: the callbacks may connect again.
                 drop(claim);
                 wait_for_authenticated(py, &await_authenticated).inspect_err(|_| {
@@ -2825,23 +2945,25 @@ impl ProductClient {
             // receive() — preventing Python from shutting down. A connect in
             // progress holds its own clone, so the runtime outlives this call
             // until core aborts that connect (#143).
-            let runtime = self.runtime.lock().map_err(lock_err)?.take();
-
-            if let Some(rt) = runtime {
-                // The close handshake waits on the server, so release the GIL (#39).
-                py.detach(move || {
-                    rt.block_on(target.disconnect());
-                    // `rt` drops first. The runtime shuts down once every
-                    // clone is gone — a connect racing this call holds its
-                    // own until it returns — which aborts all spawned tasks
-                    // and drops their futures, releasing every
-                    // Arc<WebSocketClient> clone they held. `target` drops
-                    // next → core's WebSocketClient drops → its stream
-                    // closes → the stream reader drains it and exits cleanly.
-                    drop(rt);
-                    drop(target);
-                });
-            }
+            let runtime = self.runtime.lock().map_err(lock_err)?.runtime.take();
+            // None is left once the connection has ended by itself.
+            let rt = match runtime {
+                Some(rt) => rt,
+                None => current_thread_runtime().map_err(runtime_err)?,
+            };
+            // The close handshake waits on the server, so release the GIL (#39).
+            py.detach(move || {
+                rt.block_on(target.disconnect());
+                // `rt` drops first. The runtime shuts down once every
+                // clone is gone — a connect racing this call holds its
+                // own until it returns — which aborts all spawned tasks
+                // and drops their futures, releasing every
+                // Arc<WebSocketClient> clone they held. `target` drops
+                // next → core's WebSocketClient drops → its stream
+                // closes → the stream reader drains it and exits cleanly.
+                drop(rt);
+                drop(target);
+            });
 
             // Note: do NOT manually invoke_disconnect here. Core's
             // disconnect() emits a ConnectionEvent::Disconnected on its
@@ -2865,6 +2987,16 @@ impl ProductClient {
         // callback keeps the client until its reader has forwarded the end.
         if let Some(held) = held.filter(|_| !on_stream_reader()) {
             release_client(py, &held);
+        }
+        // A `disconnect_async()` whose caller stopped waiting may still be
+        // closing. Not waited for from a callback, which that close waits
+        // for, nor from a runtime thread, which may be running it.
+        let closing = self.closing.in_flight();
+        if !closing.is_empty()
+            && !on_stream_reader()
+            && tokio::runtime::Handle::try_current().is_err()
+        {
+            py.detach(move || closing.iter().for_each(Latch::wait));
         }
 
         Ok(())
@@ -2897,7 +3029,7 @@ impl ProductClient {
         };
 
         let runtime = match self.runtime.lock() {
-            Ok(g) => g.clone(),
+            Ok(g) => g.runtime.clone(),
             Err(_) => return false,
         };
 
@@ -3469,6 +3601,7 @@ impl StockWebSocketClient {
             Arc::clone(&self.parked_readers),
             Arc::clone(&self.closed),
             Arc::clone(&self.pending),
+            self.closing.clone(),
         )
     }
 
@@ -4002,6 +4135,7 @@ impl FutOptWebSocketClient {
             Arc::clone(&self.parked_readers),
             Arc::clone(&self.closed),
             Arc::clone(&self.pending),
+            self.closing.clone(),
         )
     }
 

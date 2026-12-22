@@ -574,10 +574,21 @@ asyncio code. Which call opened the connection decides between the two.
 
 While connected, the client's background thread keeps its callbacks alive and
 keeps calling them, so a callback that refers to the client (a closure over
-`ws`, say) keeps the client alive as well. Once `disconnect()` has returned,
-the garbage collector frees such a client (after a `disconnect()` from a
-callback, once that thread has finished). Without a `disconnect()`, such a
-client stays in memory after the server has closed the connection.
+`ws`, say) keeps the client alive as well. Once the connection is over —
+`disconnect()` has returned, or it closed with no reconnect to follow — the
+garbage collector frees such a client (after an end or a `disconnect()` seen
+from a callback, once that callback has returned).
+
+A connection that is over keeps no thread or file descriptor, with or without a
+`disconnect()`, and `connect()` on the same client opens a new one. A
+`messages()` iterator yields what was queued and then ends. The exception is an
+iterator that is alive, holds a full buffer and is not being read: its client's
+background thread waits for it until you read it or call `disconnect()`.
+
+Cancelling the awaitable of `disconnect_async()`, with `asyncio.wait_for()`
+say, only stops waiting: the connection is still closed, and a later
+`disconnect()` or `await disconnect_async()` outside a callback returns once
+that close is over.
 
 When the program exits with a connection still open, the SDK stops calling
 callbacks, waiting up to 1 second for one that is running. A callback that
