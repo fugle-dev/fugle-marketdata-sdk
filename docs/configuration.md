@@ -858,8 +858,9 @@ export NO_PROXY=.example.com,10.0.0.0/8
 ```
 
 - The value is `http://[user:password@]host[:port]`. Without a scheme it is
-  `http://`, without a port 80. Percent-encode `@`, `:`, `/`, `?`, `#` and
-  `%` in a user name or password (`p%40ss` for `p@ss`).
+  `http://`, without a port 80. Percent-encode `@`, `:`, `/`, `\`, `?`, `#`
+  and `%` in a user name or password (`p%40ss` for `p@ss`, `DOMAIN%5Cuser` for
+  `DOMAIN\user`).
 - A lowercase variable wins over the uppercase one even when it is empty; an
   empty value means no proxy. When `REQUEST_METHOD` is set (CGI),
   `HTTP_PROXY` is ignored (on Windows `http_proxy` too).
@@ -899,13 +900,29 @@ URL that names an address. To turn the proxy off for this SDK alone, use
 - TLS certificates are checked against the API host, not the proxy.
 - REST cannot send a user name or password containing a space, a non-ASCII
   character or any of `# / ? \ " < > ^ { | } [ ]` or a backtick, even
-  percent-encoded: it is a `ConfigError`. WebSocket has no such limit.
-- The proxy sees the credentials and the API host name. Basic authentication
-  is not encrypted on the way to an `http://` proxy.
+  percent-encoded: it is a `ConfigError`. WebSocket has no such limit. So a
+  `DOMAIN\user` name works for WebSocket only.
+- REST accepts only a `200` answer to `CONNECT`, WebSocket any `2xx`.
+- The proxy sees its own user name and password and the API host name. Over
+  `https://` and `wss://` it sees nothing else; over `http://` and `ws://` it
+  sees everything, the API key included. Basic authentication is not encrypted
+  on the way to an `http://` proxy.
 - A debug-level `log` logger in a Rust application shows the first character
   of the proxy user name in the output of the HTTP library.
 
 See [errors.md](errors.md#proxy-errors) for how failures are reported.
+
+---
+
+## Redirects
+
+REST follows up to 10 redirects (301, 302, 303, 307, 308 with a `Location`),
+and picks the proxy or a direct connection anew for each. The API key, bearer
+token or SDK token is sent only to the scheme, host and port of the original
+URL, or to the same host over `https` when the original was `http` on the
+default ports. It is never sent from an `https` address to an `http` one, and
+once a redirect has left it out it stays out. A user name or password in a
+`Location` is not used. Any other 3xx response is an API error (code 2003).
 
 ---
 

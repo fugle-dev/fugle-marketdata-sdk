@@ -11,7 +11,7 @@ use crate::websocket::connection_event::{
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
 };
-use crate::websocket::tunnel::Tunnel;
+use crate::websocket::tunnel::{Deadline, Tunnel};
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, frame_resubscribe, parse_binary_frame,
@@ -39,6 +39,9 @@ use tungstenite::{Connector, Message, WebSocket};
 /// draining the outbound write queue. Keeping it small (200ms) caps the
 /// worst-case outbound write latency under low inbound traffic.
 const READ_POLL_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Longest wait between two looks at a handshake in progress.
+const HANDSHAKE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Write timeout of the socket while the health check's probe is enabled.
 ///
@@ -142,8 +145,8 @@ pub(crate) struct OwnerShared {
 /// that runs out of `connect_timeout` the same `TimeoutError` (#201). Only
 /// a URL the client cannot take apart is a `ConnectionError`.
 ///
-/// Setting `stop` aborts a `CONNECT` to a proxy in progress with
-/// `ConnectionAborted`.
+/// `connect_timeout` covers the whole connect. Setting `stop` aborts it with
+/// `ConnectionAborted`, except while the TCP connection is being opened.
 pub(crate) fn do_blocking_connect(
     config: &ConnectionConfig,
     tls_config: Arc<rustls::ClientConfig>,
@@ -165,8 +168,10 @@ pub(crate) fn do_blocking_connect(
         }
     })?;
 
-    let tcp = if let Some(tunnel) = Tunnel::for_config(config)? {
-        tunnel.open_blocking(config.connect_timeout, stop)?
+    let tunnel = Tunnel::for_config(config)?;
+    let deadline = Deadline::new(config.connect_timeout, stop);
+    let tcp = if let Some(tunnel) = tunnel {
+        tunnel.open_blocking(&deadline)?
     } else {
         // Reported as tungstenite's `Io` error, like the async client's.
         let io_error = |e: std::io::Error, what: &str| {
@@ -183,12 +188,10 @@ pub(crate) fn do_blocking_connect(
         }
 
         // A TCP connect that runs out of `connect_timeout` is a `TimeoutError`,
-        // as on the async client (whose timeout also covers TLS and the upgrade).
-        TcpStream::connect_timeout(&addrs[0], config.connect_timeout).map_err(|e| {
+        // as on the async client.
+        TcpStream::connect_timeout(&addrs[0], deadline.remaining()?).map_err(|e| {
             if e.kind() == ErrorKind::TimedOut {
-                MarketDataError::TimeoutError {
-                    operation: "WebSocket connect".to_string(),
-                }
+                Deadline::timed_out()
             } else {
                 MarketDataError::from_tungstenite(io_error(e, "TCP connect failed"))
             }
@@ -196,21 +199,34 @@ pub(crate) fn do_blocking_connect(
     };
     tcp.set_nodelay(true).ok();
 
+    // TLS and the upgrade run on a non-blocking socket, so that neither a
+    // silent peer nor one sending a byte at a time outlasts the deadline.
+    // (A read timeout would surface as `TimedOut` on Windows, which
+    // tungstenite does not resume from.)
+    let socket_error = |e: std::io::Error| MarketDataError::from_tungstenite(e.into());
+    tcp.set_read_timeout(None).map_err(socket_error)?;
+    tcp.set_write_timeout(None).map_err(socket_error)?;
+    tcp.set_nonblocking(true).map_err(socket_error)?;
     let connector = Connector::Rustls(tls_config);
-    let (ws, _resp) = tungstenite::client_tls_with_config(
-        config.url.as_str(),
-        tcp,
-        None,
-        Some(connector),
-    )
-    .map_err(|e| match e {
-        tungstenite::HandshakeError::Failure(e) => e,
-        // A blocking socket never leaves the handshake mid-way.
-        tungstenite::HandshakeError::Interrupted(_) => tungstenite::Error::Io(
-            std::io::Error::new(ErrorKind::WouldBlock, "WebSocket handshake interrupted"),
-        ),
-    })
-    .map_err(MarketDataError::from_tungstenite)?;
+    let mut attempt =
+        tungstenite::client_tls_with_config(config.url.as_str(), tcp, None, Some(connector));
+    let mut pause = Duration::from_millis(1);
+    let mut ws = loop {
+        match attempt {
+            Ok((ws, _response)) => break ws,
+            Err(tungstenite::HandshakeError::Failure(e)) => {
+                return Err(MarketDataError::from_tungstenite(e))
+            }
+            Err(tungstenite::HandshakeError::Interrupted(handshake)) => {
+                std::thread::sleep(pause.min(deadline.remaining()?));
+                pause = (pause * 2).min(HANDSHAKE_POLL_INTERVAL);
+                attempt = handshake.handshake();
+            }
+        }
+    };
+    if let Some(tcp) = tcp_stream(&mut ws) {
+        tcp.set_nonblocking(false).map_err(socket_error)?;
+    }
 
     Ok(ws)
 }
@@ -1030,7 +1046,7 @@ mod tests {
     use crate::errors::error_code;
     use crate::metrics_compat::DropCounter;
     use crate::models::{Channel, SubscribeRequest};
-use crate::websocket::stream_queue::stream;
+    use crate::websocket::stream_queue::stream;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
 

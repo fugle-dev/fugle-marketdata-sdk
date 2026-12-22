@@ -37,6 +37,20 @@ pub enum ProxyConfig {
     },
 }
 
+impl ProxyConfig {
+    /// Whether no connection can go through a proxy.
+    pub(crate) fn is_unset(&self) -> bool {
+        match self {
+            Self::FromEnv => {
+                let env = ProxyEnv::process();
+                env.http.is_none() && env.https.is_none()
+            }
+            Self::Disabled => true,
+            Self::Vars { http, https, .. } => http.is_none() && https.is_none(),
+        }
+    }
+}
+
 impl fmt::Debug for ProxyConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The values may carry credentials.
@@ -92,7 +106,9 @@ impl ProxyEndpoint {
         let url = url::Url::parse(&with_scheme).map_err(|e| invalid(&e.to_string()))?;
         let rest = [url.path(), url.query().unwrap_or(""), url.fragment().unwrap_or("")];
         if rest.iter().any(|part| part.contains('@')) {
-            return Err(invalid("'/', '?' and '#' in a user name or password must be percent-encoded"));
+            return Err(invalid(
+                "'/', '\\', '?' and '#' in a user name or password must be percent-encoded",
+            ));
         }
         let host = url.host_str().filter(|h| !h.is_empty()).ok_or_else(|| invalid("no host"))?;
         let decode = |s: &str| percent_encoding::percent_decode_str(s).collect::<Vec<u8>>();
@@ -507,6 +523,8 @@ mod tests {
         assert_eq!(endpoint.auth().unwrap(), (&b"us@er"[..], &b"P@ss#1 x"[..]));
         let raw_at = ProxyEndpoint::parse("u:p@ss@p:1", "x").unwrap();
         assert_eq!(raw_at.auth().unwrap(), (&b"u"[..], &b"p@ss"[..]));
+        let domain_user = ProxyEndpoint::parse("DOMAIN%5Cuser:p%5Cw@p:1", "x").unwrap();
+        assert_eq!(domain_user.auth().unwrap(), (&b"DOMAIN\\user"[..], &b"p\\w"[..]));
         let user_only = ProxyEndpoint::parse("token@p:1", "x").unwrap();
         assert_eq!(user_only.auth().unwrap(), (&b"token"[..], &b""[..]));
     }
@@ -522,6 +540,7 @@ mod tests {
             "zed:12#sekret@p:1",
             "zed:12/sekret@p:1",
             "zed:se#kret@p:1",
+            "DOMAIN\\zed:sekret@p:1",
             "http://",
         ] {
             let env = env(&[("HTTPS_PROXY", value)]);

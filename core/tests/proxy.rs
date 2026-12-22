@@ -318,6 +318,69 @@ mod sync_client {
         proxy.abandoned.recv_timeout(Duration::from_secs(3)).expect("socket closed");
     }
 
+    /// A peer that answers nothing after the TCP connection is open: the
+    /// target behind a tunnel, or the server itself.
+    fn silent_targets() -> [(String, ProxyConfig, Option<TestProxy>, Option<TcpListener>); 4] {
+        ["ws", "wss"]
+            .into_iter()
+            .flat_map(|scheme| {
+                let proxy = TestProxy::start(Mode::Deaf);
+                let settings = through(proxy.url(""), None);
+                // Accepts into the backlog and never reads.
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let port = listener.local_addr().unwrap().port();
+                [
+                    (format!("{scheme}://proxied.test/"), settings, Some(proxy), None),
+                    (
+                        format!("{scheme}://127.0.0.1:{port}/"),
+                        ProxyConfig::Disabled,
+                        None,
+                        Some(listener),
+                    ),
+                ]
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("two schemes, two targets"))
+    }
+
+    #[test]
+    fn a_silent_target_times_out() {
+        for (url, settings, _proxy, _listener) in silent_targets() {
+            let started = Instant::now();
+            let (result, _) = connect(config(&url, settings, Duration::from_millis(500)));
+            assert!(
+                matches!(result, Err(MarketDataError::TimeoutError { .. })),
+                "{url}: {result:?}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(5), "{url}: {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn disconnect_aborts_a_handshake_with_a_silent_target() {
+        for (url, settings, _proxy, _listener) in silent_targets() {
+            let client = Arc::new(WebSocketClient::new(config(
+                &url,
+                settings,
+                Duration::from_secs(60),
+            )));
+            let connecting = {
+                let client = Arc::clone(&client);
+                thread::spawn(move || client.connect())
+            };
+            thread::sleep(Duration::from_millis(300));
+            let started = Instant::now();
+            client.disconnect().unwrap();
+            let result = connecting.join().unwrap();
+            assert!(
+                matches!(result, Err(MarketDataError::ConnectionAborted)),
+                "{url}: {result:?}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(3), "{url}: {:?}", started.elapsed());
+        }
+    }
+
     /// Nor does a reconnect stuck on the proxy hold `disconnect()`.
     #[test]
     fn disconnect_aborts_a_reconnect_in_progress() {

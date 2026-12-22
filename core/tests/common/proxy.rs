@@ -25,6 +25,8 @@ pub enum Mode {
     Reject(u16),
     /// Read the request and never answer.
     Silent,
+    /// Answer 200, then forward nothing.
+    Deaf,
 }
 
 /// One `CONNECT` the proxy received.
@@ -101,6 +103,12 @@ fn serve(mut client: TcpStream, mode: &Mode, log: &Mutex<Vec<Connect>>, gone: &m
         Mode::Reject(status) => Some(*status),
         Mode::Require(wanted) => (authorization.as_ref() != Some(wanted)).then_some(407),
         Mode::Tunnel => None,
+        Mode::Deaf => {
+            let _ = client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+            while matches!(client.read(&mut byte), Ok(1)) {}
+            let _ = gone.send(());
+            return;
+        }
     };
     if let Some(status) = status {
         let _ = write!(client, "HTTP/1.1 {status} Refused\r\nContent-Length: 0\r\n\r\n");

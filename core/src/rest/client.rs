@@ -22,6 +22,9 @@ const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 16;
 /// Network timeout applied to each phase of a request.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Redirects followed before a request fails, as ureq does by default.
+const MAX_REDIRECTS: u32 = 10;
+
 /// Main REST client with connection pooling.
 ///
 /// Cloning the client is cheap: clones share the same connection pool, and
@@ -35,6 +38,13 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Requests go through the HTTP proxy named by `HTTPS_PROXY` / `HTTP_PROXY`,
 /// except to hosts in `NO_PROXY` and to loopback addresses. The variables are
 /// read once per process; WebSocket connections follow the same rules.
+///
+/// # Redirects
+///
+/// Up to 10 redirects (301, 302, 303, 307, 308) are followed. The credential
+/// is sent only to the scheme, host and port of the original URL, or to the
+/// same host over `https` when the original was `http` on the default ports;
+/// once a redirect leaves those, it is not sent again.
 ///
 /// # Connection Pooling
 ///
@@ -73,6 +83,86 @@ pub struct RestClient {
     config_error: Option<String>,
     /// Where the proxy settings come from: the environment, except in tests.
     proxy: ProxyConfig,
+    /// The pools for requests through a proxy, one for `http` targets and one
+    /// for `https`, each built on first use and shared by clones. The proxy
+    /// belongs to the agent, not to each request, so that ureq keeps the TLS
+    /// configuration, and with it TLS session resumption.
+    proxied: Arc<[PerProcess<ureq::Agent>; 2]>,
+    /// The network timeout the agents are built with.
+    timeout: std::time::Duration,
+}
+
+/// The settings shared by the direct and the proxied agents.
+fn agent_config(
+    tls: ureq::tls::TlsConfig,
+    timeout: std::time::Duration,
+    proxy: Option<ureq::Proxy>,
+) -> ureq::config::Config {
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        // ureq reads ALL_PROXY and friends by its own rules; the SDK
+        // decides the proxy itself.
+        .proxy(proxy)
+        // Redirects are followed by `follow`, which decides what each hop
+        // gets; ureq would pass the API key on to any host.
+        .max_redirects(0)
+        // Error statuses come back as responses so their body can become
+        // the error message.
+        .http_status_as_error(false)
+        .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
+        .timeout_connect(Some(timeout))
+        .timeout_send_request(Some(timeout))
+        .timeout_send_body(Some(timeout))
+        .timeout_recv_response(Some(timeout))
+        .timeout_recv_body(Some(timeout))
+        .build()
+}
+
+fn empty_pools() -> Arc<[PerProcess<ureq::Agent>; 2]> {
+    Arc::new([PerProcess::empty(), PerProcess::empty()])
+}
+
+/// A response, and the proxy the request for it went through.
+type Routed = (ureq::http::Response<ureq::Body>, Option<Arc<ProxyEndpoint>>);
+
+/// Why no response came.
+enum Failure {
+    /// The request failed, on its way through this proxy.
+    Transport(ureq::Error, Option<Arc<ProxyEndpoint>>),
+    /// The request could not be made.
+    Refused(MarketDataError),
+}
+
+/// Where `response` to a request for `current` redirects to, if the SDK
+/// follows it. Any user name or password in the `Location` is dropped.
+fn redirect_target(current: &url::Url, response: &ureq::http::Response<ureq::Body>) -> Option<url::Url> {
+    if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let location = response.headers().get("location")?.to_str().ok()?;
+    let mut next = current.join(location).ok()?;
+    if !matches!(next.scheme(), "http" | "https") {
+        return None;
+    }
+    next.set_username("").ok()?;
+    next.set_password(None).ok()?;
+    next.set_fragment(None);
+    Some(next)
+}
+
+/// Whether a redirect from `current` to `next` may carry the credential of a
+/// request first sent to `original`.
+pub(crate) fn may_send_credential(original: &url::Url, current: &url::Url, next: &url::Url) -> bool {
+    if current.scheme() == "https" && next.scheme() == "http" {
+        return false;
+    }
+    let same_host = original.host_str() == next.host_str();
+    let ports = (original.port_or_known_default(), next.port_or_known_default());
+    match (original.scheme(), next.scheme()) {
+        (from, to) if from == to => same_host && ports.0 == ports.1,
+        ("http", "https") => same_host && ports == (Some(80), Some(443)),
+        _ => false,
+    }
 }
 
 /// The credential's header, or the message for one that cannot be sent.
@@ -161,21 +251,7 @@ impl RestClient {
         tls: TlsConfig,
         timeout: std::time::Duration,
     ) -> Result<Self, MarketDataError> {
-        let config = ureq::Agent::config_builder()
-            .tls_config(build_ureq_tls_config(&tls)?)
-            // ureq reads ALL_PROXY and friends by its own rules; the SDK
-            // decides the proxy of each request itself (see `send_get`).
-            .proxy(None)
-            // Error statuses come back as responses so their body can become
-            // the error message.
-            .http_status_as_error(false)
-            .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
-            .timeout_connect(Some(timeout))
-            .timeout_send_request(Some(timeout))
-            .timeout_send_body(Some(timeout))
-            .timeout_recv_response(Some(timeout))
-            .timeout_recv_body(Some(timeout))
-            .build();
+        let config = agent_config(build_ureq_tls_config(&tls)?, timeout, None);
 
         Ok(Self {
             agent: Arc::new(PerProcess::new(config.into())),
@@ -184,6 +260,8 @@ impl RestClient {
             retry_policy: None,
             config_error: None,
             proxy: ProxyConfig::default(),
+            proxied: empty_pools(),
+            timeout,
         })
     }
 
@@ -235,6 +313,7 @@ impl RestClient {
     #[must_use]
     pub fn proxy_config(mut self, proxy: ProxyConfig) -> Self {
         self.proxy = proxy;
+        self.proxied = empty_pools();
         self
     }
 
@@ -265,38 +344,35 @@ impl RestClient {
     fn send_get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // Read once per send, so a resend carries the header of its first try.
         let (name, value) = self.auth_header.load().map_err(MarketDataError::ConfigError)?;
-        let proxy = self.proxy_for(url)?;
-        let agent = self
-            .agent
-            .get(|inherited| ureq::Agent::new_with_config(inherited.config().clone()));
-        let call = || {
-            let request = agent.get(url).header(name, &value);
-            match &proxy {
-                // Connections are pooled by proxy as well as by host.
-                Some((_, proxy)) => request.config().proxy(Some(proxy.clone())).build().call(),
-                None => request.call(),
-            }
-        };
-        // Where a failure says the request went.
-        let sent_to = match &proxy {
-            Some((endpoint, _)) => format!("{url} via proxy {}", endpoint.display()),
-            None => url.to_string(),
-        };
         // A pooled connection the server has just closed fails before a full
         // response header arrives. GET is idempotent, so send it once more
         // on its own, whether or not a retry policy is installed and without
         // counting against it. See `dropped_before_response` for the scope.
-        let mut response = match call() {
-            Err(e) if dropped_before_response(&e) => call(),
-            result => result,
-        }
-        .map_err(|e| transport_error(&sent_to, e))?;
+        let outcome = match self.follow(url, name, &value) {
+            Err(Failure::Transport(e, _)) if dropped_before_response(&e) => {
+                self.follow(url, name, &value)
+            }
+            outcome => outcome,
+        };
+        // Where a failure says the request went: the URL asked for, never a
+        // `Location`.
+        let sent_to = |proxy: &Option<Arc<ProxyEndpoint>>| match proxy {
+            Some(endpoint) => format!("{url} via proxy {}", endpoint.display()),
+            None => url.to_string(),
+        };
+        let (mut response, proxy) = outcome.map_err(|failure| match failure {
+            Failure::Transport(e, proxy) => transport_error(&sent_to(&proxy), e),
+            Failure::Refused(e) => e,
+        })?;
 
         let status = response.status().as_u16();
-        if status >= 400 {
+        // A redirect that was not followed is an error like any other.
+        if status >= 300 {
             let headers: Vec<(String, String)> = response
                 .headers()
                 .iter()
+                // It may carry a user name and password.
+                .filter(|(name, value)| *name != "location" || !value.as_bytes().contains(&b'@'))
                 .map(|(name, value)| {
                     (name.as_str().to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned())
                 })
@@ -311,22 +387,87 @@ impl RestClient {
             .with_config()
             .limit(u64::MAX)
             .read_to_vec()
-            .map_err(|e| body_error(&sent_to, e))
+            .map_err(|e| body_error(&sent_to(&proxy), e))
     }
 
-    /// The proxy for a request to `url`, if any. A URL this cannot take
-    /// apart is left to ureq to report.
-    fn proxy_for(
+    /// Send a GET for `url` and follow its redirects. Every hop is routed on
+    /// its own: through a proxy, or direct for `NO_PROXY` and loopback.
+    fn follow(
         &self,
         url: &str,
-    ) -> Result<Option<(Arc<ProxyEndpoint>, ureq::Proxy)>, MarketDataError> {
-        let Ok(url) = url::Url::parse(url) else { return Ok(None) };
+        name: &str,
+        value: &ureq::http::HeaderValue,
+    ) -> Result<Routed, Failure> {
+        // Parsed only once a redirect has to be judged.
+        let mut original = None;
+        let mut current: Option<url::Url> = None;
+        let mut with_credential = true;
+        let mut redirects = 0;
+        loop {
+            let target = current.as_ref().map_or(url, url::Url::as_str);
+            let (agent, proxy) = self.route(target).map_err(Failure::Refused)?;
+            let mut request = agent.get(target);
+            if with_credential {
+                request = request.header(name, value);
+            }
+            let mut response = match request.call() {
+                Ok(response) => response,
+                Err(e) => return Err(Failure::Transport(e, proxy)),
+            };
+            if !response.status().is_redirection() {
+                return Ok((response, proxy));
+            }
+            let Ok(from) = url::Url::parse(target) else {
+                return Ok((response, proxy));
+            };
+            let Some(next) = redirect_target(&from, &response) else {
+                return Ok((response, proxy));
+            };
+            if redirects == MAX_REDIRECTS {
+                return Err(Failure::Transport(ureq::Error::TooManyRedirects, proxy));
+            }
+            redirects += 1;
+            // Read so that the connection can be used again.
+            let _ = response.body_mut().with_config().limit(64 * 1024).read_to_vec();
+            let original = original.get_or_insert_with(|| from.clone());
+            with_credential = with_credential && may_send_credential(original, &from, &next);
+            current = Some(next);
+        }
+    }
+
+    /// The agent for a request to `url`, and the proxy it goes through, if
+    /// any. A URL this cannot take apart is left to ureq to report.
+    fn route(
+        &self,
+        url: &str,
+    ) -> Result<(&ureq::Agent, Option<Arc<ProxyEndpoint>>), MarketDataError> {
+        let direct = self
+            .agent
+            .get(|inherited| ureq::Agent::new_with_config(inherited.config().clone()));
+        if self.proxy.is_unset() {
+            return Ok((direct, None));
+        }
+        let Ok(url) = url::Url::parse(url) else { return Ok((direct, None)) };
         let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
-            return Ok(None);
+            return Ok((direct, None));
         };
-        crate::proxy::resolve(&self.proxy, url.scheme() == "https", host, port)?
-            .map(|endpoint| ureq_proxy(&endpoint).map(|proxy| (endpoint, proxy)))
-            .transpose()
+        let secure = url.scheme() == "https";
+        let Some(endpoint) = crate::proxy::resolve(&self.proxy, secure, host, port)? else {
+            return Ok((direct, None));
+        };
+        let proxied = self.proxied[usize::from(secure)].get_or_try_build(|inherited| {
+            let config = match inherited {
+                Some(agent) => agent.config().clone(),
+                // The direct agent's TLS settings, so both verify alike.
+                None => agent_config(
+                    direct.config().tls_config().clone(),
+                    self.timeout,
+                    Some(ureq_proxy(&endpoint)?),
+                ),
+            };
+            Ok::<_, MarketDataError>(ureq::Agent::new_with_config(config))
+        })?;
+        Ok((proxied, Some(endpoint)))
     }
 
     /// Override the base URL (useful for testing or custom endpoints).
@@ -570,6 +711,8 @@ impl Clone for RestClient {
             retry_policy: self.retry_policy,
             config_error: self.config_error.clone(),
             proxy: self.proxy.clone(),
+            proxied: Arc::clone(&self.proxied),
+            timeout: self.timeout,
         }
     }
 }

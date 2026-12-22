@@ -115,6 +115,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `asyncio.Future`, which is what they return, instead of as coroutines. It
   can be awaited and gathered, but `asyncio.create_task()` does not take it
   (#415).
+- **Rust**: `connect_timeout` of the sync WebSocket client covers TLS and the
+  upgrade too, and `disconnect()` aborts them. A server or proxy that went
+  silent after accepting the connection blocked `connect()` for good (#418).
+- **All languages**: REST no longer sends the API key, bearer token or SDK
+  token along a redirect to another scheme, host or port (the same host from
+  `http` to `https` on the default ports excepted). API keys and SDK tokens
+  went to any host a redirect named. Only 301, 302, 303, 307 and 308 are
+  followed now; any other 3xx response is an `ApiError` (#421).
 - **Rust**: `RetryPolicy` also covers a connection that times out or is lost
   while the response body is being read (#400).
 - **Python**: a program that exits with REST `_async` calls still pending no
