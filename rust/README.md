@@ -482,6 +482,9 @@ Retries only errors classified by `MarketDataError::is_retryable()`
 (HTTP 429, HTTP 5xx, transport timeouts, connection errors). Exhausted
 retries return the last error verbatim.
 
+A connection that times out or is lost while the response body is being read
+is retried too.
+
 Separately from `RetryPolicy`, a GET whose connection the server closes
 before a full response header arrives — typically a pooled keep-alive
 connection that hit the server's idle timeout — is sent once more

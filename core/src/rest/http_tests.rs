@@ -278,8 +278,16 @@ fn cut_server(response: Vec<u8>, hold: Duration) -> (String, Arc<Mutex<usize>>) 
         for mut stream in listener.incoming().flatten() {
             let (response, seen) = (response.clone(), seen.clone());
             thread::spawn(move || {
+                // Read the whole request: closing with unread data resets
+                // the connection instead of ending it.
+                let mut request = Vec::new();
                 let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf);
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
                 let first = {
                     let mut n = seen.lock().unwrap();
                     *n += 1;

@@ -10,10 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - **All languages**: a REST request whose connection times out or is lost
-  while the response body is being read now fails with the timeout (3001) or
+  while a successful response's body is being read now fails with the timeout (3001) or
   connection (2001) error, `source_kind` `network`, as `docs/errors.md` says.
   It was 9999 / `client`. Code that handled 9999 for this must handle the
-  network errors instead; a body that is not valid gzip or JSON is still 9999
+  network errors instead; a body that is corrupt gzip or not valid JSON is still 9999
   (#400).
 - **C#**: `new RestClient(RestClientOptions)` throws `MarketDataException` for
   a rejected option such as a `BaseUrl` that includes the version, like every
