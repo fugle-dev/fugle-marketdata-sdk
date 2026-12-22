@@ -90,7 +90,10 @@ ws.stock.on('error', (err) => {
 
 async function main() {
   // Connect: resolves with the server's authenticated data, or rejects with
-  // the server's data object when the credentials are rejected
+  // the server's data object when the credentials are rejected. By then the
+  // `authenticated` listeners have run and the server's authenticated frame
+  // has reached the `message` listeners, in that order — unless the message
+  // buffer dropped that frame (reported through `messagesDropped`).
   await ws.stock.connect();
   ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
 
@@ -195,6 +198,13 @@ out, the server's `data` object when the credentials are rejected — so give
 it a `.catch`. The same applies when the restored connection is lost again
 before `connect()` settles and the reconnect that follows does not come back
 (#273).
+
+Like the `connect()` that opened the connection, one waiting for a reconnect
+resolves after the reconnect's `authenticated` event and authenticated frame
+have reached their listeners (#381). One called after the reconnect has
+authenticated but before its `authenticated` event has been delivered (from a
+`disconnect` listener, say) resolves at once instead, in no set order with
+those two.
 
 Reconnect code that first calls `disconnect()` — `disconnect()` then
 `connect()` some time after a `disconnect` event — does not mix with

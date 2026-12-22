@@ -68,6 +68,7 @@ fn json_to_napi(env: sys::napi_env, value: serde_json::Value) -> napi::Result<sy
 }
 
 use napi_derive::napi;
+use std::cell::RefCell;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU8, Ordering}};
 use std::thread;
@@ -650,15 +651,51 @@ fn decide(decision: &AtomicU8, to: u8) -> bool {
 /// read on the JS thread when connecting. Debug builds only.
 #[cfg(debug_assertions)]
 fn test_delay_after_connect() -> Option<Duration> {
-    std::env::var("FUGLE_MARKETDATA_TEST_DELAY_AFTER_CONNECT_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .map(Duration::from_millis)
+    test_delay("FUGLE_MARKETDATA_TEST_DELAY_AFTER_CONNECT_MS")
 }
 
 #[cfg(not(debug_assertions))]
 fn test_delay_after_connect() -> Option<Duration> {
     None
+}
+
+/// Test-only delay on the stream reader after it handles `Authenticated`,
+/// before it reads the `authenticated` frame that follows (#381):
+/// `FUGLE_MARKETDATA_TEST_DELAY_AFTER_AUTH_MS`. Unlike the other test
+/// settings it is read on the worker thread, when the reader starts, not on
+/// the JS thread when connecting: set it in the environment the process
+/// starts with (a test's child process). Debug builds only.
+#[cfg(debug_assertions)]
+fn test_delay_after_auth() -> Option<Duration> {
+    test_delay("FUGLE_MARKETDATA_TEST_DELAY_AFTER_AUTH_MS")
+}
+
+#[cfg(not(debug_assertions))]
+fn test_delay_after_auth() -> Option<Duration> {
+    None
+}
+
+/// Test-only delay in a panic's report before it takes the authentication
+/// decision (#386): `FUGLE_MARKETDATA_TEST_DELAY_BEFORE_PANIC_DECISION_MS`.
+/// Unlike the other test settings it is read on the thread that panicked, not
+/// on the JS thread when connecting: set it in the environment the process
+/// starts with (a test's child process). Debug builds only.
+#[cfg(debug_assertions)]
+fn test_delay_before_panic_decision() -> Option<Duration> {
+    test_delay("FUGLE_MARKETDATA_TEST_DELAY_BEFORE_PANIC_DECISION_MS")
+}
+
+#[cfg(not(debug_assertions))]
+fn test_delay_before_panic_decision() -> Option<Duration> {
+    None
+}
+
+#[cfg(debug_assertions)]
+fn test_delay(var: &str) -> Option<Duration> {
+    std::env::var(var)
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis)
 }
 
 /// Settle every pending `connect()` with `outcome`. An outcome other than
@@ -3398,7 +3435,12 @@ impl FutOptWebSocketClient {
 /// The first authentication outcome settles `connect()`: `Authenticated`
 /// resolves with the server's `data`, `Unauthenticated` rejects with it, and
 /// an `Error` before either rejects with that error's `MarketDataError` — each
-/// after its listener has run (see [`fire_and_settle`]).
+/// after its listener has run (see [`fire_and_settle`]). `Authenticated`
+/// settles it only once the server's `authenticated` frame has been queued
+/// for `message` as well (#381), as 1.x had delivered that frame to `message`
+/// by the time `connect()` resolved: core queues the frames the handshake
+/// read, that one last, together with `Authenticated`. It settles before the
+/// next event, and once nothing more is queued if the frame was dropped.
 ///
 /// A `connect()` that joined an automatic reconnect (#230) is settled the same
 /// way by the reconnect's `Authenticated` or `Unauthenticated`, but not by an
@@ -3426,35 +3468,68 @@ fn spawn_stream_reader(
 ) {
     use marketdata_core::websocket::{ConnectionEvent, StreamItem};
 
+    let delay_after_auth = test_delay_after_auth();
     std::thread::spawn(move || {
         // How a `connect()` still waiting when the stream closes settles
         // (#230): the reconnect's end if it gave up, else as aborted.
         let mut fallback = AuthOutcome::Failed(connect_aborted());
+        // An `Authenticated` whose settlement waits for its `authenticated`
+        // frame to be queued for `message` (#381): the frame, and the outcome.
+        let pending: RefCell<Option<(String, AuthOutcome)>> = RefCell::new(None);
+        let settle_pending = || {
+            let taken = pending.borrow_mut().take();
+            if let Some((_, outcome)) = taken {
+                let auth = Arc::clone(&auth);
+                sink.after_queued(move || settle(&auth, outcome));
+            }
+        };
         let run = || {
             let mut reported = false;
             loop {
                 // A slow `message` listener holds the reader here, leaving the
                 // backlog to core's queue (#46).
                 sink.wait_for_room();
-                let Ok(item) = stream.receive() else { break };
+                let next = if pending.borrow().is_some() {
+                    // Whatever core queued with `Authenticated` is here
+                    // already; nothing queued means the frame was dropped.
+                    match stream.try_receive() {
+                        Some(item) => Ok(item),
+                        None => {
+                            settle_pending();
+                            stream.receive()
+                        }
+                    }
+                } else {
+                    stream.receive()
+                };
+                let Ok(item) = next else { break };
                 let event = match item {
                     StreamItem::Event(event) => event,
                     StreamItem::Message(message) => {
                         if reported {
+                            let auth_frame = pending
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|(frame, _)| *frame == message.raw);
                             // The frame verbatim: re-serializing the routing
                             // struct would drop unknown fields and emit nulls
                             // for the ones the server omitted.
                             sink.emit_message(message.raw);
+                            if auth_frame {
+                                settle_pending();
+                            }
                         }
                         continue;
                     }
                     _ => continue,
                 };
+                // Settled ahead of any event that follows (#381).
+                settle_pending();
                 match event {
                     ConnectionEvent::Connected => {
                         sink.emit("connect", EventArgs::None);
                     }
-                    ConnectionEvent::Authenticated { data, .. } => {
+                    ConnectionEvent::Authenticated { data, frame } => {
                         inject_test_panic(test_panic.as_deref(), "ws_events");
                         // The initial authentication: decide, atomically with the
                         // worker's abort, whether it is reported (#44).
@@ -3475,14 +3550,17 @@ fn spawn_stream_reader(
                         }
                         reported = true;
                         lock_auth(&auth).last_auth = Some(data.clone());
-                        fire_and_settle(
-                            &sink,
-                            "authenticated",
-                            EventArgs::Json(data.clone()),
-                            &auth,
-                            AuthOutcome::Authenticated(data),
-                            None,
-                        );
+                        // As `fire_and_settle`, but settled once the frame is
+                        // queued for `message` too (#381).
+                        sink.emit("authenticated", EventArgs::Json(data.clone()));
+                        let no_frame = frame.is_empty();
+                        *pending.borrow_mut() = Some((frame, AuthOutcome::Authenticated(data)));
+                        if no_frame {
+                            settle_pending();
+                        }
+                        if let Some(delay) = delay_after_auth {
+                            thread::sleep(delay);
+                        }
                     }
                     ConnectionEvent::Unauthenticated { data, .. } => {
                         reported = false;
@@ -3583,7 +3661,11 @@ fn spawn_stream_reader(
                 }
             }
         };
-        if let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(run)) {
+        let result = std::panic::catch_unwind(AssertUnwindSafe(run));
+        // An `authenticated` already queued still resolves `connect()`, before
+        // a panic's `error` (#381, #386).
+        settle_pending();
+        if let Err(payload) = result {
             report_panic(
                 &PanicContext {
                     sink: &sink,
@@ -3629,7 +3711,8 @@ struct PanicContext<'a> {
 ///
 /// Both events go through the [`EventSink`], so each carries a keep-alive
 /// clone and is delivered before the process may exit (#30). `ending` is set
-/// first, so connect() may be called again from either listener (#44).
+/// before either listener runs, so connect() may be called again from it
+/// (#44) — but only once the authentication decision is taken (#386).
 fn report_panic(ctx: &PanicContext<'_>, thread: &str, payload: &(dyn std::any::Any + Send)) {
     let detail = payload
         .downcast_ref::<&str>()
@@ -3638,18 +3721,27 @@ fn report_panic(ctx: &PanicContext<'_>, thread: &str, payload: &(dyn std::any::A
         .unwrap_or_else(|| "unknown panic".to_string());
     let reason = format!("WebSocket {} thread panicked: {}", thread, detail);
 
-    ctx.ending.store(true, Ordering::SeqCst);
     // The other thread already reported this connection's end.
     if ctx.reported.swap(true, Ordering::SeqCst) {
+        ctx.ending.store(true, Ordering::SeqCst);
         return;
     }
 
     let info = ErrorInfo::new(error_code::THREAD_PANIC, ErrorKind::Protocol, reason.clone());
     let error = EventArgs::Error(info.clone());
+    if let Some(delay) = test_delay_before_panic_decision() {
+        thread::sleep(delay);
+    }
     // Reject connect() only if its authentication has not been reported yet,
     // taking that decision so it will not be (#44); once `authenticated` has
     // fired, connect() resolves and this is a disconnect like any other.
-    if decide(ctx.decision, AUTH_ABORTED) {
+    //
+    // Decided before `ending` is set (#386): a worker that sees `ending` once
+    // core has authenticated takes the decision to abort, and would reject
+    // connect() as aborted (2010) instead of with this panic.
+    let aborted = decide(ctx.decision, AUTH_ABORTED);
+    ctx.ending.store(true, Ordering::SeqCst);
+    if aborted {
         fire_and_settle(
             ctx.sink,
             "error",

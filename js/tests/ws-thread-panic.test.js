@@ -40,11 +40,11 @@ function closeServer(wss) {
  * resolve with the object it prints on its `RESULT ` line (killed after
  * `timeoutMs`).
  */
-function runChild(script, { url, site, timeoutMs = 10000 }) {
+function runChild(script, { url, site, env = {}, timeoutMs = 10000 }) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['-e', script], {
       cwd: PKG,
-      env: { ...process.env, URL: url, FUGLE_MARKETDATA_TEST_PANIC: site },
+      env: { ...process.env, ...env, URL: url, FUGLE_MARKETDATA_TEST_PANIC: site },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -219,5 +219,36 @@ describe.each(PRODUCTS)('%s thread panic supervision (#25)', (product, subscript
     expect(events.disconnect).toEqual([]);
     expect(afterPanic).toEqual({ isConnected: false, isClosed: true });
     expect(reconnected).toBe(true);
+  });
+
+  test('an event thread panic rejects connect() with the panic even when the worker checks for an abort meanwhile (#386)', async () => {
+    // Core has authenticated: the worker waits 200 ms before it checks whether
+    // to abort, and the panic's report waits 600 ms before it takes the
+    // authentication decision, so the worker checks in between.
+    const run = await runChild(
+      `${PRELUDE}
+      (async () => {
+        const ws = new WebSocketClient({ apiKey: 'test-key', baseUrl: process.env.URL })[${JSON.stringify(product)}];
+        const events = record(ws);
+        const rejection = await ws.connect().then(() => null, (reason) => describeError(reason));
+        await sleep(300);
+        console.log('RESULT ' + JSON.stringify({ rejection, errors: events.error.length }));
+      })();
+    `,
+      {
+        url,
+        site: 'ws_events',
+        env: {
+          FUGLE_MARKETDATA_TEST_DELAY_AFTER_CONNECT_MS: '200',
+          FUGLE_MARKETDATA_TEST_DELAY_BEFORE_PANIC_DECISION_MS: '600',
+        },
+      },
+    );
+
+    expect({ code: run.code, stderr: run.stderr }).toMatchObject({ code: 0 });
+    const { rejection, errors } = run.result;
+    expect(rejection).toMatchObject({ isError: true, code: -1, sourceKind: 'protocol' });
+    expect(rejection.message).toMatch(/^WebSocket event thread panicked: injected test panic at ws_events/);
+    expect(errors).toBe(1);
   });
 });

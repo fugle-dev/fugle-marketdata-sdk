@@ -658,6 +658,15 @@ so 1.x listeners work unchanged:
 | `disconnect` | `{ code, reason, intent, willReconnect }` (`code` is `null` when the connection ended without one; `intent` and `willReconnect` are new in 3.0, see §5 — 1.x listeners that destructure `{ code, reason }` are unaffected) |
 | `ping(params)` | `params` sent as the frame's `data` |
 
+The server's `authenticated` frame reaches `message` after the
+`authenticated` event, where 1.x delivered it to `message` first; as in 1.x,
+both have reached their listeners when the `connect()` that opened the
+connection resolves (#381), and so has a `connect()` waiting for an automatic
+reconnect (§11) when it resolves. The exception is a `connect()` called after
+the reconnect has authenticated but before its `authenticated` event has been
+delivered (from a `disconnect` listener, say): it resolves at once, in no set
+order with those two.
+
 Listeners are kept as the 1.x `EventEmitter` kept them (#307): each `on()`
 (or `addListener()`) adds one, every listener of an event is called in
 registration order with `this` set to the client, and `once`, `off` /
