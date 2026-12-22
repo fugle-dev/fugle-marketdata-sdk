@@ -403,11 +403,24 @@ interface RestClientOptions {
   apiKey?: string;        // API key for authentication
   bearerToken?: string;   // Bearer token for authentication
   sdkToken?: string;      // SDK token for authentication
-  baseUrl?: string;       // Override base URL (optional)
+  baseUrl?: string;       // Host and path prefix, no version segment (optional)
 }
 ```
 
 Exactly one of `apiKey`, `bearerToken`, or `sdkToken` must be provided. An empty or whitespace-only value counts as not provided; otherwise the constructor throws an error with `code` 1004.
+
+`baseUrl` replaces the host and path prefix (default
+`https://api.fugle.tw/marketdata`) and nothing else: the SDK appends the
+version segment, `v1.0` for REST, which has no option to choose another. A
+`baseUrl` that ends in a version segment (`.../v1.0`) throws an error with
+`code` 1004. 1.5 and later refused it too; 1.4 required it, see
+[MIGRATION.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10).
+
+```javascript
+const client = new RestClient({ apiKey: 'your-api-key', baseUrl: 'https://api.example.com/marketdata' });
+client.baseUrl;        // 'https://api.example.com/marketdata/v1.0'
+client.stock.baseUrl;  // 'https://api.example.com/marketdata/v1.0/stock'
+```
 
 ### WebSocketClient
 
@@ -443,7 +456,7 @@ interface WebSocketClientOptions {
   apiKey?: string;                     // API key for authentication
   bearerToken?: string;                // Bearer token for authentication
   sdkToken?: string;                   // SDK token for authentication
-  baseUrl?: string;                    // Override base URL (optional)
+  baseUrl?: string;                    // Host and path prefix, no version segment (optional)
   version?: { stock?: 'v1.0'; futopt?: 'v1.0' | 'v1.1' }; // Per-product streaming version (default: latest)
   reconnect?: ReconnectOptions;        // Reconnection configuration (optional)
   healthCheck?: HealthCheckOptions;    // Health check configuration (optional)
@@ -462,6 +475,22 @@ key set to `undefined` or `null` counts as not given (`version: null`
 throws).
 `RestClient` accepts these WebSocket-only keys and ignores them, so one
 options object can build both clients.
+
+As for `RestClient`, `baseUrl` is the host and path prefix (default
+`wss://api.fugle.tw/marketdata`) without a version segment; one that ends in
+`.../v1.0` throws an error with `code` 1004. The version comes from
+`version` instead, per product; futopt defaults to `v1.1`, which adds
+trial-matching (試撮) frames, and `version: { futopt: 'v1.0' }` keeps the
+frames 1.4 delivered.
+
+```javascript
+const ws = new WebSocketClient({
+  apiKey: 'your-api-key',
+  baseUrl: 'wss://api.example.com/marketdata',
+  version: { futopt: 'v1.0' },
+});
+ws.futopt.url; // 'wss://api.example.com/marketdata/v1.0/futopt/streaming'
+```
 
 ## Error Handling
 
@@ -520,7 +549,7 @@ const client = new RestClient({
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
 const insecureClient = new RestClient({
   apiKey: 'your-api-key',
-  baseUrl: 'wss://192.0.2.1/v1.0',
+  baseUrl: 'https://192.0.2.1',
   tlsAcceptInvalidCerts: true,
 });
 ```

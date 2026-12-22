@@ -59,6 +59,14 @@ edited by the script; it only tells you which generator to run.
   `PUBLISH_NUGET`, `PUBLISH_GO` and `PUBLISH_JAVA`, each set to `true`. A tag
   with no registry enabled fails early. Release notes and **Verify Release**
   only cover the enabled registries.
+- The pull requests the GitHub Release lists start at the highest published
+  Release below the version (`scripts/previous-release-tag.py`): an rc lists
+  what merged since the previous rc, a stable version what merged since its
+  last rc. A tag whose Release was never created is skipped, so its pull
+  requests appear in the next Release. The **Resolve versions** summary of a
+  rehearsal shows the range. Push the next tag only after the previous tag's
+  Release exists: otherwise the next Release starts from an earlier one and
+  lists the previous tag's pull requests again.
 - To publish a registry that was disabled when a version was tagged, enable it
   and re-run **all jobs** of that tag's **Release** run (`gh run rerun
   <run-id>`). The variables are read once, by the first job, so re-running

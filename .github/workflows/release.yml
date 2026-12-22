@@ -66,6 +66,7 @@ jobs:
       rust_version: ${{ steps.v.outputs.rust_version }}
       channel: ${{ steps.v.outputs.channel }}
       npm_tag: ${{ steps.v.outputs.npm_tag }}
+      previous_tag: ${{ steps.notes.outputs.previous_tag }}
       dry_run: ${{ steps.mode.outputs.dry_run }}
       publish_pypi: ${{ steps.registries.outputs.pypi }}
       publish_npm: ${{ steps.registries.outputs.npm }}
@@ -97,6 +98,28 @@ jobs:
             TAG="$GITHUB_REF"
           fi
           python3 scripts/release-versions.py resolve --tag "$TAG" --github-output "$GITHUB_OUTPUT"
+
+      # Where the Release's generated notes start: the highest published
+      # Release below this version. Left to GitHub, rc.8 through rc.16 all
+      # started from rc.7 (#356). Runs in a rehearsal too, so its summary
+      # shows the range the real release will list.
+      - id: notes
+        # `shell: bash` adds pipefail, so a failed `gh api` fails the step
+        # instead of leaving the choice to GitHub.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.v.outputs.version }}
+        run: |
+          PREV=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                   --jq '.[] | select(.draft | not) | .tag_name' \
+                 | python3 scripts/previous-release-tag.py --tag "$TAG")
+          echo "previous_tag=$PREV" >> "$GITHUB_OUTPUT"
+          if [[ -n "$PREV" ]]; then
+            echo "Release notes: pull requests from $PREV to $TAG." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::No published Release below $TAG; GitHub will choose where the generated notes start."
+          fi
 
       - id: registries
         env:
@@ -452,7 +475,7 @@ jobs:
             cat > "$stage/README.md" <<EOF
           # fugle-marketdata-cpp ${VERSION} / ${rid}
 
-          See docs/INSTALL.md#c for full setup. TL;DR:
+          See docs/INSTALL.md#c-1 for full setup. TL;DR:
 
               c++ -std=c++20 -Iinclude \\
                   include/marketdata_uniffi.cpp my_app.cpp \\
@@ -625,7 +648,7 @@ jobs:
           | Language | Package | Version | Install |
           |---|---|---|---|
           ${ROWS}
-          | C++ | tarballs attached below | ${UNIFFI} | see [docs/INSTALL.md](https://github.com/${REPO}/blob/${SHA}/docs/INSTALL.md#c) |
+          | C++ | tarballs attached below | ${UNIFFI} | see [docs/INSTALL.md](https://github.com/${REPO}/blob/${SHA}/docs/INSTALL.md#c-1) |
 
           Built against Rust core \`fugle-marketdata-core\` ${RUST}. Rust crates are released separately on crates.io.
 
@@ -638,6 +661,8 @@ jobs:
         with:
           body_path: notes.md
           generate_release_notes: true
+          # Empty when resolve found no earlier Release: GitHub chooses.
+          previous_tag: ${{ needs.resolve.outputs.previous_tag }}
           prerelease: ${{ needs.resolve.outputs.channel == 'prerelease' }}
           make_latest: ${{ needs.resolve.outputs.channel == 'stable' }}
           files: release-assets/*

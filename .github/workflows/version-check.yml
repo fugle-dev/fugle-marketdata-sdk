@@ -27,6 +27,11 @@ jobs:
       - name: Test release-versions.py
         run: python3 scripts/test_release_versions.py
 
+      # The script release.yml uses to pick where the Release's generated
+      # notes start (#356).
+      - name: Test previous-release-tag.py
+        run: python3 scripts/test_previous_release_tag.py
+
       - name: Check bindings / rust / uniffi tracks
         run: python3 scripts/release-versions.py check | tee -a "$GITHUB_STEP_SUMMARY"
 
