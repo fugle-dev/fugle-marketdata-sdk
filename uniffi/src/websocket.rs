@@ -36,6 +36,7 @@ use marketdata_core::aio::admission::{admit, Admission, ConnectGate, Delivered, 
 use marketdata_core::aio::WebSocketClient as CoreWebSocketClient;
 use marketdata_core::websocket::{ConnectionEvent, StreamItem, StreamReceiver};
 use marketdata_core::AuthRequest;
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -1006,7 +1007,7 @@ impl WebSocketClient {
     /// `connect_sync` needs the path, so the C++ build has no other caller.
     #[cfg(any(not(feature = "cpp"), test))]
     async fn connect_impl(&self) -> Result<(), MarketDataError> {
-        self.connect_with_path().await.1
+        self.connect_with_path().await.1.map(drop)
     }
 
     /// [`connect_impl`](Self::connect_impl), and whether it opened a
@@ -1026,7 +1027,11 @@ impl WebSocketClient {
     /// without the reconnect giving up, or core has no reconnect under way
     /// (`ConnectionError`) — claims the gate and opens a new connection in
     /// place of that one.
-    async fn connect_with_path(&self) -> (ConnectPath, Result<(), MarketDataError>) {
+    ///
+    /// The `Ok` of an opened connection carries what holds its
+    /// `on_authenticated` back, for the caller to drop once the listener may
+    /// use the connection (#405).
+    async fn connect_with_path(&self) -> (ConnectPath, Result<Option<ReleaseAuthenticated>, MarketDataError>) {
         use marketdata_core::MarketDataError as CoreError;
         // Read before the first await, as in `disconnect_impl`.
         let caller = std::thread::current().id();
@@ -1035,9 +1040,9 @@ impl WebSocketClient {
                 let result = self.open_connection(caller).await;
                 // Held until the fresh connect ends.
                 drop(claim);
-                (ConnectPath::Opened, result)
+                (ConnectPath::Opened, result.map(Some))
             }
-            Ok(Admission::Joined) => (ConnectPath::Joined, Ok(())),
+            Ok(Admission::Joined) => (ConnectPath::Joined, Ok(None)),
             Err(e @ CoreError::AlreadyConnected) => (ConnectPath::Refused, Err(e.into())),
             // What the wait on the reconnect ended in.
             Err(e) => (ConnectPath::Joined, Err(e.into())),
@@ -1076,7 +1081,10 @@ impl WebSocketClient {
 
     /// Open, authenticate and store a new connection, for a `connect()` that
     /// holds the connect gate and was first polled on `caller`.
-    async fn open_connection(&self, caller: std::thread::ThreadId) -> Result<(), MarketDataError> {
+    async fn open_connection(
+        &self,
+        caller: std::thread::ThreadId,
+    ) -> Result<ReleaseAuthenticated, MarketDataError> {
         let mut config = self.endpoint_config()?;
         // Apply TLS customization if provided (custom CA / accept_invalid_certs).
         if let Some(ref tls) = self.tls_config {
@@ -1135,6 +1143,7 @@ impl WebSocketClient {
         // previous connection never sees a later connection's flag.
         let stopping = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
+        let (release_authenticated, released) = std::sync::mpsc::channel();
         let reader = spawn_stream_reader(
             core_ws.stream_receiver(),
             Arc::clone(&self.listener),
@@ -1142,6 +1151,7 @@ impl WebSocketClient {
             delivered.clone(),
             Arc::clone(&self.callback_failures),
             Arc::clone(&self.last_disconnect),
+            released,
         );
         {
             // A `disconnect()` from here on is for this connection: it has a
@@ -1154,6 +1164,8 @@ impl WebSocketClient {
 
         // Connect to server
         let connected = core_ws.connect().await;
+        #[cfg(test)]
+        run_after_connected();
         let connection = Connection { ws: Arc::new(core_ws), stopping, reader, delivered };
 
         // Stored in one step, or given up in one step: a `disconnect()` that
@@ -1181,12 +1193,14 @@ impl WebSocketClient {
         connected?;
         if cancelled {
             // The same close as `disconnect()`, so `on_disconnected` is
-            // delivered and the reader ends.
+            // delivered and the reader ends. `close` waits for that reader, so
+            // it is released first (#405).
+            drop(release_authenticated);
             self.close(connection, caller).await;
             return Err(marketdata_core::MarketDataError::ConnectionAborted.into());
         }
 
-        Ok(())
+        Ok(release_authenticated)
     }
 
     /// Close `connection` and wait for its listener calls, unless `caller` is
@@ -1481,13 +1495,16 @@ impl WebSocketClient {
         // the live connection — leaves that connection's runtime in place;
         // replacing it would abort that connection's tasks (#119, #230).
         if path != ConnectPath::Opened {
-            return result;
+            return result.map(drop);
         }
+        #[cfg(test)]
+        run_after_connected();
         // Store runtime to keep background tasks alive
         if let Ok(mut guard) = self.sync_runtime.lock() {
             *guard = Some(rt);
         }
-        result
+        // Only now, so `on_authenticated` can call the `*_sync` methods (#405).
+        result.map(drop)
     }
 
     /// Subscribe to a channel for one or more symbols (blocking).
@@ -1593,6 +1610,17 @@ impl WebSocketClient {
     }
 }
 
+/// Held by a `connect()` until it has stored its connection (and
+/// `connect_sync` its runtime) or given it up; dropping it lets the stream
+/// reader call `on_authenticated`, so the listener finds the connection there
+/// (#405). Nothing is ever sent: however the connect is left, a cancellation
+/// or a panic included, the drop releases. Drop it before anything that waits
+/// for the reader.
+type ReleaseAuthenticated = std::sync::mpsc::Sender<Infallible>;
+
+/// The stream reader's end of a [`ReleaseAuthenticated`].
+type AuthenticatedReleased = std::sync::mpsc::Receiver<Infallible>;
+
 /// Spawn the thread that forwards core's stream to the listener.
 ///
 /// Messages are forwarded only while the connection that produced them is
@@ -1605,6 +1633,9 @@ impl WebSocketClient {
 /// closes, which covers a failed `connect()` (it drops every sender without
 /// a terminal event). A `disconnect()` issued mid-reconnect ends with core's
 /// final `Disconnected { intent: Client, will_reconnect: false }` (#98).
+///
+/// The first `Authenticated` waits for `released` (#405); later ones, of
+/// reconnects, do not.
 fn spawn_stream_reader(
     stream: Arc<StreamReceiver>,
     listener: Arc<dyn WebSocketListener>,
@@ -1612,6 +1643,7 @@ fn spawn_stream_reader(
     delivered: Delivered,
     callback_failures: CallbackFailures,
     last_disconnect: LastDisconnect,
+    released: AuthenticatedReleased,
 ) -> Option<StreamReader> {
     let (running, finished) = tokio::sync::watch::channel(());
     let handle = std::thread::Builder::new()
@@ -1620,6 +1652,7 @@ fn spawn_stream_reader(
             // Dropped when the thread ends, however it ends.
             let _running = running;
             let mut authenticated = false;
+            let mut released = Some(released);
             let mut calls = ListenerCalls::new(listener.as_ref(), callback_failures);
             while let Ok(item) = stream.receive() {
                 match item {
@@ -1636,6 +1669,12 @@ fn spawn_stream_reader(
                             _ => {}
                         }
                         delivered.observe(&event);
+                        if matches!(event, ConnectionEvent::Authenticated { .. }) {
+                            if let Some(released) = released.take() {
+                                // Only ever the sender's drop.
+                                let _ = released.recv();
+                            }
+                        }
                         if !forward_event(event, &mut calls, &last_disconnect) {
                             break;
                         }
@@ -1861,6 +1900,22 @@ fn run_after_nothing_to_close() {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Run by a `connect()` polled on this thread once core's `connect()` has
+    /// returned, and by `connect_sync()` before it stores its runtime, so a
+    /// test can widen what `on_authenticated` must not fall into (#405).
+    static AFTER_CONNECTED: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+fn run_after_connected() {
+    if let Some(hook) = AFTER_CONNECTED.with(|hook| hook.borrow().clone()) {
+        hook();
+    }
+}
+
 /// `Null` means the frame carried no `data`.
 fn json_or_none(data: serde_json::Value) -> Option<String> {
     (!data.is_null()).then(|| data.to_string())
@@ -1960,6 +2015,11 @@ mod tests {
         disconnect_on_message: std::sync::atomic::AtomicBool,
         /// `on_authenticated` does the same, during the handshake.
         disconnect_on_authenticated: std::sync::atomic::AtomicBool,
+        /// `on_authenticated` subscribes on `client` and records the result.
+        subscribe_on_authenticated: std::sync::atomic::AtomicBool,
+        /// The same with `subscribe_sync` (C++ sync API only).
+        #[cfg(feature = "cpp")]
+        subscribe_sync_on_authenticated: std::sync::atomic::AtomicBool,
         /// The next `on_disconnected` calls `connect()` on `client`, blocking
         /// until it returns, and records `connect(ok)` or `connect(<code>)`.
         connect_on_disconnect: std::sync::atomic::AtomicBool,
@@ -1993,6 +2053,9 @@ mod tests {
                 disconnected_entered: std::sync::atomic::AtomicBool::new(false),
                 disconnect_on_message: std::sync::atomic::AtomicBool::new(false),
                 disconnect_on_authenticated: std::sync::atomic::AtomicBool::new(false),
+                subscribe_on_authenticated: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(feature = "cpp")]
+                subscribe_sync_on_authenticated: std::sync::atomic::AtomicBool::new(false),
                 connect_on_disconnect: std::sync::atomic::AtomicBool::new(false),
                 connected_delay_ms: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "cpp")]
@@ -2017,6 +2080,22 @@ mod tests {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(client.disconnect_impl());
             self.record("disconnect returned".to_string());
+        }
+
+        /// Subscribe on `client` from the callback this runs in.
+        fn subscribe_here(&self) {
+            let client = self.client.get().and_then(std::sync::Weak::upgrade).expect("client");
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let sub = client.subscription("trades", vec!["2330".to_string()], None).expect("subscription");
+            let result = rt.block_on(client.subscribe_impl(sub));
+            self.record_subscribe(result);
+        }
+
+        fn record_subscribe(&self, result: Result<(), MarketDataError>) {
+            self.record(match result {
+                Ok(()) => "subscribe(ok)".to_string(),
+                Err(e) => format!("subscribe({e})"),
+            });
         }
 
         /// `connect()` on `client` from the callback this runs in, the way a
@@ -2085,6 +2164,15 @@ mod tests {
 
         fn on_authenticated(&self, data_json: Option<String>) {
             self.record(format!("authenticated({data_json:?})"));
+            if self.subscribe_on_authenticated.swap(false, Ordering::SeqCst) {
+                self.subscribe_here();
+            }
+            #[cfg(feature = "cpp")]
+            if self.subscribe_sync_on_authenticated.swap(false, Ordering::SeqCst) {
+                let client = self.client.get().and_then(std::sync::Weak::upgrade).expect("client");
+                let result = client.subscribe_sync("trades".to_string(), vec!["2330".to_string()], None);
+                self.record_subscribe(result);
+            }
             if self.disconnect_on_authenticated.swap(false, Ordering::SeqCst) {
                 self.disconnect_here();
             }
@@ -3968,6 +4056,113 @@ mod tests {
             .expect("connect() returned")
             .expect("connect() started after disconnect() is not cancelled by it");
         assert!(stored);
+    }
+
+    /// Widen the gap between core authenticating and `connect()` handing the
+    /// connection over, on the calling thread.
+    fn delay_after_connected() {
+        AFTER_CONNECTED.with(|hook| {
+            *hook.borrow_mut() = Some(std::rc::Rc::new(|| {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }));
+        });
+    }
+
+    fn subscribe_outcomes(listener: &TestListener) -> Vec<String> {
+        listener.events().into_iter().filter(|e| e.starts_with("subscribe(")).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn on_authenticated_can_subscribe() {
+        for endpoint in [WebSocketEndpoint::Stock, WebSocketEndpoint::FutOpt] {
+            let server = MockWsServer::start().await;
+            let listener = Arc::new(TestListener::new());
+            listener.subscribe_on_authenticated.store(true, Ordering::SeqCst);
+            let client = mock_client_for(&server, Arc::clone(&listener), endpoint, None);
+            let _ = listener.client.set(Arc::downgrade(&client));
+
+            delay_after_connected();
+            client.connect_impl().await.expect("connect");
+            listener.wait_authenticated(1).await;
+            assert_eq!(subscribe_outcomes(&listener), ["subscribe(ok)"]);
+            client.disconnect_impl().await;
+        }
+    }
+
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn on_authenticated_of_connect_sync_can_subscribe_sync() {
+        let server_rt = tokio::runtime::Runtime::new().unwrap();
+        let server = server_rt.block_on(MockWsServer::start());
+        let listener = Arc::new(TestListener::new());
+        listener.subscribe_sync_on_authenticated.store(true, Ordering::SeqCst);
+        let client = mock_client(&server, Arc::clone(&listener), None);
+        let _ = listener.client.set(Arc::downgrade(&client));
+
+        delay_after_connected();
+        client.connect_sync().expect("connect_sync");
+        server_rt.block_on(listener.wait_authenticated(1));
+        assert_eq!(subscribe_outcomes(&listener), ["subscribe(ok)"]);
+        client.disconnect_sync();
+    }
+
+    /// A `disconnect()` between core authenticating and `connect()` storing
+    /// the connection waits for the reader, which waits for `connect()`:
+    /// that has to release it before closing (#405).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn disconnect_before_the_connection_is_stored_does_not_hang() {
+        let server = MockWsServer::start().await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), None);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let hook = {
+            let client = Arc::clone(&client);
+            move || {
+                let done_tx = done_tx.clone();
+                std::thread::spawn({
+                    let client = Arc::clone(&client);
+                    move || {
+                        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                        rt.block_on(client.disconnect_impl());
+                        let _ = done_tx.send(());
+                    }
+                });
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while !lock_connection(&client.connection).disconnect_requested {
+                    assert!(std::time::Instant::now() < deadline, "disconnect() did not start");
+                    std::thread::yield_now();
+                }
+            }
+        };
+        AFTER_CONNECTED.with(|slot| *slot.borrow_mut() = Some(std::rc::Rc::new(hook)));
+
+        let error = tokio::time::timeout(std::time::Duration::from_secs(10), client.connect_impl())
+            .await
+            .expect("connect() returned")
+            .expect_err("connect() cancelled by disconnect()");
+        assert_client_closed(error);
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("disconnect() returned");
+        assert_eq!(listener.events().last().map(String::as_str), Some("disconnected(false)"));
+    }
+
+    /// However `connect()` is left, `on_authenticated` is not held for good.
+    #[test]
+    fn a_connect_that_unwinds_releases_on_authenticated() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockWsServer::start());
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), None);
+        AFTER_CONNECTED.with(|slot| {
+            *slot.borrow_mut() = Some(std::rc::Rc::new(|| panic!("injected")));
+        });
+
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            rt.block_on(client.connect_impl())
+        }));
+        assert!(unwound.is_err());
+        rt.block_on(listener.wait_authenticated(1));
     }
 
     #[tokio::test(flavor = "multi_thread")]
