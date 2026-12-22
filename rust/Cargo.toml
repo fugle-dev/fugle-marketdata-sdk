@@ -1,6 +1,6 @@
 [package]
 name = "fugle-marketdata"
-version = "3.0.0-rc.17"
+version = "3.0.0-rc.18"
 edition.workspace = true
 rust-version = "1.88"
 license.workspace = true

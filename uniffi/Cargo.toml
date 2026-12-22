@@ -2,7 +2,7 @@
 name = "marketdata-uniffi"
 # The one version every package shares; scripts/release-versions.py keeps it
 # equal to the workspace version and bumps both.
-version = "3.0.0-rc.17"
+version = "3.0.0-rc.18"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
