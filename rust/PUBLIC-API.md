@@ -43,6 +43,16 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — one spelling per option before 3.0 (#413, breaking)
+
+- `-` `ConnectionConfig::read_timeout` and
+  `ConnectionConfigBuilder::read_timeout()`: they had no effect.
+- `~` `rest::futopt::intraday::{Candles, Products, Quote, Ticker, Tickers,
+  Trades, Volumes}RequestBuilder::after_hours()` take a `bool`, like the
+  historical builders and the stock `odd_lot(bool)`.
+- `~` `rest::futopt::intraday::TradesRequestBuilder::{offset, limit}` take a
+  `u32` instead of an `i32`, like the stock builder.
+
 ### Unreleased — the promise is `fugle-marketdata`'s explicit exports (#301, breaking)
 
 The snapshot now covers `fugle-marketdata` instead of
