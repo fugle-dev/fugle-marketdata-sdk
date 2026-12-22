@@ -704,7 +704,7 @@ class TestAgainstRealRepo(unittest.TestCase):
         self.assertEqual([l.strip(" :") for l in triggers.splitlines() if l[:2] == "  " and l[2:3] != " "], ["workflow_dispatch"])
         self.assertIn("default: false", triggers)
         self.assertIn("if: inputs.publish && github.ref_type == 'tag'", rust)
-        self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', rust)
+        self.assertIn('python3 scripts/check-tag-on-main.py "$GITHUB_SHA"', rust)
         release = (ROOT / ".github/workflows/release.yml").read_text()
         # release-rust.yml looks for this job by name.
         self.assertIn("    name: Create GitHub Release\n", release)

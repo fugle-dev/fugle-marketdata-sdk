@@ -51,6 +51,14 @@ edited by the script; it only tells you which generator to run.
   (`RELEASABLE` in the script; its tests fail if a workflow's copy drifts).
 - A `v*` tag must equal the version in the manifests. The Release workflow
   rejects anything else.
+- The commit a `v*` tag points to must be on `main`, release candidates
+  included. On a tag push the **Resolve versions** job runs
+  `scripts/check-tag-on-main.py` and fails before anything is built or
+  uploaded if it is not. A rehearsal has no tag and runs from any branch. To
+  check before pushing a tag:
+  `git fetch origin && python3 scripts/check-tag-on-main.py <commit>`. This
+  catches mistakes, not a determined pusher: a tag runs the workflow file of
+  its own commit.
 - Every release publishes every package, whether or not that language changed.
 - Pre-releases use `-rc.N`. They are published to the real registries on
   channels users never get by default: pip needs `--pre`, npm uses the `next`

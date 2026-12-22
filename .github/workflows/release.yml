@@ -2,7 +2,8 @@ name: Release
 
 # Pushing a tag `vX.Y.Z` or `vX.Y.Z-rc.N` releases every package: they all
 # share that one version (PyPI in its PEP 440 spelling), and the resolve job
-# rejects a tag that is not it (scripts/release-versions.py). The Rust crates
+# rejects a tag that is not it (scripts/release-versions.py) or whose commit is
+# not on main (scripts/check-tag-on-main.py). The Rust crates
 # go last: once the GitHub Release exists, this run starts release-rust.yml on
 # the tag, which publishes them to crates.io.
 #
@@ -72,10 +73,20 @@ jobs:
       publish_java: ${{ steps.registries.outputs.java }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The tag check below needs main and the history back to the tag.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # Every build and publish job needs this one, so a tag that is not on
+      # main stops the run before anything is built or uploaded. A rehearsal
+      # has no tag and runs from any branch.
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        run: python3 scripts/check-tag-on-main.py "$GITHUB_SHA"
 
       - id: mode
         run: |
