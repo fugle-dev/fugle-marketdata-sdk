@@ -345,6 +345,12 @@ baseUrl, reconnectConfig, healthCheckConfig, tls, version)` from the same
 namespace: every argument after `endpoint` may be `null`, and `listener`
 implements that namespace's `WebSocketListener`.
 
+## Proxy
+
+REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
+except for hosts in `NO_PROXY` and loopback addresses. The variables are read
+once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules and limits.
+
 ## API Reference
 
 ### RestClient

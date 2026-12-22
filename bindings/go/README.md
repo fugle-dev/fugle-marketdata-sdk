@@ -409,6 +409,12 @@ supported way to create a client: use them only for what the options do not
 cover yet (custom TLS, above). The WebSocket ones return `*WebSocketClient`,
 not `*StreamingClient`, so they have no channel mode.
 
+## Proxy
+
+REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
+except for hosts in `NO_PROXY` and loopback addresses. The variables are read
+once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules and limits.
+
 ## API Reference
 
 ### RestClient

@@ -142,6 +142,21 @@ Rust constants live in `fugle_marketdata::error_code`.
 | 9999 | `OTHER` | `Other` | `client` | Unexpected error, or a REST response body that is corrupt gzip or not valid JSON. |
 | -1 | `THREAD_PANIC` | — | `protocol` | Node / Python: a WebSocket worker thread panicked. |
 
+## Proxy errors
+
+With a [proxy](configuration.md#proxy) in the environment:
+
+| Failure | REST | WebSocket |
+|---|---|---|
+| The proxy cannot be resolved or reached, or drops the connection | 2001 | 3002 (I/O) |
+| Timeout | 3001 | 3001 |
+| The proxy refuses `CONNECT` (407, 403, 502, ...) | 2001, the message names the status | 3002, `status` is the proxy's status |
+| Invalid proxy URL or unsupported scheme | 1004 | 1004 |
+
+Messages name the proxy as `http://host:port`, without credentials.
+Automatic reconnect treats a refusal like any other failed attempt, and a
+`RetryPolicy` retries the REST 2001.
+
 ## Arguments of the wrong shape
 
 An argument a method cannot use is a `TypeError` with only a message — no

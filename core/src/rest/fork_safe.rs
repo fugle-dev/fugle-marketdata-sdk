@@ -38,22 +38,46 @@ impl<T> PerProcess<T> {
         }
     }
 
+    /// A cell with no value yet, for one built on first use.
+    pub(super) fn empty() -> Self {
+        Self {
+            current: AtomicPtr::new(std::ptr::null_mut()),
+            _owns: PhantomData,
+        }
+    }
+
     /// This process's value, built by `rebuild` from the inherited one on the
     /// first call after a fork.
     pub(super) fn get(&self, rebuild: impl FnOnce(&T) -> T) -> &T {
+        let built: Result<&T, std::convert::Infallible> = self.get_or_try_build(|inherited| {
+            Ok(rebuild(inherited.expect("a cell made by `new` holds a value")))
+        });
+        match built {
+            Ok(value) => value,
+            Err(never) => match never {},
+        }
+    }
+
+    /// This process's value, built on the first call that finds none: from
+    /// nothing in an [`empty`](Self::empty) cell, from the inherited value
+    /// after a fork. Threads racing to build keep one of the results.
+    pub(super) fn get_or_try_build<E>(
+        &self,
+        build: impl FnOnce(Option<&T>) -> Result<T, E>,
+    ) -> Result<&T, E> {
         let pid = std::process::id();
         let seen = self.current.load(Ordering::Acquire);
-        // SAFETY: `current` always points to a box from `new` or from below,
-        // which is freed only by `drop`, and `&self` rules that out.
-        let inherited = unsafe { &*seen };
-        if inherited.pid == pid {
-            return &inherited.value;
+        // SAFETY: `current` is null or points to a box from `new` or from
+        // below, which is freed only by `drop`, and `&self` rules that out.
+        let inherited = unsafe { seen.as_ref() };
+        if let Some(owned) = inherited.filter(|owned| owned.pid == pid) {
+            return Ok(&owned.value);
         }
         let fresh = Box::into_raw(Box::new(Owned {
             pid,
-            value: rebuild(&inherited.value),
+            value: build(inherited.map(|owned| &owned.value))?,
         }));
-        match self
+        Ok(match self
             .current
             .compare_exchange(seen, fresh, Ordering::AcqRel, Ordering::Acquire)
         {
@@ -66,7 +90,7 @@ impl<T> PerProcess<T> {
                 // the winner is another of its threads.
                 unsafe { &(*winner).value }
             }
-        }
+        })
     }
 }
 
@@ -76,7 +100,7 @@ impl<T> Drop for PerProcess<T> {
         // SAFETY: `current` is a live box, and `&mut self` means no one else
         // reads it. An inherited one is left alone (see the type's docs).
         unsafe {
-            if (*current).pid == std::process::id() {
+            if !current.is_null() && (*current).pid == std::process::id() {
                 drop(Box::from_raw(current));
             }
         }
@@ -179,6 +203,18 @@ mod tests {
         disown(&cell);
         drop(cell);
         assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn an_empty_cell_builds_on_first_use_and_again_after_a_fork() {
+        let cell = PerProcess::empty();
+        assert_eq!(cell.get_or_try_build(|_| Err("not yet")), Err("not yet"));
+        let build = |from: Option<&i32>| Ok::<_, ()>(from.map_or(1, |n| n + 1));
+        assert_eq!(cell.get_or_try_build(build), Ok(&1));
+        assert_eq!(cell.get_or_try_build(build), Ok(&1));
+        disown(&cell);
+        assert_eq!(cell.get_or_try_build(build), Ok(&2));
+        drop(PerProcess::<i32>::empty());
     }
 
     #[test]

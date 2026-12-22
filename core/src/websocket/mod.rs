@@ -23,6 +23,7 @@ pub mod report_throttle;
 #[doc(hidden)]
 pub mod subscribe_keys;
 pub mod subscription;
+mod tunnel;
 pub mod sync;
 pub mod version;
 

@@ -422,27 +422,6 @@ fn server_error_is_not_resent_without_retry_policy() {
     assert_eq!(srv.heads.lock().unwrap().len(), 1);
 }
 
-#[test]
-fn proxy_environment_variables_are_ignored() {
-    // Serialise with any other test that touches proxy variables.
-    static LOCK: Mutex<()> = Mutex::new(());
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let srv = server(vec![Some(raw("200 OK", QUOTE))]);
-    let vars = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
-    let saved: Vec<_> = vars.iter().map(|v| (v, std::env::var_os(v))).collect();
-    for v in vars {
-        std::env::set_var(v, "http://127.0.0.1:1");
-    }
-    let result = quote(&client(&srv.base));
-    for (v, old) in saved {
-        match old {
-            Some(val) => std::env::set_var(v, val),
-            None => std::env::remove_var(v),
-        }
-    }
-    result.expect("requests must not be routed through proxy env vars");
-}
-
 // ---------------------------------------------------------------------------
 // HTTPS: trust store, extra root CA, and disabled verification.
 
@@ -461,7 +440,8 @@ fn pki() -> Pki {
     let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let leaf_key = KeyPair::generate().unwrap();
-    let leaf_params = CertificateParams::new(vec!["127.0.0.1".into(), "localhost".into()]).unwrap();
+    let names = vec!["127.0.0.1".into(), "localhost".into(), "proxied.test".into()];
+    let leaf_params = CertificateParams::new(names).unwrap();
     let leaf_cert = leaf_params.signed_by(&leaf_key, &ca_issuer).unwrap();
 
     let key_der = rustls::pki_types::PrivateKeyDer::try_from(leaf_key.serialize_der()).unwrap();
@@ -552,3 +532,506 @@ fn live_https_uses_os_trust_store() {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// HTTP proxy.
+
+#[path = "../../tests/common/proxy.rs"]
+mod proxy_server;
+
+use crate::proxy::ProxyConfig;
+use proxy_server::{Mode, TestProxy};
+
+fn proxied(base: &str, proxy_url: String, no_proxy: Option<&str>) -> RestClient {
+    client(base).proxy_config(all_through(proxy_url, no_proxy))
+}
+
+/// The fake server's address under a name only the proxy "resolves".
+fn renamed(base: &str) -> (String, String) {
+    let base = base.replace("127.0.0.1", "proxied.test");
+    let authority = base.split('/').nth(2).unwrap().to_string();
+    (base, authority)
+}
+
+/// `Basic` for `proxyuser:sekretpass`.
+const AUTHORIZATION: &str = "Basic cHJveHl1c2VyOnNla3JldHBhc3M=";
+const USERINFO: &str = "proxyuser:sekretpass";
+
+fn assert_no_secret(text: &str) {
+    for secret in ["sekret", "proxyuser", "cHJveHl1c2Vy"] {
+        assert!(!text.contains(secret), "{secret} leaked: {text}");
+    }
+}
+
+fn shown(error: &MarketDataError) -> String {
+    format!("{error}\n{error:?}\n{:?}", error.info())
+}
+
+#[test]
+fn requests_go_through_the_proxy_on_one_connection() {
+    let srv = server(vec![Some(raw("200 OK", QUOTE)), Some(raw("200 OK", QUOTE))]);
+    let (base, authority) = renamed(&srv.base);
+    let proxy = TestProxy::start(Mode::Require(AUTHORIZATION.to_string()));
+    let c = proxied(&base, proxy.url(USERINFO), None);
+    quote(&c).expect("through the proxy");
+    // A clone shares the settings and the pooled tunnel.
+    quote(&c.clone()).expect("through the same tunnel");
+    assert_eq!(proxy.lines(), [format!("CONNECT {authority} HTTP/1.1")]);
+    assert_eq!(proxy.authorizations(), [Some(AUTHORIZATION.to_string())]);
+}
+
+#[test]
+fn https_through_the_proxy_is_verified_against_the_target() {
+    let pki = pki();
+    let (base, authority) = renamed(&https_server(pki.server_config));
+    let proxy = TestProxy::start(Mode::Tunnel);
+    let tls = TlsConfig { root_cert_pem: Some(pki.ca_pem.into_bytes()), ..Default::default() };
+    let c = https_client(tls, &base).proxy_config(ProxyConfig::Vars {
+        http: None,
+        https: Some(proxy.url("")),
+        no_proxy: None,
+    });
+    quote(&c).expect("the certificate names proxied.test");
+    assert_eq!(proxy.lines(), [format!("CONNECT {authority} HTTP/1.1")]);
+}
+
+#[test]
+fn excluded_and_loopback_targets_skip_the_proxy() {
+    let proxy = TestProxy::start(Mode::Reject(502));
+    let srv = server(vec![Some(raw("200 OK", QUOTE))]);
+    quote(&proxied(&srv.base, proxy.url(""), None)).expect("loopback is direct");
+    let excluded = proxied("http://proxied.invalid:1/marketdata", proxy.url(""), Some(".invalid"));
+    let error = quote(&excluded).expect_err("no such host");
+    assert!(!error.to_string().contains("proxy"), "{error}");
+    assert!(proxy.lines().is_empty(), "{:?}", proxy.lines());
+}
+
+#[test]
+fn a_proxy_refusal_is_a_connection_error() {
+    let proxy = TestProxy::start(Mode::Reject(407));
+    let error = quote(&proxied("https://proxied.test/marketdata", proxy.url(USERINFO), None))
+        .expect_err("407");
+    assert!(matches!(error, MarketDataError::ConnectionError { .. }), "{error:?}");
+    let text = error.to_string();
+    assert!(text.contains("407"), "{text}");
+    assert!(text.contains(&format!("via proxy http://127.0.0.1:{}", proxy.port)), "{text}");
+    assert_no_secret(&shown(&error));
+}
+
+#[test]
+fn an_unreachable_or_silent_proxy_fails() {
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let url = format!("http://{USERINFO}@127.0.0.1:{closed}");
+    let error = quote(&proxied("https://proxied.test/marketdata", url, None)).expect_err("closed");
+    assert!(matches!(error, MarketDataError::ConnectionError { .. }), "{error:?}");
+    assert_no_secret(&shown(&error));
+
+    let proxy = TestProxy::start(Mode::Silent);
+    let c = RestClient::with_tls_and_timeout(
+        Auth::ApiKey("k".into()),
+        TlsConfig::default(),
+        Duration::from_millis(500),
+    )
+    .unwrap()
+    .base_url("https://proxied.test/marketdata")
+    .proxy_config(ProxyConfig::Vars { http: None, https: Some(proxy.url(USERINFO)), no_proxy: None });
+    let error = quote(&c).expect_err("no answer");
+    assert!(matches!(error, MarketDataError::TimeoutError { .. }), "{error:?}");
+    assert_no_secret(&shown(&error));
+}
+
+#[test]
+fn every_character_a_uri_can_hold_is_sent_as_is() {
+    use base64::Engine as _;
+    let srv = server(vec![Some(raw("200 OK", QUOTE))]);
+    let (base, _) = renamed(&srv.base);
+    let password = "a!$%&'()*+,-.:;=@_~z";
+    let encoded: String = password.bytes().map(|b| format!("%{b:02X}")).collect();
+    let expected = base64::engine::general_purpose::STANDARD.encode(format!("u:s:{password}"));
+    let expected = format!("Basic {expected}");
+    let proxy = TestProxy::start(Mode::Require(expected));
+    quote(&proxied(&base, proxy.url(&format!("u%3As:{encoded}")), None)).expect("exact credentials");
+}
+
+#[test]
+fn credentials_a_uri_cannot_hold_are_a_config_error() {
+    for escape in ["%23", "%2F", "%3F", "%20", "%22", "%3C", "%5C", "%7B", "%5B", "%60", "%C3%A9"] {
+        let c = proxied(
+            "https://proxied.test/marketdata",
+            format!("http://proxyuser:sekret{escape}@127.0.0.1:1"),
+            None,
+        );
+        let error = quote(&c).expect_err(escape);
+        assert!(matches!(error, MarketDataError::ConfigError(_)), "{escape}: {error:?}");
+        assert_no_secret(&shown(&error));
+    }
+}
+
+#[test]
+fn an_unsupported_proxy_is_a_config_error_unless_excluded() {
+    let url = "socks5://proxyuser:sekret@127.0.0.1:1".to_string();
+    let error = quote(&proxied("https://proxied.test/marketdata", url.clone(), None))
+        .expect_err("socks");
+    assert!(matches!(error, MarketDataError::ConfigError(_)), "{error:?}");
+    assert_no_secret(&shown(&error));
+    let excluded = proxied("http://proxied.invalid:1/marketdata", url, Some("proxied.invalid"));
+    assert!(matches!(quote(&excluded), Err(MarketDataError::ConnectionError { .. })));
+}
+
+// ---------------------------------------------------------------------------
+// Redirects (#421).
+
+/// A redirect with `status` to `location`, on a connection that stays open.
+fn redirect(status: u16, location: &str) -> Vec<u8> {
+    format!("HTTP/1.1 {status} Moved\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n")
+        .into_bytes()
+}
+
+/// Every kind of credential, with a header value unique to it.
+fn every_auth() -> [Auth; 3] {
+    [
+        Auth::ApiKey("sekret-api-key".into()),
+        Auth::BearerToken("sekret-bearer".into()),
+        Auth::SdkToken("sekret-sdk-token".into()),
+    ]
+}
+
+fn carries_credential(head: &str) -> bool {
+    head.contains("sekret-")
+}
+
+fn credentials_seen(srv: &Server) -> Vec<bool> {
+    srv.heads.lock().unwrap().iter().map(|h| carries_credential(h)).collect()
+}
+
+#[test]
+fn a_redirect_to_another_origin_gets_no_credential() {
+    for auth in every_auth() {
+        // Another port, then another host name for the same address.
+        for host in ["127.0.0.1", "localhost"] {
+            let target = server(vec![Some(raw("200 OK", QUOTE))]);
+            let location = format!("{}/moved", target.base.replace("127.0.0.1", host));
+            let origin = server(vec![Some(redirect(302, &location))]);
+            let c = RestClient::new(auth.clone()).base_url(&origin.base);
+            quote(&c).expect("followed");
+            assert_eq!(credentials_seen(&origin), [true], "{auth:?} {host}");
+            assert_eq!(credentials_seen(&target), [false], "{auth:?} {host}");
+        }
+    }
+}
+
+#[test]
+fn a_redirect_within_the_origin_keeps_the_credential() {
+    for status in [301, 302, 303, 307, 308] {
+        for auth in every_auth() {
+            let srv = server(vec![
+                Some(redirect(status, "moved?again=1")),
+                Some(redirect(status, "/elsewhere")),
+                Some(raw("200 OK", QUOTE)),
+            ]);
+            quote(&RestClient::new(auth.clone()).base_url(&srv.base)).expect("followed");
+            assert_eq!(credentials_seen(&srv), [true; 3], "{status} {auth:?}");
+            let heads = srv.heads.lock().unwrap();
+            assert!(
+                heads[1].starts_with("GET /marketdata/v1.0/stock/intraday/quote/moved?again=1 "),
+                "{}",
+                heads[1]
+            );
+            assert!(heads[2].starts_with("GET /elsewhere "), "{}", heads[2]);
+        }
+    }
+}
+
+/// A user name and password in the base URL follow the same rule.
+#[test]
+fn base_url_userinfo_is_kept_within_the_origin_only() {
+    let other = server(vec![Some(raw("200 OK", QUOTE))]);
+    let srv = server(vec![
+        Some(redirect(302, "/here")),
+        Some(redirect(302, &format!("{}/away", other.base))),
+    ]);
+    let base = srv.base.replace("http://", "http://gw:pw%40x@");
+    quote(&RestClient::new(Auth::ApiKey("k".into())).base_url(&base)).expect("followed");
+    let basic = |srv: &Server| -> Vec<bool> {
+        let heads = srv.heads.lock().unwrap();
+        heads.iter().map(|h| h.to_ascii_lowercase().contains("authorization: basic ")).collect()
+    };
+    assert_eq!(basic(&srv), [true, true]);
+    assert_eq!(basic(&other), [false]);
+}
+
+/// A redirect whose body stalls ends the request instead of holding every hop.
+#[test]
+fn a_stalled_redirect_body_times_out() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/marketdata", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        let mut held = Vec::new();
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 100\r\n\r\nabc",
+            );
+            held.push(stream);
+        }
+    });
+    let c = RestClient::with_tls_and_timeout(
+        Auth::ApiKey("k".into()),
+        crate::tls::TlsConfig::default(),
+        Duration::from_millis(300),
+    )
+    .unwrap()
+    .base_url(&base);
+    let started = Instant::now();
+    assert!(matches!(quote(&c), Err(MarketDataError::TimeoutError { .. })));
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_dropped_credential_is_not_sent_again() {
+    let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin_port = origin_listener.local_addr().unwrap().port();
+    let back = format!("http://127.0.0.1:{origin_port}/back");
+    let other = server(vec![Some(redirect(302, &back))]);
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let responses = Arc::new(vec![
+        Some(redirect(302, &format!("{}/away", other.base))),
+        Some(raw("200 OK", QUOTE)),
+    ]);
+    let seen = Arc::clone(&heads);
+    thread::spawn(move || {
+        for stream in origin_listener.incoming().flatten() {
+            let (responses, seen) = (responses.clone(), seen.clone());
+            thread::spawn(move || handle(stream, &responses, &seen));
+        }
+    });
+    let origin = Server { base: format!("http://127.0.0.1:{origin_port}/marketdata"), heads };
+    quote(&client_with_secret(&origin.base)).expect("followed there and back");
+    assert_eq!(credentials_seen(&other), [false]);
+    assert_eq!(credentials_seen(&origin), [true, false]);
+}
+
+fn client_with_secret(base: &str) -> RestClient {
+    RestClient::new(Auth::ApiKey("sekret-api-key".into())).base_url(base)
+}
+
+#[test]
+fn an_https_to_http_redirect_gets_no_credential() {
+    let pki = pki();
+    let target = server(vec![Some(raw("200 OK", QUOTE))]);
+    let origin = https_redirector(pki.server_config, &format!("{}/plain", target.base));
+    let tls = TlsConfig { root_cert_pem: Some(pki.ca_pem.into_bytes()), ..Default::default() };
+    let c = RestClient::with_tls(Auth::ApiKey("sekret-api-key".into()), tls).unwrap();
+    quote(&c.base_url(&origin)).expect("followed");
+    assert_eq!(credentials_seen(&target), [false]);
+}
+
+/// HTTPS server redirecting every request to `location`.
+fn https_redirector(config: Arc<rustls::ServerConfig>, location: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let response = redirect(302, location);
+    thread::spawn(move || {
+        for tcp in listener.incoming().flatten() {
+            let (config, response) = (config.clone(), response.clone());
+            thread::spawn(move || {
+                let Ok(conn) = rustls::ServerConnection::new(config) else { return };
+                let mut tls = rustls::StreamOwned::new(conn, tcp);
+                let mut chunk = [0u8; 4096];
+                while matches!(tls.read(&mut chunk), Ok(n) if n > 0) {
+                    if tls.write_all(&response).is_err() || tls.flush().is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    format!("https://127.0.0.1:{port}/marketdata")
+}
+
+#[test]
+fn a_redirect_loop_ends_after_ten_hops() {
+    let srv = server(vec![Some(redirect(302, "/again"))]);
+    let error = quote(&client(&srv.base)).expect_err("loop");
+    assert!(matches!(error, MarketDataError::ConnectionError { .. }), "{error:?}");
+    assert!(error.is_retryable());
+    let text = error.to_string();
+    assert!(text.contains(&format!("{}/v1.0/stock/intraday/quote/2330: too many redirects", srv.base)), "{text}");
+    assert_eq!(srv.heads.lock().unwrap().len(), 11);
+}
+
+#[test]
+fn ten_redirects_are_followed() {
+    let mut script = vec![Some(redirect(302, "/again")); 10];
+    script.push(Some(raw("200 OK", QUOTE)));
+    let srv = server(script);
+    quote(&client(&srv.base)).expect("the tenth hop answers");
+}
+
+#[test]
+fn a_redirect_that_cannot_be_followed_is_an_api_error() {
+    let cases: [(u16, &[u8]); 4] = [
+        (300, b"HTTP/1.1 300 Choices\r\nLocation: /x\r\nContent-Length: 0\r\n\r\n"),
+        (302, b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n"),
+        (302, b"HTTP/1.1 302 Found\r\nLocation: ftp://proxyuser:sekret@example.com/\r\nContent-Length: 0\r\n\r\n"),
+        (304, b"HTTP/1.1 304 Not Modified\r\n\r\n"),
+    ];
+    for (status, response) in cases {
+        let srv = server(vec![Some(response.to_vec())]);
+        let error = quote(&client(&srv.base)).expect_err("not followed");
+        assert!(
+            matches!(error, MarketDataError::ApiError { status: got, .. } if got == status),
+            "{status}: {error:?}"
+        );
+        assert_no_secret(&shown(&error));
+        assert_eq!(srv.heads.lock().unwrap().len(), 1);
+    }
+}
+
+/// Credentials in a `Location` are neither sent nor quoted in an error.
+#[test]
+fn userinfo_in_a_location_is_dropped() {
+    let target = server(vec![Some(raw("200 OK", QUOTE))]);
+    let location = target.base.replace("//", "//proxyuser:sekret@");
+    let origin = server(vec![Some(redirect(302, &location))]);
+    quote(&client(&origin.base)).expect("followed");
+    assert!(!target.heads.lock().unwrap()[0].contains("Authorization"));
+
+    let origin = server(vec![Some(redirect(302, "http://proxyuser:sekret@127.0.0.1:1/"))]);
+    let error = quote(&client(&origin.base)).expect_err("closed port");
+    assert!(matches!(error, MarketDataError::ConnectionError { .. }), "{error:?}");
+    assert_no_secret(&shown(&error));
+}
+
+/// Each hop picks its own route: proxy, `NO_PROXY` or loopback.
+#[test]
+fn every_hop_is_routed_on_its_own() {
+    // Through the proxy, then to loopback: direct.
+    let target = server(vec![Some(raw("200 OK", QUOTE))]);
+    let origin = server(vec![Some(redirect(302, &format!("{}/x", target.base)))]);
+    let (base, authority) = renamed(&origin.base);
+    let proxy = TestProxy::start(Mode::Tunnel);
+    let c = client_with_secret(&base).proxy_config(all_through(proxy.url(""), None));
+    quote(&c).expect("followed");
+    assert_eq!(proxy.lines(), [format!("CONNECT {authority} HTTP/1.1")]);
+    assert_eq!(credentials_seen(&target), [false]);
+
+    // Through the proxy, then to an excluded host: the direct attempt fails.
+    let origin = server(vec![Some(redirect(302, "http://proxied.invalid:1/x"))]);
+    let (base, _) = renamed(&origin.base);
+    let proxy = TestProxy::start(Mode::Tunnel);
+    let c = client(&base).proxy_config(all_through(proxy.url(""), Some(".invalid")));
+    let error = quote(&c).expect_err("no such host");
+    assert!(!error.to_string().contains("via proxy"), "{error}");
+    assert_eq!(proxy.lines().len(), 1, "{:?}", proxy.lines());
+
+    // Direct, then to a host behind the proxy.
+    let target = server(vec![Some(raw("200 OK", QUOTE))]);
+    let (location, authority) = renamed(&target.base);
+    let origin = server(vec![Some(redirect(302, &location))]);
+    let proxy = TestProxy::start(Mode::Tunnel);
+    let c = client_with_secret(&origin.base).proxy_config(all_through(proxy.url(""), None));
+    quote(&c).expect("followed");
+    assert_eq!(proxy.lines(), [format!("CONNECT {authority} HTTP/1.1")]);
+    assert_eq!(credentials_seen(&target), [false]);
+}
+
+/// A closed connection is still retried once, from the first URL.
+#[test]
+fn a_connection_dropped_after_a_redirect_is_resent_once() {
+    let srv = server(vec![Some(redirect(302, "/moved")), hang_up(), Some(redirect(302, "/moved")), Some(raw("200 OK", QUOTE))]);
+    quote(&client(&srv.base)).expect("resent");
+    assert_eq!(srv.heads.lock().unwrap().len(), 4);
+}
+
+fn all_through(proxy_url: String, no_proxy: Option<&str>) -> ProxyConfig {
+    ProxyConfig::Vars {
+        http: Some(proxy_url.clone()),
+        https: Some(proxy_url),
+        no_proxy: no_proxy.map(str::to_string),
+    }
+}
+
+#[test]
+fn the_credential_stays_with_the_origin_except_to_upgrade_it() {
+    let url = |u: &str| url::Url::parse(u).unwrap();
+    for (original, current, next, sent) in [
+        ("http://a.test/x", "http://a.test/x", "https://a.test/y", true),
+        ("http://a.test:80/x", "http://a.test/x", "https://a.test:443/y", true),
+        ("http://a.test/x", "https://a.test/x", "https://a.test/y", true),
+        ("http://a.test:8080/x", "http://a.test:8080/x", "https://a.test/y", false),
+        ("http://a.test/x", "http://a.test/x", "https://a.test:8443/y", false),
+        ("http://a.test/x", "http://a.test/x", "https://b.test/y", false),
+        ("http://a.test/x", "https://a.test/x", "http://a.test/y", false),
+        ("https://a.test/x", "https://a.test/x", "http://a.test/y", false),
+        ("https://a.test/x", "https://a.test/x", "https://A.TEST:443/y", true),
+        ("https://a.test/x", "https://a.test/x", "https://sub.a.test/y", false),
+    ] {
+        let got = super::client::may_send_credential(&url(original), &url(current), &url(next));
+        assert_eq!(got, sent, "{original} {current} -> {next}");
+    }
+}
+
+#[test]
+fn several_hosts_each_keep_their_tunnel() {
+    let srv = server(vec![Some(raw("200 OK", QUOTE))]);
+    let port = srv.base.split(':').nth(2).unwrap().split('/').next().unwrap().to_string();
+    let proxy = TestProxy::start(Mode::Require(AUTHORIZATION.to_string()));
+    let first = client(&srv.base).proxy_config(all_through(proxy.url(USERINFO), None));
+    let clients: Vec<_> = ["a", "b", "c"]
+        .iter()
+        .map(|h| first.clone().base_url(&format!("http://{h}.test:{port}/marketdata")))
+        .collect();
+    for _ in 0..3 {
+        for c in &clients {
+            quote(c).expect("through the proxy");
+        }
+    }
+    let expected: Vec<_> =
+        ["a", "b", "c"].iter().map(|h| format!("CONNECT {h}.test:{port} HTTP/1.1")).collect();
+    assert_eq!(proxy.lines(), expected);
+}
+
+/// Connections opened after the first one resume its TLS session.
+#[test]
+fn https_through_the_proxy_resumes_the_tls_session() {
+    let pki = pki();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let kinds = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&kinds);
+    let config = pki.server_config;
+    thread::spawn(move || {
+        for tcp in listener.incoming().flatten() {
+            let (config, seen) = (config.clone(), seen.clone());
+            thread::spawn(move || {
+                let Ok(conn) = rustls::ServerConnection::new(config) else { return };
+                let mut tls = rustls::StreamOwned::new(conn, tcp);
+                let mut chunk = [0u8; 4096];
+                if !matches!(tls.read(&mut chunk), Ok(n) if n > 0) {
+                    return;
+                }
+                seen.lock().unwrap().push(tls.conn.handshake_kind());
+                // One response per connection.
+                let response = String::from_utf8(raw("200 OK", QUOTE)).unwrap();
+                let response = response.replace("keep-alive", "close");
+                let _ = tls.write_all(response.as_bytes());
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            });
+        }
+    });
+    let proxy = TestProxy::start(Mode::Tunnel);
+    let tls = TlsConfig { root_cert_pem: Some(pki.ca_pem.into_bytes()), ..Default::default() };
+    let c = https_client(tls, &format!("https://proxied.test:{port}/marketdata"))
+        .proxy_config(all_through(proxy.url(""), None));
+    for _ in 0..3 {
+        quote(&c).expect("through the proxy");
+    }
+    let kinds = kinds.lock().unwrap();
+    assert_eq!(proxy.lines().len(), 3);
+    assert_eq!(kinds[1..], [Some(rustls::HandshakeKind::Resumed); 2], "{kinds:?}");
+}

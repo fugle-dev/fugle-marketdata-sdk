@@ -348,6 +348,12 @@ const ws = new WebSocketClient({
 });
 ```
 
+## Proxy
+
+REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
+except for hosts in `NO_PROXY` and loopback addresses. The variables are read
+once per process. See [Proxy](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#proxy) for the rules and limits.
+
 ## API Reference
 
 ### RestClient

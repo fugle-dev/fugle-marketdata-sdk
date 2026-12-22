@@ -53,6 +53,12 @@ lists each release.
 - API reference for the Fugle market data service:
   [developer.fugle.tw](https://developer.fugle.tw).
 
+## Proxy
+
+REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
+except for hosts in `NO_PROXY` and loopback addresses. The variables are read
+once per process. See [Proxy](docs/configuration.md#proxy) for the rules and limits.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
