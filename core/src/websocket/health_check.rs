@@ -172,6 +172,7 @@ impl HealthCheckConfig {
     /// floor ([`MIN_HEARTBEAT_TIMEOUT_MS`], [`MIN_IDLE_PROBE_AFTER_MS`],
     /// [`MIN_PROBE_TIMEOUT_MS`]). Values are checked even for a mode that
     /// is not in use, so a bad setting surfaces before it is switched on.
+    #[doc(hidden)]
     pub fn from_parts(
         enabled: bool,
         heartbeat_timeout: Option<Duration>,

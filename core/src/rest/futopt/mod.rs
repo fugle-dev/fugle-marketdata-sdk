@@ -72,7 +72,8 @@ impl<'a> FutOptClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let intraday = client.futopt().intraday();
@@ -87,7 +88,8 @@ impl<'a> FutOptClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let historical = client.futopt().historical();

@@ -58,7 +58,8 @@ impl FutOptChannel {
     /// # Example
     ///
     /// ```rust
-    /// use marketdata_core::models::futopt::FutOptChannel;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::models::futopt::FutOptChannel;
     ///
     /// assert_eq!(FutOptChannel::Trades.as_str(), "trades");
     /// assert_eq!(FutOptChannel::Books.as_str(), "books");
@@ -78,7 +79,8 @@ impl FutOptChannel {
 /// Parses a channel name, ignoring case. `indices` is not a FutOpt channel.
 ///
 /// ```rust
-/// use marketdata_core::models::futopt::FutOptChannel;
+/// # extern crate marketdata_core as fugle_marketdata;
+/// use fugle_marketdata::models::futopt::FutOptChannel;
 ///
 /// assert_eq!("Books".parse::<FutOptChannel>().unwrap(), FutOptChannel::Books);
 /// assert!("indices".parse::<FutOptChannel>().is_err());

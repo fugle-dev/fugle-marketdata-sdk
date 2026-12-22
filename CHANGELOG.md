@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JSON unchanged.
 - **Warrant tickers: `capPrice` / `floorPrice` are renamed to `knockInPrice` /
   `knockOutPrice`** (JS types; Rust `Ticker::knock_in_price` /
-  `knock_out_price`). The old names never matched a response.
+  `knock_out_price`). The old names never matched a response. The Rust type is
+  in `fugle-marketdata-core` only; `fugle-marketdata` no longer exports it (see
+  Breaking (Rust crate only)).
 - **JS types: fields that may be absent are now optional**, which is a type
   error under `strictNullChecks`: `bids` / `asks` on `QuoteResponse` and
   `FutOptQuoteResponse`; `open` / `high` / `low` / `close` on
@@ -30,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and gains `exchange`; `FutOptProduct` and the items of
   `FutOptTickersResponse.data` have no `exchange`; `session` is required on
   both responses; `FutOptProduct.endSession` is a `string`, not a `number`.
-- **Rust models.** `IntradayCandle::open` / `high` / `low` / `close` are
+- **Rust models (`fugle-marketdata-core` only; `fugle-marketdata` no longer
+  exports them).** `IntradayCandle::open` / `high` / `low` / `close` are
   `Option<f64>`, `volume` is `f64`, and `body()`, `range()`, `upper_wick()`
   and `lower_wick()` return `Option<f64>`. `Trade::price` / `size` are
   `Option`, `Trade::volume` is `Option<f64>` (the traded value for indices).
@@ -39,8 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A missing `Trade::time` now decodes as `0` instead of failing.
 - **Trade `serial` may be a string.** JS `Trade.serial` is `string | number`;
   Rust `Trade::serial` is `Option<String>` (was `Option<i64>`), like
-  `TradeInfo::serial`.
-- **Rust struct literals.** The new public fields on `TotalStats`,
+  `TradeInfo::serial` (`fugle-marketdata-core` only).
+- **Rust struct literals (`fugle-marketdata-core` only).** The new public fields on `TotalStats`,
   `FutOptTicker` and `ProductsResponse` (see Added) break code that builds
   these structs field by field without `..Default::default()`.
 
@@ -104,6 +107,23 @@ Python, Node.js and the UniFFI bindings are unaffected.
 - **`ReconnectConflictHandle` and `WebSocketClient::{reconnect_conflict_handle,
   use_reconnect_conflict_handle, is_closed_sync, state_async}` are hidden from
   the documentation.** They are for the language bindings' internal use.
+- **More methods for internal use are hidden from the documentation and are
+  outside the compatibility promise** (#301): `StockSubscription` and
+  `FutOptSubscription`'s `to_subscribe_data` and `to_subscribe_request`,
+  `SubscribeRequest::expand` and `key`, `HealthCheckConfig::from_parts`,
+  `ErrorInfo::new` and `HttpErrorContext::new`.
+- **`fugle-marketdata` exports a list of names instead of everything in
+  `fugle-marketdata-core`** (#301). The list is what 3.x keeps compatible; see
+  [rust/README.md](rust/README.md#what-3x-keeps-compatible). No longer
+  exported: the REST response types, the streaming data models and frame
+  parsers (`parse_stream_message`, `parse_channel_data`), `AsyncRuntime`,
+  `ReconnectionManager`, `SubscriptionManager`, `ReconnectConflictHandle`,
+  `tls::build_rustls_config` and the other module paths of the core crate.
+  Replacements are in [MIGRATION-0.9.md](MIGRATION-0.9.md) §23.
+- **The `test-utils` feature of `fugle-marketdata` is removed**, so
+  `testing::MockWsServer` is no longer available through it.
+- **`fugle-marketdata-core` is for internal use** and carries no compatibility
+  promise. `fugle-marketdata` pins it with `=`.
 
 ### Added
 

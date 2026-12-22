@@ -20,9 +20,6 @@ tokio-comp = ["marketdata-core/tokio-comp"]
 # lifecycle `info!`/`warn!`, error `warn!`/`error!`, plus
 # `#[tracing::instrument(...)]` on cold-path operations.
 tracing = ["marketdata-core/tracing"]
-# In-process WebSocket mock server (`testing::MockWsServer`) for downstream
-# test crates. Async-only — pulls `tokio-comp` transitively.
-test-utils = ["marketdata-core/test-utils"]
 # Optional `metrics` crate integration. Registers
 # `fugle_marketdata_ws_messages_dropped_total` and
 # `fugle_marketdata_ws_events_dropped_total` counters on the active recorder.
@@ -31,3 +28,13 @@ metrics = ["marketdata-core/metrics"]
 
 [dependencies]
 marketdata-core.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dev-dependencies]
+# The requests return `serde_json::Value`: `tests/public_surface.rs` names it
+# and the README decodes it into a type of its own.
+serde.workspace = true
+serde_json.workspace = true

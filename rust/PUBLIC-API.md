@@ -1,21 +1,30 @@
-# Public API surface tracking — `fugle-marketdata-core`
+# Public API surface tracking — `fugle-marketdata`
 
-This file documents how the public-API regression check works and lists
-acknowledged additions/changes per release.
+What 3.x keeps compatible is the public API of `fugle-marketdata`: the items
+`rust/src/lib.rs` exports by name, with their fields, variants, methods and
+trait implementations. `fugle-marketdata-core`, where those types are defined,
+is for internal use and makes no promise of its own.
+
+`#[doc(hidden)]` items are not part of the promise. The `DEFAULT_*` and `MIN_*`
+constants keep their names and types. A minor release may change a `DEFAULT_*`
+value and may lower a `MIN_*` value, but not raise one.
 
 ## How it works
 
-1. The full public surface is captured in `core/PUBLIC-API.txt` (text dump
-   from `cargo public-api`).
-2. `core/tests/public_api_snapshot.rs` compares the snapshot with the live
-   output. It is `#[ignore]`d by default and CI does not run it; run it
-   locally with `cargo test -p fugle-marketdata-core --all-features
-   --test public_api_snapshot -- --ignored`.
-3. CI checks the snapshot with its own diff: the workflow
-   `.github/workflows/public-api.yml` runs `cargo public-api` on PRs that
-   touch `core/src/lib.rs`, `core/src/tracing_compat.rs`, or
-   `core/Cargo.toml`. A non-empty diff fails the job unless this file
-   has a matching acknowledgement entry.
+1. `rust/PUBLIC-API.txt` is the snapshot. `cargo public-api` on the facade
+   lists its re-exports by name only, so `scripts/rust-public-api.py` takes
+   those names and keeps, from the core crate's `cargo public-api` output,
+   everything that belongs to them, with paths rewritten to
+   `fugle_marketdata::`. A change to a core item that is not exported does not
+   show.
+2. The script fails when an exported item's signature names a core item that is
+   not exported, since a caller could not name it.
+3. CI (`.github/workflows/public-api.yml`) runs
+   `scripts/rust-public-api.py --check` on PRs that touch `core/src`,
+   `core/Cargo.toml`, `rust/`, `Cargo.toml`, `Cargo.lock` or the script. A difference fails
+   the job, and a changed snapshot needs an entry below.
+4. `rust/tests/public_surface.rs` names every exported path and spells out the
+   main signatures, so most removals also fail `cargo test`.
 
 ## Regenerating the snapshot
 
@@ -26,16 +35,30 @@ After landing an intentional public-surface change:
 # some items differently and the snapshot would not match CI.
 rustup toolchain install nightly-2026-08-05 --profile minimal  # one-time
 cargo install cargo-public-api --version 0.52.0 --locked        # one-time
-RUSTC_BOOTSTRAP=1 cargo +nightly-2026-08-05 public-api -p fugle-marketdata-core --simplified --all-features > core/PUBLIC-API.txt
+python3 scripts/rust-public-api.py --write
 ```
-
-Use `--all-features`: CI and `core/tests/public_api_snapshot.rs` both do, so a
-snapshot generated without it will never match.
 
 Add an entry to the **Acknowledged changes** section below referencing the
 PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
+
+### Unreleased — the promise is `fugle-marketdata`'s explicit exports (#301, breaking)
+
+The snapshot now covers `fugle-marketdata` instead of
+`fugle-marketdata-core`. Entries below this one were written against the core
+crate and are kept as history.
+
+- `-` Everything `pub use marketdata_core::*` passed through that is not on the
+  list: the REST response types, streaming models and parsers, `AsyncRuntime`,
+  `ReconnectionManager`, `SubscriptionManager`, `ReconnectConflictHandle`,
+  `tls::build_rustls_config`, the core module tree.
+- `-` The `test-utils` feature.
+- `-` Hidden from the documentation, for internal use:
+  `StockSubscription` / `FutOptSubscription::{to_subscribe_data,
+  to_subscribe_request}`, `SubscribeRequest::{expand, key}`,
+  `HealthCheckConfig::from_parts`, `ErrorInfo::new`,
+  `HttpErrorContext::new`.
 
 ### Unreleased — intraday response types match the API (#363)
 

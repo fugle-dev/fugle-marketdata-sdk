@@ -38,10 +38,11 @@ cargo add fugle-marketdata@=3.0.0-rc.17 --features tokio-comp,tracing
 # exporters. Registers `fugle_marketdata_ws_messages_dropped_total` +
 # `fugle_marketdata_ws_events_dropped_total` counters automatically.
 cargo add fugle-marketdata@=3.0.0-rc.17 --features tokio-comp,metrics
-
-# in-process WebSocket mock server (`testing::MockWsServer`) for tests
-cargo add --dev fugle-marketdata@=3.0.0-rc.17 --features test-utils
 ```
+
+`metrics` is a 0.x dependency. A minor release of this crate may move to a
+newer `metrics` version, and your recorder has to be built against the same
+one for the counters to reach it.
 
 Upgrading from 0.6? See [MIGRATION-0.7.md](../MIGRATION-0.7.md). Zero
 breaking changes; four opt-in additions (`metrics` feature, multi-client
@@ -64,7 +65,7 @@ fire-and-forget), `message_buffer` default is 4096, `Auth` /
 ```rust,no_run
 use fugle_marketdata::{RestClient, Auth};
 
-# fn main() -> Result<(), fugle_marketdata::MarketDataError> {
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
 let client = RestClient::new(Auth::ApiKey(
     std::env::var("FUGLE_API_KEY").expect("FUGLE_API_KEY not set")
 ));
@@ -87,8 +88,16 @@ let futopt_quote = client.futopt().intraday().quote()
     .send()?;
 println!("Futures close price: {:?}", futopt_quote["closePrice"].as_f64());
 
-// Prefer static types? The models are still public:
-//   let quote: fugle_marketdata::models::Quote = serde_json::from_value(quote)?;
+// Prefer static types? Declare your own with the fields you use and decode
+// into it (this needs `serde` and `serde_json` in your `Cargo.toml`).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Quote {
+    symbol: String,
+    close_price: Option<f64>,
+}
+let typed: Quote = serde_json::from_value(quote)?;
+println!("{}: {:?}", typed.symbol, typed.close_price);
 # Ok(())
 # }
 ```
@@ -572,6 +581,27 @@ binding exposes under the same names (`code`, `source_kind`, `message`,
 
 See the [API documentation on docs.rs](https://docs.rs/fugle-marketdata) for the full type catalogue.
 
+### What 3.x keeps compatible
+
+The public API of this crate is the list of items it exports by name:
+
+- at the crate root, the REST and WebSocket clients, their configuration,
+  connection events and stream, subscriptions, `AuthRequest` and the request
+  and message types, `MarketDataError` with `ErrorInfo` and `error_code`, and
+  the default / minimum constants;
+- `rest`, with the sub-clients and every request builder under `rest::stock`
+  and `rest::futopt`;
+- `websocket`, `models` and `urls`;
+- `aio::WebSocketClient` (feature `tokio-comp`).
+
+REST responses are `serde_json::Value`: the response structs of the core crate
+are not exported, and neither are the streaming data models, the frame parsers
+or a mock server. Anything you can only reach through
+`fugle-marketdata-core` is outside the compatibility promise, and so are
+`#[doc(hidden)]` items. The `DEFAULT_*` and `MIN_*` constants keep their names
+and types. A minor release may change a `DEFAULT_*` value and may lower a
+`MIN_*` value, but not raise one.
+
 ### REST Endpoints
 
 **Stock intraday** — `client.stock().intraday()`:
@@ -596,7 +626,7 @@ See the [API documentation on docs.rs](https://docs.rs/fugle-marketdata) for the
 
 ## Architecture
 
-`fugle-marketdata` is a thin facade over the [`fugle-marketdata-core`](https://docs.rs/fugle-marketdata-core) kernel crate. The kernel is the same library used by the Python, Node.js, and other language bindings of the official Fugle SDK. End users should depend on `fugle-marketdata`; advanced users who need direct kernel access can depend on `fugle-marketdata-core`.
+`fugle-marketdata` is a thin facade over the [`fugle-marketdata-core`](https://docs.rs/fugle-marketdata-core) kernel crate, the same library used by the Python, Node.js, and other language bindings of the official Fugle SDK. The core crate is for internal use: it carries no compatibility promise, and each `fugle-marketdata` release pins exactly one version of it. Depend on `fugle-marketdata`.
 
 ## License
 

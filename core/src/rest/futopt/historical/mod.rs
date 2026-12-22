@@ -20,7 +20,8 @@ impl<'a> FutOptHistoricalClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let candles = client.futopt().historical().candles()
@@ -30,7 +31,7 @@ impl<'a> FutOptHistoricalClient<'a> {
     ///     .to("2026-09-15")
     ///     .timeframe("D")
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn candles(&self) -> FutOptHistoricalCandlesRequestBuilder<'a> {
         FutOptHistoricalCandlesRequestBuilder::new(self.client)
@@ -44,7 +45,8 @@ impl<'a> FutOptHistoricalClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let daily = client.futopt().historical().daily()
@@ -52,7 +54,7 @@ impl<'a> FutOptHistoricalClient<'a> {
     ///     .date("2026-09-15")
     ///     .after_hours(true)
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn daily(&self) -> FutOptDailyRequestBuilder<'a> {
         FutOptDailyRequestBuilder::new(self.client)

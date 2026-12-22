@@ -294,8 +294,9 @@ impl ConnectionConfig {
     /// # Example
     ///
     /// ```rust
-    /// use marketdata_core::websocket::ConnectionConfig;
-    /// use marketdata_core::AuthRequest;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::websocket::ConnectionConfig;
+    /// use fugle_marketdata::AuthRequest;
     ///
     /// let config = ConnectionConfig::fugle_stock(
     ///     AuthRequest::with_api_key("my-api-key")
@@ -321,8 +322,9 @@ impl ConnectionConfig {
     /// # Example
     ///
     /// ```rust
-    /// use marketdata_core::websocket::ConnectionConfig;
-    /// use marketdata_core::AuthRequest;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::websocket::ConnectionConfig;
+    /// use fugle_marketdata::AuthRequest;
     ///
     /// let config = ConnectionConfig::fugle_futopt(
     ///     AuthRequest::with_api_key("my-api-key")

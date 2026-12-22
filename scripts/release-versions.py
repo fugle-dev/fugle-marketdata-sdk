@@ -73,6 +73,10 @@ PEP440_PRE = {"alpha": "a", "beta": "b", "rc": "rc"}
 # The manifest the version is read from when a single value is needed.
 REF = "js/package.json"
 
+# The requirement `fugle-marketdata` puts on the core crate. The core crate
+# carries no compatibility promise, so it is pinned exactly (`=X`).
+CORE_ALIAS = "Cargo.toml marketdata-core alias"
+
 # The Go module path (bindings/go/marketdata/go.mod) carries the major version.
 GO_MOD = "bindings/go/marketdata/go.mod"
 GO_MODULE = "github.com/fugle-dev/fugle-marketdata-go"
@@ -117,7 +121,7 @@ def collect() -> dict[str, str]:
         "py/pyproject.toml (PEP 440)": toml("py/pyproject.toml")["project"]["version"],
         "core/Cargo.toml": toml("core/Cargo.toml")["package"]["version"],
         "rust/Cargo.toml": toml("rust/Cargo.toml")["package"]["version"],
-        "Cargo.toml marketdata-core alias": workspace["workspace"]["dependencies"]["marketdata-core"]["version"],
+        CORE_ALIAS: workspace["workspace"]["dependencies"]["marketdata-core"]["version"],
         "uniffi/Cargo.toml": toml("uniffi/Cargo.toml")["package"]["version"],
         "MarketdataUniffi.csproj <Version>": cs.group(1) if cs else "<missing>",
         "build.gradle.kts projectVersion default": java.group(1) if java else "<missing>",
@@ -131,6 +135,8 @@ def check(versions: dict[str, str]) -> list[str]:
     errors = []
     for name, value in versions.items():
         expected = semver_to_pep440(ref) if "PEP 440" in name else ref
+        if name == CORE_ALIAS:
+            expected = f"={ref}"
         if value != expected:
             errors.append(f"{name} = {value!r}, expected {expected!r} (from {REF})")
     return errors
@@ -221,8 +227,9 @@ MANIFEST_SLOTS = [
     Slot("rust/Cargo.toml", "rust/Cargo.toml", r'^version = "([^"]+)"$', table="package"),
     Slot(
         "Cargo.toml",
-        "Cargo.toml marketdata-core alias",
-        r'^marketdata-core = \{.*\bversion = "([^"]+)".*\}$',
+        CORE_ALIAS,
+        # The `=` stays outside the group, so bump keeps it.
+        r'^marketdata-core = \{.*\bversion = "=([^"]+)".*\}$',
         table="workspace.dependencies",
     ),
     Slot("uniffi/Cargo.toml", "uniffi/Cargo.toml", r'^version = "([^"]+)"$', table="package"),

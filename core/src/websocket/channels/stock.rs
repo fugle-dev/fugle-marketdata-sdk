@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 ///
 /// # Example
 /// ```rust
-/// use marketdata_core::models::Channel;
-/// use marketdata_core::websocket::channels::StockSubscription;
+/// # extern crate marketdata_core as fugle_marketdata;
+/// use fugle_marketdata::models::Channel;
+/// use fugle_marketdata::StockSubscription;
 ///
 /// // Single symbol
 /// let sub = StockSubscription::new(Channel::Trades, "2330");
@@ -60,8 +61,8 @@ impl StockSubscription {
 
     /// Generate one local key per symbol (length 1 for `Single`, N for `Many`).
     ///
-    /// Keys are used by `SubscriptionManager` to bookkeep server-id mapping
-    /// and unsubscribe lookup. Each batch symbol owns its own row.
+    /// Pass one to the client's `unsubscribe` to drop that symbol without
+    /// knowing its server id.
     pub fn keys(&self) -> Vec<String> {
         match &self.symbols {
             Symbols::Single(s) => vec![self.format_key(s)],
@@ -82,6 +83,7 @@ impl StockSubscription {
     /// Routes to `{"channel": ..., "symbol": ...}` for `Single` or
     /// `{"channel": ..., "symbols": [...]}` for `Many`. Adds
     /// `intradayOddLot: true` when set.
+    #[doc(hidden)]
     pub fn to_subscribe_data(&self) -> Value {
         let mut data = json!({ "channel": self.channel.as_str() });
         match &self.symbols {
@@ -95,6 +97,7 @@ impl StockSubscription {
     }
 
     /// Full subscribe request envelope.
+    #[doc(hidden)]
     pub fn to_subscribe_request(&self) -> Value {
         json!({
             "event": "subscribe",

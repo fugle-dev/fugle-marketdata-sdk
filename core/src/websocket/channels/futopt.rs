@@ -18,8 +18,9 @@ use serde_json::{json, Value};
 /// # Example
 ///
 /// ```rust
-/// use marketdata_core::models::futopt::FutOptChannel;
-/// use marketdata_core::websocket::channels::FutOptSubscription;
+/// # extern crate marketdata_core as fugle_marketdata;
+/// use fugle_marketdata::models::futopt::FutOptChannel;
+/// use fugle_marketdata::FutOptSubscription;
 ///
 /// // Single contract
 /// let sub = FutOptSubscription::new(FutOptChannel::Trades, "TXFC4");
@@ -65,6 +66,9 @@ impl FutOptSubscription {
     }
 
     /// Generate one local key per symbol (length 1 for `Single`, N for `Many`).
+    ///
+    /// Pass one to the client's `unsubscribe` to drop that symbol without
+    /// knowing its server id.
     pub fn keys(&self) -> Vec<String> {
         match &self.symbols {
             Symbols::Single(s) => vec![self.format_key(s)],
@@ -85,6 +89,7 @@ impl FutOptSubscription {
     /// Routes to `{"channel": ..., "symbol": ...}` for `Single` or
     /// `{"channel": ..., "symbols": [...]}` for `Many`. Adds
     /// `afterHours: true` when set.
+    #[doc(hidden)]
     pub fn to_subscribe_data(&self) -> Value {
         let mut data = json!({ "channel": self.channel.as_str() });
         match &self.symbols {
@@ -98,6 +103,7 @@ impl FutOptSubscription {
     }
 
     /// Full subscribe request envelope.
+    #[doc(hidden)]
     pub fn to_subscribe_request(&self) -> Value {
         json!({
             "event": "subscribe",

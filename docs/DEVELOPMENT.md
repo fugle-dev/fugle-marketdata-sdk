@@ -91,7 +91,7 @@ cargo build --release -p marketdata-uniffi
 
 | Binding | Command | Notes |
 | --- | --- | --- |
-| Rust | `cargo test -p fugle-marketdata-core --all-features`, `cargo test -p fugle-marketdata`, `cargo test -p marketdata-uniffi` | See below for the binding crates |
+| Rust | `cargo test -p fugle-marketdata-core --all-features`, `cargo test -p fugle-marketdata --all-features`, `cargo test -p marketdata-uniffi` | See below for the binding crates |
 | Python | `make test-python` | Needs the virtualenv above. Skips integration tests and benchmarks, as CI does |
 | Node.js | `cd js && npm ci && npm run build:debug && npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks` | Same selection as CI |
 | C# | `make test-csharp` | See [C#: the native library path](#c-the-native-library-path) |
