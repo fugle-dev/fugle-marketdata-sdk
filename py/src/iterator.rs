@@ -334,9 +334,9 @@ impl MessageIterator {
                 // Nothing yet: run pending signal handlers, then wait again.
                 Ok(None) => py.check_signals()?,
                 Err(()) => {
-                    return Err(crate::errors::to_py_err(marketdata_core::MarketDataError::ConnectionError {
-                        msg: "Message channel closed".to_string(),
-                    }))
+                    return Err(crate::errors::to_py_err(marketdata_core::MarketDataError::connection_error(
+                        "Message channel closed",
+                    )))
                 }
             }
         }

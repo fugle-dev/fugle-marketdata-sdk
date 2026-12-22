@@ -94,6 +94,7 @@ pub fn validate_credentials(
         Auth::ApiKey(_) => CredentialKind::ApiKey,
         Auth::BearerToken(_) => CredentialKind::BearerToken,
         Auth::SdkToken(_) => CredentialKind::SdkToken,
+        _ => return Err(errors::config_error("unsupported credential kind")),
     })
 }
 

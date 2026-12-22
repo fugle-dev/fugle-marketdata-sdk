@@ -58,19 +58,19 @@ fn assert_closed_like(event: &ConnectionEvent, state: &ConnectionState) {
         reason,
         intent,
         will_reconnect,
+        ..
     } = event
     else {
         panic!("expected Disconnected, got {event:?}");
     };
     assert!(!will_reconnect, "{event:?}");
-    assert_eq!(
-        *state,
-        ConnectionState::Closed {
-            code: *code,
-            reason: reason.clone(),
-            intent: *intent
-        },
-        "{event:?}"
+    assert!(
+        matches!(
+            state,
+            ConnectionState::Closed { code: c, reason: r, intent: i, .. }
+                if c == code && r == reason && i == intent
+        ),
+        "{event:?} but state {state:?}"
     );
 }
 

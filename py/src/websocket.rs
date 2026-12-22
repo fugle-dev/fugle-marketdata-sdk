@@ -301,10 +301,10 @@ fn resolve_unsubscribe_target(
     modifier: Modifier,
 ) -> PyResult<UnsubscribeTarget> {
     let channel_with_id = || {
-        errors::to_py_err(marketdata_core::MarketDataError::InvalidParameter {
-            name: "channel".to_string(),
-            reason: "cannot be combined with 'id' or 'ids'".to_string(),
-        })
+        errors::to_py_err(marketdata_core::MarketDataError::invalid_parameter(
+            "channel",
+            "cannot be combined with 'id' or 'ids'",
+        ))
     };
 
     if let Some(channel) = args.channel {
@@ -1683,13 +1683,13 @@ fn forward_event(
     use marketdata_core::websocket::ConnectionEvent;
     match event {
         ConnectionEvent::Connected => callbacks.invoke_connect(py),
-        ConnectionEvent::Authenticated { data, frame } => {
+        ConnectionEvent::Authenticated { data, frame, .. } => {
             callbacks.invoke_authenticated(py, &frame, data)
         }
         ConnectionEvent::Unauthenticated { data, frame, .. } => {
             callbacks.invoke_unauthenticated(py, &frame, data)
         }
-        ConnectionEvent::Disconnected { code, reason, intent, will_reconnect } => {
+        ConnectionEvent::Disconnected { code, reason, intent, will_reconnect, .. } => {
             // Before the callbacks, so one reading `last_disconnect` sees the
             // disconnect it is handling. The lock is released before any
             // Python code runs.
@@ -1697,8 +1697,8 @@ fn forward_event(
                 Some(DisconnectInfo { code, reason: reason.clone(), intent: intent.as_str(), will_reconnect });
             callbacks.invoke_disconnect(py, code, &reason)
         }
-        ConnectionEvent::Reconnecting { attempt } => callbacks.invoke_reconnect(py, attempt),
-        ConnectionEvent::ReconnectFailed { attempts } => callbacks.invoke_error(
+        ConnectionEvent::Reconnecting { attempt, .. } => callbacks.invoke_reconnect(py, attempt),
+        ConnectionEvent::ReconnectFailed { attempts, .. } => callbacks.invoke_error(
             py,
             &marketdata_core::ErrorInfo::new(
                 marketdata_core::error_code::RECONNECT_FAILED,
@@ -1710,7 +1710,7 @@ fn forward_event(
             callbacks.warn_reconnect_conflict(py, &info)
         }
         ConnectionEvent::Error(info) => callbacks.invoke_error(py, &info),
-        ConnectionEvent::MessagesDropped { dropped, total } => {
+        ConnectionEvent::MessagesDropped { dropped, total, .. } => {
             callbacks.invoke_messages_dropped(py, dropped, total)
         }
         _ => {}

@@ -33,6 +33,7 @@ use serde_json::{json, Value};
 /// let ah = FutOptSubscription::new(FutOptChannel::Trades, "TXFC4").with_after_hours(true);
 /// assert_eq!(ah.keys(), vec!["trades:TXFC4:afterhours".to_string()]);
 /// ```
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct FutOptSubscription {
     /// Channel to subscribe to.

@@ -25,9 +25,9 @@ pub struct TlsConfigRecord {
 
 impl TlsConfigRecord {
     pub(crate) fn to_core(&self) -> marketdata_core::TlsConfig {
-        marketdata_core::TlsConfig {
-            root_cert_pem: self.root_cert_pem.clone(),
-            accept_invalid_certs: self.accept_invalid_certs,
-        }
+        let mut tls = marketdata_core::TlsConfig::default();
+        tls.root_cert_pem = self.root_cert_pem.clone();
+        tls.accept_invalid_certs = self.accept_invalid_certs;
+        tls
     }
 }

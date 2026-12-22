@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Type of futures/options contract
 ///
 /// Serializes to uppercase strings: "FUTURE", "OPTION"
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum FutOptType {
@@ -35,6 +36,7 @@ impl std::fmt::Display for FutOptType {
 /// Contract type for futures/options
 ///
 /// Serializes to single-letter codes: I, R, B, C, S, E
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum ContractType {
     /// Index futures/options (e.g., TX, TE)

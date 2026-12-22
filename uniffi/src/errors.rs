@@ -148,7 +148,7 @@ pub(crate) fn config_error(message: impl Into<String>) -> MarketDataError {
 /// `ConnectionError`, so a not-connected `subscribe()` and a refused REST
 /// connection are caught by one handler (#223).
 pub(crate) fn not_connected_error(message: impl Into<String>) -> MarketDataError {
-    MarketDataError::from(CoreError::ConnectionError { msg: message.into() })
+    MarketDataError::from(CoreError::connection_error(message))
 }
 
 /// `MarketDataError::Other` for a failure outside core (a
@@ -169,19 +169,19 @@ impl From<CoreError> for MarketDataError {
         // Computed before the match below consumes `err`.
         let info = ErrorInfo::from(&err.info());
         match err {
-            CoreError::InvalidSymbol { symbol } => MarketDataError::InvalidSymbol { msg: symbol, info },
-            CoreError::DeserializationError { source } => {
+            CoreError::InvalidSymbol { symbol, .. } => MarketDataError::InvalidSymbol { msg: symbol, info },
+            CoreError::DeserializationError { source, .. } => {
                 MarketDataError::ParseError {
                     msg: source.to_string(),
                     info,
                 }
             }
-            CoreError::RuntimeError { msg } => MarketDataError::Other { msg, info },
+            CoreError::RuntimeError { msg, .. } => MarketDataError::Other { msg, info },
             CoreError::ConfigError(msg) => MarketDataError::ConfigError { msg, info },
-            CoreError::ConnectionError { msg } => MarketDataError::ConnectionError { msg, info },
+            CoreError::ConnectionError { msg, .. } => MarketDataError::ConnectionError { msg, info },
             // Like `AlreadyConnected`: a new variant would change every
             // generated binding, so `info.code` (2012) identifies it (#300).
-            CoreError::ConnectionLimit { msg } => MarketDataError::ConnectionError { msg, info },
+            CoreError::ConnectionLimit { msg, .. } => MarketDataError::ConnectionError { msg, info },
             CoreError::AuthError { msg, .. } => MarketDataError::AuthError { msg, info },
             CoreError::ApiError { status, message, .. } => {
                 // Check if this is a rate limit error (429)
@@ -197,10 +197,10 @@ impl From<CoreError> for MarketDataError {
                     }
                 }
             }
-            CoreError::TimeoutError { operation } => {
+            CoreError::TimeoutError { operation, .. } => {
                 MarketDataError::TimeoutError { msg: operation, info }
             }
-            CoreError::HeartbeatTimeout { elapsed } => MarketDataError::TimeoutError {
+            CoreError::HeartbeatTimeout { elapsed, .. } => MarketDataError::TimeoutError {
                 msg: format!("Heartbeat timeout: no inbound frames for {:?}", elapsed),
                 info,
             },
@@ -208,7 +208,7 @@ impl From<CoreError> for MarketDataError {
             // uniffi's shadow stays string-only because non-exhaustive enums
             // don't translate cleanly across all FFI targets (Go / Java).
             // Stringify the kind into the message to preserve detail.
-            CoreError::WebSocketError { kind, msg } => MarketDataError::WebSocketError {
+            CoreError::WebSocketError { kind, msg, .. } => MarketDataError::WebSocketError {
                 msg: format!("[{kind:?}] {msg}"),
                 info,
             },
@@ -228,7 +228,7 @@ impl From<CoreError> for MarketDataError {
                 msg: info.message.clone(),
                 info,
             },
-            CoreError::InvalidParameter { name, reason } => MarketDataError::ApiError {
+            CoreError::InvalidParameter { name, reason, .. } => MarketDataError::ApiError {
                 msg: format!("Invalid parameter '{}': {}", name, reason),
                 info,
             },
@@ -274,9 +274,7 @@ mod tests {
     #[test]
     fn not_connected_and_core_connection_error_share_a_variant() {
         let not_connected = not_connected_error("Not connected");
-        let refused: MarketDataError = CoreError::ConnectionError {
-            msg: "connection refused".to_string(),
-        }
+        let refused: MarketDataError = CoreError::connection_error("connection refused")
         .into();
         for err in [&not_connected, &refused] {
             match err {
@@ -294,9 +292,7 @@ mod tests {
     /// `info.code` 2012 (#300).
     #[test]
     fn connection_limit_is_a_connection_error_with_its_own_code() {
-        let err: MarketDataError = CoreError::ConnectionLimit {
-            msg: "Stream closed during authentication (close 1013)".to_string(),
-        }
+        let err: MarketDataError = CoreError::connection_limit("Stream closed during authentication (close 1013)")
         .into();
         match err {
             MarketDataError::ConnectionError { info, .. } => {
@@ -315,22 +311,14 @@ mod tests {
 
     #[test]
     fn test_rate_limit_from_api_error() {
-        let core_err = CoreError::ApiError {
-            status: 429,
-            message: "Too many requests".to_string(),
-            http: None,
-        };
+        let core_err = CoreError::api_error(429, "Too many requests", None);
         let uniffi_err: MarketDataError = core_err.into();
         assert!(matches!(uniffi_err, MarketDataError::RateLimitError { .. }));
     }
 
     #[test]
     fn test_api_error_non_rate_limit() {
-        let core_err = CoreError::ApiError {
-            status: 500,
-            message: "Internal server error".to_string(),
-            http: None,
-        };
+        let core_err = CoreError::api_error(500, "Internal server error", None);
         let uniffi_err: MarketDataError = core_err.into();
         assert!(matches!(uniffi_err, MarketDataError::ApiError { .. }));
     }
@@ -342,11 +330,7 @@ mod tests {
             Some("not found".to_string()),
             [("x-request-id", "r1")],
         );
-        let core_err = CoreError::ApiError {
-            status: 404,
-            message: "not found".to_string(),
-            http: Some(Box::new(http)),
-        };
+        let core_err = CoreError::api_error(404, "not found", Some(Box::new(http)));
         let uniffi_err: MarketDataError = core_err.into();
         match uniffi_err {
             MarketDataError::ApiError { info, .. } => {
@@ -371,10 +355,7 @@ mod tests {
             Some("denied".to_string()),
             [("x-request-id", "r2")],
         );
-        let core_err = CoreError::AuthError {
-            msg: "denied".to_string(),
-            http: Some(Box::new(http)),
-        };
+        let core_err = CoreError::auth_error("denied", Some(Box::new(http)));
         let uniffi_err: MarketDataError = core_err.into();
         match uniffi_err {
             MarketDataError::AuthError { info, .. } => {

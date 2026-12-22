@@ -93,6 +93,7 @@ pub const MIN_PROBE_TIMEOUT_MS: u64 = 1_000;
 /// followed by `Disconnected { intent: Network }` and exits, which lets the
 /// reconnect manager take over. See the [module docs](self) for the two
 /// modes and what probe mode does not cover.
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct HealthCheckConfig {
     /// Whether liveness detection is active. Default: `true` (changed

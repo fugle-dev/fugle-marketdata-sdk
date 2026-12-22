@@ -313,6 +313,7 @@ impl ErrorInfo {
 #[derive(Error, Debug)]
 pub enum MarketDataError {
     /// Invalid symbol format or unsupported symbol
+    #[non_exhaustive]
     #[error("Invalid symbol: {symbol}")]
     InvalidSymbol {
         /// The offending symbol string that failed validation.
@@ -320,6 +321,7 @@ pub enum MarketDataError {
     },
 
     /// Invalid or missing parameter
+    #[non_exhaustive]
     #[error("Invalid parameter '{name}': {reason}")]
     InvalidParameter {
         /// Parameter name that failed validation.
@@ -329,6 +331,7 @@ pub enum MarketDataError {
     },
 
     /// JSON deserialization failed
+    #[non_exhaustive]
     #[error("Deserialization failed: {source}")]
     DeserializationError {
         /// Underlying `serde_json` error.
@@ -337,6 +340,7 @@ pub enum MarketDataError {
     },
 
     /// Runtime operation failed
+    #[non_exhaustive]
     #[error("Runtime error: {msg}")]
     RuntimeError {
         /// Diagnostic message describing the runtime failure.
@@ -351,6 +355,7 @@ pub enum MarketDataError {
     ),
 
     /// Connection to server failed
+    #[non_exhaustive]
     #[error("Connection error: {msg}")]
     ConnectionError {
         /// Diagnostic message describing the connection failure.
@@ -367,6 +372,7 @@ pub enum MarketDataError {
     /// reconnect keeps retrying after it like after any other failed attempt:
     /// after a dropped connection the server can still be counting the old
     /// one until it notices it is gone.
+    #[non_exhaustive]
     #[error("Connection limit reached: {msg}")]
     ConnectionLimit {
         /// Diagnostic message, naming the server's close code or error code
@@ -375,6 +381,7 @@ pub enum MarketDataError {
     },
 
     /// Authentication failed
+    #[non_exhaustive]
     #[error("Authentication error: {msg}")]
     AuthError {
         /// Diagnostic message describing the authentication failure.
@@ -385,6 +392,7 @@ pub enum MarketDataError {
     },
 
     /// API returned error response
+    #[non_exhaustive]
     #[error("API error (status {status}): {message}")]
     ApiError {
         /// HTTP status code returned by the server.
@@ -397,6 +405,7 @@ pub enum MarketDataError {
     },
 
     /// Operation timed out
+    #[non_exhaustive]
     #[error("Timeout error: {operation}")]
     TimeoutError {
         /// Human-readable name of the operation that timed out.
@@ -404,6 +413,7 @@ pub enum MarketDataError {
     },
 
     /// WebSocket error
+    #[non_exhaustive]
     #[error("WebSocket error ({kind:?}): {msg}")]
     WebSocketError {
         /// Structured classification of the underlying WebSocket failure.
@@ -416,6 +426,7 @@ pub enum MarketDataError {
 
     /// Inbound activity timed out: no frame received within the
     /// configured `heartbeat_timeout` window.
+    #[non_exhaustive]
     #[error("Heartbeat timeout: no inbound frames for {elapsed:?}")]
     HeartbeatTimeout {
         /// Wall-clock interval that elapsed since the last inbound frame.
@@ -446,6 +457,7 @@ pub enum MarketDataError {
     /// Automatic reconnection gave up after `attempts` attempts, all of them
     /// failed. Returned by a WebSocket `connect()` or `wait_connected()` that
     /// was waiting for that reconnect (#230).
+    #[non_exhaustive]
     #[error("Reconnection failed after {attempts} attempts")]
     ReconnectFailed {
         /// Number of reconnect attempts made.
@@ -461,13 +473,16 @@ pub enum MarketDataError {
     ),
 }
 
-/// Never produces `AuthError`: the WebSocket reconnect loops
-/// (`aio::reconnect::try_reconnect`, `sync::owner_thread::run_supervisor`)
-/// take an `AuthError` from a connection attempt as "the server rejected the
-/// credentials" and stop (#201). A TLS failure or an HTTP 401/403 upgrade is
-/// a `WebSocketError` whose `kind` classifies it.
-impl From<tungstenite::Error> for MarketDataError {
-    fn from(err: tungstenite::Error) -> Self {
+impl MarketDataError {
+    /// Classify a `tungstenite` error. Not a `From` impl, so the dependency
+    /// stays out of the public API.
+    ///
+    /// Never produces `AuthError`: the WebSocket reconnect loops
+    /// (`aio::reconnect::try_reconnect`, `sync::owner_thread::run_supervisor`)
+    /// take an `AuthError` from a connection attempt as "the server rejected the
+    /// credentials" and stop (#201). A TLS failure or an HTTP 401/403 upgrade is
+    /// a `WebSocketError` whose `kind` classifies it.
+    pub(crate) fn from_tungstenite(err: tungstenite::Error) -> Self {
         use tungstenite::Error as WsError;
 
         // Map each upstream variant to the right `WebSocketErrorKind`.
@@ -511,9 +526,54 @@ impl From<tungstenite::Error> for MarketDataError {
         };
         Self::WebSocketError { kind, msg }
     }
-}
 
-impl MarketDataError {
+    // Constructors for the language bindings: the named-field variants are
+    // `#[non_exhaustive]`, so other crates cannot write them as literals.
+
+    #[doc(hidden)]
+    pub fn invalid_symbol(symbol: impl Into<String>) -> Self {
+        Self::InvalidSymbol { symbol: symbol.into() }
+    }
+
+    #[doc(hidden)]
+    pub fn invalid_parameter(name: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self::InvalidParameter { name: name.into(), reason: reason.into() }
+    }
+
+    #[doc(hidden)]
+    pub fn connection_error(msg: impl Into<String>) -> Self {
+        Self::ConnectionError { msg: msg.into() }
+    }
+
+    #[doc(hidden)]
+    pub fn connection_limit(msg: impl Into<String>) -> Self {
+        Self::ConnectionLimit { msg: msg.into() }
+    }
+
+    #[doc(hidden)]
+    pub fn auth_error(msg: impl Into<String>, http: Option<Box<HttpErrorContext>>) -> Self {
+        Self::AuthError { msg: msg.into(), http }
+    }
+
+    #[doc(hidden)]
+    pub fn api_error(
+        status: u16,
+        message: impl Into<String>,
+        http: Option<Box<HttpErrorContext>>,
+    ) -> Self {
+        Self::ApiError { status, message: message.into(), http }
+    }
+
+    #[doc(hidden)]
+    pub fn timeout_error(operation: impl Into<String>) -> Self {
+        Self::TimeoutError { operation: operation.into() }
+    }
+
+    #[doc(hidden)]
+    pub fn reconnect_failed(attempts: u32) -> Self {
+        Self::ReconnectFailed { attempts }
+    }
+
     /// Coarse-grained classification of the source of this error.
     ///
     /// Returns one of [`ErrorKind::Network`], [`ErrorKind::Protocol`],
@@ -885,7 +945,7 @@ mod tests {
         use tokio_tungstenite::tungstenite::Error as WsError;
 
         let ws_err = WsError::ConnectionClosed;
-        let err: MarketDataError = ws_err.into();
+        let err = MarketDataError::from_tungstenite(ws_err);
 
         assert_eq!(err.to_error_code(), 3002);
         assert!(matches!(
@@ -905,7 +965,7 @@ mod tests {
         use tokio_tungstenite::tungstenite::error::ProtocolError;
 
         let ws_err = WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake);
-        let err: MarketDataError = ws_err.into();
+        let err = MarketDataError::from_tungstenite(ws_err);
 
         assert_eq!(err.to_error_code(), 3002);
         assert!(matches!(
@@ -926,7 +986,7 @@ mod tests {
         use tokio_tungstenite::tungstenite::Error as WsError;
 
         let ws_err = WsError::AlreadyClosed;
-        let err: MarketDataError = ws_err.into();
+        let err = MarketDataError::from_tungstenite(ws_err);
 
         assert_eq!(err.to_error_code(), 3002);
         assert!(matches!(err, MarketDataError::WebSocketError { .. }));
@@ -1002,7 +1062,7 @@ mod tests {
         use tokio_tungstenite::tungstenite::error::ProtocolError;
         use tokio_tungstenite::tungstenite::Error as WsError;
         let ws_err = WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake);
-        let err: MarketDataError = ws_err.into();
+        let err = MarketDataError::from_tungstenite(ws_err);
         match err {
             MarketDataError::WebSocketError { kind, .. } => {
                 assert_eq!(kind, WebSocketErrorKind::Protocol);
@@ -1016,7 +1076,7 @@ mod tests {
         use std::io;
         use tokio_tungstenite::tungstenite::Error as WsError;
         let ws_err = WsError::Io(io::Error::new(io::ErrorKind::ConnectionReset, "reset"));
-        let err: MarketDataError = ws_err.into();
+        let err = MarketDataError::from_tungstenite(ws_err);
         match err {
             MarketDataError::WebSocketError { kind, .. } => {
                 assert_eq!(kind, WebSocketErrorKind::Io);

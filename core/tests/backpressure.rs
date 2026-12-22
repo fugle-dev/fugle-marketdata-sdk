@@ -122,7 +122,7 @@ fn is_disconnected(event: &ConnectionEvent) -> bool {
 fn drop_reports(items: &[StreamItem]) -> Vec<(u64, u64)> {
     events(items)
         .filter_map(|event| match event {
-            ConnectionEvent::MessagesDropped { dropped, total } => Some((*dropped, *total)),
+            ConnectionEvent::MessagesDropped { dropped, total, .. } => Some((*dropped, *total)),
             _ => None,
         })
         .collect()
@@ -207,7 +207,7 @@ async fn full_queue_drops_newest_reports_in_place_and_keeps_every_event() {
     let mut seen = Seen::new(client.stream_receiver());
     seen.pull();
     let labels = seen.labels();
-    let dropped_at_once = format!("{:?}", ConnectionEvent::MessagesDropped { dropped: 1, total: 1 });
+    let dropped_at_once = "MessagesDropped { dropped: 1, total: 1 }".to_string();
     let expected_head = vec![
         "Connecting".to_string(),
         "Connected".into(),
@@ -244,7 +244,7 @@ fn drop_oldest_expected() -> Vec<String> {
         "Connecting".to_string(),
         "Connected".into(),
         "Authenticated { data: Null, frame: \"{\\\"event\\\":\\\"authenticated\\\"}\" }".into(),
-        format!("{:?}", ConnectionEvent::MessagesDropped { dropped: 93, total: 93 }),
+        "MessagesDropped { dropped: 93, total: 93 }".into(),
     ];
     expected.extend((92..100).map(|id| format!("m{id}")));
     expected

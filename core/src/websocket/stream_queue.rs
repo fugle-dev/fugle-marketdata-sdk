@@ -91,6 +91,7 @@ pub(crate) const RECONNECT_CONFLICT_WINDOW: Duration = Duration::from_secs(30);
 /// before its `connect()`, so a close on one client and the `connect()` of
 /// the next are seen together, and the warning is given once for all of
 /// them. Cheap to clone; every clone is the same record.
+#[doc(hidden)]
 #[derive(Clone, Default)]
 pub struct ReconnectConflictHandle {
     inner: Arc<Mutex<ConflictRecord>>,

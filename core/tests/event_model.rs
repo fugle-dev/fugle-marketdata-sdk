@@ -58,11 +58,10 @@ fn config(server: &MockWsServer) -> ConnectionConfig {
 }
 
 fn short_heartbeat() -> HealthCheckConfig {
-    HealthCheckConfig {
-        enabled: true,
-        heartbeat_timeout: Duration::from_millis(300),
-        ..HealthCheckConfig::default()
-    }
+    let mut config = HealthCheckConfig::default();
+    config.enabled = true;
+    config.heartbeat_timeout = Duration::from_millis(300);
+    config
 }
 
 fn one_attempt() -> ReconnectionConfig {
@@ -254,13 +253,61 @@ fn is_unauthenticated(event: &ConnectionEvent) -> bool {
     matches!(event, ConnectionEvent::Unauthenticated { .. })
 }
 
+/// Every field of an event, so a whole sequence can be compared at once: the
+/// variants are `#[non_exhaustive]`, so a test cannot write them as literals.
+#[derive(Debug, PartialEq)]
+enum Expected {
+    Connecting,
+    Connected,
+    Authenticated { data: serde_json::Value, frame: String },
+    Unauthenticated { message: String, data: serde_json::Value, frame: String },
+    Disconnected { code: Option<u16>, reason: String, intent: DisconnectIntent, will_reconnect: bool },
+    Reconnecting { attempt: u32 },
+    ReconnectFailed { attempts: u32 },
+    Unexpected(String),
+}
+
+fn expected_form(events: &[ConnectionEvent]) -> Vec<Expected> {
+    events
+        .iter()
+        .map(|event| match event.clone() {
+            ConnectionEvent::Connecting => Expected::Connecting,
+            ConnectionEvent::Connected => Expected::Connected,
+            ConnectionEvent::Authenticated { data, frame, .. } => {
+                Expected::Authenticated { data, frame }
+            }
+            ConnectionEvent::Unauthenticated { message, data, frame, .. } => {
+                Expected::Unauthenticated { message, data, frame }
+            }
+            ConnectionEvent::Disconnected { code, reason, intent, will_reconnect, .. } => {
+                Expected::Disconnected { code, reason, intent, will_reconnect }
+            }
+            ConnectionEvent::Reconnecting { attempt, .. } => Expected::Reconnecting { attempt },
+            ConnectionEvent::ReconnectFailed { attempts, .. } => {
+                Expected::ReconnectFailed { attempts }
+            }
+            other => Expected::Unexpected(format!("{other:?}")),
+        })
+        .collect()
+}
+
+/// `(code, reason, intent)` of a `Closed` state.
+fn closed_fields(state: &ConnectionState) -> Option<(Option<u16>, &str, DisconnectIntent)> {
+    match state {
+        ConnectionState::Closed { code, reason, intent, .. } => {
+            Some((*code, reason.as_str(), *intent))
+        }
+        _ => None,
+    }
+}
+
 fn assert_connect_sequence(events: &[ConnectionEvent]) {
     assert_eq!(
-        events,
+        expected_form(events),
         [
-            ConnectionEvent::Connecting,
-            ConnectionEvent::Connected,
-            ConnectionEvent::Authenticated {
+            Expected::Connecting,
+            Expected::Connected,
+            Expected::Authenticated {
                 data: json!({ "message": "Authenticated successfully" }),
                 frame: authenticated_frame().to_string(),
             },
@@ -270,11 +317,11 @@ fn assert_connect_sequence(events: &[ConnectionEvent]) {
 
 fn assert_rejection_sequence(events: &[ConnectionEvent]) {
     assert_eq!(
-        events,
+        expected_form(events),
         [
-            ConnectionEvent::Connecting,
-            ConnectionEvent::Connected,
-            ConnectionEvent::Unauthenticated {
+            Expected::Connecting,
+            Expected::Connected,
+            Expected::Unauthenticated {
                 message: "Invalid token".to_string(),
                 data: json!({ "message": "Invalid token" }),
                 frame: rejection_frame().to_string(),
@@ -341,10 +388,10 @@ fn assert_reconnect_exhausted(events: &[ConnectionEvent]) {
                     will_reconnect: true,
                     ..
                 },
-                ConnectionEvent::Reconnecting { attempt: 1 },
+                ConnectionEvent::Reconnecting { attempt: 1, .. },
                 ConnectionEvent::Connecting,
                 ConnectionEvent::Error(info),
-                ConnectionEvent::ReconnectFailed { attempts: 1 },
+                ConnectionEvent::ReconnectFailed { attempts: 1, .. },
             ] if info.code == error_code::WEBSOCKET && info.source_kind == ErrorKind::Network
         ),
         "unexpected reconnect lifecycle: {events:?}"
@@ -373,28 +420,24 @@ fn assert_reconnect_rejected(events: &[ConnectionEvent], after: &[ConnectionEven
         "unexpected reconnect lifecycle: {events:?}"
     );
     assert_eq!(
-        &events[lost + 1..],
+        expected_form(&events[lost + 1..]),
         [
-            ConnectionEvent::Reconnecting { attempt: 1 },
-            ConnectionEvent::Connecting,
-            ConnectionEvent::Connected,
-            ConnectionEvent::Unauthenticated {
+            Expected::Reconnecting { attempt: 1 },
+            Expected::Connecting,
+            Expected::Connected,
+            Expected::Unauthenticated {
                 message: REJECTED.to_string(),
                 data: json!({ "message": REJECTED }),
                 frame: json!({ "event": "error", "code": 1000, "data": { "message": REJECTED } }).to_string(),
             },
-            ConnectionEvent::ReconnectFailed { attempts: 1 },
+            Expected::ReconnectFailed { attempts: 1 },
         ],
         "unexpected reconnect lifecycle: {events:?}"
     );
     assert!(after.is_empty(), "events after ReconnectFailed: {after:?}");
     assert_eq!(
-        *state,
-        ConnectionState::Closed {
-            code: None,
-            reason: format!("Credentials rejected: {REJECTED}"),
-            intent: DisconnectIntent::Server,
-        }
+        closed_fields(state),
+        Some((None, format!("Credentials rejected: {REJECTED}").as_str(), DisconnectIntent::Server))
     );
 }
 
@@ -406,7 +449,7 @@ fn assert_attempt_auth_down_reported(events: &[ConnectionEvent]) {
     let attempt = |n: u32| {
         events
             .iter()
-            .position(|e| matches!(e, ConnectionEvent::Reconnecting { attempt } if *attempt == n))
+            .position(|e| matches!(e, ConnectionEvent::Reconnecting { attempt, .. } if *attempt == n))
             .unwrap_or_else(|| panic!("no Reconnecting {{ {n} }} in {events:?}"))
     };
     let (first, second) = (attempt(1), attempt(2));
@@ -442,8 +485,8 @@ fn assert_attempt_auth_down_reported(events: &[ConnectionEvent]) {
 fn assert_rejection_close_is_final(events: &[ConnectionEvent], state: &ConnectionState) {
     let disconnects: Vec<_> = events.iter().filter(|e| is_disconnected(e)).collect();
     assert_eq!(
-        disconnects,
-        [&ConnectionEvent::Disconnected {
+        expected_form(&disconnects.into_iter().cloned().collect::<Vec<_>>()),
+        [Expected::Disconnected {
             code: None,
             reason: "Server initiated close".to_string(),
             intent: DisconnectIntent::Server,
@@ -454,12 +497,8 @@ fn assert_rejection_close_is_final(events: &[ConnectionEvent], state: &Connectio
     assert!(!events.iter().any(is_reconnecting), "no reconnect: {events:?}");
     assert!(!events.iter().any(is_reconnect_failed), "{events:?}");
     assert_eq!(
-        *state,
-        ConnectionState::Closed {
-            code: None,
-            reason: "Server initiated close".to_string(),
-            intent: DisconnectIntent::Server,
-        }
+        closed_fields(state),
+        Some((None, "Server initiated close", DisconnectIntent::Server))
     );
 }
 
@@ -472,18 +511,18 @@ fn assert_close_without_code_reconnects(events: &[ConnectionEvent]) {
         .position(is_disconnected)
         .unwrap_or_else(|| panic!("no Disconnected in {events:?}"));
     assert_eq!(
-        &events[lost..],
+        expected_form(&events[lost..]),
         [
-            ConnectionEvent::Disconnected {
+            Expected::Disconnected {
                 code: None,
                 reason: "Server initiated close".to_string(),
                 intent: DisconnectIntent::Server,
                 will_reconnect: true,
             },
-            ConnectionEvent::Reconnecting { attempt: 1 },
-            ConnectionEvent::Connecting,
-            ConnectionEvent::Connected,
-            ConnectionEvent::Authenticated {
+            Expected::Reconnecting { attempt: 1 },
+            Expected::Connecting,
+            Expected::Connected,
+            Expected::Authenticated {
                 data: serde_json::Value::Null,
                 frame: r#"{"event":"authenticated"}"#.to_string(),
             },
@@ -498,7 +537,7 @@ fn assert_connect_auth_down(result: &Result<(), MarketDataError>, events: &[Conn
     assert!(
         matches!(
             result,
-            Err(MarketDataError::ConnectionError { msg })
+            Err(MarketDataError::ConnectionError { msg, .. })
                 if *msg == format!("Authentication failed (server error 1011): {AUTH_DOWN}")
         ),
         "{result:?}"
@@ -523,7 +562,7 @@ fn assert_attempt_timeout_reported(events: &[ConnectionEvent]) {
     let attempt = |n: u32| {
         events
             .iter()
-            .position(|e| matches!(e, ConnectionEvent::Reconnecting { attempt } if *attempt == n))
+            .position(|e| matches!(e, ConnectionEvent::Reconnecting { attempt, .. } if *attempt == n))
             .unwrap_or_else(|| panic!("no Reconnecting {{ {n} }} in {events:?}"))
     };
     let (first, second) = (attempt(1), attempt(2));

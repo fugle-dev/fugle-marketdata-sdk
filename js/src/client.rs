@@ -254,10 +254,7 @@ async fn get_with_params(
 /// A rejection carrying the unified error fields (`code` 1005, `sourceKind`
 /// `client`), built on the JS thread when the promise settles.
 fn invalid(name: &str, reason: String) -> Settled {
-    Settled::from(Err(marketdata_core::MarketDataError::InvalidParameter {
-        name: name.to_string(),
-        reason,
-    }))
+    Settled::from(Err(marketdata_core::MarketDataError::invalid_parameter(name, reason)))
 }
 
 /// Resolve each key through the endpoint's table and flatten the values into
@@ -372,10 +369,9 @@ impl RestClient {
         // Build TLS config from optional kwargs. When both are default we
         // use `with_tls(TlsConfig::default())` — same path `new(auth)` takes
         // internally, so behaviour is preserved for consumers not touching TLS.
-        let tls = marketdata_core::TlsConfig {
-            root_cert_pem: options.tls_root_cert_pem.map(|arr| arr.to_vec()),
-            accept_invalid_certs: options.tls_accept_invalid_certs.unwrap_or(false),
-        };
+        let mut tls = marketdata_core::TlsConfig::default();
+        tls.root_cert_pem = options.tls_root_cert_pem.map(|arr| arr.to_vec());
+        tls.accept_invalid_certs = options.tls_accept_invalid_certs.unwrap_or(false);
 
         let mut inner = marketdata_core::RestClient::with_tls(auth, tls)?;
         if let Some(url) = options.base_url {

@@ -405,6 +405,8 @@ impl From<marketdata_core::websocket::DisconnectIntent> for DisconnectIntent {
             marketdata_core::websocket::DisconnectIntent::Client => Self::Client,
             marketdata_core::websocket::DisconnectIntent::Server => Self::Server,
             marketdata_core::websocket::DisconnectIntent::Network => Self::Network,
+            // An intent added later: claim neither side closed it on purpose.
+            _ => Self::Network,
         }
     }
 }
@@ -1234,11 +1236,7 @@ impl WebSocketClient {
     ) -> Result<Subscription, MarketDataError> {
         let opts = opts.unwrap_or_default();
         let invalid = |name: &str, reason: &str| {
-            Err(marketdata_core::MarketDataError::InvalidParameter {
-                name: name.to_string(),
-                reason: reason.to_string(),
-            }
-            .into())
+            Err(marketdata_core::MarketDataError::invalid_parameter(name, reason).into())
         };
         match self.endpoint {
             WebSocketEndpoint::Stock => {
@@ -1435,10 +1433,10 @@ impl Subscription {
 /// checked before the connection. Core trims and de-duplicates the rest.
 fn non_empty_symbols(symbols: Vec<String>) -> Result<Vec<String>, MarketDataError> {
     if symbols.iter().all(|s| s.trim().is_empty()) {
-        return Err(marketdata_core::MarketDataError::InvalidParameter {
-            name: "symbols".to_string(),
-            reason: "at least one symbol is required".to_string(),
-        }
+        return Err(marketdata_core::MarketDataError::invalid_parameter(
+            "symbols",
+            "at least one symbol is required",
+        )
         .into());
     }
     Ok(symbols)
@@ -1448,10 +1446,10 @@ fn non_empty_symbols(symbols: Vec<String>) -> Result<Vec<String>, MarketDataErro
 /// 1005 `INVALID_PARAMETER`, checked before the connection.
 fn non_empty_ids(ids: Vec<String>) -> Result<Vec<String>, MarketDataError> {
     if ids.is_empty() {
-        return Err(marketdata_core::MarketDataError::InvalidParameter {
-            name: "ids".to_string(),
-            reason: "must not be empty".to_string(),
-        }
+        return Err(marketdata_core::MarketDataError::invalid_parameter(
+            "ids",
+            "must not be empty",
+        )
         .into());
     }
     Ok(ids)
@@ -1725,7 +1723,7 @@ fn forward_event(
         ConnectionEvent::Unauthenticated { data, .. } => {
             calls.call("on_unauthenticated", |l| l.on_unauthenticated(json_or_none(data)))
         }
-        ConnectionEvent::Disconnected { code, reason, intent, will_reconnect } => {
+        ConnectionEvent::Disconnected { code, reason, intent, will_reconnect, .. } => {
             // Released before the listener runs, so it can read
             // `last_disconnect()` from inside `on_disconnected`.
             *last_disconnect.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
@@ -1733,10 +1731,10 @@ fn forward_event(
             calls.call("on_disconnected", |l| l.on_disconnected(will_reconnect));
             return will_reconnect;
         }
-        ConnectionEvent::Reconnecting { attempt } => {
+        ConnectionEvent::Reconnecting { attempt, .. } => {
             calls.call("on_reconnecting", |l| l.on_reconnecting(attempt))
         }
-        ConnectionEvent::ReconnectFailed { attempts } => {
+        ConnectionEvent::ReconnectFailed { attempts, .. } => {
             calls.call("on_reconnect_failed", |l| l.on_reconnect_failed(attempts));
             return false;
         }

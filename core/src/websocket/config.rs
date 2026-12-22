@@ -13,6 +13,7 @@ use std::time::Duration;
 /// parameter on `url` whose name case-insensitively matches a known
 /// secret key (`token`, `key`, `apikey`, `api_key`, `secret`, `password`)
 /// has its value replaced with `***`.
+#[non_exhaustive]
 #[derive(Clone)]
 pub struct ConnectionConfig {
     /// WebSocket endpoint URL

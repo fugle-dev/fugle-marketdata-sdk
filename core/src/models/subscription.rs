@@ -17,6 +17,7 @@ use crate::models::symbols::Symbols;
 /// WebSocket channel types for stock market data
 ///
 /// These match the official Fugle WebSocket API channels
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Channel {
@@ -94,7 +95,8 @@ pub(crate) fn invalid_channel(name: &str, valid: &[&str]) -> crate::MarketDataEr
 /// because the Fugle server protocol uses the field presence to drive its
 /// ACK shape (`subscribed` event `data` is an object for single, array for
 /// batch).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, bon::Builder)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct SubscribeRequest {
     /// Channel to subscribe to
     pub channel: String,
@@ -217,6 +219,7 @@ impl SubscribeRequest {
 }
 
 /// Unsubscribe request for WebSocket
+#[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UnsubscribeRequest {
     /// Subscription ID to unsubscribe
@@ -543,6 +546,7 @@ impl<'de> Deserialize<'de> for WebSocketMessage {
 /// `Debug` is implemented manually to redact the credentials — a set field
 /// prints as `Some(***)`, so logging a request (or anything holding one)
 /// never leaks the secret, matching [`Auth`](crate::Auth).
+#[non_exhaustive]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AuthRequest {
     /// API key (if using API key auth)
@@ -649,6 +653,7 @@ impl From<crate::Auth> for AuthRequest {
 }
 
 /// WebSocket outgoing message (for sending to server)
+#[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebSocketRequest {
     /// Event type
@@ -660,6 +665,15 @@ pub struct WebSocketRequest {
 }
 
 impl WebSocketRequest {
+    /// Create a request for any event, including ones without a dedicated
+    /// constructor. `data` is left out of the frame when `None`.
+    pub fn new(event: impl Into<String>, data: Option<serde_json::Value>) -> Self {
+        Self {
+            event: event.into(),
+            data,
+        }
+    }
+
     /// Create auth request
     pub fn auth(auth: AuthRequest) -> Self {
         Self {
@@ -807,14 +821,14 @@ mod tests {
     }
 
     #[test]
-    fn bon_builder_round_trips_through_new() {
-        // The derived builder is additive; the canonical constructors stay.
-        let via_builder = SubscribeRequest::builder()
-            .channel("trades".to_string())
-            .symbol("2330".to_string())
-            .build();
-        let via_new = SubscribeRequest::new(Channel::Trades, "2330");
-        assert_eq!(via_builder, via_new);
+    fn websocket_request_new_serializes_event_and_optional_data() {
+        let with_data = WebSocketRequest::new("ping", Some(serde_json::json!({ "state": "x" })));
+        assert_eq!(
+            serde_json::to_string(&with_data).unwrap(),
+            r#"{"event":"ping","data":{"state":"x"}}"#
+        );
+        let without = WebSocketRequest::new("ping", None);
+        assert_eq!(serde_json::to_string(&without).unwrap(), r#"{"event":"ping"}"#);
     }
 
     #[test]

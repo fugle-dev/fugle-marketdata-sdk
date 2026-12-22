@@ -145,6 +145,9 @@ use crate::websocket::ReconnectionManager;
 ///
 /// Lets consumers branch on the cause without string-matching the
 /// `reason` field.
+// A new variant must also be mapped in uniffi/src/websocket.rs
+// (`From<DisconnectIntent>`), whose `_` arm would report it as `Network`.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisconnectIntent {
     /// Local caller invoked `disconnect()` or `shutdown_with_timeout(...)`.
@@ -177,6 +180,7 @@ impl std::fmt::Display for DisconnectIntent {
 }
 
 /// WebSocket connection state machine
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionState {
     /// Not connected
@@ -188,6 +192,7 @@ pub enum ConnectionState {
     /// Connected and authenticated
     Connected,
     /// Reconnecting after disconnection
+    #[non_exhaustive]
     Reconnecting {
         /// Current attempt number (1-indexed).
         attempt: u32,
@@ -195,6 +200,7 @@ pub enum ConnectionState {
     /// Connection closed. `intent` mirrors the matching
     /// [`ConnectionEvent::Disconnected`] field so state inspection by the
     /// caller does not lose classification information.
+    #[non_exhaustive]
     Closed {
         /// WebSocket close code, if the peer supplied one.
         code: Option<u16>,
@@ -295,6 +301,7 @@ pub enum ConnectionEvent {
     /// Corresponds to the 1.x SDKs' `connect` event.
     Connected,
     /// Server accepted the credentials.
+    #[non_exhaustive]
     Authenticated {
         /// `data` of the server's `authenticated` frame, or
         /// [`Null`](serde_json::Value::Null) when the frame has none.
@@ -316,6 +323,7 @@ pub enum ConnectionEvent {
     /// An auth-phase `error` with any other code (`1011` auth service
     /// unavailable, `1004` no auth request seen) is not a rejection: it is
     /// reported as [`Error`](Self::Error) and, during a reconnect, retried.
+    #[non_exhaustive]
     Unauthenticated {
         /// Server-provided rejection message (`"Unknown error"` if absent).
         message: String,
@@ -344,6 +352,7 @@ pub enum ConnectionEvent {
     /// `will_reconnect: true` close, while the client reconnects, emits
     /// `Disconnected { intent: Client, will_reconnect: false }` (#98). A
     /// successful reconnect starts a new connection.
+    #[non_exhaustive]
     Disconnected {
         /// WebSocket close code, if the peer supplied one.
         code: Option<u16>,
@@ -359,6 +368,7 @@ pub enum ConnectionEvent {
         will_reconnect: bool,
     },
     /// Reconnection attempt started
+    #[non_exhaustive]
     Reconnecting {
         /// Current attempt number (1-indexed).
         attempt: u32,
@@ -369,6 +379,7 @@ pub enum ConnectionEvent {
     /// emitted after at least one attempt; a close the reconnect policy
     /// does not retry is reported solely via
     /// `Disconnected { will_reconnect: false, .. }`.
+    #[non_exhaustive]
     ReconnectFailed {
         /// Total attempts performed before giving up (always `>= 1`).
         attempts: u32,
@@ -377,6 +388,7 @@ pub enum ConnectionEvent {
     /// `heartbeat_timeout` window. Diagnostic precursor: it is always
     /// immediately followed by `Disconnected { intent: Network, .. }` for
     /// the same connection, which is the event to react to.
+    #[non_exhaustive]
     HeartbeatTimeout {
         /// Wall-clock interval that elapsed since the last inbound frame.
         elapsed: Duration,
@@ -399,6 +411,7 @@ pub enum ConnectionEvent {
     /// arriving after the connection was reported closed are discarded
     /// without being counted.
     /// `messages_dropped_total()` is the authoritative count.
+    #[non_exhaustive]
     MessagesDropped {
         /// Messages dropped since the previous `MessagesDropped` of this
         /// connection, at most `total`.
@@ -535,7 +548,7 @@ mod tests {
     #[test]
     fn error_events_carry_the_error_info() {
         use crate::errors::{error_code, ErrorKind};
-        let read = crate::MarketDataError::from(tungstenite::Error::ConnectionClosed);
+        let read = crate::MarketDataError::from_tungstenite(tungstenite::Error::ConnectionClosed);
         match ConnectionEvent::error_with_message(&read, "WebSocket read error: closed".into()) {
             ConnectionEvent::Error(info) => {
                 assert_eq!(info.code, error_code::WEBSOCKET);

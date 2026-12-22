@@ -440,7 +440,7 @@ pub(crate) async fn dispatch_messages(
                 stream.connection_failed(
                     &state,
                     ConnectionEvent::error_with_message(
-                        &crate::MarketDataError::from(e),
+                        &crate::MarketDataError::from_tungstenite(e),
                         err_msg.clone(),
                     ),
                     err_msg,

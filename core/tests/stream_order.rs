@@ -217,7 +217,7 @@ fn assert_drop_oldest_order(items: &[StreamItem]) {
     assert!(is_event(&items[2], authenticated), "{labels:?}");
     assert_eq!(
         labels[3],
-        format!("{:?}", ConnectionEvent::MessagesDropped { dropped: 493, total: 493 }),
+        "MessagesDropped { dropped: 493, total: 493 }",
         "{labels:?}"
     );
     let newest: Vec<_> = (492..500).map(|i| format!("m{i}")).collect();
