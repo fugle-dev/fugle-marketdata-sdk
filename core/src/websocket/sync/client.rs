@@ -258,8 +258,13 @@ impl WebSocketClient {
         let mut ws = match do_blocking_connect(
             &self.shared.config,
             Arc::clone(&self.shared.tls_config),
+            &self.shared.should_stop,
         ) {
             Ok(ws) => ws,
+            // `disconnect()` stopped it and has reported the close.
+            Err(MarketDataError::ConnectionAborted) => {
+                return Err(MarketDataError::ConnectionAborted)
+            }
             Err(e) => {
                 self.set_state(ConnectionState::Disconnected);
                 self.shared.stream.emit(ConnectionEvent::error(&e));

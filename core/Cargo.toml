@@ -53,13 +53,16 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 url.workspace = true
+# `Proxy-Authorization` for the WebSocket `CONNECT`. Already in the graph via
+# `ureq`, so this adds no new compilation unit.
+base64 = "0.23"
 
 # Sync WebSocket transport. Always present — tokio-tungstenite already pulls
 # in the same tungstenite 0.30 transitively, so async users pay no extra cost.
 tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 
 # Async deps (gated behind `tokio-comp`).
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["net", "io-util"], optional = true }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"], optional = true }
 futures-util = { workspace = true, optional = true }
 

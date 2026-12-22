@@ -34,7 +34,6 @@ use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::{oneshot, Mutex, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, Duration};
-use tokio_tungstenite::connect_async_tls_with_config;
 
 /// WebSocket client for real-time market data
 pub struct WebSocketClient {
@@ -616,7 +615,7 @@ impl WebSocketClient {
         let connect_result = tokio::select! {
             result = timeout(
                 self.config.connect_timeout,
-                connect_async_tls_with_config(&self.config.url, None, false, Some(tls_connector)),
+                crate::websocket::aio::reconnect::open_ws(&self.config, tls_connector),
             ) => result,
             () = shutdown.as_mut() => return Err(MarketDataError::ConnectionAborted),
         };
@@ -632,8 +631,7 @@ impl WebSocketClient {
 
         let (ws_stream, _response) = match connect_result {
             Ok(Ok((stream, response))) => (stream, response),
-            Ok(Err(e)) => {
-                let err = MarketDataError::from_tungstenite(e);
+            Ok(Err(err)) => {
                 {
                     let mut state = write_state(&self.state);
                     *state = ConnectionState::Disconnected;

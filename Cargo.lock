@@ -628,6 +628,7 @@ name = "fugle-marketdata-core"
 version = "3.0.0-rc.18"
 dependencies = [
  "anyhow",
+ "base64",
  "criterion",
  "exponential-backoff",
  "flate2",

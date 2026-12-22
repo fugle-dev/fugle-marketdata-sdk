@@ -4,6 +4,7 @@ use crate::models::AuthRequest;
 use crate::tls::TlsConfig;
 use crate::MarketDataError;
 use std::fmt;
+use crate::proxy::ProxyConfig;
 use std::time::Duration;
 
 /// Configuration for WebSocket connection.
@@ -81,6 +82,9 @@ pub struct ConnectionConfig {
     /// labels). Values longer than [`CLIENT_ID_MAX_LEN`] are truncated by
     /// the builder.
     pub client_id: Option<String>,
+
+    /// Where the proxy settings come from: the environment, except in tests.
+    pub(crate) proxy: ProxyConfig,
 }
 
 /// Default auth handshake timeout (`auth_timeout`): 10 seconds.
@@ -235,6 +239,7 @@ impl fmt::Debug for ConnectionConfig {
             .field("message_max_age", &self.message_max_age)
             .field("event_buffer", &self.event_buffer)
             .field("client_id", &self.client_id)
+            .field("proxy", &self.proxy)
             .finish()
     }
 }
@@ -253,6 +258,7 @@ impl ConnectionConfig {
             message_max_age: None,
             event_buffer: DEFAULT_EVENT_BUFFER,
             client_id: None,
+            proxy: ProxyConfig::default(),
         }
     }
 
@@ -277,6 +283,7 @@ impl ConnectionConfig {
             message_max_age: None,
             event_buffer: DEFAULT_EVENT_BUFFER,
             client_id: None,
+            proxy: ProxyConfig::default(),
         }
     }
 
@@ -346,6 +353,7 @@ pub struct ConnectionConfigBuilder {
     message_max_age: Option<Duration>,
     event_buffer: usize,
     client_id: Option<String>,
+    proxy: ProxyConfig,
 }
 
 impl ConnectionConfigBuilder {
@@ -482,6 +490,14 @@ impl ConnectionConfigBuilder {
         }
     }
 
+    /// Replace where the proxy settings come from. For tests; clients read
+    /// the environment.
+    #[doc(hidden)]
+    pub fn proxy_config(mut self, proxy: ProxyConfig) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
     /// Build the configuration
     pub fn build(self) -> ConnectionConfig {
         ConnectionConfig {
@@ -495,6 +511,7 @@ impl ConnectionConfigBuilder {
             message_max_age: self.message_max_age,
             event_buffer: self.event_buffer,
             client_id: self.client_id,
+            proxy: self.proxy,
         }
     }
 }

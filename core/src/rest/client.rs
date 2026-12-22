@@ -4,6 +4,7 @@ use super::auth::Auth;
 use super::fork_safe::{PerProcess, Swap};
 use super::retry::{self, RetryPolicy};
 use crate::errors::{HttpErrorContext, MarketDataError};
+use crate::proxy::{ProxyConfig, ProxyEndpoint};
 use super::error::{body_error, dropped_before_response, status_error, transport_error};
 use crate::tls::{build_ureq_tls_config, TlsConfig};
 use std::sync::Arc;
@@ -28,6 +29,12 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 ///
 /// A forked child process may keep using the client: its first request opens
 /// its own connections and leaves the parent's alone.
+///
+/// # Proxy
+///
+/// Requests go through the HTTP proxy named by `HTTPS_PROXY` / `HTTP_PROXY`,
+/// except to hosts in `NO_PROXY` and to loopback addresses. The variables are
+/// read once per process; WebSocket connections follow the same rules.
 ///
 /// # Connection Pooling
 ///
@@ -64,6 +71,8 @@ pub struct RestClient {
     /// Stored as a `String` rather than a `MarketDataError` because the error
     /// type isn't `Clone` and `execute` only has `&self`.
     config_error: Option<String>,
+    /// Where the proxy settings come from: the environment, except in tests.
+    proxy: ProxyConfig,
 }
 
 /// The credential's header, or the message for one that cannot be sent.
@@ -83,6 +92,34 @@ fn auth_header(auth: &Auth) -> AuthHeader {
                 format!("{name} credential contains characters not allowed in an HTTP header")
             }),
     }
+}
+
+/// `endpoint` as ureq takes it. ureq accepts credentials only inside a URI
+/// and sends them as written there, so ones a URI cannot hold are refused.
+fn ureq_proxy(endpoint: &ProxyEndpoint) -> Result<ureq::Proxy, MarketDataError> {
+    /// The bytes `http::Uri` keeps in a user name or password.
+    fn in_uri(byte: u8) -> bool {
+        byte.is_ascii_alphanumeric() || b"!$%&'()*+,-.:;=@_~".contains(&byte)
+    }
+    let userinfo = match endpoint.auth() {
+        None => String::new(),
+        Some((user, password)) if user.iter().chain(password).all(|&b| in_uri(b)) => {
+            let text = |bytes| String::from_utf8_lossy(bytes);
+            format!("{}:{}@", text(user), text(password))
+        }
+        Some(_) => {
+            return Err(MarketDataError::ConfigError(format!(
+                "the REST client cannot send the user name or password of proxy {}: \
+                 they contain a space, a non-ASCII character or one of # / ? \\ \" < > ^ {{ | }} ` [ ]",
+                endpoint.display()
+            )))
+        }
+    };
+    // ureq's error names no part of the URI.
+    ureq::Proxy::new(&format!("http://{userinfo}{}:{}", endpoint.uri_host(), endpoint.port()))
+        .map_err(|_| {
+            MarketDataError::ConfigError(format!("invalid proxy URL {}", endpoint.display()))
+        })
 }
 
 impl RestClient {
@@ -126,8 +163,8 @@ impl RestClient {
     ) -> Result<Self, MarketDataError> {
         let config = ureq::Agent::config_builder()
             .tls_config(build_ureq_tls_config(&tls)?)
-            // ureq 3 reads HTTP_PROXY / HTTPS_PROXY / ALL_PROXY by default;
-            // the SDK has never done that, so keep proxies off explicitly.
+            // ureq reads ALL_PROXY and friends by its own rules; the SDK
+            // decides the proxy of each request itself (see `send_get`).
             .proxy(None)
             // Error statuses come back as responses so their body can become
             // the error message.
@@ -146,6 +183,7 @@ impl RestClient {
             base_url: crate::urls::REST_BASE.to_string(),
             retry_policy: None,
             config_error: None,
+            proxy: ProxyConfig::default(),
         })
     }
 
@@ -191,6 +229,15 @@ impl RestClient {
         self
     }
 
+    /// Replace where the proxy settings come from. For tests; clients read
+    /// the environment.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn proxy_config(mut self, proxy: ProxyConfig) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
     /// Send an authenticated GET and return the whole (already decompressed)
     /// response body, applying any installed [`RetryPolicy`].
     ///
@@ -218,10 +265,23 @@ impl RestClient {
     fn send_get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // Read once per send, so a resend carries the header of its first try.
         let (name, value) = self.auth_header.load().map_err(MarketDataError::ConfigError)?;
+        let proxy = self.proxy_for(url)?;
         let agent = self
             .agent
             .get(|inherited| ureq::Agent::new_with_config(inherited.config().clone()));
-        let call = || agent.get(url).header(name, &value).call();
+        let call = || {
+            let request = agent.get(url).header(name, &value);
+            match &proxy {
+                // Connections are pooled by proxy as well as by host.
+                Some((_, proxy)) => request.config().proxy(Some(proxy.clone())).build().call(),
+                None => request.call(),
+            }
+        };
+        // Where a failure says the request went.
+        let sent_to = match &proxy {
+            Some((endpoint, _)) => format!("{url} via proxy {}", endpoint.display()),
+            None => url.to_string(),
+        };
         // A pooled connection the server has just closed fails before a full
         // response header arrives. GET is idempotent, so send it once more
         // on its own, whether or not a retry policy is installed and without
@@ -230,7 +290,7 @@ impl RestClient {
             Err(e) if dropped_before_response(&e) => call(),
             result => result,
         }
-        .map_err(|e| transport_error(url, e))?;
+        .map_err(|e| transport_error(&sent_to, e))?;
 
         let status = response.status().as_u16();
         if status >= 400 {
@@ -251,7 +311,22 @@ impl RestClient {
             .with_config()
             .limit(u64::MAX)
             .read_to_vec()
-            .map_err(|e| body_error(url, e))
+            .map_err(|e| body_error(&sent_to, e))
+    }
+
+    /// The proxy for a request to `url`, if any. A URL this cannot take
+    /// apart is left to ureq to report.
+    fn proxy_for(
+        &self,
+        url: &str,
+    ) -> Result<Option<(Arc<ProxyEndpoint>, ureq::Proxy)>, MarketDataError> {
+        let Ok(url) = url::Url::parse(url) else { return Ok(None) };
+        let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+            return Ok(None);
+        };
+        crate::proxy::resolve(&self.proxy, url.scheme() == "https", host, port)?
+            .map(|endpoint| ureq_proxy(&endpoint).map(|proxy| (endpoint, proxy)))
+            .transpose()
     }
 
     /// Override the base URL (useful for testing or custom endpoints).
@@ -494,6 +569,7 @@ impl Clone for RestClient {
             base_url: self.base_url.clone(),
             retry_policy: self.retry_policy,
             config_error: self.config_error.clone(),
+            proxy: self.proxy.clone(),
         }
     }
 }

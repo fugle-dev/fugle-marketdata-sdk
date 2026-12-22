@@ -61,6 +61,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BbResponse.stddev`, which the API does not send, are removed, and types
   the package never exported can no longer be imported (#412).
 
+### Changed
+
+- **All languages**: REST and WebSocket connect through the HTTP proxy in
+  `HTTPS_PROXY` / `HTTP_PROXY` (lowercase first), except to hosts in
+  `NO_PROXY` and to loopback addresses; earlier 3.0 release candidates
+  ignored these variables. Only `http://` proxies with no or Basic
+  authentication are supported; any other value fails with `ConfigError`
+  (1004). Set `NO_PROXY=.fugle.tw` to keep connecting directly (#418).
+
 ### Fixed
 
 - **Node.js**: `ping()`, `subscribe()`, `unsubscribe()` and `subscriptions()`

@@ -5,6 +5,7 @@ use crate::websocket::aio::writer::{start_writer, WriteFailure, WriterGeneration
 use crate::websocket::aio::{SharedState, WsSink, WsStream};
 use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::credentials::CredentialsSlot;
+use crate::websocket::tunnel::Tunnel;
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
 use crate::websocket::sync::owner_thread::ResubscribeFailure;
 use crate::websocket::protocol::{
@@ -23,7 +24,11 @@ use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::{oneshot, Mutex, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout, Duration};
-use tokio_tungstenite::{connect_async_tls_with_config, Connector};
+use tokio_tungstenite::tungstenite::handshake::client::Response;
+use tokio_tungstenite::{
+    client_async_tls_with_config, connect_async_tls_with_config, Connector, MaybeTlsStream,
+    WebSocketStream,
+};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Build the rustls `Connector` shared by initial connect and reconnect paths.
@@ -34,6 +39,26 @@ pub(crate) fn tls_connector_for(
 ) -> Result<Connector, MarketDataError> {
     let client_config = crate::tls::build_rustls_config(&config.tls)?;
     Ok(Connector::Rustls(client_config))
+}
+
+/// Open the WebSocket: directly, or through the proxy the configuration
+/// calls for. Shared by `WebSocketClient::connect` and `try_connect`, which
+/// bound it with `connect_timeout` and may drop it at any point.
+pub(crate) async fn open_ws(
+    config: &ConnectionConfig,
+    connector: Connector,
+) -> Result<(WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, Response), MarketDataError> {
+    let opened = match Tunnel::for_config(config)? {
+        None => {
+            connect_async_tls_with_config(&config.url, None, false, Some(connector)).await
+        }
+        // TLS verifies the target's name, taken from the URL, not the proxy's.
+        Some(tunnel) => {
+            let tcp = tunnel.open().await?;
+            client_async_tls_with_config(&config.url, tcp, None, Some(connector)).await
+        }
+    };
+    opened.map_err(MarketDataError::from_tungstenite)
 }
 
 /// Queue each of `frames` (see [`frame_resubscribe`]), in order. A frame
@@ -419,14 +444,13 @@ pub(crate) async fn try_connect(
     };
     let connect_result = timeout(
         config.connect_timeout,
-        connect_async_tls_with_config(&config.url, None, false, Some(tls_connector)),
+        open_ws(&config, tls_connector),
     )
     .await;
 
     let (ws_stream, _response) = match connect_result {
         Ok(Ok(connected)) => connected,
-        Ok(Err(e)) => {
-            let err = MarketDataError::from_tungstenite(e);
+        Ok(Err(err)) => {
             if !stream.reconnect_step(&state, ConnectionState::Disconnected, None) {
                 return Err(MarketDataError::ClientClosed);
             }
@@ -504,7 +528,7 @@ mod tests {
     use crate::errors::error_code;
     use crate::metrics_compat::DropCounter;
     use crate::models::{Channel, SubscribeRequest};
-    use crate::websocket::stream_queue::stream;
+use crate::websocket::stream_queue::stream;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
 

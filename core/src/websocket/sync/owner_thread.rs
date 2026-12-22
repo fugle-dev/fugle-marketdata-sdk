@@ -11,6 +11,7 @@ use crate::websocket::connection_event::{
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
 };
+use crate::websocket::tunnel::Tunnel;
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, frame_resubscribe, parse_binary_frame,
@@ -140,9 +141,13 @@ pub(crate) struct OwnerShared {
 /// kind `Io`), a rejected upgrade the same `Http(status)` and a connect
 /// that runs out of `connect_timeout` the same `TimeoutError` (#201). Only
 /// a URL the client cannot take apart is a `ConnectionError`.
+///
+/// Setting `stop` aborts a `CONNECT` to a proxy in progress with
+/// `ConnectionAborted`.
 pub(crate) fn do_blocking_connect(
     config: &ConnectionConfig,
     tls_config: Arc<rustls::ClientConfig>,
+    stop: &AtomicBool,
 ) -> Result<SyncWs, MarketDataError> {
     use std::net::ToSocketAddrs;
 
@@ -160,31 +165,35 @@ pub(crate) fn do_blocking_connect(
         }
     })?;
 
-    // Reported as tungstenite's `Io` error, like the async client's.
-    let io_error = |e: std::io::Error, what: &str| {
-        tungstenite::Error::Io(std::io::Error::new(e.kind(), format!("{what}: {e}")))
-    };
-    let addrs: Vec<_> = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| MarketDataError::from_tungstenite(io_error(e, "DNS lookup failed")))?
-        .collect();
-    if addrs.is_empty() {
-        return Err(MarketDataError::from_tungstenite(tungstenite::Error::Io(
-            std::io::Error::new(ErrorKind::NotFound, "DNS returned no addresses"),
-        )));
-    }
-
-    // A TCP connect that runs out of `connect_timeout` is a `TimeoutError`,
-    // as on the async client (whose timeout also covers TLS and the upgrade).
-    let tcp = TcpStream::connect_timeout(&addrs[0], config.connect_timeout).map_err(|e| {
-        if e.kind() == ErrorKind::TimedOut {
-            MarketDataError::TimeoutError {
-                operation: "WebSocket connect".to_string(),
-            }
-        } else {
-            MarketDataError::from_tungstenite(io_error(e, "TCP connect failed"))
+    let tcp = if let Some(tunnel) = Tunnel::for_config(config)? {
+        tunnel.open_blocking(config.connect_timeout, stop)?
+    } else {
+        // Reported as tungstenite's `Io` error, like the async client's.
+        let io_error = |e: std::io::Error, what: &str| {
+            tungstenite::Error::Io(std::io::Error::new(e.kind(), format!("{what}: {e}")))
+        };
+        let addrs: Vec<_> = (host, port)
+            .to_socket_addrs()
+            .map_err(|e| MarketDataError::from_tungstenite(io_error(e, "DNS lookup failed")))?
+            .collect();
+        if addrs.is_empty() {
+            return Err(MarketDataError::from_tungstenite(tungstenite::Error::Io(
+                std::io::Error::new(ErrorKind::NotFound, "DNS returned no addresses"),
+            )));
         }
-    })?;
+
+        // A TCP connect that runs out of `connect_timeout` is a `TimeoutError`,
+        // as on the async client (whose timeout also covers TLS and the upgrade).
+        TcpStream::connect_timeout(&addrs[0], config.connect_timeout).map_err(|e| {
+            if e.kind() == ErrorKind::TimedOut {
+                MarketDataError::TimeoutError {
+                    operation: "WebSocket connect".to_string(),
+                }
+            } else {
+                MarketDataError::from_tungstenite(io_error(e, "TCP connect failed"))
+            }
+        })?
+    };
     tcp.set_nodelay(true).ok();
 
     let connector = Connector::Rustls(tls_config);
@@ -764,7 +773,12 @@ fn reconnect_and_authenticate(
         return Err(MarketDataError::ClientClosed);
     }
 
-    let mut ws = do_blocking_connect(&shared.config, Arc::clone(&shared.tls_config)).map_err(failed)?;
+    let mut ws = do_blocking_connect(
+        &shared.config,
+        Arc::clone(&shared.tls_config),
+        &shared.should_stop,
+    )
+    .map_err(failed)?;
     if stopping() {
         return Err(MarketDataError::ClientClosed);
     }
@@ -1016,7 +1030,7 @@ mod tests {
     use crate::errors::error_code;
     use crate::metrics_compat::DropCounter;
     use crate::models::{Channel, SubscribeRequest};
-    use crate::websocket::stream_queue::stream;
+use crate::websocket::stream_queue::stream;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
 

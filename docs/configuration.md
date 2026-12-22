@@ -841,6 +841,74 @@ create a new `StreamingClient` with the new credential (a rejected first
 
 ---
 
+## Proxy
+
+REST and WebSocket use an HTTP proxy named in the environment, the same way
+in every language. There is no client option for it.
+
+| Target | Variables, the first one set wins |
+|---|---|
+| `https://`, `wss://` | `https_proxy`, `HTTPS_PROXY` |
+| `http://`, `ws://` | `http_proxy`, `HTTP_PROXY` |
+| hosts to reach directly | `no_proxy`, `NO_PROXY` |
+
+```sh
+export HTTPS_PROXY=http://user:password@proxy.example.com:8080
+export NO_PROXY=.example.com,10.0.0.0/8
+```
+
+- The value is `http://[user:password@]host[:port]`. Without a scheme it is
+  `http://`, without a port 80. Percent-encode `@`, `:`, `/`, `?`, `#` and
+  `%` in a user name or password (`p%40ss` for `p@ss`).
+- A lowercase variable wins over the uppercase one even when it is empty; an
+  empty value means no proxy. When `REQUEST_METHOD` is set (CGI),
+  `HTTP_PROXY` is ignored (on Windows `http_proxy` too).
+- `ALL_PROXY` is not read, and neither are the Windows or macOS system proxy
+  settings or a PAC file.
+- The variables are read once per process, at the first request or
+  connection. Changing them afterwards has no effect, so set them before the
+  program starts: a Java program cannot set them from inside, and in C# the
+  value may not reach the native library.
+
+### Hosts reached directly
+
+`localhost`, `*.localhost`, `127.0.0.0/8` and `::1` never use the proxy. Add
+others with `NO_PROXY`, a comma-separated list, not case-sensitive:
+
+| Entry | Matches |
+|---|---|
+| `*` | every host |
+| `example.com`, `.example.com`, `*.example.com` | the name and all its subdomains |
+| `example.com:8443`, `[2001:db8::1]:8443` | the same, on that port only |
+| `192.0.2.7`, `2001:db8::1` | that address |
+| `10.0.0.0/8`, `2001:db8::/32` | addresses in the network |
+
+No DNS lookup is made for this: an address or network entry matches only a
+URL that names an address. To turn the proxy off for this SDK alone, use
+`NO_PROXY=.fugle.tw`.
+
+### Limits
+
+- Only `http://` proxies with no authentication or Basic authentication. A
+  `https://` or SOCKS value is a `ConfigError` (code 1004) on the first
+  request or connection, not a direct connection. For NTLM or Kerberos, run
+  a local relay and point the variable at it.
+- Every connection is a `CONNECT` tunnel, `http://` and `ws://` ones too. A
+  proxy that allows `CONNECT` to port 443 only refuses those; the Fugle
+  endpoints use 443.
+- TLS certificates are checked against the API host, not the proxy.
+- REST cannot send a user name or password containing a space, a non-ASCII
+  character or any of `# / ? \ " < > ^ { | } [ ]` or a backtick, even
+  percent-encoded: it is a `ConfigError`. WebSocket has no such limit.
+- The proxy sees the credentials and the API host name. Basic authentication
+  is not encrypted on the way to an `http://` proxy.
+- A debug-level `log` logger in a Rust application shows the first character
+  of the proxy user name in the output of the HTTP library.
+
+See [errors.md](errors.md#proxy-errors) for how failures are reported.
+
+---
+
 ## Validation Error Messages
 
 When configuration validation fails, you'll see one of these error messages:

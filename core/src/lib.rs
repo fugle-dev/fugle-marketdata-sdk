@@ -7,6 +7,10 @@ pub mod errors;
 #[cfg_attr(docsrs, doc(cfg(feature = "test-utils")))]
 pub mod testing;
 pub mod models;
+/// HTTP proxy settings, read from the environment. Not part of the public
+/// API: it is exposed only so tests can inject settings.
+#[doc(hidden)]
+pub mod proxy;
 pub mod rest;
 pub mod tls;
 pub mod urls;

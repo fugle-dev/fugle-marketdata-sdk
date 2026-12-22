@@ -234,6 +234,12 @@ RestClient devClient = MarketdataUniffi.newRestClientWithApiKeyAndTls(
 For WebSocket use `WebSocketClient.newWithFullConfig(...)` — same pattern,
 accepts a `TlsConfigRecord` (or `null`) plus reconnect/health check configs.
 
+## Proxy
+
+REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
+except for hosts in `NO_PROXY` and loopback addresses. The variables are read
+once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules and limits.
+
 ## API Reference
 
 ### FugleRestClient
