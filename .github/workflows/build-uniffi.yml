@@ -10,7 +10,7 @@ on:
         default: false
     outputs:
       version:
-        description: "UniFFI binding version from uniffi/Cargo.toml"
+        description: "Release version, read from uniffi/Cargo.toml"
         value: ${{ jobs.consolidate.outputs.version }}
   workflow_dispatch:
     inputs:
@@ -400,9 +400,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The UniFFI bindings (C#, Go, Java, C++) follow their own 0.x track,
-      # declared explicitly in uniffi/Cargo.toml rather than inherited from
-      # the workspace version that py/js use.
+      # The version of the C#, Go, Java and C++ bindings, the same as every
+      # other package's (scripts/release-versions.py check).
       - name: Extract version from uniffi/Cargo.toml
         id: version
         run: |
@@ -412,7 +411,7 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "UniFFI binding version: $VERSION"
+          echo "Version: $VERSION"
 
       - name: Download Linux x64 artifact (default)
         uses: actions/download-artifact@v4

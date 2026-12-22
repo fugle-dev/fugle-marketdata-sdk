@@ -27,15 +27,16 @@ lives in other repositories.
 
 ## Supported versions
 
-Security fixes are released for the latest version of each track. Upgrade to
-it to receive them; older versions on the same track are not patched.
+Security fixes are released for the latest version. Every package shares that
+version number; upgrade to it to receive them, as older versions are not
+patched.
 
-| Package | Track | Security fixes |
+| Package | Version | Security fixes |
 |---|---|---|
 | Python `fugle-marketdata`, Node.js `@fugle/marketdata` | 3.x | Latest release |
-| C# `Fugle.MarketData`, Go module | UniFFI 1.x | Latest release |
-| C++ tarballs | UniFFI 1.x | Best effort (experimental) |
-| Rust `fugle-marketdata`, `fugle-marketdata-core` | 0.9.x | Latest release |
+| C# `Fugle.MarketData`, Go module | 3.x | Latest release |
+| C++ tarballs | 3.x | Best effort (experimental) |
+| Rust `fugle-marketdata`, `fugle-marketdata-core` | 3.x | Latest release |
 | Python `fugle-marketdata` 2.x, Node.js `@fugle/marketdata` 1.x (legacy) | — | Until 6 months after 3.0.0 is released |
 | Java | — | Not published |
 

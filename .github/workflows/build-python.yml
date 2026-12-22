@@ -93,7 +93,7 @@ jobs:
             # Manual workflow_dispatch fallback — use the in-tree workspace value
             TAG=$(grep -A1 '\[workspace.package\]' Cargo.toml | grep 'version' | cut -d'"' -f2)
           fi
-          if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+          if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.(0|[1-9][0-9]*))?$ ]]; then
             PY_VERSION=$(echo "$TAG" | sed -E 's/-rc\.([0-9]+)$/rc\1/')
           else
             echo "::error::Unsupported version format: $TAG (accepts X.Y.Z or X.Y.Z-rc.N)"

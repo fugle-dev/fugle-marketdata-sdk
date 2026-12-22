@@ -10,19 +10,22 @@ existing users of the legacy `fugle-marketdata` (PyPI) and
 | Python | `fugle-marketdata` | PyPI | `pip install --pre fugle-marketdata` |
 | Node.js | `@fugle/marketdata` | npm | `npm install @fugle/marketdata@next` |
 | C# | `Fugle.MarketData` | NuGet | `dotnet add package Fugle.MarketData --prerelease` |
-| Go | `github.com/fugle-dev/fugle-marketdata-go` | Go modules | `go get github.com/fugle-dev/fugle-marketdata-go@<version>` |
+| Go | `github.com/fugle-dev/fugle-marketdata-go/v3` | Go modules | `go get github.com/fugle-dev/fugle-marketdata-go/v3@<version>` |
 | C++ (experimental) | tarball | GitHub Release | see [C++](#c-1) |
 | Rust | `fugle-marketdata` | crates.io | `cargo add fugle-marketdata@<version>` |
 
-Versions follow three independent tracks. Check the
-[Releases page](https://github.com/fugle-dev/fugle-marketdata-sdk/releases) for
-the numbers that belong together.
+Every package shares one version number, released together from one
+`vX.Y.Z` or `vX.Y.Z-rc.N` tag:
 
-| Track | Languages | Example |
-|---|---|---|
-| Bindings | Python, Node.js | `3.0.0-rc.17` (PyPI spells it `3.0.0rc17`) |
-| UniFFI | C#, Go, C++ | `0.2.0-rc.15` |
-| Rust crates | Rust | `0.9.0-rc.14` |
+Current version: `3.0.0-rc.17` (PyPI spells it `3.0.0rc17`).
+
+C#, Go and C++ are offered from 3.0: there is no 1.x or 2.x of them. The Rust
+crates go from 0.9 straight to 3.0 and share the number from then on. Releases
+up to 3.0.0-rc.17 numbered C#, Go and C++ `0.2.0-rc.N` and the Rust crates
+`0.9.0-rc.N`; the first release after it is the first to publish them under
+the shared number. See the
+[Releases page](https://github.com/fugle-dev/fugle-marketdata-sdk/releases)
+for what has been published.
 
 Java bindings exist in the repository but are not published yet. C++ is
 experimental (see [C++](#c-1)).
@@ -105,7 +108,9 @@ var quote = await client.Stock.Intraday.GetQuoteAsync("2330");
 ## Go
 
 The module ships prebuilt static libraries and links them with cgo, so no
-shared library or `LD_LIBRARY_PATH` is needed at runtime.
+shared library or `LD_LIBRARY_PATH` is needed at runtime. The module path ends
+in `/v3`, in `go get` and in every `import`; the repository it is published to
+(`github.com/fugle-dev/fugle-marketdata-go`) has no such suffix.
 
 | GOOS/GOARCH | Toolchain |
 |---|---|
@@ -114,11 +119,11 @@ shared library or `LD_LIBRARY_PATH` is needed at runtime.
 | `windows/amd64` | MinGW-w64 gcc |
 
 ```bash
-CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go@v0.2.0-rc.15
+CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go/v3@v3.0.0-rc.17
 ```
 
 ```go
-import marketdata "github.com/fugle-dev/fugle-marketdata-go"
+import marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 
 client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("your-api-key"))
 
@@ -140,11 +145,10 @@ C++ has no package registry. Each release attaches one tarball per platform
 containing the headers and the UniFFI shared library.
 
 ```bash
-VERSION=0.2.0-rc.15
+VERSION=3.0.0-rc.17
 PLATFORM=osx-arm64  # or linux-x64, linux-arm64, osx-x64, win-x64
-TAG=v3.0.0-rc.17     # the bindings release that shipped this UniFFI version
 
-curl -LO "https://github.com/fugle-dev/fugle-marketdata-sdk/releases/download/${TAG}/fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
+curl -LO "https://github.com/fugle-dev/fugle-marketdata-sdk/releases/download/v${VERSION}/fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
 tar -xzf "fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
 SDK_DIR=./fugle-marketdata-cpp-${PLATFORM}-${VERSION}
 

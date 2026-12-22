@@ -1,8 +1,10 @@
 name: Publish Go module
 
 # Assembles the standalone Go module from bindings/go + prebuilt static
-# libraries and pushes it to github.com/fugle-dev/fugle-marketdata-go, tagged
-# v<version>, so users can `go get github.com/fugle-dev/fugle-marketdata-go@v<version>`.
+# libraries and pushes it to the repository fugle-dev/fugle-marketdata-go, tagged
+# v<version>, so users can `go get github.com/fugle-dev/fugle-marketdata-go/v3@v<version>`.
+# The module path ends in /v3 (Go's major-version suffix); the repository and
+# its git remote do not.
 #
 # Called from release.yml after build-uniffi.yml has produced the
 # `uniffi-go-static` artifact. A manual dispatch builds that artifact itself.
@@ -18,7 +20,7 @@ on:
   workflow_call:
     inputs:
       version:
-        description: 'UniFFI binding version to publish (e.g. 1.0.0 or 1.0.1-rc.1). Must match uniffi/Cargo.toml.'
+        description: 'Version to publish (e.g. 3.0.0 or 3.0.1-rc.1). Must match uniffi/Cargo.toml.'
         required: true
         type: string
       dry-run:
@@ -29,6 +31,7 @@ on:
     secrets:
       GO_REPO_DEPLOY_KEY:
         required: false
+  # Rehearsal only: a manual run never uploads anything.
   workflow_dispatch:
     inputs:
       version:
@@ -36,11 +39,6 @@ on:
         required: false
         type: string
         default: ''
-      dry-run:
-        description: 'Assemble and smoke-test only; do not push'
-        required: false
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -107,7 +105,7 @@ jobs:
           WORK="$(mktemp -d)"
           cp bindings/go/examples/go.mod bindings/go/examples/*.go "$WORK/"
           cd "$WORK"
-          go mod edit -replace "github.com/fugle-dev/fugle-marketdata-go=$GITHUB_WORKSPACE/go-module"
+          go mod edit -replace "github.com/fugle-dev/fugle-marketdata-go/v3=$GITHUB_WORKSPACE/go-module"
           for f in *.go; do
             echo "go build $f"
             CGO_ENABLED=1 go build -o /dev/null "$f"
@@ -118,8 +116,20 @@ jobs:
     needs: [build, smoke-linux-arm64]
     if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') && needs.smoke-linux-arm64.result == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      REAL_PUBLISH: ${{ !inputs.dry-run && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(github.workflow_ref, '/release.yml@') }}
 
     steps:
+      # A manual run of this file only rehearses: uploads happen solely when
+      # release.yml calls it for a `v*` tag push. In a called workflow the
+      # `github` context is the caller's. Fail, rather than skip the upload
+      # silently, if any other caller asks for a real one.
+      - name: Refuse a real publish outside a tag release
+        if: ${{ !inputs.dry-run && !contains(github.workflow_ref, '/publish-go.yml@') && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') || !contains(github.workflow_ref, '/release.yml@')) }}
+        run: |
+          echo "::error::Only a v* tag push of release.yml may publish (got $GITHUB_EVENT_NAME on $GITHUB_REF)"
+          exit 1
+
       - uses: actions/checkout@v4
 
       - name: Resolve version
@@ -141,12 +151,22 @@ jobs:
           fi
           # Release policy: only stable versions (X.Y.Z) and release candidates (X.Y.Z-rc.N) may be published.
           # Same pattern as RELEASABLE in scripts/release-versions.py. Checked in a dry run too, so a rehearsal exercises it.
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.(0|[1-9][0-9]*))?$ ]]; then
             echo "::error::$VERSION is neither a stable version (X.Y.Z) nor a release candidate (X.Y.Z-rc.N); it may not be published"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Publishing $GO_REPO v$VERSION"
+
+      - name: Require the tag to equal the version
+        if: env.REAL_PUBLISH == 'true'
+        env:
+          PUBLISHING: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" != "v$PUBLISHING" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the version $PUBLISHING"
+            exit 1
+          fi
 
       - name: Download static libraries
         uses: actions/download-artifact@v4
@@ -176,7 +196,7 @@ jobs:
           retention-days: 5
 
       - name: Configure deploy key
-        if: ${{ !inputs.dry-run }}
+        if: env.REAL_PUBLISH == 'true'
         env:
           GO_REPO_DEPLOY_KEY: ${{ secrets.GO_REPO_DEPLOY_KEY }}
         run: |
@@ -192,7 +212,7 @@ jobs:
           echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/go_repo_deploy_key -o IdentitiesOnly=yes" >> "$GITHUB_ENV"
 
       - name: Push to ${{ env.GO_REPO }}
-        if: ${{ !inputs.dry-run }}
+        if: env.REAL_PUBLISH == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -202,9 +222,9 @@ jobs:
           git clone "$REMOTE" go-repo
           cd go-repo
 
-          # Go module versions are immutable. A bindings release that does not
-          # bump the UniFFI version re-publishes the same version: skip it if
-          # the Go sources are unchanged, fail if they differ. Static libraries
+          # Go module versions are immutable. A re-run of a release meets the
+          # tag it already pushed: skip it if the Go sources are unchanged,
+          # fail if they differ. Static libraries
           # are excluded from the comparison because rebuilds are not
           # byte-identical.
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
@@ -214,7 +234,7 @@ jobs:
               echo "SKIPPED=true" >> "$GITHUB_ENV"
               exit 0
             fi
-            echo "::error::$GO_REPO $TAG already exists with different Go sources. Bump the version in uniffi/Cargo.toml."
+            echo "::error::$GO_REPO $TAG already exists with different Go sources. Release the change as a new version."
             exit 1
           fi
           # An empty repository has no main branch yet.
@@ -233,18 +253,17 @@ jobs:
       - name: Summary
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           {
             echo "## Go module v$VERSION"
             echo ""
-            if [[ "$DRY_RUN" == "true" ]]; then
+            if [[ "$REAL_PUBLISH" != "true" ]]; then
               echo "Dry run: module assembled and smoke-tested, nothing pushed."
             else
-              echo "Pushed to [$GO_REPO](https://pkg.go.dev/github.com/$GO_REPO@v$VERSION)${SKIPPED:+ (already published, skipped)}."
+              echo "Pushed to [$GO_REPO](https://pkg.go.dev/github.com/$GO_REPO/v3@v$VERSION)${SKIPPED:+ (already published, skipped)}."
             fi
             echo ""
             echo '```bash'
-            echo "go get github.com/fugle-dev/fugle-marketdata-go@v$VERSION"
+            echo "go get github.com/fugle-dev/fugle-marketdata-go/v3@v$VERSION"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

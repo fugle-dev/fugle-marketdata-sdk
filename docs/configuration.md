@@ -180,7 +180,7 @@ FugleWebSocketClient client = FugleWebSocketClient.builder()
 #### Go
 
 ```go
-import mkt "github.com/fugle-dev/fugle-marketdata-go"
+import mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
 
 // Default: auto-reconnect on, unlimited attempts
 client, err := mkt.NewFugleWebSocketClient(
@@ -733,7 +733,7 @@ FugleRestClient client = FugleRestClient.builder()
 #### Go
 
 ```go
-import marketdata "github.com/fugle-dev/fugle-marketdata-go"
+import marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 
 // API key authentication
 client, err := marketdata.NewFugleRestClient(

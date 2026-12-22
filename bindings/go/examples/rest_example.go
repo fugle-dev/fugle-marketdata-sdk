@@ -19,7 +19,7 @@ import (
 	"log"
 	"os"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go"
+	mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 // Quote 只宣告這個範例會用到的欄位。

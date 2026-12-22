@@ -18,6 +18,7 @@ on:
         # trusted publishing policy. Optional so dry runs work without it;
         # the login step fails loudly if it is missing on a real release.
         required: false
+  # Rehearsal only: a manual run never uploads anything.
   workflow_dispatch:
     inputs:
       version:
@@ -25,11 +26,6 @@ on:
         required: false
         type: string
         default: 'dev'
-      dry-run:
-        description: 'Dry run (skip actual push)'
-        required: false
-        default: 'false'
-        type: boolean
 
 jobs:
   # Copies the consolidated native libraries into runtimes/<rid>/native/ and
@@ -40,6 +36,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # A manual run of this file only rehearses: uploads happen solely when
+      # release.yml calls it for a `v*` tag push. In a called workflow the
+      # `github` context is the caller's. Fail, rather than skip the upload
+      # silently, if any other caller asks for a real one.
+      - name: Refuse a real publish outside a tag release
+        if: ${{ !inputs.dry-run && !contains(github.workflow_ref, '/publish-nuget.yml@') && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') || !contains(github.workflow_ref, '/release.yml@')) }}
+        run: |
+          echo "::error::Only a v* tag push of release.yml may publish (got $GITHUB_EVENT_NAME on $GITHUB_REF)"
+          exit 1
+
       - uses: actions/checkout@v4
 
       - name: Setup .NET
@@ -77,12 +83,12 @@ jobs:
 
       # Release policy: only stable versions (X.Y.Z) and release candidates (X.Y.Z-rc.N) may be published.
       # Same pattern as RELEASABLE in scripts/release-versions.py. Runs in a dry run too, so a release
-      # rehearsal checks the real UniFFI version; only a manual debug dry run that packs the default
-      # version `dev` skips it. A real push of `dev` is still refused.
+      # rehearsal checks the real release version; only a manual debug run that packs the default
+      # version `dev` skips it (a manual run never pushes).
       - name: Guard version
-        if: ${{ !inputs.dry-run || inputs.version != 'dev' }}
+        if: inputs.version != 'dev'
         run: |
-          [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] \
+          [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.(0|[1-9][0-9]*))?$ ]] \
             || { echo "::error::${{ inputs.version }} is neither a stable version (X.Y.Z) nor a release candidate (X.Y.Z-rc.N); it may not be published"; exit 1; }
 
       - name: Pack NuGet package
@@ -171,12 +177,21 @@ jobs:
   push:
     name: Push to NuGet
     needs: [pack, smoke]
-    if: ${{ !inputs.dry-run }}
+    if: ${{ !inputs.dry-run && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(github.workflow_ref, '/release.yml@') }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write  # trusted publishing
 
     steps:
+      - name: Require the tag to equal the version
+        env:
+          PUBLISHING: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" != "v$PUBLISHING" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the version $PUBLISHING"
+            exit 1
+          fi
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:

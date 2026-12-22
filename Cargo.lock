@@ -673,14 +673,14 @@ dependencies = [
 
 [[package]]
 name = "fugle-marketdata"
-version = "0.9.0-rc.14"
+version = "3.0.0-rc.17"
 dependencies = [
  "fugle-marketdata-core",
 ]
 
 [[package]]
 name = "fugle-marketdata-core"
-version = "0.9.0-rc.14"
+version = "3.0.0-rc.17"
 dependencies = [
  "anyhow",
  "bon",
@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "marketdata-uniffi"
-version = "0.2.0-rc.15"
+version = "3.0.0-rc.17"
 dependencies = [
  "fugle-marketdata-core",
  "serde_json",

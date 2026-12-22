@@ -23,6 +23,7 @@ fi
 
 MODULE="$(cd "$1" && pwd)"
 VERSION="${2#v}"
+MODULE_PATH="$(awk '$1 == "module" { print $2; exit }' "$MODULE/go.mod")"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -32,18 +33,18 @@ module example.com/consumer
 
 go 1.23
 
-require github.com/fugle-dev/fugle-marketdata-go v${VERSION}
+require ${MODULE_PATH} v${VERSION}
 
-replace github.com/fugle-dev/fugle-marketdata-go => "${MODULE}"
+replace ${MODULE_PATH} => "${MODULE}"
 GOMOD
-cat > main.go <<'GO'
+sed "s|@MODULE_PATH@|${MODULE_PATH}|" > main.go <<'GO'
 package main
 
 import (
 	"fmt"
 	"os"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go"
+	mkt "@MODULE_PATH@"
 )
 
 func main() {

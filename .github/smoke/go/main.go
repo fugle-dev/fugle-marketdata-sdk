@@ -1,4 +1,4 @@
-// Real-API smoke test for the published github.com/fugle-dev/fugle-marketdata-go
+// Real-API smoke test for the published github.com/fugle-dev/fugle-marketdata-go/v3
 // module.
 //
 // Run by .github/workflows/smoke-real-api.yml against the public Fugle
@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go"
+	mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 	channel          = "aggregates"
 	subscribeTimeout = 10 * time.Second
 	dataTimeout      = 20 * time.Second
-	modulePath       = "github.com/fugle-dev/fugle-marketdata-go"
+	modulePath       = "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 // describe reports the error kind and numeric codes only: messages may echo

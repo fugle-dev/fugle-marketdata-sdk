@@ -41,10 +41,9 @@ details (glibc and macOS versions, toolchains) are in
 
 ## Raising a minimum version
 
-During 3.x and UniFFI 1.x, a minimum runtime or toolchain version may be
-raised in a **minor** release once that version has reached end of life
-upstream. For the Rust crates, the MSRV may be raised in a new 0.x minor
-release (for example 0.10.0). The change is announced in the
+During 3.x, a minimum runtime or toolchain version may be raised in a
+**minor** release once that version has reached end of life upstream; this
+includes the MSRV of the Rust crates. The change is announced in the
 [CHANGELOG](../CHANGELOG.md) at least one minor release ahead, and the release
 that makes it lists it again.
 

@@ -21,6 +21,7 @@ on:
     secrets:
       NPM_TOKEN:
         required: false
+  # Rehearsal only: a manual run never uploads anything.
   workflow_dispatch:
     inputs:
       npm_tag:
@@ -29,11 +30,6 @@ on:
         type: choice
         options: [next, latest]
         default: next
-      dry-run:
-        description: 'Pack and validate only, do not publish'
-        required: false
-        type: boolean
-        default: true
 
 jobs:
   publish:
@@ -42,8 +38,20 @@ jobs:
     permissions:
       id-token: write  # trusted publishing + provenance
       contents: read
+    env:
+      REAL_PUBLISH: ${{ !inputs.dry-run && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(github.workflow_ref, '/release.yml@') }}
 
     steps:
+      # A manual run of this file only rehearses: uploads happen solely when
+      # release.yml calls it for a `v*` tag push. In a called workflow the
+      # `github` context is the caller's. Fail, rather than skip the upload
+      # silently, if any other caller asks for a real one.
+      - name: Refuse a real publish outside a tag release
+        if: ${{ !inputs.dry-run && !contains(github.workflow_ref, '/publish-nodejs.yml@') && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') || !contains(github.workflow_ref, '/release.yml@')) }}
+        run: |
+          echo "::error::Only a v* tag push of release.yml may publish (got $GITHUB_EVENT_NAME on $GITHUB_REF)"
+          exit 1
+
       - uses: actions/checkout@v4
 
       # Trusted publishing needs Node >= 22.14 and npm >= 11.5.1.
@@ -93,7 +101,7 @@ jobs:
           NPM_TAG: ${{ inputs.npm_tag }}
         run: |
           VERSION=$(node -p "require('./js/package.json').version")
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] \
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.(0|[1-9][0-9]*))?$ ]] \
             || { echo "::error::$VERSION is neither a stable version (X.Y.Z) nor a release candidate (X.Y.Z-rc.N); it may not be published"; exit 1; }
           if [[ "$VERSION" == *-rc.* ]]; then EXPECTED=next; else EXPECTED=latest; fi
           [[ "$NPM_TAG" == "$EXPECTED" ]] \
@@ -202,6 +210,15 @@ jobs:
           done
           [[ "$FAILED" == "0" ]]
 
+      - name: Require the tag to equal the version
+        if: env.REAL_PUBLISH == 'true'
+        run: |
+          VERSION=$(node -p "require('./js/package.json').version")
+          if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the version $VERSION"
+            exit 1
+          fi
+
       - name: Publish
         working-directory: js
         env:
@@ -209,10 +226,10 @@ jobs:
           # trusted-publisher exchange.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_TAG: ${{ inputs.npm_tag }}
-          DRY_RUN: ${{ inputs.dry-run }}
+          DRY_RUN: ${{ env.REAL_PUBLISH != 'true' }}
           # Provenance is only generated for public repositories, and a dry run
           # has nothing to attest.
-          PROVENANCE: ${{ !inputs.dry-run && github.event.repository.private == false && '--provenance' || '' }}
+          PROVENANCE: ${{ env.REAL_PUBLISH == 'true' && github.event.repository.private == false && '--provenance' || '' }}
         run: |
           set -euo pipefail
           FLAGS=(--access public --tag "$NPM_TAG")
