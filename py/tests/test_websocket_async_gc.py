@@ -1,5 +1,6 @@
 """An async client dropped without `disconnect_async()` closes its connection
-and warns, as one connected with the blocking `connect()` closes it (#388).
+and warns (#388). One connected with the blocking `connect()` stays connected
+instead (#416).
 
 Its connection runs on a runtime that outlives every client, so nothing but
 the drop itself ends it.
@@ -219,16 +220,19 @@ async def test_warning_leaves_the_exception_being_raised(product):
         assert len(unclosed(caught)) == 1
 
 
-def test_blocking_client_does_not_warn(product):
-    # 2.x code that drops its client gets no new warning.
+def test_blocking_client_stays_connected_and_does_not_warn(product):
+    # 2.x code that drops its client keeps receiving (#416).
     with InProcessLoopbackServer() as srv, warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         client = make_client(srv, product)
+        calls = Calls(client)
         client.connect()
-        assert srv.open_connections == 1
         del client
         gc.collect()
-        wait_until(lambda: srv.open_connections == 0)
+        time.sleep(0.3)
+        assert srv.open_connections == 1
+        srv.close_connections(1000, "bye")
+        wait_until(lambda: "disconnect" in calls.lifecycle)
         assert [w for w in caught if issubclass(w.category, ResourceWarning)] == []
 
 

@@ -1215,7 +1215,11 @@ struct WebSocketState {
     reader: Option<std::thread::JoinHandle<()>>,
     /// What keeps the interpreter from exiting while a blocking `connect()`'s
     /// connection lasts (#383); `None` after `connect_async()`.
-    keepalive: Option<KeepaliveSignal>,
+    keepalive: Option<Latch>,
+    /// The reference to the client that the keepalive thread holds, for
+    /// `disconnect()` to let go of before it returns (#416). `Weak`, so the
+    /// client does not hold itself.
+    held: std::sync::Weak<HeldClient>,
     /// Closes the connection if this state is dropped without a disconnect
     /// (#388); `None` after the blocking `connect()`, whose connection ends
     /// with the client's own runtime.
@@ -1244,8 +1248,7 @@ struct CloseOnDrop {
     /// does not keep the core client, and with it its stream, alive.
     client: Option<Arc<marketdata_core::aio::WebSocketClient>>,
     stop: Arc<AtomicBool>,
-    /// Tells the stream reader to run no more callbacks, as when the client
-    /// of a blocking `connect()` is collected.
+    /// Tells the stream reader to run no more callbacks.
     abandoned: Arc<AtomicBool>,
 }
 
@@ -1299,25 +1302,42 @@ fn warn_unclosed(py: Python<'_>) {
     unsafe { ffi::PyErr_Restore(kind, value, traceback) };
 }
 
-/// Keeps the program running while a connection made by the blocking
-/// `connect()` lasts, as 2.x's non-daemon `run_forever` thread did (#383).
+/// A flag raised once, for a Python thread to wait for without the GIL.
 ///
-/// The stream reader is a Rust thread, which CPython does not wait for at
-/// exit; so each such connection gets a non-daemon `threading.Thread`
-/// waiting here, which `threading._shutdown()` joins. Released — once, the
-/// rest are no-ops — when the stream reader has forwarded the connection's
-/// end (`Disconnected` with `will_reconnect=False`, or `ReconnectFailed`) or
-/// stops, when a `connect()` replaces the connection, and when the client is
-/// dropped. Releasing needs neither the GIL nor a join, so it can run
-/// anywhere, under any lock; the waiting thread holds no GIL while it waits.
+/// A `Condvar` and not a `std` channel: what waits for one parks, on macOS,
+/// on a semaphore that a forked child does not inherit, so the next such wait
+/// of the thread that forked crashes the child (#414).
+///
+/// As a connection's keepalive it keeps the program running, and the client
+/// alive, while a connection made by the blocking `connect()` lasts, as 2.x's
+/// non-daemon `run_forever` thread did (#383, #416). The stream reader is a
+/// Rust thread, which CPython does not wait for at exit; so each such
+/// connection gets a non-daemon `threading.Thread` waiting here, which
+/// `threading._shutdown()` joins. That thread also holds a reference to the
+/// product client, so the connection outlasts the last reference of the
+/// user's. Released — once, the rest are no-ops — when the stream reader has
+/// forwarded the connection's end (`Disconnected` with
+/// `will_reconnect=False`, or `ReconnectFailed`) or stops, and when a
+/// `connect()` replaces the connection. Releasing needs neither the GIL nor a
+/// join, so it can run anywhere, under any lock.
 #[derive(Clone, Default)]
-struct KeepaliveSignal(Arc<(Mutex<bool>, std::sync::Condvar)>);
+struct Latch(Arc<(Mutex<bool>, std::sync::Condvar)>);
 
-impl KeepaliveSignal {
+impl Latch {
     fn release(&self) {
         let (released, cond) = &*self.0;
         *released.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         cond.notify_all();
+    }
+
+    /// Whether it was released, waiting at most `timeout`.
+    fn wait_timeout(&self, timeout: Duration) -> bool {
+        let (released, cond) = &*self.0;
+        let guard = released.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *cond
+            .wait_timeout_while(guard, timeout, |released| !*released)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0
     }
 
     fn wait(&self) {
@@ -1329,10 +1349,24 @@ impl KeepaliveSignal {
     }
 }
 
+/// The product client a keepalive thread holds, until its connection ends.
+type HeldClient = Mutex<Option<Py<PyAny>>>;
+
+/// Let go of the client in `held`, if a keepalive thread still holds it.
+fn release_client(_attached: Python<'_>, held: &std::sync::Weak<HeldClient>) {
+    let Some(held) = held.upgrade() else { return };
+    // Dropped after the lock: freeing the client runs finalizers.
+    let client = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    drop(client);
+}
+
 /// The target of a keepalive thread; internal, not exported.
 #[pyclass(frozen, name = "_WebSocketKeepalive", module = "fugle_marketdata")]
 struct KeepaliveWaiter {
-    signal: KeepaliveSignal,
+    signal: Latch,
+    /// The product client, until its connection has ended. A root to the GC,
+    /// which is not shown it.
+    client: Arc<HeldClient>,
 }
 
 #[pymethods]
@@ -1347,17 +1381,26 @@ impl KeepaliveWaiter {
             signal.wait();
             exit_gate::pass_or_park()
         });
+        release_client(py, &Arc::downgrade(&self.client));
     }
 }
 
-/// Start the non-daemon thread that waits on `signal`. `Thread.start()`
-/// raising `RuntimeError` — `connect()` called while the interpreter shuts
-/// down, say — is let go: the connection works all the same, it just does not
-/// keep the program running. Any other error, `KeyboardInterrupt` included,
-/// is raised.
-fn start_keepalive(py: Python<'_>, signal: &KeepaliveSignal, name: &str) -> PyResult<()> {
+/// Start the non-daemon thread that waits on `signal`, holding `client`.
+/// `Thread.start()` raising `RuntimeError` — `connect()` called while the
+/// interpreter shuts down, say — is let go: the connection works all the
+/// same, it just does not keep the program running or the client alive. Any
+/// other error, `KeyboardInterrupt` included, is raised.
+fn start_keepalive(
+    py: Python<'_>,
+    signal: &Latch,
+    name: &str,
+    client: Arc<HeldClient>,
+) -> PyResult<()> {
     let start = || -> PyResult<()> {
-        let waiter = Py::new(py, KeepaliveWaiter { signal: signal.clone() })?;
+        let waiter = Py::new(
+            py,
+            KeepaliveWaiter { signal: signal.clone(), client },
+        )?;
         let kwargs = PyDict::new(py);
         kwargs.set_item("target", waiter.bind(py).getattr("wait")?)?;
         kwargs.set_item("name", name)?;
@@ -1504,7 +1547,7 @@ enum ConnectOutcome {
     /// The connection is stored in `state`, with its reader. Carries the
     /// keepalive of the lost connection it replaced, for the caller to
     /// release once its own keepalive runs (#383).
-    Installed(Option<KeepaliveSignal>),
+    Installed(Option<Latch>),
     /// The connect failed on its own; the caller joins the reader.
     Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>),
     /// A `disconnect()` took the pending entry and closes the connection;
@@ -1654,12 +1697,15 @@ fn hold_authenticated() -> (ReleaseAuthenticated, AuthenticatedReleased) {
 
 /// Held by the stream reader until the callbacks of the first `authenticated`
 /// have returned and the server's `authenticated` message has been delivered;
-/// dropping it lets the blocking `connect()` return, as 2.x did (#415).
-/// Nothing is ever sent: a reader that ends or panics drops it too.
-type AuthenticatedDelivered = mpsc::Sender<Infallible>;
+/// dropping it lets the blocking `connect()` return, as 2.x did (#415). A
+/// reader that ends or panics drops it too.
+struct AuthenticatedDelivered(Latch);
 
-/// The blocking `connect()`'s end of an [`AuthenticatedDelivered`].
-type AwaitAuthenticated = mpsc::Receiver<Infallible>;
+impl Drop for AuthenticatedDelivered {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
 
 /// How often a `connect()` waiting for `authenticated` handles signals.
 const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
@@ -1671,15 +1717,11 @@ const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 /// signal of its own, since the reader goes on once the running callback
 /// returns. A `connect()` from a callback does not wait for itself: the
 /// reader waited for is the new connection's.
-fn wait_for_authenticated(py: Python<'_>, mut delivered: AwaitAuthenticated) -> PyResult<()> {
-    loop {
-        let (waited, back) = py.detach(move || (delivered.recv_timeout(SIGNAL_INTERVAL), delivered));
-        match waited {
-            Err(mpsc::RecvTimeoutError::Timeout) => py.check_signals()?,
-            _ => return Ok(()),
-        }
-        delivered = back;
+fn wait_for_authenticated(py: Python<'_>, delivered: &Latch) -> PyResult<()> {
+    while !py.detach(|| delivered.wait_timeout(SIGNAL_INTERVAL)) {
+        py.check_signals()?;
     }
+    Ok(())
 }
 
 /// Start the thread that forwards a connection's core stream — its events
@@ -1713,7 +1755,7 @@ fn spawn_stream_reader(
     stop: Arc<AtomicBool>,
     delivered: Delivered,
     last_disconnect: LastDisconnect,
-    keepalive: Option<KeepaliveSignal>,
+    keepalive: Option<Latch>,
     abandoned: Arc<AtomicBool>,
     test_panic: Option<String>,
     released: AuthenticatedReleased,
@@ -2208,6 +2250,7 @@ impl AsyncConnect {
                 delivered,
                 reader: Some(reader),
                 keepalive: None,
+                held: std::sync::Weak::new(),
                 close_on_drop: Some(CloseOnDrop {
                     client: Some(Arc::clone(&ws_client)),
                     stop: stop_on_drop,
@@ -2273,6 +2316,7 @@ fn disconnect_async_awaitable<'py>(
             Some(state) => (state.reader.take(), Some(Arc::clone(&state.stop))),
             None => (None, None),
         };
+        let held = target.live.as_ref().map(|state| state.held.clone());
         let own_reader = park_reader_if_from_callback(from_callback, own_reader, own_stop, &parked_readers);
         let aborted_stop = target.connecting_stop.clone();
         let aborted_reader =
@@ -2305,6 +2349,9 @@ fn disconnect_async_awaitable<'py>(
         // See `join_parked_reader_threads`.
         if !from_callback {
             join_parked_reader_threads_async(&parked_readers).await;
+            if let Some(held) = held {
+                exit_gate::attach(|py| release_client(py, &held));
+            }
         }
 
         Ok(())
@@ -2453,13 +2500,17 @@ pub struct ProductClient {
     pending: PendingSlot,
 }
 
-/// A client the garbage collector frees no longer keeps the program
-/// running (#383).
+/// A blocking connection keeps its client until it ends (#416), so a client
+/// freed while one is still up is one whose `connect()` was interrupted, or
+/// could not start its keepalive thread. Its connection closes with it: the
+/// reader is no longer to wait for a `messages()` iterator to make room.
 impl Drop for ProductClient {
     fn drop(&mut self) {
         let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(keepalive) = state.as_ref().and_then(|s| s.keepalive.as_ref()) {
-            keepalive.release();
+        if let Some(state) = state.as_ref() {
+            if state.keepalive.is_some() && !has_ended(&state.inner.state()) {
+                state.stop.store(true, Ordering::SeqCst);
+            }
         }
     }
 }
@@ -2610,7 +2661,8 @@ impl ProductClient {
         block_on_detached(py, runtime, f(inner)).map_err(errors::to_py_err)
     }
 
-    fn connect(&self, py: Python<'_>) -> PyResult<()> {
+    /// `owner` is the Python object holding this client.
+    fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
         // Before the admission: it runs on this runtime.
         self.ensure_runtime().map_err(|e| {
             pyo3::exceptions::PyRuntimeError::new_err(e)
@@ -2639,14 +2691,19 @@ impl ProductClient {
         ws_client.use_reconnect_conflict_handle(&self.reconnect_conflict);
         ws_client.use_credentials_handle(&self.credentials);
 
-        let handoff = Arc::new(Handoff::new(capacity));
+        // Once the connection is over for good the reader no longer waits for
+        // an iterator: nobody may ever read, and it has to reach the end to
+        // let the program exit (#416).
+        let handoff =
+            Arc::new(Handoff::new(capacity).unbounded_once_closed(ws_client.state_handle()));
         let stop = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
         // Given to the reader before the connect: should the connection end
         // before its thread starts, that thread returns at once (#383).
-        let keepalive = KeepaliveSignal::default();
+        let keepalive = Latch::default();
         let (release_authenticated, released) = hold_authenticated();
-        let (delivered_first, await_authenticated) = mpsc::channel();
+        let await_authenticated = Latch::default();
+        let delivered_first = AuthenticatedDelivered(await_authenticated.clone());
         let reader_thread = spawn_stream_reader(
             self.product.reader_name,
             ws_client.stream_receiver(),
@@ -2673,6 +2730,9 @@ impl ProductClient {
             stop: Arc::clone(&stop),
         });
 
+        // Handed to the keepalive thread once connected.
+        let held: Arc<HeldClient> = Arc::new(Mutex::new(Some(owner)));
+
         // Connect with the GIL released: the handshake and auth ack may come
         // from a server that needs this interpreter to run (#39).
         let (ws_client, result) = py.detach(move || {
@@ -2694,6 +2754,7 @@ impl ProductClient {
                 delivered,
                 reader: Some(reader),
                 keepalive: Some(keepalive.clone()),
+                held: Arc::downgrade(&held),
                 close_on_drop: None,
             },
         )?;
@@ -2704,14 +2765,14 @@ impl ProductClient {
                 // The lost connection's keepalive goes only once this one's
                 // thread has started, so the program never stands without
                 // one (#383).
-                let started = start_keepalive(py, &keepalive, self.product.keepalive_name);
+                let started = start_keepalive(py, &keepalive, self.product.keepalive_name, held);
                 if let Some(lost) = lost_keepalive {
                     lost.release();
                 }
                 started?;
                 // Stored: the callbacks may connect again.
                 drop(claim);
-                wait_for_authenticated(py, await_authenticated).inspect_err(|_| {
+                wait_for_authenticated(py, &await_authenticated).inspect_err(|_| {
                     // Interrupted (Ctrl+C): the connection is left open, but
                     // is not to keep the program from exiting.
                     keepalive.release();
@@ -2739,6 +2800,7 @@ impl ProductClient {
             Some(state) => (state.reader.take(), Some(Arc::clone(&state.stop))),
             None => (None, None),
         };
+        let held = target.live.as_ref().map(|state| state.held.clone());
         let own_reader = park_own_reader_thread(own_reader, own_stop, &self.parked_readers);
         let aborted_stop = target.connecting_stop.clone();
         let aborted_reader = park_own_reader_thread(aborted_reader, aborted_stop, &self.parked_readers);
@@ -2799,6 +2861,11 @@ impl ProductClient {
             join_reader_thread(py, handle);
         }
         join_parked_reader_threads(py, &self.parked_readers);
+        // Not left to the keepalive thread, which may not have woken yet. A
+        // callback keeps the client until its reader has forwarded the end.
+        if let Some(held) = held.filter(|_| !on_stream_reader()) {
+            release_client(py, &held);
+        }
 
         Ok(())
     }
@@ -3071,6 +3138,10 @@ impl StockWebSocketClient {
     /// server's `authenticated` message has reached "message" /
     /// "raw_message", as in 2.x. connect_async() does not wait for them.
     ///
+    /// The connection stays up, and keeps the program running, until
+    /// disconnect(), or until it closes with no reconnect to follow, whether
+    /// or not the client is still referenced, as in 2.x.
+    ///
     /// A background thread delivers the connection's events and messages in
     /// order: each message goes to the `message` callbacks if any are
     /// registered when it arrives, otherwise to `messages()` iterators.
@@ -3089,8 +3160,9 @@ impl StockWebSocketClient {
     ///         attempts
     ///     AuthError: While waiting on a reconnect, if its credentials are
     ///         rejected
-    pub fn connect(&self, py: Python<'_>) -> PyResult<()> {
-        self.client.connect(py)
+    pub fn connect(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let owner = slf.clone().into_any().unbind();
+        slf.try_borrow()?.client.connect(slf.py(), owner)
     }
 
     /// Disconnect from WebSocket server
@@ -3624,6 +3696,10 @@ impl FutOptWebSocketClient {
     /// server's `authenticated` message has reached "message" /
     /// "raw_message", as in 2.x. connect_async() does not wait for them.
     ///
+    /// The connection stays up, and keeps the program running, until
+    /// disconnect(), or until it closes with no reconnect to follow, whether
+    /// or not the client is still referenced, as in 2.x.
+    ///
     /// During an automatic reconnect it opens no connection of its own: it
     /// waits for that reconnect and returns once the connection is back and the
     /// subscriptions are re-sent, so a subscribe() afterwards follows them.
@@ -3639,8 +3715,9 @@ impl FutOptWebSocketClient {
     ///     AuthError: While waiting on a reconnect, if its credentials are
     ///         rejected
     #[pyo3(signature = ())]
-    pub fn connect(&self, py: Python<'_>) -> PyResult<()> {
-        self.client.connect(py)
+    pub fn connect(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let owner = slf.clone().into_any().unbind();
+        slf.try_borrow()?.client.connect(slf.py(), owner)
     }
 
     /// Disconnect from WebSocket server

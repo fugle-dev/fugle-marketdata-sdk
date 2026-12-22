@@ -112,9 +112,9 @@ CHILD_SIGINT = "import signal; signal.signal(signal.SIGINT, signal.default_int_h
 class Child:
     """The script in a child process, its stdout read line by line."""
 
-    def __init__(self, url, product="stock", mode="leave", reconnect="default"):
+    def __init__(self, url, product="stock", mode="leave", reconnect="default", script=SCRIPT):
         self.proc = subprocess.Popen(
-            [sys.executable, "-c", CHILD_SIGINT + SCRIPT, url, product, mode, reconnect],
+            [sys.executable, "-c", CHILD_SIGINT + script, url, product, mode, reconnect],
             cwd=PY_DIR,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -290,11 +290,15 @@ def test_connect_from_the_disconnect_callback_keeps_the_program_running():
             child.kill()
 
 
-def test_exits_once_the_client_is_collected():
+def test_keeps_receiving_once_nothing_refers_to_the_client():
+    # #416: it used to be collected, which closed the connection.
     with InProcessLoopbackServer(flood=True) as srv:
         child = Child(srv.url, mode="collected")
         try:
-            assert_clean_exit(child)
+            child.wait_line("main-done")
+            child.wait_line("data-after-main")
+            time.sleep(0.5)
+            assert child.proc.poll() is None, child.stderr()
         finally:
             child.kill()
 

@@ -365,8 +365,23 @@ ws = WebSocketClient(
 ### RestClient
 
 Every method below blocks and returns the response as a `dict`. Each has an
-`_async` sibling that returns a coroutine instead, for asyncio code:
-`quote_async`, `candles_async`, ... (`await client.stock.intraday.quote_async("2330")`).
+`_async` sibling for asyncio code, which returns an `asyncio.Future`, not a
+coroutine: `quote_async`, `candles_async`, ...
+
+```python
+# Inside a running event loop; the request is sent by the call itself.
+quote = await client.stock.intraday.quote_async("2330")
+quotes = await asyncio.gather(
+    client.stock.intraday.quote_async("2330"),
+    client.stock.intraday.quote_async("2317"),
+)
+```
+
+The call needs a running event loop (`RuntimeError` otherwise), so
+`asyncio.run(client...quote_async("2330"))` does not work, and neither does
+`asyncio.create_task()`, which takes only coroutines. Use
+`asyncio.ensure_future()`, or wrap the call in an `async def` of your own. The
+WebSocket `*_async` methods return futures too.
 
 The program may exit with `_async` calls still pending. Once it is exiting,
 these never complete:
@@ -533,33 +548,36 @@ client.ping(state=None)                    # Send a ping frame
 client.measure_latency(timeout_ms=None)    # Round trip to the server, in milliseconds
 ```
 
-Keep a reference to a client for as long as you want its data, and call
-`disconnect()` (`await client.disconnect_async()` in async code) before
-letting go of it. A client that nothing else refers to
-is freed by the garbage collector, which closes the connection without a
-`disconnect` callback, whether it connected with `connect()` or
-`connect_async()`; a `messages()` iterator does not keep its client alive, and
-ends. After `connect_async()` this also issues a `ResourceWarning`, which
-Python hides by default: run with `python -X dev` to see it. While connected, the
-client's background thread keeps its callbacks alive and keeps calling them,
-so a callback that refers to the client (a closure over `ws`, say) keeps the
-client, and its connection, alive as well. Once `disconnect()` has returned,
-the garbage collector frees such a client (after a `disconnect()` from a
-callback, once that thread has finished).
+As in 2.x, a connection opened with the blocking `connect()` stays up, and
+keeps the program running, whether or not anything still refers to the client:
+a script, or a `main()`, that connects, subscribes and returns goes on
+receiving. It lasts until `disconnect()` is called, the connection closes with
+no reconnect to follow, or an automatic reconnect gives up; the client can
+then be garbage-collected and the program can exit. While a reconnect is in
+progress the connection counts as up. To stop it you need a way to call
+`disconnect()`: a reference to the client, or a callback that has one. An
+uncaught exception in the main module does not end the program while the
+connection lasts, as in 2.x; Ctrl+C ends the wait. With `messages()`, a full
+buffer holds up that client's callbacks, so keep reading: while an iterator is
+alive and its buffer full, the end of the connection is not noticed and the
+program does not exit when the connection closes on its own (`disconnect()`
+still ends it). With no iterator alive, the end is noticed all the same.
 
-As in 2.x, a connection opened with the blocking `connect()` keeps the
-program running: a script that connects, subscribes and reaches its end
-goes on receiving. It exits once `disconnect()` is called, the connection
-closes with no reconnect to follow, an automatic reconnect gives up, or the
-client is garbage-collected, which closes the connection as above; while a
-reconnect is in progress the program keeps running. An uncaught exception
-in the main module does not end the program either while the connection
-lasts, as in 2.x. Ctrl+C ends the wait. With `messages()`, keep reading:
-once unread messages fill its buffer, the end of the connection is not
-noticed, so the program does not exit when the connection closes on its
-own (`disconnect()` still ends it). With `connect_async()` and
-`async with`, the event loop decides how long the program runs, as for any
-asyncio code.
+A connection opened with `connect_async()` or `async with` lasts only as long
+as its client: keep a reference, and `await client.disconnect_async()` before
+letting go. A client that nothing else refers to is freed by the garbage
+collector, which closes the connection without a `disconnect` callback and
+issues a `ResourceWarning`, which Python hides by default: run with
+`python -X dev` to see it. A `messages()` iterator does not keep such a client
+alive, and ends. The event loop decides how long the program runs, as for any
+asyncio code. Which call opened the connection decides between the two.
+
+While connected, the client's background thread keeps its callbacks alive and
+keeps calling them, so a callback that refers to the client (a closure over
+`ws`, say) keeps the client alive as well. Once `disconnect()` has returned,
+the garbage collector frees such a client (after a `disconnect()` from a
+callback, once that thread has finished). Without a `disconnect()`, such a
+client stays in memory after the server has closed the connection.
 
 When the program exits with a connection still open, the SDK stops calling
 callbacks, waiting up to 1 second for one that is running. A callback that
@@ -596,6 +614,7 @@ await client.disconnect_async()
 await client.subscribe_async(channel, symbol)  # odd_lot= (stock) / after_hours= (futopt)
 await client.measure_latency_async(timeout_ms=None)
 
+# Each returns an asyncio.Future: call it inside a running event loop.
 # Keep `client` while connected: once it is garbage-collected, the connection
 # is closed. `async with` keeps it and disconnects at the end.
 async with ws.futopt as client:            # connect_async() on entry, disconnect_async() on exit

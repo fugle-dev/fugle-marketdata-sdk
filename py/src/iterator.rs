@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::exit_gate;
-use crate::handoff::Handoff;
+use crate::handoff::{Handoff, Reader};
 use crate::websocket::message_to_dict;
 
 /// How often a waiting iterator wakes up: to notice the connection closing
@@ -92,7 +92,7 @@ impl Drop for PendingWait {
 /// messages wait until the iterator reads or `disconnect()` is called.
 #[pyclass]
 pub struct MessageIterator {
-    handoff: Arc<Handoff>,
+    handoff: Reader,
     /// Yield the frame's text instead of a dict. The queue holds unparsed
     /// frames, so each iterator chooses for itself.
     raw: bool,
@@ -104,7 +104,7 @@ impl MessageIterator {
     /// Create a new message iterator
     pub(crate) fn new(handoff: Arc<Handoff>, raw: bool) -> Self {
         Self {
-            handoff,
+            handoff: Reader::new(handoff),
             raw,
             direct_streak: AtomicU32::new(0),
         }
