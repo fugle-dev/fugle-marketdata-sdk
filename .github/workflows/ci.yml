@@ -212,6 +212,30 @@ jobs:
       - name: Generated loader and types are committed
         run: git diff --exit-code -- js/index.js js/index.d.ts
 
+      # engines.node is ">= 18", so run the same tests on 18 and 20 (#375).
+      # The addon built above on Node 22 is reused: @napi-rs/cli 3.x needs
+      # Node 20.17 or later to build, but the addon only needs N-API 8 at
+      # runtime, which Node 18 has.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - name: Test on Node.js 18
+        working-directory: js
+        run: |
+          node --version
+          npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
+      # Runs even when Node 18 failed, so both results are in the log.
+      - uses: actions/setup-node@v4
+        if: success() || failure()
+        with:
+          node-version: '20'
+      - name: Test on Node.js 20
+        if: success() || failure()
+        working-directory: js
+        run: |
+          node --version
+          npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
+
   # Also checks the Java and C++ generated sources and runs the Java tests.
   # The job name stays as-is because it is a required status check on main.
   uniffi:
