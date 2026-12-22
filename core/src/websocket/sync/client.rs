@@ -4,7 +4,7 @@
 //! `stream()` (the async stream).
 
 use crate::models::{Channel, SubscribeRequest, WebSocketRequest};
-use crate::websocket::connect_gate::ConnectGate;
+use crate::websocket::connect_gate::{ConnectClaim, ConnectGate};
 use crate::websocket::liveness::{
     latency_connection_lost, latency_frame, latency_timeout, latency_timeout_or_default,
     LatencyWaiters,
@@ -47,11 +47,10 @@ pub struct WebSocketClient {
     /// `shutdown_with_timeout` bound its wait without relying on
     /// `JoinHandle::join` (which has no timeout in std).
     supervisor_exit_rx: Mutex<Option<mpsc::Receiver<()>>>,
-    /// Held for the duration of each `connect()`, so a concurrent one is
-    /// refused rather than opening a second connection (#119).
+    /// Held for the duration of each `connect()` and `reconnect()`, so a
+    /// concurrent one is refused rather than opening a second connection
+    /// (#119).
     connect_gate: ConnectGate,
-    /// Serializes `reconnect()` calls while they stop the supervisor.
-    stop_for_reconnect: Mutex<()>,
 }
 
 /// Default drain timeout for [`WebSocketClient::disconnect`] when no
@@ -132,7 +131,6 @@ impl WebSocketClient {
             supervisor_handle: Mutex::new(None),
             supervisor_exit_rx: Mutex::new(None),
             connect_gate: ConnectGate::default(),
-            stop_for_reconnect: Mutex::new(()),
         }
     }
 
@@ -235,13 +233,14 @@ impl WebSocketClient {
     pub fn connect(&self) -> Result<(), MarketDataError> {
         // A subscription that could not be sent has been reported as an
         // `Error` event; the connection itself is up.
-        self.open().map(drop)
+        self.open(None).map(drop)
     }
 
     /// [`connect`](Self::connect), with the result of sending the stored
     /// subscriptions on the new connection as its `Ok` value: the first
-    /// failure, for [`reconnect`](Self::reconnect) to return.
-    fn open(&self) -> Result<Result<(), MarketDataError>, MarketDataError> {
+    /// failure, for [`reconnect`](Self::reconnect) to return. `claim` is the
+    /// gate if the caller already holds it.
+    fn open(&self, claim: Option<ConnectClaim>) -> Result<Result<(), MarketDataError>, MarketDataError> {
         if self.is_closed() {
             return Err(MarketDataError::ClientClosed);
         }
@@ -251,7 +250,7 @@ impl WebSocketClient {
         let auth = self.shared.credentials.current();
         auth.validate()?;
         // Held until this connection's supervisor is running (#119).
-        let Some(_claim) = self.connect_gate.try_claim() else {
+        let Some(_claim) = claim.or_else(|| self.connect_gate.try_claim()) else {
             return Err(MarketDataError::AlreadyConnected);
         };
         if self.supervisor_handle.lock().expect("supervisor handle lock poisoned").is_some() {
@@ -707,11 +706,17 @@ impl WebSocketClient {
     ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
-    /// validation, or peer-initiated failures.
+    /// validation, or peer-initiated failures, and code 2011 while another
+    /// `connect()` or `reconnect()` is in progress.
     pub fn reconnect(&self) -> Result<(), MarketDataError> {
         if self.is_closed() {
             return Err(MarketDataError::ClientClosed);
         }
+        // Held until the new connection is up, so that a `connect()` made
+        // while the old one ends is refused as one in progress (#409).
+        let Some(claim) = self.connect_gate.try_claim() else {
+            return Err(MarketDataError::AlreadyConnected);
+        };
         self.stop_supervisor_for_reconnect()?;
         // Reset the reconnection counter for a fresh attempt.
         {
@@ -720,7 +725,7 @@ impl WebSocketClient {
         }
 
         // `open()` sends the stored subscriptions itself.
-        self.open()?
+        self.open(Some(claim))?
     }
 
     /// The first half of [`reconnect`](Self::reconnect): end the current
@@ -729,9 +734,9 @@ impl WebSocketClient {
     /// (#409). Any `Closed` stays final: the server's normal close or
     /// reconnect attempts exhausted, as on the async client, and a
     /// `disconnect()` / `force_close()` made meanwhile (`ClientClosed`).
+    ///
+    /// The caller holds the connect gate, so this runs one at a time.
     fn stop_supervisor_for_reconnect(&self) -> Result<(), MarketDataError> {
-        // One at a time: `replacing` covers the whole join.
-        let _one = self.stop_for_reconnect.lock().unwrap_or_else(PoisonError::into_inner);
         self.shared.replacing.store(true, Ordering::SeqCst);
         self.shared.should_stop.store(true, Ordering::SeqCst);
         {

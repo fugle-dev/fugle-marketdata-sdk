@@ -280,6 +280,32 @@ fn calls_between_reconnect_s_two_connections_are_recorded() {
     client.force_close().expect("force_close");
 }
 
+/// `connect()` and a second `reconnect()` are refused as code 2011, not as
+/// closed, and leave the first `reconnect()` alone.
+#[test]
+fn connecting_during_reconnect_is_refused_as_in_progress() {
+    let server = Server::start();
+    let client = connected(&server);
+
+    let (reached, resume) = client.shared.supervisor_stopped.arm();
+    let reconnecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.reconnect())
+    };
+    reached.recv_timeout(WAIT).expect("stopped");
+    let connect = client.connect();
+    assert!(matches!(connect, Err(MarketDataError::AlreadyConnected)), "{connect:?}");
+    let second = client.reconnect();
+    resume.send(()).expect("resume");
+    let first = reconnecting.join().expect("thread");
+
+    assert!(matches!(second, Err(MarketDataError::AlreadyConnected)), "{second:?}");
+    first.expect("reconnect");
+    assert!(client.is_connected());
+    assert_eq!(server.connections(), 2);
+    client.force_close().expect("force_close");
+}
+
 #[test]
 fn disconnect_during_reconnect_leaves_the_client_closed() {
     let server = Server::start();
