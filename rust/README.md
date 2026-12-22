@@ -291,6 +291,10 @@ Node / Go / Java / C++ / C#) when the caller configures nothing (#149).
 `ConnectionEvent::ReconnectFailed` is only emitted when you set a non-zero
 `max_attempts`.
 
+After a reconnect the SDK restores the stored subscriptions itself. There is
+no need to subscribe again on `ConnectionEvent::Authenticated`; see
+[Subscriptions after a reconnect](../docs/configuration.md#subscriptions-after-a-reconnect).
+
 ```rust,no_run
 use fugle_marketdata::websocket::ReconnectionConfig;
 use std::time::Duration;

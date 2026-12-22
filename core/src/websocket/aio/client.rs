@@ -96,10 +96,12 @@ pub struct WebSocketClient {
     /// Held for the duration of each `connect()`, so a concurrent one is
     /// refused rather than opening a second connection (#119).
     connect_gate: ConnectGate,
-    /// Held while a subscribe records its rows and reads whether to send
-    /// them, and while `connect()` reads the recorded rows and becomes
-    /// `Connected`: each row is sent by exactly one of the two (#407).
-    handoff: std::sync::Mutex<()>,
+    /// Held while `subscribe()` / `unsubscribe()` change the stored
+    /// subscriptions and read whether to send the frame, and while a new
+    /// connection, `connect()`'s or a reconnect's, reads them and becomes
+    /// `Connected`: each row is sent by exactly one of the two (#407, #409).
+    /// Taken after `write_tx`, before the stream's lock and `state`.
+    handoff: Arc<std::sync::Mutex<()>>,
     /// Held by `connect()` from its first shutdown check until it has either
     /// installed the connection or given it up. `disconnect()` and
     /// `force_close()` wait for it after setting `shutdown_requested`, so an
@@ -205,7 +207,7 @@ impl WebSocketClient {
             writer_handle: Arc::new(Mutex::new(None)),
             writer_generation: Arc::default(),
             connect_gate: ConnectGate::default(),
-            handoff: std::sync::Mutex::new(()),
+            handoff: Arc::default(),
             connecting: Mutex::new(()),
             waiters: Arc::default(),
         }
@@ -1130,10 +1132,7 @@ impl WebSocketClient {
         // len() for batch). Each row has its own local key for ACK
         // recording. On reconnect the rows fold back into one frame per
         // channel and modifier (see `frame_resubscribe`).
-        if self.record(expanded) {
-            self.enqueue_write(sub_json).await?;
-        }
-        Ok(())
+        self.record_and_send(expanded, sub_json).await
     }
 
     /// Subscribe to a FutOpt streaming channel.
@@ -1156,20 +1155,67 @@ impl WebSocketClient {
 
         let (sub_json, expanded) = frame_subscribe_futopt(sub)?;
 
-        if self.record(expanded) {
-            self.enqueue_write(sub_json).await?;
-        }
-        Ok(())
+        self.record_and_send(expanded, sub_json).await
     }
 
-    /// Record `rows`. `true` when the caller is to send their frame: the
-    /// client is connected, so no `connect()` will (#407).
-    fn record(&self, rows: Vec<SubscribeRequest>) -> bool {
-        let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-        for row in rows {
-            self.subscriptions.subscribe(row);
+    /// Record `rows`, and send `json`, their frame, if the client is
+    /// connected; otherwise the handoff to the next connection sends them
+    /// (#407, #409).
+    async fn record_and_send(
+        &self,
+        rows: Vec<SubscribeRequest>,
+        json: String,
+    ) -> Result<(), MarketDataError> {
+        let sender = {
+            // Held across `handoff`, as a connection being installed holds
+            // it: the sender is the one of the connection the state is of.
+            let slot = self.write_tx.lock().await;
+            let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            for row in rows {
+                self.subscriptions.subscribe(row);
+            }
+            #[cfg(test)]
+            self.waiters.recorded.reached();
+            self.connected_sender(&slot)
+        };
+        match sender {
+            Some(sender) => self.send_recorded(sender, json).await,
+            None => Ok(()),
         }
-        matches!(*read_state(&self.state), ConnectionState::Connected)
+    }
+
+    /// Send the frame of a change already made to the stored subscriptions,
+    /// on the sender [`connected_sender`](Self::connected_sender) picked. A
+    /// connection lost in between is not an error when another one follows:
+    /// that one is sent the stored subscriptions as they are now (#409).
+    async fn send_recorded(
+        &self,
+        sender: Option<tokio_mpsc::Sender<String>>,
+        json: String,
+    ) -> Result<(), MarketDataError> {
+        let Err(e) = send_on(sender, json).await else { return Ok(()) };
+        // `disconnect()` or `force_close()`: nothing follows.
+        if self.stopping() {
+            return Err(e);
+        }
+        let retries = self.reconnection.lock().await.should_reconnect(None, None);
+        let replaced = match *read_state(&self.state) {
+            ConnectionState::Closed { .. } => false,
+            // Still to be reported lost: the policy decides what follows.
+            ConnectionState::Connected => retries,
+            // Lost, or being replaced by `reconnect()`.
+            _ => true,
+        };
+        if replaced { Ok(()) } else { Err(e) }
+    }
+
+    /// `None` when not connected, so nothing is to be sent; otherwise what
+    /// the write slot holds.
+    fn connected_sender(
+        &self,
+        slot: &Option<tokio_mpsc::Sender<String>>,
+    ) -> Option<Option<tokio_mpsc::Sender<String>>> {
+        matches!(*read_state(&self.state), ConnectionState::Connected).then(|| slot.clone())
     }
 
     /// Unsubscribe by server id(s) or local key(s) — accepts single or batch
@@ -1205,14 +1251,20 @@ impl WebSocketClient {
             return Ok(());
         }
 
-        let wire_ids = unsubscribe_wire_ids(&self.subscriptions, &keys);
-        if wire_ids.is_empty() || !self.is_connected().await {
-            return Ok(());
+        // One step with respect to a handoff, so that an id the lost
+        // connection issued is never sent on the next one (#409).
+        let (wire_ids, sender) = {
+            let slot = self.write_tx.lock().await;
+            let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            let wire_ids = unsubscribe_wire_ids(&self.subscriptions, &keys);
+            (wire_ids, self.connected_sender(&slot))
+        };
+        match sender {
+            Some(sender) if !wire_ids.is_empty() => {
+                self.send_recorded(sender, frame_unsubscribe(wire_ids)?).await
+            }
+            _ => Ok(()),
         }
-
-        let unsub_json = frame_unsubscribe(wire_ids)?;
-        self.enqueue_write(unsub_json).await?;
-        Ok(())
     }
 
     /// Get all active subscriptions
@@ -1375,6 +1427,7 @@ impl WebSocketClient {
         let writer_handle = Arc::clone(&self.writer_handle);
         let writer_generation = Arc::clone(&self.writer_generation);
         let subscriptions = Arc::clone(&self.subscriptions);
+        let handoff = Arc::clone(&self.handoff);
         let shutdown_requested = Arc::clone(&self.shutdown_requested);
         let shutdown_notify = Arc::clone(&self.shutdown_notify);
         let waiters = Arc::clone(&self.waiters);
@@ -1429,6 +1482,7 @@ impl WebSocketClient {
                     Arc::clone(&writer_handle),
                     Arc::clone(&writer_generation),
                     Arc::clone(&subscriptions),
+                    Arc::clone(&handoff),
                     Arc::clone(&shutdown_requested),
                     Arc::clone(&shutdown_notify),
                     Arc::clone(&waiters),
@@ -1492,20 +1546,32 @@ impl WebSocketClient {
     /// `ConnectionError` if the writer task is not running (e.g., disconnected).
     async fn enqueue_write(&self, json: String) -> Result<(), MarketDataError> {
         let sender = { self.write_tx.lock().await.clone() };
-        match sender {
-            Some(s) => s.send(json).await.map_err(|_| MarketDataError::ConnectionError {
-                msg: "Writer task is not running".to_string(),
-            }),
-            None => Err(MarketDataError::ConnectionError {
-                msg: "Not connected".to_string(),
-            }),
-        }
+        send_on(sender, json).await
     }
 }
 
 // `run_writer_task` is now in `aio::writer` (PR2 split).
 // `try_reconnect` + `try_connect` + `tls_connector_for` are now in `aio::reconnect`.
 
+
+/// Push `json` onto `sender`, the write slot's content.
+async fn send_on(
+    sender: Option<tokio_mpsc::Sender<String>>,
+    json: String,
+) -> Result<(), MarketDataError> {
+    match sender {
+        Some(s) => s.send(json).await.map_err(|_| MarketDataError::ConnectionError {
+            msg: "Writer task is not running".to_string(),
+        }),
+        None => Err(MarketDataError::ConnectionError {
+            msg: "Not connected".to_string(),
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "handoff_tests.rs"]
+mod handoff_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3807,27 +3873,29 @@ mod connect_during_reconnect_tests {
         client.force_close().await.expect("force_close");
     }
 
-    /// The state is `Connected` before the reconnect queues its replay; a
-    /// `connect()` or `wait_connected()` then still waits.
+    /// A waiter returns only once the replay is queued on the new connection.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn waiters_wait_for_the_replay_after_the_state_is_connected() {
+    async fn waiters_wait_for_the_replay_to_be_queued() {
         let mut server = server(Later::Serve).await;
         let client = connected(&server, reconnection(5, Duration::from_millis(100))).await;
         subscribe(&client, "2330").await;
-        let hold = client.waiters.replay_hold.lock().await;
+        let (reached, resume) = client.waiters.replay_hold.arm();
         server.drop_first();
         lost(&client);
-        wait_for(&client, |e| matches!(e, ConnectionEvent::Authenticated { .. }));
-        assert_eq!(client.state(), ConnectionState::Connected);
+        reached.await.expect("held");
+        // `Connected` and `Authenticated` follow the queued replay (#409).
+        assert_eq!(client.state(), ConnectionState::Authenticating);
 
         let (connect, wait) = (spawn_connect(&client), spawn_wait(&client));
         tokio::time::sleep(SETTLE).await;
         assert!(!connect.is_finished(), "connect() returned before the replay");
         assert!(!wait.is_finished(), "wait_connected() returned before the replay");
 
-        drop(hold);
+        resume.send(()).expect("resume");
         outcome(connect).await.expect("connect joins the reconnect");
         outcome(wait).await.expect("wait_connected");
+        wait_for(&client, |e| matches!(e, ConnectionEvent::Authenticated { .. }));
+        assert_eq!(client.state(), ConnectionState::Connected);
         subscribe(&client, "2317").await;
         assert_replay_first(&server).await;
         client.force_close().await.expect("force_close");

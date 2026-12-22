@@ -103,6 +103,39 @@ because too many clients share the key, that does not clear by itself; set
 `max_attempts` to give up (`ReconnectFailed`, 3005) instead of retrying at
 `max_delay_ms` until a slot frees, or react to 2012 in your `error` handler.
 
+### Subscriptions after a reconnect
+
+After an automatic reconnect the SDK restores your subscriptions by itself.
+There is no need to subscribe again from an `authenticated`
+callback. One that subscribes the same symbol every time sends it once more on
+every reconnect, on top of the one the SDK restores; nothing is delivered
+twice ([migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default)).
+A `subscribe` or `unsubscribe` of your own may be called at any point of a
+reconnect.
+
+Subscribe once, after `connect()` returns:
+
+```python
+stock.connect()
+stock.subscribe("trades", "2330")
+```
+
+If it has to be done from the `authenticated` callback, do it only the first
+time:
+
+```python
+subscribed = False
+
+def on_authenticated(frame):
+    global subscribed
+    if not subscribed:
+        subscribed = True
+        stock.subscribe("trades", "2330")
+
+stock.on("authenticated", on_authenticated)
+stock.connect()
+```
+
 ### Language-Specific Examples
 
 #### Python

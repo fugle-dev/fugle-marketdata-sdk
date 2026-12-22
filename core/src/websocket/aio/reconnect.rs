@@ -1,17 +1,20 @@
 //! Reconnection and fresh-connect helpers for the async client.
 
 use crate::websocket::aio::connect_wait::{ConnectWaiters, ReconnectEnd};
-use crate::websocket::aio::writer::{start_writer, WriteFailure, WriterGeneration};
+use crate::websocket::aio::writer::{
+    start_writer_with, write_queue, WriteFailure, WriterGeneration,
+};
 use crate::websocket::aio::{SharedState, WsSink, WsStream};
 use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::credentials::CredentialsSlot;
 use crate::websocket::tunnel::Tunnel;
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
-use crate::websocket::sync::owner_thread::ResubscribeFailure;
+use crate::websocket::sync::owner_thread::{report_resubscribe_failures, ResubscribeFailure};
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, frame_resubscribe, AuthHandshake,
     AuthOutcome, ResubscribeFrame, AUTH_FAILED_CLOSE_TIMEOUT,
 };
+use crate::models::WebSocketMessage;
 use crate::websocket::{
     ConnectionConfig, ConnectionEvent, ConnectionState, DisconnectIntent, ReconnectionManager,
     SubscriptionManager,
@@ -19,7 +22,7 @@ use crate::websocket::{
 use crate::{AuthRequest, MarketDataError};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::{oneshot, Mutex, Notify};
 use tokio::task::JoinHandle;
@@ -61,35 +64,9 @@ pub(crate) async fn open_ws(
     opened.map_err(MarketDataError::from_tungstenite)
 }
 
-/// Queue each of `frames` (see [`frame_resubscribe`]), in order. A frame
-/// that could not be built or queued is reported as an `Error` naming its
-/// label, and the rest are still sent. Returns the first failure.
-pub(crate) async fn replay_subscriptions(
-    frames: Vec<ResubscribeFrame>,
-    stream: &StreamSender,
-    write_tx: &tokio_mpsc::Sender<String>,
-) -> Result<(), MarketDataError> {
-    let mut first_err = None;
-    for ResubscribeFrame { label, frame } in frames {
-        let sent = match frame {
-            Ok(json) => write_tx.send(json).await.map_err(|_| MarketDataError::ConnectionError {
-                msg: "Writer task is not running".to_string(),
-            }),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = sent {
-            // Not after the client's close has been reported (#145).
-            stream.emit_unless_closed(ConnectionEvent::resubscribe_failed(&label, &e));
-            first_err.get_or_insert(e);
-        }
-    }
-    first_err.map_or(Ok(()), Err)
-}
-
 /// Put each of `frames` on a channel that has room for all of them and that
 /// nothing drains yet, without waiting; returns the ones that could not be,
-/// unreported. For a first `connect()`, which reports them after its
-/// `Authenticated`.
+/// unreported: they are reported after the connection's `Authenticated`.
 pub(crate) fn queue_subscriptions(
     frames: Vec<ResubscribeFrame>,
     write_tx: &tokio_mpsc::Sender<String>,
@@ -220,6 +197,7 @@ pub(crate) async fn try_reconnect(
     writer_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
     writer_generation: WriterGeneration,
     subscriptions: Arc<SubscriptionManager>,
+    handoff: Arc<std::sync::Mutex<()>>,
     shutdown_requested: Arc<AtomicBool>,
     shutdown_notify: Arc<Notify>,
     waiters: Arc<ConnectWaiters>,
@@ -309,37 +287,70 @@ pub(crate) async fn try_reconnect(
                     () = shutdown.as_mut() => return None,
                 };
                 match connected {
-                    Ok((new_sink, ws_read)) => {
+                    Ok((new_sink, ws_read, data, frames)) => {
                         // Reset reconnection manager on success
                         {
                             let mut reconnection = reconnection.lock().await;
                             reconnection.reset();
                         }
 
-                        // Replace the old writer, then install the new sink,
-                        // unless shutdown was requested meanwhile.
-                        let (new_write_tx, write_failed_rx) = start_writer(
-                            new_sink,
-                            &ws_sink,
-                            &write_tx_slot,
-                            &writer_handle,
-                            &writer_generation,
-                            stream.clone(),
-                            Some(&shutdown_requested),
-                        )
-                        .await?;
-
                         #[cfg(test)]
-                        drop(waiters.replay_hold.lock().await);
+                        waiters.replay_hold.reached().await;
 
-                        // Resubscribe all stored subscriptions through the new writer
-                        subscriptions.clear_server_ids();
-                        let _ = replay_subscriptions(
-                            frame_resubscribe(subscriptions.get_all()),
-                            &stream,
-                            &new_write_tx,
-                        )
-                        .await;
+                        // Replace the old writer, then install the new sink,
+                        // unless shutdown was requested meanwhile. The stored
+                        // subscriptions are handed over as in a first
+                        // `connect()` (#409): under `handoff`, with the write
+                        // slot held, and written only once `Authenticated`
+                        // has been queued (#174).
+                        let (write_failed_rx, failures) = {
+                            let (_, write_failed_rx, failures) = start_writer_with(
+                                new_sink,
+                                &ws_sink,
+                                &write_tx_slot,
+                                &writer_handle,
+                                &writer_generation,
+                                stream.clone(),
+                                Some(&shutdown_requested),
+                                || {
+                                    let (write_tx, write_rx, failures) = {
+                                        let _handoff = handoff
+                                            .lock()
+                                            .unwrap_or_else(PoisonError::into_inner);
+                                        // Ids the lost connection issued are stale.
+                                        subscriptions.clear_server_ids();
+                                        let stored = frame_resubscribe(subscriptions.get_all());
+                                        let (write_tx, write_rx) = write_queue(stored.len());
+                                        let failures = queue_subscriptions(stored, &write_tx);
+                                        // A close reported meanwhile keeps it
+                                        // from reopening (#145).
+                                        let open = stream.reconnect_step(
+                                            &state,
+                                            ConnectionState::Connected,
+                                            None,
+                                        );
+                                        (write_tx, write_rx, open.then_some(failures))
+                                    };
+                                    // Outside `handoff`: queuing the event
+                                    // wakes the consumer.
+                                    let failures = failures.filter(|_| {
+                                        stream.reconnect_authenticated(&state, data, frames)
+                                    });
+                                    match failures {
+                                        Some(failures) => (write_tx, write_rx, Some(failures)),
+                                        // Closed: nothing is to be written.
+                                        None => {
+                                            let (write_tx, write_rx) = write_queue(0);
+                                            (write_tx, write_rx, None)
+                                        }
+                                    }
+                                },
+                            )
+                            .await?;
+                            (write_failed_rx, failures?)
+                        };
+                        crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
+                        let _ = report_resubscribe_failures(&stream, failures);
 
                         // Liveness detection auto-restarts: the caller of
                         // try_reconnect re-enters the dispatch loop with this
@@ -405,10 +416,15 @@ pub(crate) async fn try_reconnect(
     }
 }
 
+/// What [`try_connect`] hands over: the two halves of the socket, and the
+/// payload and frames of the handshake, not reported yet.
+pub(crate) type AuthenticatedSocket = (WsSink, WsStream, serde_json::Value, Vec<WebSocketMessage>);
+
 /// Attempt a fresh connection: connect to WebSocket and authenticate.
 ///
-/// On success, returns the write sink and read stream. The caller is responsible
-/// for storing the sink and setting up dispatch. Takes owned values for Send safety.
+/// On success, returns the write sink, the read stream and the handshake,
+/// the state still `Authenticating`. The caller installs the sink, reports
+/// `Authenticated` and sets up dispatch. Takes owned values for Send safety.
 ///
 /// Only the reconnect loop calls this. If `shutdown_requested` is set while
 /// connecting, or the client's close has been reported (#145), the new
@@ -424,7 +440,7 @@ pub(crate) async fn try_connect(
     state: SharedState,
     stream: StreamSender,
     shutdown_requested: &AtomicBool,
-) -> Result<(WsSink, WsStream), MarketDataError> {
+) -> Result<AuthenticatedSocket, MarketDataError> {
     let stopping = || shutdown_requested.load(Ordering::SeqCst);
 
     // Each step is reported only if the client's close has not been (#145).
@@ -496,14 +512,7 @@ pub(crate) async fn try_connect(
 
     match handshake {
         AuthHandshake::Authenticated { data, frames } => {
-            // Queued before this function returns, so ahead of anything the
-            // dispatch loop reads next. A new connection: it may report its
-            // own close. A close reported meanwhile keeps it from reopening.
-            if !stream.reconnect_authenticated(&state, data, frames) {
-                return Err(MarketDataError::ClientClosed);
-            }
-            crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
-            Ok((new_ws_sink, ws_read))
+            Ok((new_ws_sink, ws_read, data, frames))
         }
         AuthHandshake::Rejected { message, data, frames } => {
             if !stream.reconnect_step(&state, ConnectionState::Disconnected, None)
@@ -532,6 +541,15 @@ mod tests {
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
 
+    /// The two halves of a replay in one step.
+    fn replay_subscriptions(
+        frames: Vec<ResubscribeFrame>,
+        stream: &StreamSender,
+        write_tx: &tokio_mpsc::Sender<String>,
+    ) -> Result<(), MarketDataError> {
+        report_resubscribe_failures(stream, queue_subscriptions(frames, write_tx))
+    }
+
     /// Two trades rows fold into one frame; books stays on its own.
     fn frames() -> Vec<ResubscribeFrame> {
         frame_resubscribe(vec![
@@ -552,7 +570,7 @@ mod tests {
         let (tx, rx) = event_stream();
         let (write_tx, mut write_rx) = tokio_mpsc::channel(8);
 
-        replay_subscriptions(frames(), &tx, &write_tx).await.expect("replay succeeds");
+        replay_subscriptions(frames(), &tx, &write_tx).expect("replay succeeds");
 
         let first = write_rx.try_recv().expect("first frame");
         let second = write_rx.try_recv().expect("second frame");
@@ -567,7 +585,7 @@ mod tests {
     async fn attempt(
         url: String,
     ) -> (
-        Result<(WsSink, WsStream), MarketDataError>,
+        Result<AuthenticatedSocket, MarketDataError>,
         SharedState,
         crate::websocket::stream_queue::QueueReceiver,
     ) {
@@ -674,7 +692,7 @@ mod tests {
         let (write_tx, write_rx) = tokio_mpsc::channel(8);
         drop(write_rx);
 
-        let err = replay_subscriptions(frames(), &tx, &write_tx).await.expect_err("replay fails");
+        let err = replay_subscriptions(frames(), &tx, &write_tx).expect_err("replay fails");
         assert!(matches!(err, MarketDataError::ConnectionError { .. }));
 
         let errors: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())

@@ -330,7 +330,9 @@ backoff (1 s doubling up to 60 s), without an attempt limit, and subscribes
 again once it is back. Only a normal close (code 1000) and rejected
 credentials (the server's `error` code 1000, on a live connection or on a
 reconnect attempt) are final; every other close reconnects, whatever its code
-(#201). Configure it with `reconnect(...)`:
+(#201). There is no need to subscribe again from `onAuthenticated`; see
+[Subscriptions after a reconnect](../../docs/configuration.md#subscriptions-after-a-reconnect).
+Configure it with `reconnect(...)`:
 
 ```java
 // Stop after 10 attempts; onReconnectFailed fires once the last one fails

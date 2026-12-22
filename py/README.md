@@ -224,7 +224,10 @@ Auto-reconnect is on by default: after an unexpected drop the client
 reconnects with exponential backoff, without an attempt limit (waits capped
 at `max_delay_ms`), and subscribes again. A normal closure by the server
 (close code 1000) and rejected credentials end the connection for good and
-are not reconnected; every other close is. Pass `reconnect` to tune it:
+are not reconnected; every other close is. There is no need to subscribe again from an
+`authenticated` callback; see
+[Subscriptions after a reconnect](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-reconnect).
+Pass `reconnect` to tune it:
 
 ```python
 from fugle_marketdata import WebSocketClient, ReconnectConfig

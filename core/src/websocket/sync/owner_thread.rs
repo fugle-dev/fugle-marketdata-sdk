@@ -29,7 +29,7 @@ use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::sync::{mpsc, Arc, Mutex, RwLock, PoisonError};
 use std::time::{Duration, Instant};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
@@ -119,7 +119,18 @@ pub(crate) struct OwnerShared {
     /// Current outbound sender. Replaced on every reconnect so live `subscribe`
     /// callers pick up the new channel via `.lock().clone()`.
     pub write_tx_slot: Mutex<Option<mpsc::SyncSender<String>>>,
+    /// Held while a new connection takes over the stored subscriptions, and
+    /// while `subscribe()` / `unsubscribe()` record one and pick the sender
+    /// (#407, #409). Taken before `write_tx_slot`, the stream's lock and
+    /// `state`.
+    pub handoff: Mutex<()>,
     pub should_stop: Arc<AtomicBool>,
+    /// Set by `disconnect()`, `force_close()` and drop before `should_stop`,
+    /// and never cleared: the client is being closed for good.
+    pub closing: AtomicBool,
+    /// Set while `reconnect()` stops the supervisor to open another
+    /// connection, so that the stop is not taken for a close (#409).
+    pub replacing: AtomicBool,
     /// Set by `force_close()` before `should_stop`: the owner loop then
     /// drops the socket without draining writes or sending Close, like the
     /// async client's abort.
@@ -134,6 +145,49 @@ pub(crate) struct OwnerShared {
     /// `metrics_compat::COUNTER_EVENTS_DROPPED` when the `metrics` feature
     /// is enabled.
     pub events_dropped: crate::metrics_compat::DropCounter,
+    /// Test hook: an automatic reconnect that authenticated, before it
+    /// hands the stored subscriptions over to its new connection.
+    #[cfg(test)]
+    pub replay_hold: TestPause,
+    /// Test hook: a `reconnect()` whose old supervisor has ended.
+    #[cfg(test)]
+    pub supervisor_stopped: TestPause,
+    /// Test hook: a `reconnect()` about to leave the state `Connected`.
+    #[cfg(test)]
+    pub leaving_connected: TestPause,
+}
+
+impl OwnerShared {
+    /// `should_stop` for a `reconnect()` only: another connection follows.
+    pub(crate) fn replacing(&self) -> bool {
+        self.replacing.load(Ordering::SeqCst) && !self.closing.load(Ordering::SeqCst)
+    }
+}
+
+/// Test hook: once armed, holds the first caller to reach it until the test
+/// lets it go on; later callers pass.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct TestPause(Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>);
+
+#[cfg(test)]
+impl TestPause {
+    /// Arm the hook. The receiver fires when a caller is held; sending on
+    /// the sender lets it go on.
+    pub(crate) fn arm(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        *self.0.lock().expect("test pause") = Some((reached_tx, resume_rx));
+        (reached_rx, resume_tx)
+    }
+
+    pub(crate) fn reached(&self) {
+        let armed = self.0.lock().expect("test pause").take();
+        if let Some((reached, resume)) = armed {
+            let _ = reached.send(());
+            let _ = resume.recv();
+        }
+    }
 }
 
 /// Build a fresh TLS-wrapped WebSocket via `tungstenite::client_tls_with_config`.
@@ -389,7 +443,10 @@ fn await_auth_response(ws: &mut SyncWs, auth_timeout: Duration) -> AuthHandshake
 /// The `will_reconnect` for a close observed by the owner thread.
 fn will_reconnect(shared: &OwnerShared, intent: DisconnectIntent, close: ConnectionClose) -> bool {
     let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-    will_reconnect_after(&mgr, intent, close, shared.should_stop.load(Ordering::SeqCst))
+    // A loss racing `reconnect()` is not recorded as final: it would refuse
+    // the connection `reconnect()` is about to open.
+    let stopping = shared.should_stop.load(Ordering::SeqCst) && !shared.replacing();
+    will_reconnect_after(&mgr, intent, close, stopping)
 }
 
 /// The owner loop. Reads frames + drains outbound queue + emits events.
@@ -825,17 +882,21 @@ fn reconnect_and_authenticate(
         AuthHandshake::Failed(e) => return Err(failed(e)),
     };
 
-    // Before the replay is read: the old ids are stale, and a cancel whose
-    // key this leaves unsubscribed can be dropped with them (#136).
-    shared.subscriptions.clear_server_ids();
-    let resubscribe = frame_resubscribe(shared.subscriptions.get_all());
-    let write_rx = open_reconnected(shared, data, frames, resubscribe)?;
+    #[cfg(test)]
+    shared.replay_hold.reached();
+    let write_rx = open_reconnected(shared, data, frames, || {
+        // Before the replay is read: the old ids are stale, and a cancel
+        // whose key this leaves unsubscribed can be dropped with them (#136).
+        shared.subscriptions.clear_server_ids();
+        frame_resubscribe(shared.subscriptions.get_all())
+    })?;
     crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws re-authenticated");
     Ok((ws, write_rx))
 }
 
 /// Install the write channel of a connection whose auth handshake just
-/// succeeded, report it `Authenticated` and replay `resubscribe` on it.
+/// succeeded, report it `Authenticated` and replay the frames of
+/// `resubscribe` on it, which is called under `handoff` (#409).
 /// Returns the channel's receiver for the owner loop to drain, or
 /// `ClientClosed` if the client's close was reported meanwhile (#145).
 ///
@@ -854,7 +915,7 @@ fn reconnect_and_authenticate(
 /// until this function returns. A consumer filling the channel between the
 /// event and the replay would block the replay's `send` here, forever.
 /// Queueing first keeps the existing guarantee that the channel holds every
-/// replay frame (`WRITE_QUEUE_CAPACITY + resubscribe.len()`) before any
+/// replay frame (`WRITE_QUEUE_CAPACITY` plus their number) before any
 /// consumer can see the connection. Installing the slot after the replay
 /// instead would make a `subscribe()` right after `Authenticated` fail with
 /// "Not connected" in the state `Connected`: a regression of what the event
@@ -863,25 +924,33 @@ fn open_reconnected(
     shared: &OwnerShared,
     data: serde_json::Value,
     frames: Vec<WebSocketMessage>,
-    resubscribe: Vec<ResubscribeFrame>,
+    resubscribe: impl FnOnce() -> Vec<ResubscribeFrame>,
 ) -> Result<mpsc::Receiver<String>, MarketDataError> {
-    // Build fresh write channel + install into shared slot. The replay
-    // queues every resubscribe frame before this thread starts draining, so
-    // the channel must hold them all or `send` would block forever.
-    let (write_tx, write_rx) = mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + resubscribe.len());
-    *shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx.clone());
-
     // Reset reconnection counter
     {
         let mut mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
         mgr.reset();
     }
 
-    let failures = queue_subscriptions(resubscribe, &write_tx);
+    let (write_rx, failures, open) = {
+        let _handoff = shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+        let resubscribe = resubscribe();
+        // Build fresh write channel + install into shared slot. The replay
+        // queues every resubscribe frame before this thread starts draining,
+        // so the channel must hold them all or `send` would block forever.
+        let (write_tx, write_rx) =
+            mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + resubscribe.len());
+        *shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx.clone());
+        let failures = queue_subscriptions(resubscribe, &write_tx);
+        let open =
+            shared.stream.reconnect_step(&shared.state, ConnectionState::Connected, None);
+        (write_rx, failures, open)
+    };
 
     // Before this thread reads the new connection; it may report its own
     // close. A close reported meanwhile keeps it from reopening (#145).
-    if !shared.stream.reconnect_authenticated(&shared.state, data, frames) {
+    // Outside `handoff`: queuing the event wakes the consumer.
+    if !open || !shared.stream.reconnect_authenticated(&shared.state, data, frames) {
         return Err(MarketDataError::ClientClosed);
     }
     let _ = report_resubscribe_failures(&shared.stream, failures);
@@ -921,9 +990,13 @@ pub(crate) fn run_supervisor(
         if shared.should_stop.load(Ordering::SeqCst) {
             // A `Closed` recorded with this connection's `Disconnected` (a
             // server Close racing the stop) keeps agreeing with it (#93).
-            // Otherwise `reconnect()` relies on finding `Closed { Client }`.
+            // A stop for `reconnect()` is not a close: a client reading
+            // `Closed` meanwhile would refuse `subscribe()` (#409).
             let mut st = shared.state.write().expect("state lock poisoned");
-            if !matches!(*st, ConnectionState::Closed { .. }) {
+            if matches!(*st, ConnectionState::Closed { .. }) {
+            } else if shared.replacing() {
+                *st = ConnectionState::Disconnected;
+            } else {
                 *st = ConnectionState::Closed {
                     code: Some(1000),
                     reason: "Client disconnected".to_string(),
@@ -1127,7 +1200,7 @@ mod tests {
             &shared,
             serde_json::json!({"k": 1}),
             Vec::new(),
-            frames_with_books_unbuildable(),
+            frames_with_books_unbuildable,
         )
         .expect("the connection opens");
 
@@ -1167,7 +1240,7 @@ mod tests {
             &shared,
             serde_json::Value::Null,
             Vec::new(),
-            frames_with_books_unbuildable(),
+            frames_with_books_unbuildable,
         );
 
         assert!(matches!(result, Err(MarketDataError::ClientClosed)), "{result:?}");
@@ -1177,6 +1250,25 @@ mod tests {
         assert_eq!(events.len(), 1, "nothing follows the client's close: {events:?}");
         assert!(events[0].contains("Disconnected") && events[0].contains("Client"), "{events:?}");
         assert_eq!(*shared.state.read().unwrap(), closed);
+    }
+
+    /// A loss reported while `reconnect()` stops the supervisor is one that
+    /// is followed by another connection; during `disconnect()` it is not.
+    #[test]
+    fn a_loss_racing_reconnect_is_not_final() {
+        let (stream, _rx) = event_stream();
+        let mut shared = owner_shared(stream, HealthCheckConfig::disabled());
+        shared.reconnection =
+            Mutex::new(ReconnectionManager::new(crate::websocket::ReconnectionConfig::default()));
+        let close = ConnectionClose { code: None, last_error_code: None };
+        let lost = |shared: &OwnerShared| will_reconnect(shared, DisconnectIntent::Network, close);
+
+        shared.should_stop.store(true, Ordering::SeqCst);
+        assert!(!lost(&shared), "a stop on its own");
+        shared.replacing.store(true, Ordering::SeqCst);
+        assert!(lost(&shared), "a stop for reconnect()");
+        shared.closing.store(true, Ordering::SeqCst);
+        assert!(!lost(&shared), "disconnect() got in");
     }
 
     /// The owner loop's shared state for a connected client with `health`
@@ -1196,11 +1288,17 @@ mod tests {
             state: Arc::new(RwLock::new(ConnectionState::Connected)),
             subscriptions: Arc::new(SubscriptionManager::new()),
             stream,
+            handoff: Mutex::new(()),
             write_tx_slot: Mutex::new(None),
             should_stop: Arc::new(AtomicBool::new(false)),
+            closing: AtomicBool::new(false),
+            replacing: AtomicBool::new(false),
             abort: AtomicBool::new(false),
             messages_dropped: counter(),
             events_dropped: counter(),
+            supervisor_stopped: TestPause::default(),
+            leaving_connected: TestPause::default(),
+            replay_hold: TestPause::default(),
         }
     }
 
