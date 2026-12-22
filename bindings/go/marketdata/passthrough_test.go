@@ -9,7 +9,7 @@
 //
 // Run: CGO_ENABLED=1 go test -run Passthrough -short .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"encoding/json"

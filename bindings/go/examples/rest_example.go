@@ -19,7 +19,7 @@ import (
 	"log"
 	"os"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+	marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 // Quote 只宣告這個範例會用到的欄位。
@@ -62,7 +62,7 @@ func main() {
 
 	// 1. 建立 REST Client
 	fmt.Println("1. 建立 REST Client...")
-	client, err := mkt.NewFugleRestClient(mkt.WithApiKey(apiKey))
+	client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(apiKey))
 	if err != nil {
 		log.Fatalf("建立 client 失敗: %v", err)
 	}
@@ -120,9 +120,9 @@ func main() {
 
 	// 5. 取得成交明細，只要最新 5 筆
 	//
-	// *Params record 的欄位全是指標；mkt.Uint32/Bool/String/Float64 是給字面值用的 helper。
+	// *Params record 的欄位全是指標；marketdata.Uint32/Bool/String/Float64 是給字面值用的 helper。
 	fmt.Println("\n4. 取得 2330 最新 5 筆成交明細...")
-	body, err = client.Stock().Intraday().GetTrades("2330", &mkt.StockTradesParams{Limit: mkt.Uint32(5)})
+	body, err = client.Stock().Intraday().GetTrades("2330", &marketdata.StockTradesParams{Limit: marketdata.Uint32(5)})
 	if err != nil {
 		log.Fatalf("取得成交明細失敗: %v", err)
 	}

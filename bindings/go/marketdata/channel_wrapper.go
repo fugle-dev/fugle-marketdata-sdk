@@ -1,4 +1,4 @@
-// Package marketdata_uniffi is the Go SDK for the Fugle Market Data API.
+// Package marketdata is the Go SDK for the Fugle Market Data API.
 //
 // Create clients with NewFugleRestClient and NewFugleWebSocketClient and
 // configure them with options (WithApiKey, WithEndpoint, ...). The generated
@@ -8,9 +8,9 @@
 //
 // WebSocket streaming delivers messages on Go channels by default:
 //
-//	client, err := marketdata_uniffi.NewFugleWebSocketClient(
-//	    marketdata_uniffi.WithApiKey(apiKey),
-//	    marketdata_uniffi.WithChannelBuffer(100),
+//	client, err := marketdata.NewFugleWebSocketClient(
+//	    marketdata.WithApiKey(apiKey),
+//	    marketdata.WithChannelBuffer(100),
 //	)
 //	if err != nil {
 //	    log.Fatal(err)
@@ -51,7 +51,7 @@
 // Callback mode (NewFugleWebSocketClient with WithListener) skips the channels:
 // Messages() and Errors() are returned already closed and the listener hears
 // every event.
-package marketdata_uniffi
+package marketdata
 
 import (
 	"fmt"

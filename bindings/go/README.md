@@ -81,6 +81,9 @@ bindings and the native library disagree.
 
 ### REST API
 
+The package is named `marketdata`, which differs from the last part of the
+module path, so the examples write the name on the import line. It is optional.
+
 ```go
 package main
 
@@ -89,12 +92,12 @@ import (
     "fmt"
     "log"
 
-    mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+    marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {
     // Create client with API key
-    client, err := mkt.NewFugleRestClient(mkt.WithApiKey("your-api-key"))
+    client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("your-api-key"))
     if err != nil {
         log.Fatal(err)
     }
@@ -138,7 +141,7 @@ func main() {
 
     // Get intraday candles (5-minute). timeframe is optional: nil params, or
     // omit Timeframe, defaults to the server's default timeframe.
-    candles, err := client.Stock().Intraday().GetCandles("2330", &mkt.StockCandlesParams{Timeframe: mkt.String("5")})
+    candles, err := client.Stock().Intraday().GetCandles("2330", &marketdata.StockCandlesParams{Timeframe: marketdata.String("5")})
     if err != nil {
         log.Fatal(err)
     }
@@ -158,7 +161,7 @@ func main() {
     }
 
     // Get the 5 most recent trades
-    trades, err := client.Stock().Intraday().GetTrades("2330", &mkt.StockTradesParams{Limit: mkt.Uint32(5)})
+    trades, err := client.Stock().Intraday().GetTrades("2330", &marketdata.StockTradesParams{Limit: marketdata.Uint32(5)})
     if err != nil {
         log.Fatal(err)
     }
@@ -206,15 +209,15 @@ import (
     "syscall"
     "time"
 
-    mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+    marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {
     // Create streaming client (channel-based). For futures and options add
-    // mkt.WithEndpoint(mkt.WebSocketEndpointFutOpt).
-    client, err := mkt.NewFugleWebSocketClient(
-        mkt.WithApiKey("your-api-key"),
-        mkt.WithChannelBuffer(100), // Messages() capacity, default 100
+    // marketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt).
+    client, err := marketdata.NewFugleWebSocketClient(
+        marketdata.WithApiKey("your-api-key"),
+        marketdata.WithChannelBuffer(100), // Messages() capacity, default 100
     )
     if err != nil {
         log.Fatal(err)
@@ -242,7 +245,7 @@ func main() {
 
     // WithIntradayOddLot subscribes to the intraday odd-lot (盤中零股)
     // session. Stock endpoint only: on the FutOpt endpoint it is error 1005.
-    if err := client.Subscribe("trades", "2330", mkt.WithIntradayOddLot(true)); err != nil {
+    if err := client.Subscribe("trades", "2330", marketdata.WithIntradayOddLot(true)); err != nil {
         log.Fatal(err)
     }
 
@@ -306,16 +309,16 @@ or more than one, is a ConfigError (code 1004). `NewFugleWebSocketClient`
 takes the same options.
 
 ```go
-import mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+import marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 
 // 1. API Key (most common)
-client, err := mkt.NewFugleRestClient(mkt.WithApiKey("your-api-key"))
+client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("your-api-key"))
 
 // 2. Bearer Token
-client, err := mkt.NewFugleRestClient(mkt.WithBearerToken("your-bearer-token"))
+client, err := marketdata.NewFugleRestClient(marketdata.WithBearerToken("your-bearer-token"))
 
 // 3. SDK Token
-client, err := mkt.NewFugleRestClient(mkt.WithSdkToken("your-sdk-token"))
+client, err := marketdata.NewFugleRestClient(marketdata.WithSdkToken("your-sdk-token"))
 ```
 
 ### Changing credentials
@@ -331,10 +334,10 @@ keeps the current credential.
 // WebSocket: from the next connection attempt on — the next Connect() or
 // automatic reconnect. The live connection is not authenticated again, so
 // call it before the token expires.
-err := stream.SetCredentialsWith(mkt.WithSdkToken(newToken))
+err := stream.SetCredentialsWith(marketdata.WithSdkToken(newToken))
 
 // REST: from the next request on, clients taken before (Stock(), ...) included.
-err = client.SetCredentialsWith(mkt.WithSdkToken(newToken))
+err = client.SetCredentialsWith(marketdata.WithSdkToken(newToken))
 ```
 
 A first `Connect()` whose credential is rejected leaves the client usable:
@@ -355,7 +358,7 @@ a `TlsConfigRecord`:
 ```go
 import (
     "os"
-    mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+    marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 // Pin a custom CA (production-safe when your server cert is properly
@@ -363,22 +366,22 @@ import (
 caPem, err := os.ReadFile("/path/to/ca.crt")
 if err != nil { /* ... */ }
 
-tls := mkt.TlsConfigRecord{
+tls := marketdata.TlsConfigRecord{
     RootCertPem:        &caPem,
     AcceptInvalidCerts: false,
 }
-client, err := mkt.NewRestClientWithApiKeyAndTls(
+client, err := marketdata.NewRestClientWithApiKeyAndTls(
     "your-api-key", nil /* baseUrl */, tls)
 
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
 // baseUrl is the REST host root without the version segment, the same shape
 // as the default https://api.fugle.tw/marketdata.
 baseUrl := "https://192.0.2.1/marketdata"
-insecure := mkt.TlsConfigRecord{
+insecure := marketdata.TlsConfigRecord{
     RootCertPem:        nil,
     AcceptInvalidCerts: true,
 }
-devClient, err := mkt.NewRestClientWithApiKeyAndTls(
+devClient, err := marketdata.NewRestClientWithApiKeyAndTls(
     "your-api-key", &baseUrl, insecure)
 ```
 
@@ -410,7 +413,7 @@ not `*StreamingClient`, so they have no channel mode.
 Every method's required parameters are positional; everything else (filters,
 sort, paging) is an optional `*Params` record — pass `nil` for none. Field
 values are pointers; build one with the `Bool`/`String`/`Uint32`/`Float64`
-helpers, e.g. `&StockTradesParams{Limit: mkt.Uint32(5)}`.
+helpers, e.g. `&StockTradesParams{Limit: marketdata.Uint32(5)}`.
 
 #### Stock Intraday Methods
 
@@ -478,10 +481,10 @@ NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error)
 ```
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithBearerToken("your-bearer-token"), // or mkt.WithSdkToken("your-sdk-token")
-    mkt.WithEndpoint(mkt.WebSocketEndpointStock), // WebSocketEndpointFutOpt for futures and options
-    mkt.WithChannelBuffer(100),                   // Messages() capacity, default 100
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithBearerToken("your-bearer-token"), // or marketdata.WithSdkToken("your-sdk-token")
+    marketdata.WithEndpoint(marketdata.WebSocketEndpointStock), // WebSocketEndpointFutOpt for futures and options
+    marketdata.WithChannelBuffer(100),                   // Messages() capacity, default 100
 )
 ```
 
@@ -541,10 +544,10 @@ reconnect attempt) are final; every other close reconnects, whatever its code
 ```go
 // Stop after 10 attempts; once the last one fails, Errors() reports it
 // (a listener gets OnReconnectFailed) and the channels close
-mkt.WithReconnect(mkt.ReconnectConfig{MaxAttempts: 10})
+marketdata.WithReconnect(marketdata.ReconnectConfig{MaxAttempts: 10})
 
 // Turn auto-reconnect off
-mkt.WithoutReconnect()
+marketdata.WithoutReconnect()
 ```
 
 `ReconnectConfig` fields left at zero use the defaults: `MaxAttempts` unlimited,
@@ -559,14 +562,14 @@ long it is declared dead and auto-reconnect takes over.
 
 ```go
 // Default: HeartbeatTimeoutMs 35000
-mkt.WithHealthCheck(mkt.HealthCheckConfig{HeartbeatTimeoutMs: 60000})
+marketdata.WithHealthCheck(marketdata.HealthCheckConfig{HeartbeatTimeoutMs: 60000})
 
 // Probe mode: confirm a silent connection with a ping before declaring it
 // dead, instead of guessing off a timeout
-mkt.WithHealthCheck(mkt.HealthCheckConfig{ProbeEnabled: true, IdleProbeAfterMs: 10000})
+marketdata.WithHealthCheck(marketdata.HealthCheckConfig{ProbeEnabled: true, IdleProbeAfterMs: 10000})
 
 // Turn it off
-mkt.WithoutHealthCheck()
+marketdata.WithoutHealthCheck()
 ```
 
 `HealthCheckConfig` fields left at zero use the defaults. It has no on/off
@@ -594,11 +597,11 @@ sends nothing in the background otherwise.
 `NewFugleWebSocketClient` accepts options to tune the inbound message queue:
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
-    mkt.WithMessageOverflow(mkt.MessageOverflowUnbounded), // default: MessageOverflowDropNewest
-    mkt.WithMessageBuffer(8192),                           // unread messages held; default 4096
-    // mkt.WithMessageMaxAge(2*time.Second),               // optional: drop messages unread for longer (>= 1ms)
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithMessageOverflow(marketdata.MessageOverflowUnbounded), // default: MessageOverflowDropNewest
+    marketdata.WithMessageBuffer(8192),                           // unread messages held; default 4096
+    // marketdata.WithMessageMaxAge(2*time.Second),               // optional: drop messages unread for longer (>= 1ms)
 )
 ```
 
@@ -636,9 +639,9 @@ Instead of the channels, `WithListener(l)` hands every event to a
 `Messages()` and `Errors()` are returned already closed.
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
-    mkt.WithListener(listener),
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithListener(listener),
 )
 ```
 
@@ -672,9 +675,9 @@ timeout error (code 3001). Raise it on a slow route to the server; the
 server itself allows 60 seconds. The duration must be at least one millisecond.
 
 ```go
-client, err := mkt.NewFugleWebSocketClient(
-    mkt.WithApiKey("your-api-key"),
-    mkt.WithAuthTimeout(15*time.Second), // default 10s
+client, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithAuthTimeout(15*time.Second), // default 10s
 )
 ```
 
@@ -704,9 +707,9 @@ type StreamMessage struct {
 All API methods return Go-style errors:
 
 ```go
-import mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+import marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 
-client, err := mkt.NewFugleRestClient(mkt.WithApiKey("invalid-key"))
+client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("invalid-key"))
 if err != nil {
     log.Fatal(err)
 }
@@ -714,7 +717,7 @@ defer client.Destroy()
 
 quote, err := client.Stock().Intraday().GetQuote("2330", nil)
 if err != nil {
-    if info, ok := mkt.ErrorInfoOf(err); ok {
+    if info, ok := marketdata.ErrorInfoOf(err); ok {
         log.Printf("Error [%d] %v: %s", info.Code, info.SourceKind, info.Message)
         if info.Status != nil {
             log.Printf("HTTP %d: %s", *info.Status, *info.Body)
@@ -771,7 +774,7 @@ import (
     "log"
     "os"
 
-    mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+    marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {
@@ -782,7 +785,7 @@ func main() {
     }
 
     // Create client
-    client, err := mkt.NewFugleRestClient(mkt.WithApiKey(apiKey))
+    client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(apiKey))
     if err != nil {
         log.Fatalf("Failed to create client: %v", err)
     }
@@ -802,7 +805,7 @@ func main() {
     }
     fmt.Printf("Ticker: %s\n", ticker)  // raw JSON
 
-    candles, err := client.Stock().Intraday().GetCandles("2330", &mkt.StockCandlesParams{Timeframe: mkt.String("5")})
+    candles, err := client.Stock().Intraday().GetCandles("2330", &marketdata.StockCandlesParams{Timeframe: marketdata.String("5")})
     if err != nil {
         log.Fatalf("Failed to get candles: %v", err)
     }
@@ -842,7 +845,7 @@ import (
     "syscall"
     "time"
 
-    mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+    marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {
@@ -854,9 +857,9 @@ func main() {
 
     // Create streaming client
     fmt.Println("Creating streaming client...")
-    client, err := mkt.NewFugleWebSocketClient(
-        mkt.WithApiKey(apiKey),
-        mkt.WithChannelBuffer(100),
+    client, err := marketdata.NewFugleWebSocketClient(
+        marketdata.WithApiKey(apiKey),
+        marketdata.WithChannelBuffer(100),
     )
     if err != nil {
         log.Fatalf("Failed to create client: %v", err)
@@ -927,7 +930,7 @@ cleanup:
     }
 }
 
-func printMessage(msg mkt.StreamMessage, count int) {
+func printMessage(msg marketdata.StreamMessage, count int) {
     event := msg.Event
     channel := ""
     symbol := ""

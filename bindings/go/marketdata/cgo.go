@@ -1,6 +1,6 @@
 // cgo.go - CGO configuration for linking the UniFFI library
 
-package marketdata_uniffi
+package marketdata
 
 /*
 #cgo LDFLAGS: -L${SRCDIR}/../../../target/release -lmarketdata_uniffi

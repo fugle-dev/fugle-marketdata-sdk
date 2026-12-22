@@ -8,7 +8,7 @@
 // Run structural tests only: CGO_ENABLED=1 go test -v -short .
 // Run integration tests: FUGLE_API_KEY=xxx CGO_ENABLED=1 go test -v .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"encoding/json"

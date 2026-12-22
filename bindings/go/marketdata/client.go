@@ -1,4 +1,4 @@
-package marketdata_uniffi
+package marketdata
 
 import (
 	"fmt"
@@ -12,8 +12,8 @@ import (
 //
 // Example:
 //
-//	client, err := marketdata_uniffi.NewFugleRestClient(
-//	    marketdata_uniffi.WithApiKey("your-api-key"),
+//	client, err := marketdata.NewFugleRestClient(
+//	    marketdata.WithApiKey("your-api-key"),
 //	)
 func NewFugleRestClient(opts ...Option) (*RestClient, error) {
 	cfg := &clientConfig{}
@@ -88,9 +88,9 @@ func NewFugleRestClient(opts ...Option) (*RestClient, error) {
 //
 // Channel mode:
 //
-//	client, err := marketdata_uniffi.NewFugleWebSocketClient(
-//	    marketdata_uniffi.WithApiKey("your-api-key"),
-//	    marketdata_uniffi.WithEndpoint(marketdata_uniffi.WebSocketEndpointStock),
+//	client, err := marketdata.NewFugleWebSocketClient(
+//	    marketdata.WithApiKey("your-api-key"),
+//	    marketdata.WithEndpoint(marketdata.WebSocketEndpointStock),
 //	)
 //	if err != nil {
 //	    log.Fatal(err)
@@ -102,9 +102,9 @@ func NewFugleRestClient(opts ...Option) (*RestClient, error) {
 //
 // Callback mode:
 //
-//	client, err := marketdata_uniffi.NewFugleWebSocketClient(
-//	    marketdata_uniffi.WithApiKey("your-api-key"),
-//	    marketdata_uniffi.WithListener(listener),
+//	client, err := marketdata.NewFugleWebSocketClient(
+//	    marketdata.WithApiKey("your-api-key"),
+//	    marketdata.WithListener(listener),
 //	)
 func NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error) {
 	cfg := &clientConfig{

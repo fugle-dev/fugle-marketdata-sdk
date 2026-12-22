@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	mkt "github.com/fugle-dev/fugle-marketdata-go/v3"
+	marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 )
 
 func main() {
@@ -33,10 +33,10 @@ func main() {
 
 	// 1. 建立 Streaming Client (使用 channel 模式，Go 風格)
 	fmt.Println("1. 建立 WebSocket Client...")
-	// 期權改用 mkt.WithEndpoint(mkt.WebSocketEndpointFutOpt)
-	client, err := mkt.NewFugleWebSocketClient(
-		mkt.WithApiKey(apiKey),
-		mkt.WithChannelBuffer(100), // Messages() 的緩衝大小，預設 100
+	// 期權改用 marketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt)
+	client, err := marketdata.NewFugleWebSocketClient(
+		marketdata.WithApiKey(apiKey),
+		marketdata.WithChannelBuffer(100), // Messages() 的緩衝大小，預設 100
 	)
 	if err != nil {
 		log.Fatalf("建立 client 失敗: %v", err)
@@ -124,7 +124,7 @@ cleanup:
 //
 // Event / Channel / Symbol / DataJson 是 SDK 先解出來的路由欄位，方便
 // 分派用，不是資料的權威來源。
-func printMessage(msg mkt.StreamMessage) {
+func printMessage(msg marketdata.StreamMessage) {
 	event := msg.Event
 	channel := ""
 	symbol := ""

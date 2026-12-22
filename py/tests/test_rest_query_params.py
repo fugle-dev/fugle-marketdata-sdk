@@ -296,3 +296,29 @@ async def test_historical_candles_async_strike_price_and_call_put(client, server
         "/v1.0/futopt/historical/candles/TXO",
         {"strikePrice": "22950.5", "callPut": "PUT"},
     )
+
+
+# ----- futopt.intraday.trades: offset / limit are unsigned (#413) -----
+
+
+def test_futopt_trades_window(client, server):
+    client.futopt.intraday.trades("TXFC4", offset=0, limit=5)
+    assert last_request(server[1]) == (
+        "/v1.0/futopt/intraday/trades/TXFC4",
+        {"offset": "0", "limit": "5"},
+    )
+
+
+@pytest.mark.parametrize("kwargs", [{"offset": -1}, {"limit": -1}])
+def test_futopt_trades_negative_window_is_refused_before_the_request(client, server, kwargs):
+    with pytest.raises(OverflowError):
+        client.futopt.intraday.trades("TXFC4", **kwargs)
+    assert server[1] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kwargs", [{"offset": -1}, {"limit": -1}])
+async def test_futopt_trades_async_negative_window_is_refused(client, server, kwargs):
+    with pytest.raises(OverflowError):
+        await client.futopt.intraday.trades_async("TXFC4", **kwargs)
+    assert server[1] == []

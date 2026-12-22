@@ -55,8 +55,8 @@ make gen-cpp gen-java
 ```
 
 Always generate Go through `make gen-go`: it runs `scripts/patch-go-bindings.py`
-on the generator's output, and calling `uniffi-bindgen-go` directly leaves out
-that fix (#340).
+on the generator's output and renames its package to `marketdata`, and calling
+`uniffi-bindgen-go` directly leaves out both (#340, #417).
 
 ## Adding UniFFI Functions
 

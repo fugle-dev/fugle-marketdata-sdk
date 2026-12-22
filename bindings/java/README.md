@@ -228,7 +228,7 @@ RestClient client = Marketdata.newRestClientWithApiKeyAndTls(
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
 TlsConfigRecord insecure = new TlsConfigRecord(null, true);
 RestClient devClient = Marketdata.newRestClientWithApiKeyAndTls(
-    "your-api-key", "wss://192.0.2.1/v1.0", insecure);
+    "your-api-key", "https://192.0.2.1/marketdata", insecure);
 ```
 
 For WebSocket use `Marketdata.newWebsocketClientWithFullConfig(...)` —

@@ -1326,8 +1326,8 @@ pub struct fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>
 impl<'a> fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>
 pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::after_hours(self, bool) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::is_trial(self, bool) -> Self
-pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::limit(self, i32) -> Self
-pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::offset(self, i32) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::limit(self, u32) -> Self
+pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::offset(self, u32) -> Self
 pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::send(self) -> core::result::Result<serde_json::value::Value, fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>::symbol(self, &str) -> Self
 impl<'a> core::marker::Freeze for fugle_marketdata::rest::futopt::intraday::TradesRequestBuilder<'a>

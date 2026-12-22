@@ -18,6 +18,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **C#**: `new RestClient(RestClientOptions)` throws `MarketDataException` for
   a rejected option such as a `BaseUrl` that includes the version, like every
   other call. It was wrapped in an `InvalidOperationException` (#400).
+- **Go**: the package is named `marketdata` instead of `marketdata_uniffi`;
+  the import path is unchanged. Code that imports it under a name of its own
+  (`mkt "github.com/fugle-dev/fugle-marketdata-go/v3"`) needs no change;
+  otherwise write `marketdata.` for `marketdata_uniffi.` (#417).
+- **Go**: `MessageChannel` and `NewMessageChannel` are no longer exported.
+  One created outside the package never received anything; read
+  `StreamingClient.Messages()` and `Errors()` (#413).
+- **Rust**: `ConnectionConfig::read_timeout` and the builder's
+  `read_timeout()` are removed. They had no effect; a silent connection is
+  detected by `HealthCheckConfig` (#413).
+- **Rust**: `after_hours()` of the seven FutOpt intraday requests takes a
+  `bool`, like the historical ones and `odd_lot(bool)`: write
+  `after_hours(true)`. `offset()` and `limit()` of FutOpt `trades` take a
+  `u32` like the stock ones, not an `i32` (#413).
+- **Python**: a negative `offset` or `limit` for
+  `futopt.intraday.trades()` / `trades_async()` raises `OverflowError`, as for
+  stock; it was sent to the server (#413).
 
 ### Fixed
 

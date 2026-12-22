@@ -9,8 +9,8 @@ use crate::{
 pub struct TradesRequestBuilder<'a> {
     client: &'a RestClient,
     symbol: Option<String>,
-    offset: Option<i32>,
-    limit: Option<i32>,
+    offset: Option<u32>,
+    limit: Option<u32>,
     session: Option<String>,
     is_trial: Option<bool>,
 }
@@ -35,13 +35,13 @@ impl<'a> TradesRequestBuilder<'a> {
     }
 
     /// Set the offset for pagination
-    pub fn offset(mut self, offset: i32) -> Self {
+    pub fn offset(mut self, offset: u32) -> Self {
         self.offset = Some(offset);
         self
     }
 
     /// Set the limit for number of results
-    pub fn limit(mut self, limit: i32) -> Self {
+    pub fn limit(mut self, limit: u32) -> Self {
         self.limit = Some(limit);
         self
     }
@@ -134,6 +134,18 @@ mod tests {
         assert_eq!(builder.symbol, Some("TXFC4".to_string()));
         assert_eq!(builder.offset, Some(100));
         assert_eq!(builder.limit, Some(50));
+    }
+
+    /// Same count type as the stock trades builder.
+    #[test]
+    fn test_trades_builder_pagination_is_unsigned() {
+        let client = RestClient::new(Auth::SdkToken("test".to_string()));
+        let builder = TradesRequestBuilder::new(&client)
+            .offset(u32::MAX)
+            .limit(0u32);
+
+        assert_eq!(builder.offset, Some(u32::MAX));
+        assert_eq!(builder.limit, Some(0));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //
 // Run: CGO_ENABLED=1 go test -run DisconnectWait -short .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"sync/atomic"

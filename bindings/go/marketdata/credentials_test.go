@@ -3,7 +3,7 @@
 //
 // Run: CGO_ENABLED=1 go test -run Credentials -short .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"net/http"

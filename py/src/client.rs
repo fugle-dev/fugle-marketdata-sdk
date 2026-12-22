@@ -2901,8 +2901,8 @@ impl FutOptIntradayClient {
         py: Python<'py>,
         symbol: String,
         after_hours: Option<BoolParam>,
-        offset: Option<i32>,
-        limit: Option<i32>,
+        offset: Option<u32>,
+        limit: Option<u32>,
         is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.trades", &_extra)?;
@@ -2948,8 +2948,8 @@ impl FutOptIntradayClient {
         py: Python<'_>,
         symbol: String,
         after_hours: Option<BoolParam>,
-        offset: Option<i32>,
-        limit: Option<i32>,
+        offset: Option<u32>,
+        limit: Option<u32>,
         is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.trades", &_extra)?;

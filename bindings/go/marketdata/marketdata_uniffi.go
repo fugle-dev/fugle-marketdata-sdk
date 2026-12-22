@@ -1,4 +1,4 @@
-package marketdata_uniffi
+package marketdata
 
 // #include <marketdata_uniffi.h>
 import "C"
