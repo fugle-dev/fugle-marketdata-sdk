@@ -2233,6 +2233,9 @@ class StockWebSocketClient:
         Called from a callback, it holds up the callbacks until the reconnect
         ends.
 
+        Keep a reference to the client while connected: once it is
+        garbage-collected the connection is closed, with a ResourceWarning.
+
         Raises:
             MarketDataError: If connection fails
             WebSocketError: Code 2011 if already connected or another connect is
@@ -2646,6 +2649,9 @@ class FutOptWebSocketClient:
         subscriptions are re-sent, so a subscribe() afterwards follows them.
         Called from a callback, it holds up the callbacks until the reconnect
         ends.
+
+        Keep a reference to the client while connected: once it is
+        garbage-collected the connection is closed, with a ResourceWarning.
 
         Raises:
             MarketDataError: If connection fails

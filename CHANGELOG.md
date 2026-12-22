@@ -188,10 +188,20 @@ Python, Node.js and the UniFFI bindings are unaffected.
   `py/README.md` no longer says that dropping a client always leaves its
   connection open: a client connected with `connect()` that nothing refers
   to is garbage-collected, which closes the connection without a
-  `disconnect` callback. After `connect_async()` the connection does stay
-  open.
+  `disconnect` callback.
   `connect_async()` and `async with` are unchanged: the event loop decides
   how long the program runs.
+- **Python: an async client that is garbage-collected closes its connection**
+  (#388), as one connected with the blocking `connect()` does. After
+  `connect_async()`, a client dropped without `disconnect_async()` left its
+  connection open for as long as the program ran: callbacks kept being called,
+  it reconnected and subscribed again by itself, and nothing could close it.
+  It is now closed, without a `disconnect` callback, and a `ResourceWarning`
+  is issued (hidden by default; shown with `python -X dev`). 2.x had no async
+  API, so this only changes the 3.0 release candidates: code that relied on
+  the old behaviour, such as a function that connects and returns without
+  handing the client back, has to keep a reference to the client.
+  `messages()` alone does not keep it.
 
 ### Internal
 

@@ -104,13 +104,17 @@ SCRIPT = textwrap.dedent("""
     say("main-done")
 """ % (SUBSCRIPTIONS,))
 
+# A shell that runs the tests in the background (`pytest &`) has SIGINT
+# ignored, and the child would inherit that; Ctrl+C is to reach it anyway.
+CHILD_SIGINT = "import signal; signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+
 
 class Child:
     """The script in a child process, its stdout read line by line."""
 
     def __init__(self, url, product="stock", mode="leave", reconnect="default"):
         self.proc = subprocess.Popen(
-            [sys.executable, "-c", SCRIPT, url, product, mode, reconnect],
+            [sys.executable, "-c", CHILD_SIGINT + SCRIPT, url, product, mode, reconnect],
             cwd=PY_DIR,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

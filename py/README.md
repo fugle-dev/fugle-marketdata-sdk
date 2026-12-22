@@ -508,11 +508,14 @@ client.ping(state=None)                    # Send a ping frame
 client.measure_latency(timeout_ms=None)    # Round trip to the server, in milliseconds
 ```
 
-Call `disconnect()` before letting go of a client. What dropping it does
-depends on how it connected: a client connected with the blocking
-`connect()` that nothing else refers to is freed by the garbage collector,
-which closes the connection without a `disconnect` callback; after
-`connect_async()`, the connection stays open. While connected, the
+Keep a reference to a client for as long as you want its data, and call
+`disconnect()` (`await client.disconnect_async()` in async code) before
+letting go of it. A client that nothing else refers to
+is freed by the garbage collector, which closes the connection without a
+`disconnect` callback, whether it connected with `connect()` or
+`connect_async()`; a `messages()` iterator does not keep its client alive, and
+ends. After `connect_async()` this also issues a `ResourceWarning`, which
+Python hides by default: run with `python -X dev` to see it. While connected, the
 client's background thread keeps its callbacks alive and keeps calling them,
 so a callback that refers to the client (a closure over `ws`, say) keeps the
 client, and its connection, alive as well. Once `disconnect()` has returned,
@@ -541,6 +544,8 @@ await client.disconnect_async()
 await client.subscribe_async(channel, symbol)  # odd_lot= (stock) / after_hours= (futopt)
 await client.measure_latency_async(timeout_ms=None)
 
+# Keep `client` while connected: once it is garbage-collected, the connection
+# is closed. `async with` keeps it and disconnects at the end.
 async with ws.futopt as client:            # connect_async() on entry, disconnect_async() on exit
     await client.subscribe_async("trades", front)  # a contract symbol, e.g. from Quick Start's REST example
     async for msg in client.messages():
