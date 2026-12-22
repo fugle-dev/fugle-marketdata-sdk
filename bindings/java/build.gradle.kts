@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "tw.com.fugle"
-version = providers.gradleProperty("projectVersion").getOrElse("3.0.0-rc.18")
+version = providers.gradleProperty("projectVersion").getOrElse("3.0.0-rc.19")
 
 publishing {
     publications {
