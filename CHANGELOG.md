@@ -111,6 +111,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `connect_async()` and `async with` are unchanged: the event loop decides
   how long the program runs.
 
+### Internal
+
+- CI: Verify Release no longer fails when a registry is a few minutes behind
+  the release (#376). The npm checks retry until the native addon loads, not
+  only until `npm install` succeeds, and say which of the two failed. The npm
+  and NuGet retries ask the registry again instead of reading the version list
+  cached by the first attempt.
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
