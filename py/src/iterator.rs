@@ -93,6 +93,9 @@ impl Drop for PendingWait {
 #[pyclass]
 pub struct MessageIterator {
     handoff: Reader,
+    /// The process whose connection this reads. In a forked child the queue
+    /// is not touched: a thread the child does not have may hold its lock.
+    owner: u32,
     /// Yield the frame's text instead of a dict. The queue holds unparsed
     /// frames, so each iterator chooses for itself.
     raw: bool,
@@ -105,9 +108,15 @@ impl MessageIterator {
     pub(crate) fn new(handoff: Arc<Handoff>, raw: bool) -> Self {
         Self {
             handoff: Reader::new(handoff),
+            owner: std::process::id(),
             raw,
             direct_streak: AtomicU32::new(0),
         }
+    }
+
+    /// Made before a `fork`, in the parent (#424): ended, in this process.
+    fn inherited(&self) -> bool {
+        self.owner != std::process::id()
     }
 }
 
@@ -280,6 +289,9 @@ impl MessageIterator {
     /// with the GIL released. It wakes every 100 ms to let Python handle
     /// signals, so Ctrl+C interrupts it.
     fn __next__(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        if self.inherited() {
+            return Err(pyo3::exceptions::PyStopIteration::new_err("Message channel closed"));
+        }
         loop {
             let handoff = Arc::clone(&self.handoff);
             match py.detach(move || handoff.receive(Some(WAKE_INTERVAL))) {
@@ -301,6 +313,9 @@ impl MessageIterator {
     ///     dict: Message data if available (str from a `messages(raw=True)` iterator)
     ///     None: If no message available
     fn try_recv(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        if self.inherited() {
+            return Ok(None);
+        }
         match self.handoff.try_receive() {
             Some(msg) => Ok(Some(yielded(py, &msg, self.raw)?)),
             None => Ok(None),
@@ -324,6 +339,11 @@ impl MessageIterator {
     /// handle signals, so Ctrl+C interrupts it. An interrupted call has taken
     /// no message.
     fn recv_timeout(&self, py: Python<'_>, timeout_ms: u64) -> PyResult<Option<Py<PyAny>>> {
+        if self.inherited() {
+            return Err(crate::errors::to_py_err(marketdata_core::MarketDataError::connection_error(
+                "Message channel closed",
+            )));
+        }
         // A timeout too large for the clock means no deadline.
         let deadline = Instant::now().checked_add(Duration::from_millis(timeout_ms));
         loop {
@@ -376,6 +396,11 @@ impl MessageIterator {
     fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let event_loop = pyo3_async_runtimes::tokio::get_current_locals(py)?.event_loop(py);
         let future = event_loop.call_method0(pyo3::intern!(py, "create_future"))?;
+        if self.inherited() {
+            let closed = pyo3::exceptions::PyStopAsyncIteration::new_err("Message channel closed");
+            future.call_method1(pyo3::intern!(py, "set_exception"), (closed,))?;
+            return Ok(future);
+        }
 
         let streak = self.direct_streak.load(Ordering::Relaxed);
         let direct = streak + 1 < YIELD_EVERY;

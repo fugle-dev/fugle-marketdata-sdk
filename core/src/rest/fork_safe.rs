@@ -1,5 +1,10 @@
 //! State of a [`RestClient`](super::client::RestClient) that has to stay
-//! usable in a forked child (#414).
+//! usable in a forked child (#414). [`PerProcess`] also serves the Python
+//! binding's WebSocket clients and the credential handle (#424).
+//!
+//! The process-wide caches that a connect reads (the system root certificates,
+//! the proxy settings) use it too, as a `OnceLock` a parent's thread was
+//! filling at the `fork` would block the child for good.
 //!
 //! `fork` copies the parent's memory but only the calling thread. A lock that
 //! another thread held is never released in the child, so nothing here locks.
@@ -20,14 +25,15 @@ struct Owned<T> {
 /// session from the child could end the parent's connection; and a thread of
 /// the parent may have been changing the pool when it forked. The child only
 /// keeps a few descriptors and their memory, once per client and fork.
-pub(super) struct PerProcess<T> {
+pub struct PerProcess<T> {
     current: AtomicPtr<Owned<T>>,
     /// Makes `Send`, `Sync` and the unwind-safety traits follow `T`.
     _owns: PhantomData<T>,
 }
 
 impl<T> PerProcess<T> {
-    pub(super) fn new(value: T) -> Self {
+    /// A cell holding `value`, this process's.
+    pub fn new(value: T) -> Self {
         let owned = Box::new(Owned {
             pid: std::process::id(),
             value,
@@ -39,29 +45,46 @@ impl<T> PerProcess<T> {
     }
 
     /// A cell with no value yet, for one built on first use.
-    pub(super) fn empty() -> Self {
+    pub(crate) const fn empty() -> Self {
         Self {
             current: AtomicPtr::new(std::ptr::null_mut()),
             _owns: PhantomData,
         }
     }
 
-    /// This process's value, built by `rebuild` from the inherited one on the
-    /// first call after a fork.
-    pub(super) fn get(&self, rebuild: impl FnOnce(&T) -> T) -> &T {
-        let built: Result<&T, std::convert::Infallible> = self.get_or_try_build(|inherited| {
-            Ok(rebuild(inherited.expect("a cell made by `new` holds a value")))
-        });
+    /// This process's value, if it has one: `None` in a forked child that has
+    /// not built its own yet.
+    pub fn current(&self) -> Option<&T> {
+        // SAFETY: as in `get_or_try_build`.
+        unsafe { self.current.load(Ordering::Acquire).as_ref() }
+            .filter(|owned| owned.pid == std::process::id())
+            .map(|owned| &owned.value)
+    }
+
+    /// [`get_or_try_build`](Self::get_or_try_build) that cannot fail: a
+    /// `OnceLock::get_or_init` that a forked child is not blocked on, except
+    /// that threads racing on the first call may each run `build`.
+    pub(crate) fn get_or_build(&self, build: impl FnOnce(Option<&T>) -> T) -> &T {
+        let built: Result<&T, std::convert::Infallible> =
+            self.get_or_try_build(|inherited| Ok(build(inherited)));
         match built {
             Ok(value) => value,
             Err(never) => match never {},
         }
     }
 
+    /// This process's value, built by `rebuild` from the inherited one on the
+    /// first call after a fork.
+    pub fn get(&self, rebuild: impl FnOnce(&T) -> T) -> &T {
+        self.get_or_build(|inherited| {
+            rebuild(inherited.expect("a cell made by `new` holds a value"))
+        })
+    }
+
     /// This process's value, built on the first call that finds none: from
     /// nothing in an [`empty`](Self::empty) cell, from the inherited value
     /// after a fork. Threads racing to build keep one of the results.
-    pub(super) fn get_or_try_build<E>(
+    pub(crate) fn get_or_try_build<E>(
         &self,
         build: impl FnOnce(Option<&T>) -> Result<T, E>,
     ) -> Result<&T, E> {

@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unrecorded, and a `disconnect()` made during `reconnect()` now leaves the
   client closed. The docs now say that an `authenticated` callback need not
   subscribe again (#409).
+- **Python**: a forked child process no longer panics and hangs when it
+  disconnects, or only drops, a `WebSocketClient` the parent had connected,
+  and no longer closes the parent's connection. The client is not connected in
+  the child, which may call `connect()` to open a connection of its own. What
+  the SDK sets up on the first connection or REST request no longer makes a
+  child forked in the middle of it hang or be killed; `WebSocketClient()` now
+  loads the system root certificates, as `RestClient()` does, so set
+  `SSL_CERT_FILE` before constructing it (#424).
 
 ## [3.0.0] - Unreleased
 

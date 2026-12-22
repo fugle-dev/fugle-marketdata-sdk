@@ -118,6 +118,23 @@ fn agent_config(
         .build()
 }
 
+/// Have `ureq` build what it keeps in a `LazyLock` for every later request,
+/// now rather than during the first one: a child forked while a thread was
+/// building it would wait on it for good (#424). A Python client is
+/// constructed with the GIL held, so no `fork` falls inside this.
+///
+/// `ureq` offers no call for it, so this is a request that gets as far as its
+/// headers and then fails on its URL, before any name is resolved.
+#[cfg(unix)]
+fn initialize_ureq_statics() {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !DONE.load(std::sync::atomic::Ordering::Acquire) {
+        let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).build().into();
+        let _ = agent.get("unsupported://localhost/").call();
+        DONE.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 fn empty_pools() -> Arc<[PerProcess<ureq::Agent>; 2]> {
     Arc::new([PerProcess::empty(), PerProcess::empty()])
 }
@@ -252,6 +269,8 @@ impl RestClient {
         timeout: std::time::Duration,
     ) -> Result<Self, MarketDataError> {
         let config = agent_config(build_ureq_tls_config(&tls)?, timeout, None);
+        #[cfg(unix)]
+        initialize_ureq_statics();
 
         Ok(Self {
             agent: Arc::new(PerProcess::new(config.into())),

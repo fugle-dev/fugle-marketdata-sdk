@@ -108,6 +108,27 @@ connections. That covers the blocking methods, not the `*_async` ones — once
 the parent has used one of those, their awaitables never complete in a forked
 child. Use the `spawn` start method for that.
 
+Fork before the parent starts connecting or sending a request, or after that has
+finished: a child forked in the middle may still hang in the operating system's
+host name lookup.
+
+Both `RestClient` and `WebSocketClient` load the system root certificates when
+they are constructed, so set `SSL_CERT_FILE`, if you use it, before that.
+
+A `WebSocketClient` connected before the fork stays the parent's. In the child
+`is_connected()` is `False`, `subscribe()` and the other calls report that
+there is no connection, an iterator from `messages()` has ended, what the
+client reports about its connections starts over (`is_closed()` is `False`,
+`last_disconnect` is `None`, `messages_dropped_total()` is 0 and
+`local_subscriptions()` is empty), and
+`disconnect()` returns without closing anything. To stream in the child, call
+`connect()` there: it opens a connection of the child's own, with the callbacks
+registered before the fork. The same limit on `*_async` applies: once the
+parent has used one of them, connect and close with `connect()` and
+`disconnect()`, not `connect_async()` and `disconnect_async()`
+(`disconnect_async()` still returns when the child has no connection of its
+own).
+
 ### WebSocket Streaming
 
 ```python

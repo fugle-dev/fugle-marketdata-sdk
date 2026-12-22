@@ -10,7 +10,9 @@
 pub(crate) mod auth;
 mod client;
 mod error;
-mod fork_safe;
+// For the Python binding (`PerProcess`), not part of the public API.
+#[doc(hidden)]
+pub mod fork_safe;
 mod retry;
 mod symbol_path;
 
