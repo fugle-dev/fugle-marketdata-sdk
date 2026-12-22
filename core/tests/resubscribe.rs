@@ -215,7 +215,7 @@ async fn async_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
     let (server, mut frames_rx) = server_that_drops_then_records().await;
     let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
     let client = AsyncWebSocketClient::with_reconnection_config(config, quick_reconnect());
-    // Stored while disconnected; only the reconnect replays them.
+    // The first connection sends these too, unrecorded; the reconnect is recorded.
     for sub in stock_subscriptions() {
         client.subscribe(sub).await.expect("subscribe");
     }
@@ -231,7 +231,7 @@ async fn sync_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
     let client = tokio::task::spawn_blocking(move || {
         let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
         let client = WebSocketClient::with_reconnection_config(config, quick_reconnect());
-        // Stored while disconnected; only the reconnect replays them.
+        // The first connection sends these too, unrecorded; the reconnect is recorded.
         for sub in stock_subscriptions() {
             client.subscribe(sub).expect("subscribe");
         }

@@ -772,14 +772,10 @@ impl WebSocketClient {
     /// Wait until the client is connected.
     ///
     /// Returns `Ok(())` at once when connected, and otherwise waits for the
-    /// `connect()` or automatic reconnect in progress (#230). After an
-    /// automatic reconnect, `Ok(())` means it has installed its connection
-    /// and queued the replay of the stored subscriptions, so a subscribe
-    /// sent afterwards follows them. The exception is an automatic reconnect
-    /// stopped by [`reconnect`](Self::reconnect): the wait ends when its new
-    /// connection is up, which may be before it re-sends the subscriptions.
-    /// A wait on a first `connect()` may likewise end before the
-    /// subscriptions made ahead of it have been sent.
+    /// `connect()` or automatic reconnect in progress (#230). `Ok(())` means
+    /// the connection is installed and the stored subscriptions are queued on
+    /// it, though not necessarily sent yet, so a subscribe made afterwards
+    /// follows them.
     ///
     /// Any number of callers may wait at once, and dropping the future
     /// cancels only that caller's wait.
