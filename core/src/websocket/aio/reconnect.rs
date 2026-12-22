@@ -6,6 +6,7 @@ use crate::websocket::aio::{SharedState, WsSink, WsStream};
 use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::credentials::CredentialsSlot;
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
+use crate::websocket::sync::owner_thread::ResubscribeFailure;
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, frame_resubscribe, AuthHandshake,
     AuthOutcome, ResubscribeFrame, AUTH_FAILED_CLOSE_TIMEOUT,
@@ -58,6 +59,28 @@ pub(crate) async fn replay_subscriptions(
         }
     }
     first_err.map_or(Ok(()), Err)
+}
+
+/// Put each of `frames` on a channel that has room for all of them and that
+/// nothing drains yet, without waiting; returns the ones that could not be,
+/// unreported. For a first `connect()`, which reports them after its
+/// `Authenticated`.
+pub(crate) fn queue_subscriptions(
+    frames: Vec<ResubscribeFrame>,
+    write_tx: &tokio_mpsc::Sender<String>,
+) -> Vec<ResubscribeFailure> {
+    let mut failures = Vec::new();
+    for ResubscribeFrame { label, frame } in frames {
+        let sent = frame.and_then(|json| {
+            write_tx.try_send(json).map_err(|e| MarketDataError::ConnectionError {
+                msg: format!("Failed to queue the frame: {e}"),
+            })
+        });
+        if let Err(e) = sent {
+            failures.push((label, e));
+        }
+    }
+    failures
 }
 
 /// Send the auth frame for `auth`, then read frames off `ws_read` until a terminal

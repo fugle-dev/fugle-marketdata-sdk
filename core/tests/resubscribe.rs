@@ -1,4 +1,5 @@
-//! Subscription replay after a reconnect (#82, #111).
+//! Subscription replay after a reconnect (#82, #111), and after the first
+//! `connect()` for what was subscribed before it (#407).
 //!
 //! A reconnect must re-send every stored subscription, one frame per channel
 //! and modifier, on all four paths: auto-reconnect and manual `reconnect()`
@@ -19,8 +20,8 @@ mod common;
 use marketdata_core::aio::WebSocketClient as AsyncWebSocketClient;
 use marketdata_core::websocket::{ConnectionEvent, StockSubscription};
 use marketdata_core::{
-    AuthRequest, Channel, ConnectionConfig, ConnectionState, MarketDataError, ReconnectionConfig,
-    StreamItem, StreamReceiver, WebSocketClient,
+    AuthRequest, Channel, ConnectionConfig, ConnectionState, FutOptChannel, FutOptSubscription, MarketDataError,
+    ReconnectionConfig, StreamItem, StreamReceiver, WebSocketClient,
 };
 use serde_json::json;
 use std::time::Duration;
@@ -214,7 +215,7 @@ async fn async_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
     let (server, mut frames_rx) = server_that_drops_then_records().await;
     let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
     let client = AsyncWebSocketClient::with_reconnection_config(config, quick_reconnect());
-    // Stored while disconnected; only the reconnect replays them.
+    // The first connection sends these too, unrecorded; the reconnect is recorded.
     for sub in stock_subscriptions() {
         client.subscribe(sub).await.expect("subscribe");
     }
@@ -230,7 +231,7 @@ async fn sync_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
     let client = tokio::task::spawn_blocking(move || {
         let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
         let client = WebSocketClient::with_reconnection_config(config, quick_reconnect());
-        // Stored while disconnected; only the reconnect replays them.
+        // The first connection sends these too, unrecorded; the reconnect is recorded.
         for sub in stock_subscriptions() {
             client.subscribe(sub).expect("subscribe");
         }
@@ -406,4 +407,315 @@ async fn async_reconnect_after_attempts_exhausted_is_client_closed() {
 
     let result = client.reconnect().await;
     assert!(matches!(result, Err(MarketDataError::ClientClosed)), "got {result:?}");
+}
+
+/// Subscriptions made before `connect()`: a single stock symbol, a batch and
+/// an after-hours FutOpt one.
+fn early_stock() -> Vec<StockSubscription> {
+    vec![
+        StockSubscription::new(Channel::Trades, "2330"),
+        StockSubscription::new(Channel::Books, vec!["2317", "0050"]),
+    ]
+}
+
+fn early_futopt() -> FutOptSubscription {
+    FutOptSubscription::new(FutOptChannel::Trades, "TXFA4").with_after_hours(true)
+}
+
+fn early_data() -> Vec<serde_json::Value> {
+    vec![
+        json!({"channel": "trades", "symbol": "2330"}),
+        json!({"channel": "books", "symbols": ["2317", "0050"]}),
+        json!({"channel": "trades", "symbol": "TXFA4", "afterHours": true}),
+    ]
+}
+
+/// Assert `frames` got exactly the subscribe frames for the early
+/// subscriptions, once each.
+async fn assert_sent_once(frames: &mut mpsc::UnboundedReceiver<String>) {
+    let expected = early_data();
+    let seen = subscribe_frames(frames, expected.len(), Duration::from_secs(5)).await;
+    let data: Vec<serde_json::Value> = seen
+        .iter()
+        .map(|frame| serde_json::from_str::<serde_json::Value>(frame).unwrap()["data"].clone())
+        .collect();
+    assert_eq!(data, expected);
+    let extra = subscribe_frames(frames, 1, Duration::from_millis(300)).await;
+    assert!(extra.is_empty(), "sent once, got also {extra:?}");
+}
+
+/// A connection that rejects the credentials, then one that acks.
+async fn server_that_rejects_then_acks() -> (common::MockServerHandle, mpsc::UnboundedReceiver<String>) {
+    let (frames_tx, frames_rx) = mpsc::unbounded_channel();
+    let server = common::spawn_sequence(vec![
+        common::AfterAuth::RejectAuth {
+            code: 1000,
+            message: "Invalid token".into(),
+            close: true,
+            ended_by_close: None,
+        },
+        common::AfterAuth::AckSubscribes { frames: frames_tx, id_prefix: "new".into() },
+    ])
+    .await;
+    (server, frames_rx)
+}
+
+async fn async_early_client(url: &str) -> AsyncWebSocketClient {
+    let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+    let client = AsyncWebSocketClient::with_reconnection_config(config, ReconnectionConfig::disabled());
+    for sub in early_stock() {
+        client.subscribe(sub).await.expect("subscribe");
+    }
+    client.subscribe_futopt(early_futopt()).await.expect("subscribe futopt");
+    client
+}
+
+fn sync_early_client(url: &str) -> WebSocketClient {
+    let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+    let client = WebSocketClient::with_reconnection_config(config, ReconnectionConfig::disabled());
+    for sub in early_stock() {
+        client.subscribe(sub).expect("subscribe");
+    }
+    client.subscribe_futopt(early_futopt()).expect("subscribe futopt");
+    client
+}
+
+/// Run `f` on a thread of its own: the sync client blocks.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.expect("sync client thread")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn async_subscriptions_made_before_connect_are_sent_once() {
+    let (server, mut frames, _) = acking_servers().await;
+    let client = async_early_client(&server.url).await;
+    client.connect().await.expect("connect");
+    assert_sent_once(&mut frames).await;
+}
+
+#[tokio::test]
+async fn sync_subscriptions_made_before_connect_are_sent_once() {
+    let (server, mut frames, _) = acking_servers().await;
+    let url = server.url.clone();
+    let client = blocking(move || {
+        let client = sync_early_client(&url);
+        client.connect().expect("connect");
+        client
+    })
+    .await;
+    assert_sent_once(&mut frames).await;
+    blocking(move || drop(client)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn async_subscriptions_are_sent_when_connect_is_retried() {
+    let (server, mut frames) = server_that_rejects_then_acks().await;
+    let client = async_early_client(&server.url).await;
+    client.connect().await.expect_err("rejected");
+    client.connect().await.expect("retry");
+    assert_sent_once(&mut frames).await;
+}
+
+#[tokio::test]
+async fn sync_subscriptions_are_sent_when_connect_is_retried() {
+    let (server, mut frames) = server_that_rejects_then_acks().await;
+    let url = server.url.clone();
+    let client = blocking(move || {
+        let client = sync_early_client(&url);
+        client.connect().expect_err("rejected");
+        client.connect().expect("retry");
+        client
+    })
+    .await;
+    assert_sent_once(&mut frames).await;
+    blocking(move || drop(client)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn async_reconnect_after_early_subscribe_sends_once_per_connection() {
+    let (server, mut old, mut new) = acking_servers().await;
+    let client = async_early_client(&server.url).await;
+    client.connect().await.expect("connect");
+    assert_sent_once(&mut old).await;
+    client.reconnect().await.expect("reconnect");
+    assert_sent_once(&mut new).await;
+}
+
+#[tokio::test]
+async fn sync_reconnect_after_early_subscribe_sends_once_per_connection() {
+    let (server, mut old, mut new) = acking_servers().await;
+    let url = server.url.clone();
+    let client = blocking(move || {
+        let client = sync_early_client(&url);
+        client.connect().expect("connect");
+        client
+    })
+    .await;
+    assert_sent_once(&mut old).await;
+    let client = blocking(move || {
+        client.reconnect().expect("reconnect");
+        client
+    })
+    .await;
+    assert_sent_once(&mut new).await;
+    blocking(move || drop(client)).await;
+}
+
+/// Symbols subscribed one by one while another task or thread connects.
+const RACING: usize = 300;
+
+/// Assert each of the [`RACING`] symbols reaches the server in exactly one
+/// subscribe frame.
+async fn assert_each_symbol_sent_once(frames: &mut mpsc::UnboundedReceiver<String>) {
+    let mut sent = std::collections::HashMap::<String, usize>::new();
+    loop {
+        let limit = if sent.len() < RACING { Duration::from_secs(5) } else { Duration::from_millis(300) };
+        let Some(frame) = subscribe_frames(frames, 1, limit).await.pop() else {
+            break;
+        };
+        let data = serde_json::from_str::<serde_json::Value>(&frame).unwrap()["data"].clone();
+        let symbols = data["symbols"].as_array().cloned().unwrap_or_else(|| vec![data["symbol"].clone()]);
+        for symbol in symbols {
+            *sent.entry(symbol.as_str().expect("symbol").to_string()).or_default() += 1;
+        }
+    }
+    assert_eq!(sent.len(), RACING, "none lost");
+    let repeated: Vec<_> = sent.iter().filter(|(_, n)| **n != 1).collect();
+    assert!(repeated.is_empty(), "none sent twice: {repeated:?}");
+}
+
+fn racing_subscription(i: usize) -> StockSubscription {
+    StockSubscription::new(Channel::Trades, format!("{}", 10000 + i))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn async_subscribe_during_connect_is_sent_exactly_once() {
+    let (server, mut frames, _) = acking_servers().await;
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let client = std::sync::Arc::new(AsyncWebSocketClient::with_reconnection_config(
+        config,
+        ReconnectionConfig::disabled(),
+    ));
+    let subscriber = {
+        let client = std::sync::Arc::clone(&client);
+        tokio::spawn(async move {
+            for i in 0..RACING {
+                client.subscribe(racing_subscription(i)).await.expect("subscribe");
+                // Spread the calls across the handshake and past it.
+                tokio::time::sleep(Duration::from_micros(20)).await;
+            }
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    client.connect().await.expect("connect");
+    subscriber.await.expect("subscriber");
+    assert_each_symbol_sent_once(&mut frames).await;
+}
+
+#[tokio::test]
+async fn sync_subscribe_during_connect_is_sent_exactly_once() {
+    let (server, mut frames, _) = acking_servers().await;
+    let url = server.url.clone();
+    let client = blocking(move || {
+        let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+        let client =
+            WebSocketClient::with_reconnection_config(config, ReconnectionConfig::disabled());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for i in 0..RACING {
+                    client.subscribe(racing_subscription(i)).expect("subscribe");
+                    std::thread::sleep(Duration::from_micros(20));
+                }
+            });
+            std::thread::sleep(Duration::from_millis(2));
+            client.connect().expect("connect");
+        });
+        client
+    })
+    .await;
+    assert_each_symbol_sent_once(&mut frames).await;
+    blocking(move || drop(client)).await;
+}
+
+/// A connection that records frames and drops when told to, then one that
+/// records.
+async fn server_that_records_then_drops_on_notify() -> (
+    common::MockServerHandle,
+    mpsc::UnboundedReceiver<String>,
+    mpsc::UnboundedReceiver<String>,
+    std::sync::Arc<tokio::sync::Notify>,
+) {
+    let (old_tx, old_rx) = mpsc::unbounded_channel();
+    let (new_tx, new_rx) = mpsc::unbounded_channel();
+    let drop_it = std::sync::Arc::new(tokio::sync::Notify::new());
+    let server = common::spawn_sequence(vec![
+        common::AfterAuth::RecordFramesThenDrop {
+            frames: old_tx,
+            notify: std::sync::Arc::clone(&drop_it),
+        },
+        common::AfterAuth::RecordFrames { frames: new_tx },
+    ])
+    .await;
+    (server, old_rx, new_rx, drop_it)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn async_auto_reconnect_after_early_subscribe_sends_once_per_connection() {
+    let (server, mut old, mut new, drop_it) = server_that_records_then_drops_on_notify().await;
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let client = AsyncWebSocketClient::with_reconnection_config(config, quick_reconnect());
+    for sub in early_stock() {
+        client.subscribe(sub).await.expect("subscribe");
+    }
+    client.subscribe_futopt(early_futopt()).await.expect("subscribe futopt");
+    client.connect().await.expect("connect");
+
+    assert_sent_once(&mut old).await;
+    drop_it.notify_one();
+    assert_sent_once(&mut new).await;
+}
+
+#[tokio::test]
+async fn sync_auto_reconnect_after_early_subscribe_sends_once_per_connection() {
+    let (server, mut old, mut new, drop_it) = server_that_records_then_drops_on_notify().await;
+    let url = server.url.clone();
+    let client = blocking(move || {
+        let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+        let client = WebSocketClient::with_reconnection_config(config, quick_reconnect());
+        for sub in early_stock() {
+            client.subscribe(sub).expect("subscribe");
+        }
+        client.subscribe_futopt(early_futopt()).expect("subscribe futopt");
+        client.connect().expect("connect");
+        client
+    })
+    .await;
+
+    assert_sent_once(&mut old).await;
+    drop_it.notify_one();
+    assert_sent_once(&mut new).await;
+    blocking(move || drop(client)).await;
+}
+
+#[tokio::test]
+async fn sync_closing_right_after_connect_reports_no_error() {
+    for force in [false, true] {
+        let (server, _old, _new) = acking_servers().await;
+        let url = server.url.clone();
+        let events = blocking(move || {
+            let client = sync_early_client(&url);
+            client.connect().expect("connect");
+            if force {
+                client.force_close().expect("force_close");
+            } else {
+                client.disconnect().expect("disconnect");
+            }
+            common::EventReceiver::of_sync(&client).try_iter().collect::<Vec<_>>()
+        })
+        .await;
+        assert!(
+            !events.iter().any(|event| matches!(event, ConnectionEvent::Error(_))),
+            "force {force}: {events:?}"
+        );
+    }
 }

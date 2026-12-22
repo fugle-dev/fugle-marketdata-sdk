@@ -131,8 +131,9 @@ struct EventSink {
 /// applies, instead of growing without bound in the dispatch queue.
 ///
 /// Events wait behind a held-up reader too. Core keeps up to `event_buffer`
-/// (1024) of them apart from messages and drops the rest, so a listener that
-/// blocks for long enough loses events as well as messages.
+/// (1024) of them apart from messages and drops the rest, except the ones the
+/// reader keeps its state from (`Authenticated`, `Disconnected`, ...; #406),
+/// so a listener that blocks for long enough loses events as well as messages.
 struct InFlight {
     count: Mutex<usize>,
     room: std::sync::Condvar,

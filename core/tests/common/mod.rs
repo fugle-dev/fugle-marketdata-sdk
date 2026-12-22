@@ -64,6 +64,12 @@ pub enum AfterAuth {
     RecordFrames {
         frames: mpsc::UnboundedSender<String>,
     },
+    /// Like [`AfterAuth::RecordFrames`] until `notify` is signalled, then
+    /// drop the TCP socket without a Close handshake.
+    RecordFramesThenDrop {
+        frames: mpsc::UnboundedSender<String>,
+        notify: Arc<tokio::sync::Notify>,
+    },
     /// Like [`AfterAuth::RecordFrames`], and answer every `subscribe` frame
     /// with a `subscribed` ack: a `data` object for `symbol`, a `data` array
     /// with one entry per symbol for `symbols`. Each id is
@@ -448,6 +454,22 @@ async fn serve(
                 _ => break,
             }
         },
+        AfterAuth::RecordFramesThenDrop { frames, notify } => {
+            let dropped = notify.notified();
+            tokio::pin!(dropped);
+            loop {
+                tokio::select! {
+                    () = &mut dropped => break,
+                    message = stream.next() => match message {
+                        Some(Ok(Message::Text(text))) => {
+                            let _ = frames.send(text.to_string());
+                        }
+                        Some(Ok(_)) => continue,
+                        _ => break,
+                    },
+                }
+            }
+        }
         AfterAuth::AckSubscribes { frames, id_prefix } => loop {
             match stream.next().await {
                 Some(Ok(Message::Text(text))) => {

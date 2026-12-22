@@ -118,6 +118,8 @@ let config = ConnectionConfig::fugle_stock(
     )
 );
 let client = WebSocketClient::new(config);
+// Subscribing before this call works too: the subscription is recorded and
+// sent once the connection is up.
 client.connect()?;
 
 // Single symbol
@@ -184,7 +186,10 @@ The stream carries the connection lifecycle as `StreamItem::Event`, in order
 with the messages: every message of a connection comes after its
 `Authenticated` and before its `Disconnected`. The stream exists from
 construction, so events emitted during `connect()` are waiting when you start
-reading:
+reading. A consumer that stops reading loses events once 1024 are unread
+(`events_dropped_total()`; tune with `.event_buffer(N)`), except
+`Authenticated`, `Unauthenticated`, `Disconnected` and `ReconnectFailed`,
+which are always delivered:
 
 ```rust,no_run
 use fugle_marketdata::{

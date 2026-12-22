@@ -36,19 +36,7 @@ pub(crate) fn retire_writer(generation: &WriterGeneration) {
     generation.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Install `sink` as the connection's write half and spawn its writer.
-///
-/// The previous writer is stopped and awaited before `sink` is installed,
-/// so none of its queued frames can reach the new socket (#105). The new
-/// sender goes into `write_tx`, the task into `writer_handle`. Returns the
-/// new sender, and the receiver of the new writer's failed write for its
-/// dispatch loop.
-///
-/// With `shutdown_requested` given, nothing is installed and `sink` is
-/// dropped once shutdown has been requested, and `None` is returned (#110).
-/// The flag is read while `write_tx` is held: shutdown sets it before
-/// clearing `write_tx`, so a writer installed here is always the one it
-/// clears and closes.
+/// [`start_writer_with`] on an empty channel.
 pub(crate) async fn start_writer(
     sink: WsSink,
     ws_sink: &Arc<Mutex<Option<WsSink>>>,
@@ -58,6 +46,50 @@ pub(crate) async fn start_writer(
     stream: StreamSender,
     shutdown_requested: Option<&AtomicBool>,
 ) -> Option<(tokio_mpsc::Sender<String>, oneshot::Receiver<WriteFailure>)> {
+    let queue = || {
+        let (tx, rx) = write_queue(0);
+        (tx, rx, ())
+    };
+    start_writer_with(sink, ws_sink, write_tx, writer_handle, generation, stream, shutdown_requested, queue)
+        .await
+        .map(|(tx, write_failed, ())| (tx, write_failed))
+}
+
+/// An outbound channel with room for `queued` frames on top of the usual
+/// capacity.
+pub(crate) fn write_queue(queued: usize) -> (tokio_mpsc::Sender<String>, tokio_mpsc::Receiver<String>) {
+    tokio_mpsc::channel(WRITE_QUEUE_CAPACITY + queued)
+}
+
+/// Install `sink` as the connection's write half and spawn its writer.
+///
+/// The previous writer is stopped and awaited before `sink` is installed,
+/// so none of its queued frames can reach the new socket (#105). The new
+/// sender goes into `write_tx`, the task into `writer_handle`. Returns the
+/// new sender, the receiver of the new writer's failed write for its
+/// dispatch loop, and what `queue` returned.
+///
+/// `queue` makes the outbound channel (see [`start_writer`]): it runs once
+/// the previous writer is gone, before the sender is published and before
+/// the writer is spawned, with nothing awaited in between. What it puts on
+/// the channel is therefore written first, and only after it has returned.
+///
+/// With `shutdown_requested` given, nothing is installed and `sink` is
+/// dropped once shutdown has been requested, and `None` is returned (#110).
+/// The flag is read while `write_tx` is held: shutdown sets it before
+/// clearing `write_tx`, so a writer installed here is always the one it
+/// clears and closes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn start_writer_with<T>(
+    sink: WsSink,
+    ws_sink: &Arc<Mutex<Option<WsSink>>>,
+    write_tx: &Mutex<Option<tokio_mpsc::Sender<String>>>,
+    writer_handle: &Mutex<Option<JoinHandle<()>>>,
+    generation: &WriterGeneration,
+    stream: StreamSender,
+    shutdown_requested: Option<&AtomicBool>,
+    queue: impl FnOnce() -> (tokio_mpsc::Sender<String>, tokio_mpsc::Receiver<String>, T),
+) -> Option<(tokio_mpsc::Sender<String>, oneshot::Receiver<WriteFailure>, T)> {
     // Both slots are held from here on, so nothing awaits once the writer is
     // spawned: a caller aborted inside this call cannot lose its handle.
     let mut write_tx = write_tx.lock().await;
@@ -71,7 +103,7 @@ pub(crate) async fn start_writer(
     }
     *ws_sink.lock().await = Some(sink);
 
-    let (tx, rx) = tokio_mpsc::channel(WRITE_QUEUE_CAPACITY);
+    let (tx, rx, queued) = queue();
     let (write_failed_tx, write_failed_rx) = oneshot::channel();
     let current = generation.fetch_add(1, Ordering::SeqCst) + 1;
     *writer_handle = Some(tokio::spawn(run_writer_task(
@@ -83,7 +115,7 @@ pub(crate) async fn start_writer(
         current,
     )));
     *write_tx = Some(tx.clone());
-    Some((tx, write_failed_rx))
+    Some((tx, write_failed_rx, queued))
 }
 
 /// Single-writer task body. Drains pre-serialized JSON strings from `rx`

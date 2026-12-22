@@ -71,6 +71,10 @@ pub struct ConnectionConfig {
     /// `stream_receiver()`) holds, separately from messages. Defaults to
     /// [`DEFAULT_EVENT_BUFFER`]. Use [`ConnectionConfigBuilder::event_buffer`]
     /// to override.
+    ///
+    /// While that many are unread, further events are dropped, except
+    /// `Authenticated`, `Unauthenticated`, `Disconnected` and
+    /// `ReconnectFailed`, which are always queued.
     pub event_buffer: usize,
 
     /// Optional caller-supplied identifier used as a metric label on the
@@ -433,6 +437,8 @@ impl ConnectionConfigBuilder {
     /// Defaults to [`DEFAULT_EVENT_BUFFER`] (1024). Event volume is
     /// orders of magnitude lower than message volume; tune only if you
     /// retain raw events for an extended period without consuming them.
+    /// `Authenticated`, `Unauthenticated`, `Disconnected` and
+    /// `ReconnectFailed` are queued even past it.
     ///
     /// # Panics
     ///

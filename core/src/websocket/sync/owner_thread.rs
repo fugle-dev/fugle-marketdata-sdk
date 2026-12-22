@@ -681,7 +681,11 @@ fn report_write_error(shared: &OwnerShared, e: tungstenite::Error, last_error_co
 /// Queue each of `frames` (see [`frame_resubscribe`]), in order. A frame
 /// that could not be built or queued is reported as an `Error` naming its
 /// label, and the rest are still sent. Returns the first failure.
-pub(crate) fn replay_subscriptions(
+///
+/// The two halves in one step, for the tests; the client reports the
+/// failures only after `Authenticated`, so it calls them separately.
+#[cfg(test)]
+fn replay_subscriptions(
     frames: Vec<ResubscribeFrame>,
     stream: &StreamSender,
     write_tx: &mpsc::SyncSender<String>,
@@ -691,12 +695,12 @@ pub(crate) fn replay_subscriptions(
 
 /// A resubscribe frame that could not be built or queued: its label and
 /// why, for [`report_resubscribe_failures`].
-type ResubscribeFailure = (String, MarketDataError);
+pub(crate) type ResubscribeFailure = (String, MarketDataError);
 
-/// The queueing half of [`replay_subscriptions`]: queue each of `frames`,
-/// in order, skipping the ones that cannot be, and return those failures
-/// unreported.
-fn queue_subscriptions(
+/// The queueing half of a replay: queue each of `frames` (see
+/// [`frame_resubscribe`]), in order, skipping the ones that cannot be, and
+/// return those failures unreported.
+pub(crate) fn queue_subscriptions(
     frames: Vec<ResubscribeFrame>,
     write_tx: &mpsc::SyncSender<String>,
 ) -> Vec<ResubscribeFailure> {
@@ -714,10 +718,10 @@ fn queue_subscriptions(
     failures
 }
 
-/// The reporting half of [`replay_subscriptions`]: an `Error` per failure,
-/// in order, unless the client's close has been reported (#145). Returns
-/// the first failure.
-fn report_resubscribe_failures(
+/// The reporting half of a replay: an `Error` per failure, naming its
+/// label, in order, unless the client's close has been reported (#145).
+/// Returns the first failure.
+pub(crate) fn report_resubscribe_failures(
     stream: &StreamSender,
     failures: Vec<ResubscribeFailure>,
 ) -> Result<(), MarketDataError> {
