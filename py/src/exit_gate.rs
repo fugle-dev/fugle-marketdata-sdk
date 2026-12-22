@@ -11,12 +11,14 @@
 //! gate that those threads pass on their way into Python, and waits for the
 //! ones already inside. Code that can run on such a thread goes through:
 //!
-//! - [`attach`] instead of `Python::attach` / `Python::try_attach`;
+//! - [`attach`] instead of `Python::attach` / `Python::try_attach`, or
+//!   [`attach_or_err`] inside a future given to [`future_into_py`];
 //! - [`future_into_py`] instead of `pyo3_async_runtimes::tokio::future_into_py`,
 //!   which attaches on a runtime thread to resolve its awaitable;
 //! - [`spawn_wait`] for a blocking-pool task that attaches now and then;
 //! - [`pass_or_park`] before a Python thread takes the GIL back in Rust code.
 
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3_async_runtimes::generic::{self, ContextExt, Runtime};
 use pyo3_async_runtimes::tokio::get_runtime;
@@ -185,6 +187,15 @@ pub(crate) fn attach<R>(f: impl for<'py> FnOnce(Python<'py>) -> R) -> Option<R> 
     // Dropped before `_inside`: no longer running, then no longer counted.
     let _callback = RunningCallback::start();
     Python::try_attach(f)
+}
+
+/// [`attach`] for the result of a future given to [`future_into_py`]. The error
+/// that stands in for `None` is never seen: that awaitable is not resolved
+/// either.
+pub(crate) fn attach_or_err<R>(
+    f: impl for<'py> FnOnce(Python<'py>) -> PyResult<R>,
+) -> PyResult<R> {
+    attach(f).unwrap_or_else(|| Err(PyRuntimeError::new_err("the program is exiting")))
 }
 
 /// For a Python thread that waited detached in Rust code, before it takes the

@@ -3,9 +3,9 @@
 //! Provides Python-friendly interface to marketdata-core RestClient.
 //! Mirrors the official SDK's API: `client.stock.intraday.quote()` pattern.
 
+use crate::exit_gate::{attach_or_err, future_into_py};
 use crate::kwargs::BoolParam;
 use pyo3::prelude::*;
-use pyo3_async_runtimes::tokio::future_into_py;
 
 use crate::errors;
 use crate::types;
@@ -554,7 +554,7 @@ fn ownership_async<'py>(
             .await
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
         match result {
-            Ok(data) => Python::attach(|py| types::value_to_dict(py, &data)),
+            Ok(data) => attach_or_err(|py| types::value_to_dict(py, &data)),
             Err(e) => Err(errors::to_py_err(e)),
         }
     })
@@ -620,7 +620,7 @@ impl StockIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(quote) => Python::attach(|py| types::value_to_dict(py, &quote)),
+                Ok(quote) => attach_or_err(|py| types::value_to_dict(py, &quote)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -686,7 +686,7 @@ impl StockIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(ticker) => Python::attach(|py| types::value_to_dict(py, &ticker)),
+                Ok(ticker) => attach_or_err(|py| types::value_to_dict(py, &ticker)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -758,7 +758,7 @@ impl StockIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(candles) => Python::attach(|py| types::value_to_dict(py, &candles)),
+                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -846,7 +846,7 @@ impl StockIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(trades) => Python::attach(|py| types::value_to_dict(py, &trades)),
+                Ok(trades) => attach_or_err(|py| types::value_to_dict(py, &trades)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -927,7 +927,7 @@ impl StockIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(volumes) => Python::attach(|py| types::value_to_dict(py, &volumes)),
+                Ok(volumes) => attach_or_err(|py| types::value_to_dict(py, &volumes)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1023,7 +1023,7 @@ impl StockIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(tickers) => Python::attach(|py| {
+                Ok(tickers) => attach_or_err(|py| {
                     let json_val = serde_json::to_value(&tickers)
                         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
                     types::json_value_to_py(py, &json_val)
@@ -1175,7 +1175,7 @@ impl StockHistoricalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(candles) => Python::attach(|py| types::value_to_dict(py, &candles)),
+                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1262,7 +1262,7 @@ impl StockHistoricalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(stats) => Python::attach(|py| types::value_to_dict(py, &stats)),
+                Ok(stats) => attach_or_err(|py| types::value_to_dict(py, &stats)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1335,7 +1335,7 @@ impl StockSnapshotClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(quotes) => Python::attach(|py| types::value_to_dict(py, &quotes)),
+                Ok(quotes) => attach_or_err(|py| types::value_to_dict(py, &quotes)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1410,7 +1410,7 @@ impl StockSnapshotClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(movers) => Python::attach(|py| types::value_to_dict(py, &movers)),
+                Ok(movers) => attach_or_err(|py| types::value_to_dict(py, &movers)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1464,7 +1464,7 @@ impl StockSnapshotClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(actives) => Python::attach(|py| types::value_to_dict(py, &actives)),
+                Ok(actives) => attach_or_err(|py| types::value_to_dict(py, &actives)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1648,7 +1648,7 @@ impl StockTechnicalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(sma) => Python::attach(|py| types::value_to_dict(py, &sma)),
+                Ok(sma) => attach_or_err(|py| types::value_to_dict(py, &sma)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1706,7 +1706,7 @@ impl StockTechnicalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(rsi) => Python::attach(|py| types::value_to_dict(py, &rsi)),
+                Ok(rsi) => attach_or_err(|py| types::value_to_dict(py, &rsi)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1776,7 +1776,7 @@ impl StockTechnicalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(kdj) => Python::attach(|py| types::value_to_dict(py, &kdj)),
+                Ok(kdj) => attach_or_err(|py| types::value_to_dict(py, &kdj)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1846,7 +1846,7 @@ impl StockTechnicalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(macd) => Python::attach(|py| types::value_to_dict(py, &macd)),
+                Ok(macd) => attach_or_err(|py| types::value_to_dict(py, &macd)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -1904,7 +1904,7 @@ impl StockTechnicalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(bb) => Python::attach(|py| types::value_to_dict(py, &bb)),
+                Ok(bb) => attach_or_err(|py| types::value_to_dict(py, &bb)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -2157,7 +2157,7 @@ impl StockCorporateActionsClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(changes) => Python::attach(|py| types::value_to_dict(py, &changes)),
+                Ok(changes) => attach_or_err(|py| types::value_to_dict(py, &changes)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -2218,7 +2218,7 @@ impl StockCorporateActionsClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(dividends) => Python::attach(|py| types::value_to_dict(py, &dividends)),
+                Ok(dividends) => attach_or_err(|py| types::value_to_dict(py, &dividends)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -2277,7 +2277,7 @@ impl StockCorporateActionsClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(applicants) => Python::attach(|py| types::value_to_dict(py, &applicants)),
+                Ok(applicants) => attach_or_err(|py| types::value_to_dict(py, &applicants)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -2478,7 +2478,7 @@ impl FutOptIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(quote) => Python::attach(|py| types::value_to_dict(py, &quote)),
+                Ok(quote) => attach_or_err(|py| types::value_to_dict(py, &quote)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -2547,7 +2547,7 @@ impl FutOptIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(tickers) => Python::attach(|py| {
+                Ok(tickers) => attach_or_err(|py| {
                     let json_val = serde_json::to_value(&tickers)
                         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
                     types::json_value_to_py(py, &json_val)
@@ -2613,7 +2613,7 @@ impl FutOptIntradayClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(products) => Python::attach(|py| {
+                Ok(products) => attach_or_err(|py| {
                     let json_val = serde_json::to_value(&products)
                         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
                     types::json_value_to_py(py, &json_val)
@@ -2784,7 +2784,7 @@ impl FutOptIntradayClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(ticker) => Python::attach(|py| {
+                Ok(ticker) => attach_or_err(|py| {
                     let json_val = serde_json::to_value(&ticker).map_err(|e| {
                         pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e))
                     })?;
@@ -2857,7 +2857,7 @@ impl FutOptIntradayClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(candles) => Python::attach(|py| types::value_to_dict(py, &candles)),
+                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -2935,7 +2935,7 @@ impl FutOptIntradayClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(trades) => Python::attach(|py| types::value_to_dict(py, &trades)),
+                Ok(trades) => attach_or_err(|py| types::value_to_dict(py, &trades)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -3009,7 +3009,7 @@ impl FutOptIntradayClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(volumes) => Python::attach(|py| types::value_to_dict(py, &volumes)),
+                Ok(volumes) => attach_or_err(|py| types::value_to_dict(py, &volumes)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -3147,7 +3147,7 @@ impl FutOptHistoricalClient {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(candles) => Python::attach(|py| types::value_to_dict(py, &candles)),
+                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })
@@ -3239,7 +3239,7 @@ impl FutOptHistoricalClient {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
 
             match result {
-                Ok(daily) => Python::attach(|py| types::value_to_dict(py, &daily)),
+                Ok(daily) => attach_or_err(|py| types::value_to_dict(py, &daily)),
                 Err(e) => Err(errors::to_py_err(e)),
             }
         })

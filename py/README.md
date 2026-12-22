@@ -352,6 +352,14 @@ Every method below blocks and returns the response as a `dict`. Each has an
 `_async` sibling that returns a coroutine instead, for asyncio code:
 `quote_async`, `candles_async`, ... (`await client.stock.intraday.quote_async("2330")`).
 
+The program may exit with `_async` calls still pending. Once it is exiting,
+these never complete:
+
+- calls in a daemon thread, pending or new;
+- calls made before the program began to exit, when an `atexit` handler
+  registered before importing `fugle_marketdata` waits for them. A call made in
+  that handler completes.
+
 #### Stock
 
 ```python
