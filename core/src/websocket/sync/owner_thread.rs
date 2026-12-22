@@ -125,6 +125,12 @@ pub(crate) struct OwnerShared {
     /// `state`.
     pub handoff: Mutex<()>,
     pub should_stop: Arc<AtomicBool>,
+    /// Set by `disconnect()`, `force_close()` and drop before `should_stop`,
+    /// and never cleared: the client is being closed for good.
+    pub closing: AtomicBool,
+    /// Set while `reconnect()` stops the supervisor to open another
+    /// connection, so that the stop is not taken for a close (#409).
+    pub replacing: AtomicBool,
     /// Set by `force_close()` before `should_stop`: the owner loop then
     /// drops the socket without draining writes or sending Close, like the
     /// async client's abort.
@@ -143,12 +149,25 @@ pub(crate) struct OwnerShared {
     /// hands the stored subscriptions over to its new connection.
     #[cfg(test)]
     pub replay_hold: TestPause,
+    /// Test hook: a `reconnect()` whose old supervisor has ended.
+    #[cfg(test)]
+    pub supervisor_stopped: TestPause,
+    /// Test hook: a `reconnect()` about to leave the state `Connected`.
+    #[cfg(test)]
+    pub leaving_connected: TestPause,
+}
+
+impl OwnerShared {
+    /// `should_stop` for a `reconnect()` only: another connection follows.
+    pub(crate) fn replacing(&self) -> bool {
+        self.replacing.load(Ordering::SeqCst) && !self.closing.load(Ordering::SeqCst)
+    }
 }
 
 /// Test hook: once armed, holds the first caller to reach it until the test
 /// lets it go on; later callers pass.
 #[cfg(test)]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TestPause(Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>);
 
 #[cfg(test)]
@@ -162,7 +181,7 @@ impl TestPause {
         (reached_rx, resume_tx)
     }
 
-    fn reached(&self) {
+    pub(crate) fn reached(&self) {
         let armed = self.0.lock().expect("test pause").take();
         if let Some((reached, resume)) = armed {
             let _ = reached.send(());
@@ -424,7 +443,10 @@ fn await_auth_response(ws: &mut SyncWs, auth_timeout: Duration) -> AuthHandshake
 /// The `will_reconnect` for a close observed by the owner thread.
 fn will_reconnect(shared: &OwnerShared, intent: DisconnectIntent, close: ConnectionClose) -> bool {
     let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-    will_reconnect_after(&mgr, intent, close, shared.should_stop.load(Ordering::SeqCst))
+    // A loss racing `reconnect()` is not recorded as final: it would refuse
+    // the connection `reconnect()` is about to open.
+    let stopping = shared.should_stop.load(Ordering::SeqCst) && !shared.replacing();
+    will_reconnect_after(&mgr, intent, close, stopping)
 }
 
 /// The owner loop. Reads frames + drains outbound queue + emits events.
@@ -968,9 +990,13 @@ pub(crate) fn run_supervisor(
         if shared.should_stop.load(Ordering::SeqCst) {
             // A `Closed` recorded with this connection's `Disconnected` (a
             // server Close racing the stop) keeps agreeing with it (#93).
-            // Otherwise `reconnect()` relies on finding `Closed { Client }`.
+            // A stop for `reconnect()` is not a close: a client reading
+            // `Closed` meanwhile would refuse `subscribe()` (#409).
             let mut st = shared.state.write().expect("state lock poisoned");
-            if !matches!(*st, ConnectionState::Closed { .. }) {
+            if matches!(*st, ConnectionState::Closed { .. }) {
+            } else if shared.replacing() {
+                *st = ConnectionState::Disconnected;
+            } else {
                 *st = ConnectionState::Closed {
                     code: Some(1000),
                     reason: "Client disconnected".to_string(),
@@ -1226,6 +1252,25 @@ mod tests {
         assert_eq!(*shared.state.read().unwrap(), closed);
     }
 
+    /// A loss reported while `reconnect()` stops the supervisor is one that
+    /// is followed by another connection; during `disconnect()` it is not.
+    #[test]
+    fn a_loss_racing_reconnect_is_not_final() {
+        let (stream, _rx) = event_stream();
+        let mut shared = owner_shared(stream, HealthCheckConfig::disabled());
+        shared.reconnection =
+            Mutex::new(ReconnectionManager::new(crate::websocket::ReconnectionConfig::default()));
+        let close = ConnectionClose { code: None, last_error_code: None };
+        let lost = |shared: &OwnerShared| will_reconnect(shared, DisconnectIntent::Network, close);
+
+        shared.should_stop.store(true, Ordering::SeqCst);
+        assert!(!lost(&shared), "a stop on its own");
+        shared.replacing.store(true, Ordering::SeqCst);
+        assert!(lost(&shared), "a stop for reconnect()");
+        shared.closing.store(true, Ordering::SeqCst);
+        assert!(!lost(&shared), "disconnect() got in");
+    }
+
     /// The owner loop's shared state for a connected client with `health`
     /// and reconnection disabled.
     fn owner_shared(stream: StreamSender, health: HealthCheckConfig) -> OwnerShared {
@@ -1246,9 +1291,13 @@ mod tests {
             handoff: Mutex::new(()),
             write_tx_slot: Mutex::new(None),
             should_stop: Arc::new(AtomicBool::new(false)),
+            closing: AtomicBool::new(false),
+            replacing: AtomicBool::new(false),
             abort: AtomicBool::new(false),
             messages_dropped: counter(),
             events_dropped: counter(),
+            supervisor_stopped: TestPause::default(),
+            leaving_connected: TestPause::default(),
             replay_hold: TestPause::default(),
         }
     }

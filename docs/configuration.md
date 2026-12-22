@@ -106,7 +106,7 @@ because too many clients share the key, that does not clear by itself; set
 ### Subscriptions after a reconnect
 
 After an automatic reconnect the SDK restores your subscriptions by itself.
-There is no need to subscribe again from an `authenticated` or `connect`
+There is no need to subscribe again from an `authenticated`
 callback. One that subscribes the same symbol every time sends it once more on
 every reconnect, on top of the one the SDK restores; nothing is delivered
 twice ([migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default)).

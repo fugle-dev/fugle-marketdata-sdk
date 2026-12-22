@@ -255,6 +255,110 @@ fn a_lost_connection_fails_a_subscribe_only_when_none_follows() {
     }
 }
 
+/// The old supervisor has ended and the new connection is not open yet.
+#[test]
+fn calls_between_reconnect_s_two_connections_are_recorded() {
+    let server = Server::start();
+    let client = connected(&server);
+    subscribe(&client, "2330");
+
+    let (reached, resume) = client.shared.supervisor_stopped.arm();
+    let reconnecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.reconnect())
+    };
+    reached.recv_timeout(WAIT).expect("stopped");
+    let subscribed = client.subscribe(StockSubscription::new(Channel::Trades, "2317"));
+    let unsubscribed = client.unsubscribe(["trades:2330"]);
+    resume.send(()).expect("resume");
+    reconnecting.join().expect("thread").expect("reconnect");
+    subscribed.expect("subscribe during reconnect()");
+    unsubscribed.expect("unsubscribe during reconnect()");
+
+    server.wait_subscribed(1, "2317");
+    assert_eq!(server.subscribed(1), once(&["2317"]), "{:?}", server.frames(1));
+    client.force_close().expect("force_close");
+}
+
+#[test]
+fn disconnect_during_reconnect_leaves_the_client_closed() {
+    let server = Server::start();
+    let client = connected(&server);
+
+    let (reached, resume) = client.shared.supervisor_stopped.arm();
+    let reconnecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.reconnect())
+    };
+    reached.recv_timeout(WAIT).expect("stopped");
+    client.disconnect().expect("disconnect");
+    resume.send(()).expect("resume");
+    let result = reconnecting.join().expect("thread");
+
+    assert!(matches!(result, Err(MarketDataError::ClientClosed)), "{result:?}");
+    assert!(client.is_closed(), "{:?}", client.state());
+    assert_eq!(server.connections(), 1);
+}
+
+/// A close recorded as `reconnect()` leaves the state `Connected` is not
+/// overwritten.
+#[test]
+fn reconnect_does_not_overwrite_a_close_recorded_meanwhile() {
+    let server = Server::start();
+    let client = connected(&server);
+
+    let (reached, resume) = client.shared.leaving_connected.arm();
+    let reconnecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.reconnect())
+    };
+    reached.recv_timeout(WAIT).expect("leaving");
+    let closing = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || {
+            client.shared.stream.client_closed(&client.shared.state, 1000, "bye".into());
+        })
+    };
+    // Time for the close to be recorded, were nothing holding it back.
+    thread::sleep(Duration::from_millis(200));
+    resume.send(()).expect("resume");
+    closing.join().expect("close");
+    let _ = reconnecting.join().expect("thread");
+
+    assert!(client.is_closed(), "{:?}", client.state());
+    client.force_close().expect("force_close");
+}
+
+/// A frame that cannot be sent while `disconnect()` is under way is an
+/// error, reconnection enabled or not.
+#[test]
+fn a_send_failing_during_disconnect_is_an_error() {
+    let server = Server::start();
+    let client = connected(&server);
+    let (resume, held) = mpsc::channel();
+    *server.read_hold.lock().unwrap() = Some(held);
+    subscribe(&client, "2330");
+    server.wait_subscribed(0, "2330");
+
+    let disconnecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.disconnect())
+    };
+    let deadline = Instant::now() + WAIT;
+    while client.shared.write_tx_slot.lock().unwrap().is_some() {
+        assert!(Instant::now() < deadline, "disconnect() has not started");
+        thread::sleep(Duration::from_millis(1));
+    }
+    // As picked before `disconnect()`, its receiver gone by now.
+    let (dead, _) = mpsc::sync_channel(1);
+    *client.shared.write_tx_slot.lock().unwrap() = Some(dead);
+    let sent = client.subscribe(StockSubscription::new(Channel::Trades, "2317"));
+    resume.send(()).expect("resume");
+    disconnecting.join().expect("thread").expect("disconnect");
+
+    assert!(sent.is_err(), "{sent:?}");
+}
+
 /// Subscribing without pause across several reconnects: none fails, and each
 /// connection is sent every subscription exactly once.
 #[test]

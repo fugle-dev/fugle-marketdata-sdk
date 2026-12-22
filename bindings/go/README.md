@@ -550,7 +550,7 @@ credentials (the server's `error` code 1000, on a live connection or on a
 reconnect attempt) are final; every other close reconnects, whatever its code
 (#201).
 
-There is no need to subscribe again from `OnAuthenticated` or `OnConnected`; see
+There is no need to subscribe again from `OnAuthenticated`; see
 [Subscriptions after a reconnect](../../docs/configuration.md#subscriptions-after-a-reconnect).
 
 ```go

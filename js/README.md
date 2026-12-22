@@ -161,7 +161,7 @@ credential, then call `connect()` again.
 Auto-reconnect is on by default: after an unexpected drop the client
 reconnects with exponential backoff, without an attempt limit (waits capped
 at `maxDelayMs`), and subscribes again. There is no need to subscribe again from an
-`authenticated` or `connect` listener; see
+`authenticated` listener; see
 [Subscriptions after a reconnect](../docs/configuration.md#subscriptions-after-a-reconnect).
 Pass `reconnect` to tune it:
 

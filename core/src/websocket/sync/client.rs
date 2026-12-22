@@ -21,7 +21,7 @@ use crate::websocket::sync::owner_thread::{
 };
 use crate::websocket::credentials::CredentialsSlot;
 use crate::websocket::{
-    ConnectionConfig, CredentialsHandle, ConnectionEvent, ConnectionState, DisconnectIntent, HealthCheckConfig,
+    ConnectionConfig, CredentialsHandle, ConnectionEvent, ConnectionState, HealthCheckConfig,
     MessagesDroppedHandle, ReconnectionConfig, ReconnectionManager, StreamReceiver,
     SubscriptionManager,
 };
@@ -50,6 +50,8 @@ pub struct WebSocketClient {
     /// Held for the duration of each `connect()`, so a concurrent one is
     /// refused rather than opening a second connection (#119).
     connect_gate: ConnectGate,
+    /// Serializes `reconnect()` calls while they stop the supervisor.
+    stop_for_reconnect: Mutex<()>,
 }
 
 /// Default drain timeout for [`WebSocketClient::disconnect`] when no
@@ -110,11 +112,17 @@ impl WebSocketClient {
             write_tx_slot: Mutex::new(None),
             handoff: Mutex::new(()),
             should_stop: Arc::new(AtomicBool::new(false)),
+            closing: AtomicBool::new(false),
+            replacing: AtomicBool::new(false),
             abort: AtomicBool::new(false),
             messages_dropped,
             events_dropped,
             #[cfg(test)]
             replay_hold: Default::default(),
+            #[cfg(test)]
+            supervisor_stopped: Default::default(),
+            #[cfg(test)]
+            leaving_connected: Default::default(),
         });
 
         Self {
@@ -124,6 +132,7 @@ impl WebSocketClient {
             supervisor_handle: Mutex::new(None),
             supervisor_exit_rx: Mutex::new(None),
             connect_gate: ConnectGate::default(),
+            stop_for_reconnect: Mutex::new(()),
         }
     }
 
@@ -390,6 +399,7 @@ impl WebSocketClient {
         &self,
         timeout_dur: Duration,
     ) -> Result<(), MarketDataError> {
+        self.shared.closing.store(true, Ordering::SeqCst);
         self.shared.should_stop.store(true, Ordering::SeqCst);
 
         // Drop the writer sender so the owner loop's `try_recv` sees
@@ -453,6 +463,7 @@ impl WebSocketClient {
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     pub fn force_close(&self) -> Result<(), MarketDataError> {
+        self.shared.closing.store(true, Ordering::SeqCst);
         // `abort` first, so the owner loop never sees `should_stop` alone
         // and takes the graceful path.
         self.shared.abort.store(true, Ordering::SeqCst);
@@ -548,8 +559,11 @@ impl WebSocketClient {
         sender: Option<mpsc::SyncSender<String>>,
         json: String,
     ) -> Result<(), MarketDataError> {
-        let picked = sender.is_some();
         let Err(e) = send_on(sender, json) else { return Ok(()) };
+        // `disconnect()` or `force_close()`: nothing follows.
+        if self.shared.closing.load(Ordering::SeqCst) {
+            return Err(e);
+        }
         let retries = self
             .shared
             .reconnection
@@ -563,7 +577,7 @@ impl WebSocketClient {
             // Lost, or being replaced by `reconnect()`.
             _ => true,
         };
-        if picked && replaced { Ok(()) } else { Err(e) }
+        if replaced { Ok(()) } else { Err(e) }
     }
 
     /// `None` when not connected, so nothing is to be sent; otherwise what
@@ -698,32 +712,8 @@ impl WebSocketClient {
         if self.is_closed() {
             return Err(MarketDataError::ClientClosed);
         }
-        // Stop supervisor, drain queue, etc. The connection stops reading
-        // `Connected` together with losing its sender, so that a subscribe
-        // from here on is left to the new one instead of failing (#409).
-        self.shared.should_stop.store(true, Ordering::SeqCst);
-        {
-            let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.is_connected() {
-                self.set_state(ConnectionState::Disconnected);
-            }
-            *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
-        }
-        if let Some(handle) = self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take() {
-            let _ = handle.join();
-        }
-        // The supervisor marks our stop as `Closed { intent: Client }`, which
-        // would make `connect()` refuse with `ClientClosed`. Any other
-        // `Closed` (e.g. reconnect attempts exhausted) stays final, like the
-        // async client.
-        {
-            let mut st = self.shared.state.write().expect("state lock poisoned");
-            if matches!(*st, ConnectionState::Closed { intent: DisconnectIntent::Client, .. }) {
-                *st = ConnectionState::Disconnected;
-            }
-        }
-        // Reset stop flag and reconnection counter for a fresh attempt.
-        self.shared.should_stop.store(false, Ordering::SeqCst);
+        self.stop_supervisor_for_reconnect()?;
+        // Reset the reconnection counter for a fresh attempt.
         {
             let mut mgr = self.shared.reconnection.lock().expect("reconnection lock poisoned");
             mgr.reset();
@@ -731,6 +721,49 @@ impl WebSocketClient {
 
         // `open()` sends the stored subscriptions itself.
         self.open()?
+    }
+
+    /// The first half of [`reconnect`](Self::reconnect): end the current
+    /// connection without the client reading `Closed` on the way, so that
+    /// `subscribe()` and `unsubscribe()` keep working for the new one
+    /// (#409). Any `Closed` stays final: the server's normal close or
+    /// reconnect attempts exhausted, as on the async client, and a
+    /// `disconnect()` / `force_close()` made meanwhile (`ClientClosed`).
+    fn stop_supervisor_for_reconnect(&self) -> Result<(), MarketDataError> {
+        // One at a time: `replacing` covers the whole join.
+        let _one = self.stop_for_reconnect.lock().unwrap_or_else(PoisonError::into_inner);
+        self.shared.replacing.store(true, Ordering::SeqCst);
+        self.shared.should_stop.store(true, Ordering::SeqCst);
+        {
+            let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            // The connection stops reading `Connected` together with losing
+            // its sender. Compared and set under one lock, so a `Closed`
+            // recorded meanwhile is not overwritten.
+            {
+                let mut state = self.shared.state.write().expect("state lock poisoned");
+                if matches!(*state, ConnectionState::Connected) {
+                    #[cfg(test)]
+                    self.shared.leaving_connected.reached();
+                    *state = ConnectionState::Disconnected;
+                }
+            }
+            *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
+        }
+        let handle = self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take();
+        if let Some(handle) = handle {
+            let _ = handle.join();
+        }
+        #[cfg(test)]
+        self.shared.supervisor_stopped.reached();
+        self.shared.replacing.store(false, Ordering::SeqCst);
+        // Cleared before `closing` is read: a `disconnect()` sets them in the
+        // other order, so it is either seen here or sets the flag again.
+        self.shared.should_stop.store(false, Ordering::SeqCst);
+        if self.shared.closing.load(Ordering::SeqCst) {
+            self.shared.should_stop.store(true, Ordering::SeqCst);
+            return Err(MarketDataError::ClientClosed);
+        }
+        Ok(())
     }
 
     /// Send an arbitrary WebSocket request frame.
@@ -836,6 +869,7 @@ impl Drop for WebSocketClient {
         // Best-effort shutdown. We don't join indefinitely — the supervisor
         // polls `should_stop` every READ_POLL_INTERVAL (200ms) so cleanup
         // is bounded.
+        self.shared.closing.store(true, Ordering::SeqCst);
         self.shared.should_stop.store(true, Ordering::SeqCst);
         *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
         if let Some(handle) = self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take() {

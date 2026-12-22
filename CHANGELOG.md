@@ -14,9 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection, send an id of the lost connection, or (Rust sync client) be left
   out of it. Each subscription is now sent on the new connection once, and
   losing a connection at that moment is no longer an error from either call
-  when another connection follows. The sync client's `reconnect()` no longer
-  fails a `subscribe()` made while it closes the old connection. The docs now
-  say that an `authenticated` callback need not subscribe again (#409).
+  when another connection follows. On the Rust sync client, calls made during
+  `reconnect()` no longer fail (for one, with `Client already closed`) or go
+  unrecorded, and a `disconnect()` made during `reconnect()` now leaves the
+  client closed. The docs now say that an `authenticated` callback need not
+  subscribe again (#409).
 
 ## [3.0.0] - Unreleased
 

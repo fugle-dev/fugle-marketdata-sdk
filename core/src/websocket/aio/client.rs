@@ -1174,6 +1174,8 @@ impl WebSocketClient {
             for row in rows {
                 self.subscriptions.subscribe(row);
             }
+            #[cfg(test)]
+            self.waiters.recorded.reached();
             self.connected_sender(&slot)
         };
         match sender {
@@ -1191,8 +1193,11 @@ impl WebSocketClient {
         sender: Option<tokio_mpsc::Sender<String>>,
         json: String,
     ) -> Result<(), MarketDataError> {
-        let picked = sender.is_some();
         let Err(e) = send_on(sender, json).await else { return Ok(()) };
+        // `disconnect()` or `force_close()`: nothing follows.
+        if self.stopping() {
+            return Err(e);
+        }
         let retries = self.reconnection.lock().await.should_reconnect(None, None);
         let replaced = match *read_state(&self.state) {
             ConnectionState::Closed { .. } => false,
@@ -1201,7 +1206,7 @@ impl WebSocketClient {
             // Lost, or being replaced by `reconnect()`.
             _ => true,
         };
-        if picked && replaced { Ok(()) } else { Err(e) }
+        if replaced { Ok(()) } else { Err(e) }
     }
 
     /// `None` when not connected, so nothing is to be sent; otherwise what

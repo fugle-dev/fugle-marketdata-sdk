@@ -39,13 +39,17 @@ pub(crate) struct ConnectWaiters {
     /// requested, and when a fresh `connect()` returns.
     notify: Notify,
     /// Set from the moment the dispatch loop loses its connection until a
-    /// reconnect has queued its replay or the dispatch task ends. The state
-    /// is still the lost connection's `Connected` when this is set, so
-    /// `Connected` alone does not mean the reconnect is done.
+    /// reconnect has queued its replay or the dispatch task ends. It covers
+    /// the reconnect's last step, where the handoff has set `Connected` and
+    /// [`reconnect_finished`](Self::reconnect_finished) has not run yet.
     reconnecting: AtomicBool,
     /// How the last automatic reconnect ended, if it gave up. Cleared when a
     /// reconnect or a fresh `connect()` starts.
     end: Mutex<Option<ReconnectEnd>>,
+    /// Test hook: a `subscribe()` that has recorded its rows, before it
+    /// reads whether to send them. Blocks the calling thread.
+    #[cfg(test)]
+    pub(crate) recorded: crate::websocket::sync::owner_thread::TestPause,
     /// Test hook: an automatic reconnect that authenticated, before it
     /// hands the stored subscriptions over to its new connection.
     #[cfg(test)]

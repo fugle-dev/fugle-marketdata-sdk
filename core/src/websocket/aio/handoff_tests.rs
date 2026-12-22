@@ -210,6 +210,68 @@ async fn a_lost_connection_fails_a_subscribe_only_when_none_follows() {
     }
 }
 
+/// Recording a subscription and reading whether to send it are one step: a
+/// handoff cannot read the row in between and have the caller send it too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handoff_cannot_come_between_recording_and_sending() {
+    let server = Server::start().await;
+    let client = connected(&server).await;
+    wait_for(&client, authenticated).await;
+
+    let (reached, resume) = client.waiters.recorded.arm();
+    let subscriber = {
+        let (client, runtime) = (Arc::clone(&client), tokio::runtime::Handle::current());
+        // Its own thread: the hook blocks.
+        std::thread::spawn(move || runtime.block_on(subscribe(&client, "2317")))
+    };
+    reached.recv_timeout(WAIT).expect("recorded");
+
+    let (at_handoff, hand_over) = client.waiters.replay_hold.arm();
+    server.drop_connection(0);
+    at_handoff.await.expect("held");
+    hand_over.send(()).expect("resume");
+    // Long enough for a handoff nothing holds back.
+    let receiver = client.stream_receiver();
+    let handed_over = tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+            match receiver.receive_timeout(left).expect("stream") {
+                Some(item) if authenticated(&item) => return true,
+                Some(_) => {}
+                None => break,
+            }
+        }
+        false
+    })
+    .await
+    .expect("reader");
+    resume.send(()).expect("resume");
+    subscriber.join().expect("subscribe");
+
+    if !handed_over {
+        wait_for(&client, authenticated).await;
+    }
+    subscribe(&client, "2454").await;
+    server.wait_subscribed(1, "2454").await;
+    assert_eq!(server.subscribed(1), once(&["2317", "2454"]), "{:?}", server.frames(1));
+    client.force_close().await.expect("force_close");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_send_failing_during_disconnect_is_an_error() {
+    let server = Server::start().await;
+    let client = connected(&server).await;
+    // `disconnect()` under way: flagged, the writer gone, nothing reported.
+    client.shutdown_requested.store(true, Ordering::SeqCst);
+    let (dead, _) = tokio_mpsc::channel(1);
+    *client.write_tx.lock().await = Some(dead);
+
+    let sent = client.subscribe(StockSubscription::new(Channel::Trades, "2330")).await;
+
+    assert!(sent.is_err(), "{sent:?}");
+    client.force_close().await.expect("force_close");
+}
+
 /// Subscribing without pause across several reconnects: none fails, and each
 /// connection is sent every subscription exactly once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
