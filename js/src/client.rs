@@ -241,14 +241,10 @@ async fn get_with_params(
     };
 
     let client = client.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    Ok(Settled::blocking(move || {
         let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
         client.get_json(&segments, &query)
-    })
-    .await
-    .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-    Ok(Settled::from(result))
+    }).await)
 }
 
 /// A rejection carrying the unified error fields (`code` 1005, `sourceKind`
@@ -341,15 +337,18 @@ fn scalar_to_string(value: &Value) -> Option<String> {
 /// const { RestClient } = require('@fugle/marketdata');
 ///
 /// // Create client with API key
-/// const client = new RestClient('your-api-key');
+/// const client = new RestClient({ apiKey: 'your-api-key' });
 ///
-/// // Access stock market data
-/// const quote = client.stock.intraday.quote('2330');
-/// console.log(quote.lastPrice, quote.symbol);
+/// async function main() {
+///   // Access stock market data
+///   const quote = await client.stock.intraday.quote('2330');
+///   console.log(quote.lastPrice, quote.symbol);
 ///
-/// // Access futures/options market data
-/// const futoptQuote = client.futopt.intraday.quote('TXFC4');
-/// console.log(futoptQuote.lastPrice, futoptQuote.symbol);
+///   // Access futures/options market data
+///   const futoptQuote = await client.futopt.intraday.quote('TXFC4');
+///   console.log(futoptQuote.lastPrice, futoptQuote.symbol);
+/// }
+/// main().catch(console.error);
 /// ```
 #[napi]
 pub struct RestClient {
@@ -541,6 +540,7 @@ pub struct EtfHoldingsParams {
     pub symbol: String,
     pub from: Option<String>,
     pub to: Option<String>,
+    #[napi(ts_type = "'asc' | 'desc'")]
     pub sort: Option<String>,
 }
 
@@ -553,6 +553,7 @@ pub struct InstitutionalTradesParams {
     pub symbol: String,
     pub from: Option<String>,
     pub to: Option<String>,
+    #[napi(ts_type = "'asc' | 'desc'")]
     pub sort: Option<String>,
 }
 
@@ -565,6 +566,7 @@ pub struct DirectorHoldingsParams {
     pub symbol: String,
     pub from: Option<String>,
     pub to: Option<String>,
+    #[napi(ts_type = "'asc' | 'desc'")]
     pub sort: Option<String>,
 }
 
@@ -577,6 +579,7 @@ pub struct TdccDistributionParams {
     pub symbol: String,
     pub from: Option<String>,
     pub to: Option<String>,
+    #[napi(ts_type = "'asc' | 'desc'")]
     pub sort: Option<String>,
 }
 
@@ -719,7 +722,7 @@ impl StockIntradayClient {
         let inner = self.inner.clone();
 
         // Use spawn_blocking since core uses synchronous HTTP (ureq)
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.quote().symbol(&symbol);
@@ -727,11 +730,7 @@ impl StockIntradayClient {
                 builder = builder.odd_lot(ol);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday ticker for a stock symbol
@@ -760,13 +759,9 @@ impl StockIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.stock().intraday().ticker().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday candles for a stock symbol
@@ -797,7 +792,7 @@ impl StockIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.candles().symbol(&symbol);
@@ -805,11 +800,7 @@ impl StockIntradayClient {
                 builder = builder.timeframe(tf);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday trades for a stock symbol
@@ -838,13 +829,9 @@ impl StockIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.stock().intraday().trades().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday volumes for a stock symbol
@@ -873,13 +860,9 @@ impl StockIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.stock().intraday().volumes().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get batch ticker list for a security type
@@ -924,7 +907,7 @@ impl StockIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.tickers().typ(&r#type);
@@ -941,11 +924,7 @@ impl StockIntradayClient {
                 builder = builder.is_normal(n);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 }
 
@@ -996,7 +975,7 @@ impl StockHistoricalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let hist = stock.historical();
             let mut builder = hist.candles().symbol(&symbol);
@@ -1010,11 +989,7 @@ impl StockHistoricalClient {
                 builder = builder.timeframe(&tf);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get historical stats for a stock symbol
@@ -1043,13 +1018,9 @@ impl StockHistoricalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.stock().historical().stats().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 }
 
@@ -1089,7 +1060,7 @@ impl StockSnapshotClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let snap = stock.snapshot();
             let mut builder = snap.quotes().market(&market);
@@ -1097,11 +1068,7 @@ impl StockSnapshotClient {
                 builder = builder.type_filter(&tf);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get movers (top gainers/losers) for a market
@@ -1140,7 +1107,7 @@ impl StockSnapshotClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let snap = stock.snapshot();
             let mut builder = snap.movers().market(&market);
@@ -1151,11 +1118,7 @@ impl StockSnapshotClient {
                 builder = builder.change(&c);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get most actively traded stocks for a market
@@ -1186,7 +1149,7 @@ impl StockSnapshotClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let snap = stock.snapshot();
             let mut builder = snap.actives().market(&market);
@@ -1194,11 +1157,7 @@ impl StockSnapshotClient {
                 builder = builder.trade(&t);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 }
 
@@ -1252,7 +1211,7 @@ impl StockTechnicalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let tech = stock.technical();
             let mut builder = tech.sma().symbol(&symbol);
@@ -1269,11 +1228,7 @@ impl StockTechnicalClient {
                 builder = builder.period(p);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get RSI (Relative Strength Index) for a stock
@@ -1318,7 +1273,7 @@ impl StockTechnicalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let tech = stock.technical();
             let mut builder = tech.rsi().symbol(&symbol);
@@ -1335,11 +1290,7 @@ impl StockTechnicalClient {
                 builder = builder.period(p);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get KDJ (Stochastic Oscillator) for a stock
@@ -1390,7 +1341,7 @@ impl StockTechnicalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let tech = stock.technical();
             let mut builder = tech.kdj().symbol(&symbol);
@@ -1413,11 +1364,7 @@ impl StockTechnicalClient {
                 builder = builder.d_period(p);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get MACD (Moving Average Convergence Divergence) for a stock
@@ -1468,7 +1415,7 @@ impl StockTechnicalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let tech = stock.technical();
             let mut builder = tech.macd().symbol(&symbol);
@@ -1491,11 +1438,7 @@ impl StockTechnicalClient {
                 builder = builder.signal(s);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get Bollinger Bands for a stock
@@ -1540,7 +1483,7 @@ impl StockTechnicalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let tech = stock.technical();
             let mut builder = tech.bb().symbol(&symbol);
@@ -1557,11 +1500,7 @@ impl StockTechnicalClient {
                 builder = builder.period(p);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 }
 
@@ -1586,11 +1525,11 @@ fn reject_legacy_date_args(
     first: &Option<RestArg>,
     second: &Option<PosArg>,
     third: &Option<PosArg>,
-) -> napi::Result<()> {
+) -> Option<Settled> {
     // `undefined` / `null` arrive as `None`; any other value, whatever its
     // type, is the old third argument.
     if third.is_some() {
-        return Err(napi::Error::from_reason(format!(
+        return Some(Settled::invalid_argument(format!(
             "`{method}` no longer takes `date` as its first argument: the server rejects it \
              (capital-changes and listing-applicants respond 400, dividends ignores it). \
              The first argument is now `startDate`, so a third argument means the old \
@@ -1599,7 +1538,7 @@ fn reject_legacy_date_args(
         )));
     }
     if first.is_none() && second.is_some() {
-        return Err(napi::Error::from_reason(format!(
+        return Some(Settled::invalid_argument(format!(
             "`{method}` got an undefined first argument with a second one: this is either \
              the old `(date, startDate)` form (`date` was removed; the server rejects it) or \
              a call that only wants `endDate`. Both read the same, so use the object form: \
@@ -1607,7 +1546,7 @@ fn reject_legacy_date_args(
              date alone."
         )));
     }
-    Ok(())
+    None
 }
 
 #[napi]
@@ -1628,7 +1567,9 @@ impl StockCorporateActionsClient {
         legacy_third_arg: Option<PosArg>,
         extra: Option<ExtraArg>,
     ) -> napi::Result<Settled> {
-        reject_legacy_date_args("capitalChanges", &start_date, &end_date, &legacy_third_arg)?;
+        if let Some(rejected) = reject_legacy_date_args("capitalChanges", &start_date, &end_date, &legacy_third_arg) {
+            return Ok(rejected);
+        }
         if let Some(rejected) = unused_args(
             "stock.corporateActions.capitalChanges",
             &["stock", "corporate-actions", "capital-changes"],
@@ -1648,7 +1589,7 @@ impl StockCorporateActionsClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let ca = stock.corporate_actions();
             let mut builder = ca.capital_changes();
@@ -1659,11 +1600,7 @@ impl StockCorporateActionsClient {
                 builder = builder.end_date(&ed);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get dividend announcements
@@ -1682,7 +1619,9 @@ impl StockCorporateActionsClient {
         legacy_third_arg: Option<PosArg>,
         extra: Option<ExtraArg>,
     ) -> napi::Result<Settled> {
-        reject_legacy_date_args("dividends", &start_date, &end_date, &legacy_third_arg)?;
+        if let Some(rejected) = reject_legacy_date_args("dividends", &start_date, &end_date, &legacy_third_arg) {
+            return Ok(rejected);
+        }
         if let Some(rejected) = unused_args(
             "stock.corporateActions.dividends",
             &["stock", "corporate-actions", "dividends"],
@@ -1702,7 +1641,7 @@ impl StockCorporateActionsClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let ca = stock.corporate_actions();
             let mut builder = ca.dividends();
@@ -1713,11 +1652,7 @@ impl StockCorporateActionsClient {
                 builder = builder.end_date(&ed);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get IPO listing applicants
@@ -1736,7 +1671,9 @@ impl StockCorporateActionsClient {
         legacy_third_arg: Option<PosArg>,
         extra: Option<ExtraArg>,
     ) -> napi::Result<Settled> {
-        reject_legacy_date_args("listingApplicants", &start_date, &end_date, &legacy_third_arg)?;
+        if let Some(rejected) = reject_legacy_date_args("listingApplicants", &start_date, &end_date, &legacy_third_arg) {
+            return Ok(rejected);
+        }
         if let Some(rejected) = unused_args(
             "stock.corporateActions.listingApplicants",
             &["stock", "corporate-actions", "listing-applicants"],
@@ -1756,7 +1693,7 @@ impl StockCorporateActionsClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let stock = inner.stock();
             let ca = stock.corporate_actions();
             let mut builder = ca.listing_applicants();
@@ -1767,11 +1704,7 @@ impl StockCorporateActionsClient {
                 builder = builder.end_date(&ed);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 }
 
@@ -1823,7 +1756,7 @@ impl FutOptIntradayClient {
     ///
     /// @example
     /// ```javascript
-    /// const client = new RestClient('your-api-key');
+    /// const client = new RestClient({ apiKey: 'your-api-key' });
     /// const quote = await client.futopt.intraday.quote('TXFC4');
     /// console.log(quote.lastPrice);  // 17550.0
     /// console.log(quote.symbol);     // "TXFC4"
@@ -1850,13 +1783,9 @@ impl FutOptIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.futopt().intraday().quote().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday ticker for a futures/options contract
@@ -1885,13 +1814,9 @@ impl FutOptIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.futopt().intraday().ticker().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday candles for a futures/options contract
@@ -1922,7 +1847,7 @@ impl FutOptIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.candles().symbol(&symbol);
@@ -1930,11 +1855,7 @@ impl FutOptIntradayClient {
                 builder = builder.timeframe(tf);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday trades for a futures/options contract
@@ -1963,13 +1884,9 @@ impl FutOptIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.futopt().intraday().trades().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get intraday volumes for a futures/options contract
@@ -1998,13 +1915,9 @@ impl FutOptIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             inner.futopt().intraday().volumes().symbol(&symbol).send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get batch ticker list for a FutOpt contract type
@@ -2052,7 +1965,7 @@ impl FutOptIntradayClient {
             "FUTURE" => FutOptType::Future,
             "OPTION" => FutOptType::Option,
             _ => {
-                return Err(napi::Error::from_reason(format!(
+                return Ok(Settled::invalid_argument(format!(
                     "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
                     typ
                 )))
@@ -2068,7 +1981,7 @@ impl FutOptIntradayClient {
                 "S" | "STOCK" => ContractType::Stock,
                 "E" | "ETF" => ContractType::Etf,
                 _ => {
-                    return Err(napi::Error::from_reason(format!(
+                    return Ok(Settled::invalid_argument(format!(
                         "Invalid contractType '{}': must be I/R/B/C/S/E",
                         ct
                     )))
@@ -2080,7 +1993,7 @@ impl FutOptIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.tickers().typ(fut_opt_type);
@@ -2097,11 +2010,7 @@ impl FutOptIntradayClient {
                 builder = builder.is_spread(sp);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get product list for futures/options
@@ -2137,7 +2046,7 @@ impl FutOptIntradayClient {
             "FUTURE" => FutOptType::Future,
             "OPTION" => FutOptType::Option,
             _ => {
-                return Err(napi::Error::from_reason(format!(
+                return Ok(Settled::invalid_argument(format!(
                     "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
                     typ
                 )))
@@ -2154,7 +2063,7 @@ impl FutOptIntradayClient {
                 "S" | "STOCK" => ContractType::Stock,
                 "E" | "ETF" => ContractType::Etf,
                 _ => {
-                    return Err(napi::Error::from_reason(format!(
+                    return Ok(Settled::invalid_argument(format!(
                         "Invalid contractType '{}': must be I/R/B/C/S/E",
                         ct
                     )))
@@ -2166,17 +2075,13 @@ impl FutOptIntradayClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let mut builder = inner.futopt().intraday().products().typ(fut_opt_type);
             if let Some(ct) = ct_enum {
                 builder = builder.contract_type(ct);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 }
 
@@ -2245,7 +2150,7 @@ impl FutOptHistoricalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let futopt = inner.futopt();
             let hist = futopt.historical();
             let mut builder = hist.candles().symbol(&symbol);
@@ -2271,11 +2176,7 @@ impl FutOptHistoricalClient {
                 builder = builder.sort(&s);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 
     /// Get one trading day's daily quotes for every contract of a futures/options product
@@ -2319,7 +2220,7 @@ impl FutOptHistoricalClient {
 
         let inner = self.inner.clone();
 
-        let result = tokio::task::spawn_blocking(move || {
+        Ok(Settled::blocking(move || {
             let futopt = inner.futopt();
             let hist = futopt.historical();
             let mut builder = hist.daily().product(&product);
@@ -2333,11 +2234,7 @@ impl FutOptHistoricalClient {
                 builder = builder.contract_month(&cm);
             }
             builder.send()
-        })
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("Task error: {}", e)))?;
-
-        Ok(Settled::from(result))
+        }).await)
     }
 }
 

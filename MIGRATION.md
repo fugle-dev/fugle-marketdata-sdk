@@ -1101,6 +1101,45 @@ Each of these breaks only code that relied on it:
   `WebSocketClient` (§12): `client.stock === client.stock` is `false`.
   Keep one in a variable to compare it, use it as a `WeakMap` key, or
   attach properties to it.
+- **`ping()`, `subscribe()`, `unsubscribe()` and `subscriptions()` throw
+  while not connected**, with `code` 2001. They throw before `connect()` and
+  once the connection is over (after `disconnect()`, rejected credentials, or
+  a drop that is not reconnected), not while a connection is being made or
+  re-made. 1.x differed: it threw a `TypeError` (`Cannot read properties of
+  undefined`) before `connect()` and `WebSocket is not open` while
+  connecting, and silently ignored the call only on a closing or closed
+  connection. A `ping()` on a timer that outlives the connection therefore ends
+  the process with an uncaught exception: clear the timer on `disconnect` and
+  catch the error ([example](js/README.md#error-handling)).
+- **TypeScript: some response fields are now optional**, so code that
+  compiled with 1.8.0 may not: candle prices, `change` and `volume`
+  (`fields` can leave them out), `haltDate` of a capital change,
+  `contractApprovalDate` of a listing applicant (TPEx only), `closePrice` of
+  a snapshot row, `lastPrice` of a quote and `contractMonth` of a FutOpt
+  candle. Give a default with `??`, or assert with `!` where your request
+  guarantees the field:
+
+  ```ts
+  const close: number = candles.data[0].close!; // `fields` asked for it
+  const last: number = quote.lastPrice ?? 0;    // no trade yet
+  ```
+
+- **REST methods need their object.** `const { quote } = client.stock.intraday`
+  and `symbols.map(client.stock.intraday.quote)` worked in 1.x and throw
+  `TypeError: Illegal invocation` in 3.0. Call the method on its object:
+  `symbols.map((s) => client.stock.intraday.quote({ symbol: s }))`.
+- **`tickers()` and `products()` require an argument.** 1.x sent the request
+  without one; 3.0 fails with a `TypeError`. Pass the object with `type`.
+- **`disconnect` after your own `disconnect()`** reports `code` 1000 and
+  `reason` `'Normal closure'`; 1.x reported 1005 and an empty string. Tell a
+  close of your own by `intent` instead of the code.
+- **A connection that cannot be made fires `error` only**, not `disconnect`
+  as well. Retry from the rejected `connect()`, not from `disconnect`.
+- **Node's TLS environment variables have no effect.**
+  `NODE_EXTRA_CA_CERTS` and `NODE_TLS_REJECT_UNAUTHORIZED=0` applied to 1.x
+  REST. Use `tlsRootCertPem` / `tlsAcceptInvalidCerts`, or `SSL_CERT_FILE`.
+- **An integer above 2^53 in a REST response is a `BigInt`**; 1.x rounded it
+  to a `number`. `JSON.stringify` throws on a `BigInt`.
 
 #### 22. From Python 2.4 / Node 1.4: `base_url` no longer includes `/v1.0`
 

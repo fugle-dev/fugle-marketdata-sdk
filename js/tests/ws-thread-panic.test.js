@@ -141,6 +141,32 @@ describe.each(PRODUCTS)('%s thread panic supervision (#25)', (product, subscript
     expect(afterPanic).toEqual({ isConnected: false, isClosed: true, subscribeThrew: true });
   });
 
+  test.each(['ws_worker', 'ws_events'])('commands report 2001 from the %s panic listener on (#412)', async (site) => {
+    const run = await runChild(
+      `${PRELUDE}
+      (async () => {
+        const ws = new WebSocketClient({ apiKey: 'test-key', baseUrl: process.env.URL })[${JSON.stringify(product)}];
+        const codes = () => [
+          () => ws.subscribe(${JSON.stringify(subscription)}),
+          () => ws.unsubscribe('some-id'),
+          () => ws.ping(),
+          () => ws.subscriptions(),
+        ].map((command) => { try { command(); return null; } catch (e) { return e.code; } });
+        const latency = () => ws.measureLatency().then(() => null, (e) => e.code);
+        const inside = new Promise((resolve) => ws.once('error', () => resolve(Promise.all([codes(), latency()]))));
+        ws.connect().catch(() => {});
+        const seen = await inside;
+        console.log('RESULT ' + JSON.stringify({ seen, later: await Promise.all([codes(), latency()]) }));
+      })();
+    `,
+      { url, site },
+    );
+
+    expect({ code: run.code, stderr: run.stderr }).toMatchObject({ code: 0 });
+    const refused = [[2001, 2001, 2001, 2001], 2010];
+    expect(run.result).toEqual({ seen: refused, later: refused });
+  });
+
   test('connect() works again after a worker panic', async () => {
     const run = await runChild(
       `${PRELUDE}

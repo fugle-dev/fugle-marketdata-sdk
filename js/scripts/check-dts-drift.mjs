@@ -229,8 +229,6 @@ const INTERFACE_TO_STRUCT = {
   MacdResponse: 'MacdResponse',
   BbDataPoint: 'BbDataPoint',
   BbResponse: 'BbResponse',
-  CapitalChange: 'CapitalChange',
-  CapitalChangesResponse: 'CapitalChangesResponse',
   EtfHoldingComponent: 'EtfHoldingComponent',
   EtfHoldingsEntry: 'EtfHoldingsEntry',
   EtfHoldingsResponse: 'EtfHoldingsResponse',
@@ -243,10 +241,6 @@ const INTERFACE_TO_STRUCT = {
   TdccDistributionLevel: 'TdccDistributionLevel',
   TdccDistributionEntry: 'TdccDistributionEntry',
   TdccDistributionResponse: 'TdccDistributionResponse',
-  Dividend: 'Dividend',
-  DividendsResponse: 'DividendsResponse',
-  ListingApplicant: 'ListingApplicant',
-  ListingApplicantsResponse: 'ListingApplicantsResponse',
   FutOptHistoricalCandle: 'FutOptHistoricalCandle',
   FutOptHistoricalCandlesResponse: 'FutOptHistoricalCandlesResponse',
   FutOptDailyData: 'FutOptDailyData',
@@ -256,6 +250,8 @@ const INTERFACE_TO_STRUCT = {
 // Interfaces that are intentionally NOT checked against a core struct,
 // with the reason why. Keep this list honest — anything not here and not in
 // INTERFACE_TO_STRUCT fails the build (see "unmapped interface" below).
+const CORPORATE_ACTIONS = 'core model does not describe this response';
+
 const INTENTIONALLY_UNMAPPED = {
   // Envelope types: the server wraps a `data` array in metadata, but the
   // enclosing endpoint's own response struct differs per params, and these
@@ -263,6 +259,20 @@ const INTENTIONALLY_UNMAPPED = {
   // (via FutOptTickerResponse/TickerResponse).
   TickersResponse: 'envelope type, not a core struct',
   FutOptTickersResponse: 'envelope type, not a core struct',
+
+  // Corporate actions: typed from the public API documentation and 1.x; the
+  // core models do not describe these responses.
+  CapitalReductionRaw: CORPORATE_ACTIONS,
+  ParValueChangeRaw: CORPORATE_ACTIONS,
+  EtfSplitOrMergeRaw: CORPORATE_ACTIONS,
+  CapitalReductionChange: CORPORATE_ACTIONS,
+  ParValueChange: CORPORATE_ACTIONS,
+  EtfSplitOrMergeChange: CORPORATE_ACTIONS,
+  CapitalChangesResponse: CORPORATE_ACTIONS,
+  Dividend: CORPORATE_ACTIONS,
+  DividendsResponse: CORPORATE_ACTIONS,
+  ListingApplicant: CORPORATE_ACTIONS,
+  ListingApplicantsResponse: CORPORATE_ACTIONS,
 
   // Method-only interfaces (napi-rs client wrappers' hand-written TS
   // counterparts). No data fields to check — see also the empty-array short
@@ -324,6 +334,20 @@ const KNOWN_EXTRA = {
   // survives if a future refactor drops either field from the struct again
   // without anyone noticing the API still sends it.
   QuoteResponse: ['referencePrice', 'serial'],
+  // Documented for intraday timeframes of `historical/candles`.
+  HistoricalCandle: ['average'],
+  // Documented on the three snapshot endpoints.
+  SnapshotQuote: ['lastPrice'],
+  Mover: ['lastPrice'],
+  Active: ['lastPrice'],
+};
+
+// Per-interface fields on the core struct that are left out of the `.d.ts` on
+// purpose.
+const KNOWN_MISSING = {
+  // Neither the API documentation nor 1.x has these in the response.
+  MacdDataPoint: ['histogram'],
+  BbResponse: ['stddev'],
 };
 
 // ============================================================================
@@ -373,7 +397,8 @@ function main() {
     const dtsSet = new Set(dtsFields);
 
     const extraInDts = dtsFields.filter((f) => !structSet.has(f) && !knownExtra.has(f));
-    const missingFromDts = structFields.filter((f) => !dtsSet.has(f));
+    const knownMissing = new Set(KNOWN_MISSING[interfaceName] || []);
+    const missingFromDts = structFields.filter((f) => !dtsSet.has(f) && !knownMissing.has(f));
 
     if (extraInDts.length > 0 || missingFromDts.length > 0) {
       failed = true;

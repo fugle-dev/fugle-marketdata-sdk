@@ -16,7 +16,7 @@
 //! The object has to be created on the JS thread, so async methods return a
 //! [`Settled`] whose conversion builds it and rejects the promise with it.
 
-use marketdata_core::{ErrorInfo, MarketDataError};
+use marketdata_core::{error_code, ErrorInfo, ErrorKind, MarketDataError};
 use napi::bindgen_prelude::{JsObjectValue, Object, ToNapiValue, TypeName, Unknown, ValueType};
 use napi::{sys, Env, JsValue};
 use serde_json::Value;
@@ -93,6 +93,7 @@ pub struct Settled(Result<Value, Rejection>);
 
 enum Rejection {
     Core(MarketDataError),
+    Info(ErrorInfo),
     Type(String),
 }
 
@@ -103,6 +104,32 @@ impl From<Result<Value, MarketDataError>> for Settled {
 }
 
 impl Settled {
+    /// Reject with code 1005 and `message` as is, without the
+    /// `Invalid parameter '…':` prefix of core's `InvalidParameter`.
+    pub fn invalid_argument(message: String) -> Self {
+        Self::coded(ErrorInfo::new(error_code::INVALID_PARAMETER, ErrorKind::Client, message))
+    }
+
+    /// Reject with an error carrying the fields of `info`.
+    pub fn coded(info: ErrorInfo) -> Self {
+        Self(Err(Rejection::Info(info)))
+    }
+
+    /// Run a blocking core call off the async runtime. A task that does not
+    /// come back (it panicked) rejects with 1003.
+    pub async fn blocking(
+        call: impl FnOnce() -> Result<Value, MarketDataError> + Send + 'static,
+    ) -> Self {
+        match tokio::task::spawn_blocking(call).await {
+            Ok(result) => Self::from(result),
+            Err(e) => Self::coded(ErrorInfo::new(
+                error_code::RUNTIME,
+                ErrorKind::Client,
+                format!("Task error: {}", e),
+            )),
+        }
+    }
+
     /// Reject with a JS `TypeError` carrying `message`.
     pub fn type_error(message: String) -> Self {
         Self(Err(Rejection::Type(message)))
@@ -124,6 +151,7 @@ impl ToNapiValue for Settled {
         match val.0 {
             Ok(value) => unsafe { Value::to_napi_value(env, value) },
             Err(Rejection::Core(err)) => Err(js_error(&Env::from_raw(env), &err.info())),
+            Err(Rejection::Info(info)) => Err(js_error(&Env::from_raw(env), &info)),
             Err(Rejection::Type(message)) => Err(crate::options::type_error(env, &message)),
         }
     }
@@ -138,6 +166,18 @@ mod tests {
 
     // Building the JS object needs a live env; the jest suite covers that.
     // Here we pin what the object is built from.
+    #[test]
+    fn a_panicked_blocking_call_is_1003() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let settled = runtime.block_on(super::Settled::blocking(|| panic!("boom")));
+        let Err(super::Rejection::Info(info)) = settled.0 else {
+            panic!("expected a coded rejection");
+        };
+        assert_eq!(info.code, error_code::RUNTIME);
+        assert_eq!(info.source_kind, ErrorKind::Client);
+        assert!(info.message.starts_with("Task error: "), "{}", info.message);
+    }
+
     #[test]
     fn api_error_info_has_http_fields_and_no_code_prefix() {
         let err = MarketDataError::api_error(

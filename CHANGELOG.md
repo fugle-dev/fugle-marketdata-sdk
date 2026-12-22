@@ -35,9 +35,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Python**: a negative `offset` or `limit` for
   `futopt.intraday.trades()` / `trades_async()` raises `OverflowError`, as for
   stock; it was sent to the server (#413).
+- **Node.js**: `err.code` is a number where it was the string
+  `'GenericFailure'`: 2001 for `ping()`, `subscribe()`, `unsubscribe()` and
+  `subscriptions()` while not connected; 1004 for an invalid `messageBuffer`
+  or `messageOverflow`; 1005 for `subscribe()` / `unsubscribe()` options that
+  miss a field or contradict each other, an unknown event name in `on()`,
+  `once()` or `addListener()`, a positional REST argument the SDK refuses
+  before sending (an unknown `type` / `contractType` in
+  `futopt.intraday.products()` / `tickers()`, or the old `date` form of
+  `corporateActions`); 1003 for an internal failure of the SDK. Messages are
+  unchanged (#412).
+- **TypeScript**: the response types of `corporateActions.capitalChanges()`,
+  `dividends()` and `listingApplicants()` describe what the API returns:
+  `{ start_date, end_date, sort, data }`, with the 1.8.0 record fields.
+  `CapitalChange` is a union told apart by `actionType`. The old fields, such
+  as `exDividendDate` and `listingDate`, never existed at run time (#412).
+- **TypeScript**: on `HistoricalCandle` every field but `date` is optional,
+  since `fields` can leave it out; on `FutOptHistoricalCandle` the prices and
+  `change` can be `null`, for a contract without trades. `symbol` is optional
+  on `StockSubscribeOptions` and `FutOptSubscribeOptions`, next to the new
+  `symbols`, and `WebSocketMessage.data` can be an array (#412).
+- **TypeScript**: `sort` of the four `ownership` methods is
+  `'asc' | 'desc'`, and `StreamingVersionOptions` lists the versions it
+  accepts; both were `string`. `MacdDataPoint.histogram` and
+  `BbResponse.stddev`, which the API does not send, are removed, and types
+  the package never exported can no longer be imported (#412).
 
 ### Fixed
 
+- **Node.js**: `ping()`, `subscribe()`, `unsubscribe()` and `subscriptions()`
+  made right after `disconnect()`, or from the listener of a disconnect with
+  no reconnect, were dropped without an error. They now throw 2001 (#412).
+- **TypeScript**: `subscribe({ channel, symbols: [...] })` compiles; it
+  already worked at run time. The snapshot types gain `lastPrice`, and their
+  `lastUpdated` is documented in microseconds (#412).
 - **Rust**: `RetryPolicy` also covers a connection that times out or is lost
   while the response body is being read (#400).
 - **Python**: a program that exits with REST `_async` calls still pending no

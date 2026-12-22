@@ -788,7 +788,7 @@ fn auth_promise<'env>(
                 Err(napi::Error::from(data))
             }
             AuthOutcome::Failed(Failure::Coded(info)) => Err(crate::errors::js_error(env, &info)),
-            AuthOutcome::Failed(Failure::Plain(message)) => Err(napi::Error::from_reason(message)),
+            AuthOutcome::Failed(Failure::Plain(message)) => Err(runtime_error(env, message)),
         },
     )
 }
@@ -1064,6 +1064,30 @@ pub struct WebSocketClientOptions {
 /// latency bound the SDK's queue enforces, so it is kept shallow.
 const FRESH_IN_FLIGHT_LIMIT: usize = 256;
 
+/// A JS error with the code and fields of `err` and this binding's own message.
+fn coded_error(env: &Env, err: marketdata_core::MarketDataError, message: impl Into<String>) -> napi::Error {
+    let mut info = err.info();
+    info.message = message.into();
+    crate::errors::js_error(env, &info)
+}
+
+/// 1005 for a `subscribe()` / `unsubscribe()` argument that is missing a
+/// required field or names it twice.
+fn invalid_argument(env: &Env, name: &str, message: impl Into<String>) -> napi::Error {
+    let message = message.into();
+    let err = marketdata_core::MarketDataError::invalid_parameter(name, message.clone());
+    coded_error(env, err, message)
+}
+
+/// 1003: an internal runtime operation failed.
+fn runtime_info(message: impl Into<String>) -> ErrorInfo {
+    ErrorInfo::new(marketdata_core::error_code::RUNTIME, marketdata_core::ErrorKind::Client, message)
+}
+
+fn runtime_error(env: &Env, message: impl Into<String>) -> napi::Error {
+    crate::errors::js_error(env, &runtime_info(message))
+}
+
 /// `messageOverflow` / `messageBuffer` of a `WebSocketClient` (#46).
 #[derive(Clone, Copy)]
 struct MessageQueueSettings {
@@ -1077,23 +1101,21 @@ impl MessageQueueSettings {
         overflow: Option<&str>,
         buffer: Option<u32>,
         max_age: Option<Duration>,
-    ) -> napi::Result<Self> {
+    ) -> Result<Self, String> {
         let overflow = match overflow {
             None | Some("dropNewest") => marketdata_core::MessageOverflow::DropNewest,
             Some("dropOldest") => marketdata_core::MessageOverflow::DropOldest,
             Some("unbounded") => marketdata_core::MessageOverflow::Unbounded,
             Some(other) => {
-                return Err(napi::Error::from_reason(format!(
+                return Err(format!(
                     "messageOverflow must be 'dropNewest', 'dropOldest' or 'unbounded', got {other:?}"
-                )))
+                ))
             }
         };
         let buffer = match buffer {
             None => marketdata_core::websocket::DEFAULT_MESSAGE_BUFFER,
             Some(0) => {
-                return Err(napi::Error::from_reason(
-                    "messageBuffer must be a positive integer",
-                ))
+                return Err("messageBuffer must be a positive integer".to_string())
             }
             Some(n) => n as usize,
         };
@@ -1155,11 +1177,13 @@ fn read_connection<T>(slot: &ConnectionSlot, read: impl FnOnce(&ConnectionHandle
 #[napi(object)]
 pub struct StreamingVersionOptions {
     /// Stock streaming version. Only "v1.0" is served.
+    #[napi(ts_type = "'v1.0'")]
     pub stock: Option<String>,
     /// FutOpt streaming version: "v1.0" or "v1.1" (default).
     ///
     /// v1.1 adds trial-matching (試撮) frames on trades / books — branch on
     /// the frame's `isTrial` before acting on a price.
+    #[napi(ts_type = "'v1.0' | 'v1.1'")]
     pub futopt: Option<String>,
 }
 
@@ -1275,13 +1299,19 @@ fn unsubscribe_ids(env: &Env, options: &serde_json::Value) -> napi::Result<Optio
     match (single, batch) {
         (Some(id), None) => Ok(Some(vec![id])),
         (None, Some(list)) if !list.is_empty() => Ok(Some(list)),
-        (None, Some(_)) => Err(napi::Error::from_reason(
+        (None, Some(_)) => Err(invalid_argument(
+            env,
+            "ids",
             "unsubscribe({ids:[]}) is empty - provide at least one id",
         )),
-        (Some(_), Some(_)) => Err(napi::Error::from_reason(
+        (Some(_), Some(_)) => Err(invalid_argument(
+            env,
+            "ids",
             "unsubscribe() accepts either 'id' or 'ids', not both",
         )),
-        (None, None) => Err(napi::Error::from_reason(
+        (None, None) => Err(invalid_argument(
+            env,
+            "id",
             "unsubscribe() requires 'id', 'ids' or 'channel'",
         )),
     }
@@ -1295,7 +1325,7 @@ where
     options
         .get("channel")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| napi::Error::from_reason("Missing 'channel' field"))?
+        .ok_or_else(|| invalid_argument(env, "channel", "Missing 'channel' field"))?
         .parse::<C>()
         .map_err(|e| crate::errors::to_napi_error(env, e))
 }
@@ -1314,15 +1344,21 @@ fn option_symbols(env: &Env, call: &str, options: &serde_json::Value) -> napi::R
     match (single, batch) {
         (Some(s), None) => Ok(vec![s]),
         (None, Some(list)) if !list.is_empty() => Ok(list),
-        (None, Some(_)) => Err(napi::Error::from_reason(format!(
-            "{call}({{symbols:[]}}) is empty - provide at least one symbol"
-        ))),
-        (Some(_), Some(_)) => Err(napi::Error::from_reason(format!(
-            "{call}() accepts either 'symbol' or 'symbols', not both"
-        ))),
-        (None, None) => Err(napi::Error::from_reason(format!(
-            "{call}() requires 'symbol' or 'symbols'"
-        ))),
+        (None, Some(_)) => Err(invalid_argument(
+            env,
+            "symbols",
+            format!("{call}({{symbols:[]}}) is empty - provide at least one symbol"),
+        )),
+        (Some(_), Some(_)) => Err(invalid_argument(
+            env,
+            "symbols",
+            format!("{call}() accepts either 'symbol' or 'symbols', not both"),
+        )),
+        (None, None) => Err(invalid_argument(
+            env,
+            "symbols",
+            format!("{call}() requires 'symbol' or 'symbols'"),
+        )),
     }
 }
 
@@ -1436,18 +1472,29 @@ fn join_reconnect(worker: &Worker) -> Result<PendingConnect, ErrorInfo> {
     Ok(PendingConnect { rx, reconnect })
 }
 
-/// Queue `command` for the running worker.
-fn send_command(slot: &WorkerSlot, command: WsCommand, name: &str) -> napi::Result<()> {
-    let guard = slot
-        .lock()
-        .map_err(|e| napi::Error::from_reason(format!("Lock error: {}", e)))?;
+/// Queue `command` for the running worker. Not being connected is 2001: no
+/// worker, or one whose connection is over or being closed (`ending`). A
+/// connection being made or re-made accepts the command.
+fn queue_command(slot: &WorkerSlot, command: WsCommand, name: &str) -> Result<(), ErrorInfo> {
+    let not_connected = |message: String| {
+        let mut info = marketdata_core::MarketDataError::connection_error(message.clone()).info();
+        info.message = message;
+        info
+    };
+    let guard = slot.lock().map_err(|e| runtime_info(format!("Lock error: {}", e)))?;
     let worker = guard
         .as_ref()
-        .ok_or_else(|| napi::Error::from_reason("Not connected. Call connect() first."))?;
+        .filter(|worker| !worker.ending.load(Ordering::SeqCst) && !worker.handle.is_finished())
+        .ok_or_else(|| not_connected("Not connected. Call connect() first.".to_string()))?;
     worker
         .tx
         .send(command)
-        .map_err(|_| napi::Error::from_reason(format!("Failed to send {} command", name)))
+        .map_err(|_| not_connected(format!("Failed to send {} command", name)))
+}
+
+/// [`queue_command`] for the synchronous methods.
+fn send_command(env: &Env, slot: &WorkerSlot, command: WsCommand, name: &str) -> napi::Result<()> {
+    queue_command(slot, command, name).map_err(|info| crate::errors::js_error(env, &info))
 }
 
 /// `measureLatency()`: ask the worker's core client for the round trip,
@@ -1464,7 +1511,8 @@ async fn measure_latency(slot: &WorkerSlot, timeout_ms: Option<f64>) -> napi::Re
         }
     };
     let (reply, rx) = tokio::sync::oneshot::channel();
-    if send_command(slot, WsCommand::MeasureLatency { timeout, reply }, "measureLatency").is_err() {
+    // 2010 when not connected, as in every other language (#150).
+    if queue_command(slot, WsCommand::MeasureLatency { timeout, reply }, "measureLatency").is_err() {
         return Ok(Settled::from(Err(marketdata_core::MarketDataError::ClientClosed)));
     }
     // The worker ended without answering: its connection is gone.
@@ -1473,10 +1521,10 @@ async fn measure_latency(slot: &WorkerSlot, timeout_ms: Option<f64>) -> napi::Re
 }
 
 /// Mark the worker as ending and ask it to disconnect; no-op without one.
-fn request_disconnect(slot: &WorkerSlot) -> napi::Result<()> {
+fn request_disconnect(env: &Env, slot: &WorkerSlot) -> napi::Result<()> {
     let guard = slot
         .lock()
-        .map_err(|e| napi::Error::from_reason(format!("Lock error: {}", e)))?;
+        .map_err(|e| runtime_error(env, format!("Lock error: {}", e)))?;
     if let Some(worker) = guard.as_ref() {
         worker.ending.store(true, Ordering::SeqCst);
         let _ = worker.tx.send(WsCommand::Disconnect);
@@ -1589,7 +1637,7 @@ fn intrinsics(env: &Env) -> napi::Result<&'static Intrinsics> {
     let raw = env.raw();
     let failed = || {
         clear_exception(raw);
-        napi::Error::from_reason("Failed to look up WeakRef")
+        runtime_error(env, "Failed to look up WeakRef")
     };
     let function_ref = |value: sys::napi_value| {
         unsafe {
@@ -1615,7 +1663,7 @@ fn intrinsics(env: &Env) -> napi::Result<&'static Intrinsics> {
     env.set_instance_data(intrinsics, (), |_| {})?;
     env.get_instance_data::<Intrinsics>()?
         .map(|intrinsics| &*intrinsics)
-        .ok_or_else(|| napi::Error::from_reason("Failed to keep WeakRef"))
+        .ok_or_else(|| runtime_error(env, "Failed to keep WeakRef"))
 }
 
 /// Hold `object` weakly (see [`WeakObject`]).
@@ -1623,7 +1671,7 @@ fn weak_object(env: &Env, object: sys::napi_value) -> napi::Result<WeakObject> {
     let raw = env.raw();
     let failed = || {
         clear_exception(raw);
-        napi::Error::from_reason("Failed to create a WeakRef")
+        runtime_error(env, "Failed to create a WeakRef")
     };
     let intrinsics = intrinsics(env)?;
     let constructor = intrinsics.weak_ref.borrow_back(env)?;
@@ -1744,7 +1792,7 @@ fn add_listener(
     listeners.root_factory.get_or_init(root);
     let mut callbacks = listeners.lock();
     let slot = callbacks.slot(event).ok_or_else(|| {
-        napi::Error::from_reason(format!(
+        invalid_argument(env, "event", format!(
             "Unknown event type: {}. Valid events: message, connect, disconnect, reconnect, error, authenticated, unauthenticated, messagesDropped",
             event
         ))
@@ -1804,7 +1852,7 @@ fn remove_all_listeners(listeners: &Listeners, event: Option<&str>) {
 /// const { WebSocketClient } = require('@fugle/marketdata');
 ///
 /// // Create client with API key
-/// const ws = new WebSocketClient('your-api-key');
+/// const ws = new WebSocketClient({ apiKey: 'your-api-key' });
 ///
 /// // Register event handlers for stock data
 /// ws.stock.on('message', (data) => console.log(JSON.parse(data)));
@@ -1812,8 +1860,11 @@ fn remove_all_listeners(listeners: &Listeners, event: Option<&str>) {
 /// ws.stock.on('error', (err) => console.error(err));
 ///
 /// // Connect and subscribe
-/// ws.stock.connect();
-/// ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
+/// async function main() {
+///   await ws.stock.connect();
+///   ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
+/// }
+/// main().catch(console.error);
 /// ```
 #[napi]
 pub struct WebSocketClient {
@@ -1903,7 +1954,11 @@ impl WebSocketClient {
             options.message_overflow.as_deref(),
             options.message_buffer,
             message_max_age,
-        )?;
+        )
+        .map_err(|message| {
+            let err = marketdata_core::MarketDataError::ConfigError(message.clone());
+            coded_error(&env, err, message)
+        })?;
         // Core validates it (ConfigError, 1004): 0 or negative is refused.
         let auth_timeout = match options.auth_timeout_ms {
             None => marketdata_core::websocket::DEFAULT_AUTH_TIMEOUT,
@@ -2080,12 +2135,15 @@ impl WebSocketClient {
 /// ws.stock.on('reconnect', (info) => console.log('Reconnecting:', info));
 /// ws.stock.on('error', (err) => console.error('Error:', err));
 ///
-/// // Connect
-/// ws.stock.connect();
+/// async function main() {
+///   // Connect
+///   await ws.stock.connect();
 ///
-/// // Subscribe to channels
-/// ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
-/// ws.stock.subscribe({ channel: 'candles', symbol: '2330' });
+///   // Subscribe to channels
+///   ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
+///   ws.stock.subscribe({ channel: 'candles', symbol: '2330' });
+/// }
+/// main().catch(console.error);
 /// ```
 #[napi]
 pub struct StockWebSocketClient {
@@ -2382,7 +2440,7 @@ impl StockWebSocketClient {
         // Held until the new worker is stored, so concurrent connect() calls
         // cannot both claim the slot (#44).
         let mut slot = self.worker.lock().map_err(|e| {
-            napi::Error::from_reason(format!("Lock error: {}", e))
+            runtime_error(env, format!("Lock error: {}", e))
         })?;
         let previous = match claim_worker_slot(&mut slot)
             .map_err(|info| crate::errors::js_error(env, &info))?
@@ -2614,7 +2672,7 @@ impl StockWebSocketClient {
                     let _ = rt.block_on(client.force_close());
                 }
             })
-            .map_err(|e| napi::Error::from_reason(format!("Failed to spawn worker thread: {}", e)))?;
+            .map_err(|e| runtime_error(env, format!("Failed to spawn worker thread: {}", e)))?;
 
         *slot = Some(Worker {
             tx: cmd_tx,
@@ -2642,7 +2700,7 @@ impl StockWebSocketClient {
         let channel = options
             .get("channel")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| napi::Error::from_reason("Missing 'channel' field"))?
+            .ok_or_else(|| invalid_argument(&env, "channel", "Missing 'channel' field"))?
             .parse::<marketdata_core::models::Channel>()
             .map_err(|e| crate::errors::to_napi_error(&env, e))?;
 
@@ -2651,7 +2709,7 @@ impl StockWebSocketClient {
         let odd_lot = options.get("intradayOddLot").and_then(|v| v.as_bool()).unwrap_or(false);
         let sub = marketdata_core::StockSubscription::new(channel, target_symbols).with_odd_lot(odd_lot);
 
-        send_command(&self.worker, WsCommand::Subscribe(Subscription::Stock(sub)), "subscribe")
+        send_command(&env, &self.worker, WsCommand::Subscribe(Subscription::Stock(sub)), "subscribe")
     }
 
     /// Unsubscribe from a channel
@@ -2678,7 +2736,7 @@ impl StockWebSocketClient {
             }
         };
 
-        send_command(&self.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
+        send_command(&env, &self.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
     }
 
     /// Send a `ping` frame to the server.
@@ -2691,8 +2749,8 @@ impl StockWebSocketClient {
     ///                 `state` the server echoes back in its pong. A string is
     ///                 accepted for compatibility and sent as `{ state }`.
     #[napi(ts_args_type = "params?: string | WebSocketPingParams")]
-    pub fn ping(&self, params: Option<serde_json::Value>) -> napi::Result<()> {
-        send_command(&self.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
+    pub fn ping(&self, env: Env, params: Option<serde_json::Value>) -> napi::Result<()> {
+        send_command(&env, &self.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
     }
 
     /// Measure the round trip to the server: send a ping, wait for its pong,
@@ -2717,14 +2775,14 @@ impl StockWebSocketClient {
     /// asynchronously via the `message` callback, matching the old
     /// `@fugle/marketdata` Node SDK semantics.
     #[napi]
-    pub fn subscriptions(&self) -> napi::Result<()> {
-        send_command(&self.worker, WsCommand::QuerySubscriptions, "subscriptions")
+    pub fn subscriptions(&self, env: Env) -> napi::Result<()> {
+        send_command(&env, &self.worker, WsCommand::QuerySubscriptions, "subscriptions")
     }
 
     /// Disconnect from the WebSocket server
     #[napi]
-    pub fn disconnect(&self) -> napi::Result<()> {
-        request_disconnect(&self.worker)
+    pub fn disconnect(&self, env: Env) -> napi::Result<()> {
+        request_disconnect(&env, &self.worker)
     }
 
     /// The endpoint this client connects to, e.g.
@@ -2793,12 +2851,15 @@ impl StockWebSocketClient {
 /// });
 /// ws.futopt.on('connect', () => console.log('FutOpt WebSocket connected'));
 ///
-/// // Connect
-/// ws.futopt.connect();
+/// async function main() {
+///   // Connect
+///   await ws.futopt.connect();
 ///
-/// // Subscribe to channels
-/// ws.futopt.subscribe({ channel: 'trades', symbol: 'TXFC4' });
-/// ws.futopt.subscribe({ channel: 'books', symbol: 'MXFB4', afterHours: true });
+///   // Subscribe to channels
+///   ws.futopt.subscribe({ channel: 'trades', symbol: 'TXFC4' });
+///   ws.futopt.subscribe({ channel: 'books', symbol: 'MXFB4', afterHours: true });
+/// }
+/// main().catch(console.error);
 /// ```
 #[napi]
 pub struct FutOptWebSocketClient {
@@ -3029,7 +3090,7 @@ impl FutOptWebSocketClient {
         // Held until the new worker is stored, so concurrent connect() calls
         // cannot both claim the slot (#44).
         let mut slot = self.worker.lock().map_err(|e| {
-            napi::Error::from_reason(format!("Lock error: {}", e))
+            runtime_error(env, format!("Lock error: {}", e))
         })?;
         let previous = match claim_worker_slot(&mut slot)
             .map_err(|info| crate::errors::js_error(env, &info))?
@@ -3257,7 +3318,7 @@ impl FutOptWebSocketClient {
                     let _ = rt.block_on(client.force_close());
                 }
             })
-            .map_err(|e| napi::Error::from_reason(format!("Failed to spawn worker thread: {}", e)))?;
+            .map_err(|e| runtime_error(env, format!("Failed to spawn worker thread: {}", e)))?;
 
         *slot = Some(Worker {
             tx: cmd_tx,
@@ -3284,7 +3345,7 @@ impl FutOptWebSocketClient {
         let channel = options
             .get("channel")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| napi::Error::from_reason("Missing 'channel' field"))?
+            .ok_or_else(|| invalid_argument(&env, "channel", "Missing 'channel' field"))?
             .parse::<marketdata_core::models::futopt::FutOptChannel>()
             .map_err(|e| crate::errors::to_napi_error(&env, e))?;
 
@@ -3293,7 +3354,7 @@ impl FutOptWebSocketClient {
         let after_hours = options.get("afterHours").and_then(|v| v.as_bool()).unwrap_or(false);
         let sub = marketdata_core::FutOptSubscription::new(channel, target_symbols).with_after_hours(after_hours);
 
-        send_command(&self.worker, WsCommand::Subscribe(Subscription::FutOpt(sub)), "subscribe")
+        send_command(&env, &self.worker, WsCommand::Subscribe(Subscription::FutOpt(sub)), "subscribe")
     }
 
     /// Unsubscribe from a channel
@@ -3318,7 +3379,7 @@ impl FutOptWebSocketClient {
             }
         };
 
-        send_command(&self.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
+        send_command(&env, &self.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
     }
 
     /// Send a `ping` frame to the server.
@@ -3331,8 +3392,8 @@ impl FutOptWebSocketClient {
     ///                 `state` the server echoes back in its pong. A string is
     ///                 accepted for compatibility and sent as `{ state }`.
     #[napi(ts_args_type = "params?: string | WebSocketPingParams")]
-    pub fn ping(&self, params: Option<serde_json::Value>) -> napi::Result<()> {
-        send_command(&self.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
+    pub fn ping(&self, env: Env, params: Option<serde_json::Value>) -> napi::Result<()> {
+        send_command(&env, &self.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
     }
 
     /// Measure the round trip to the server: send a ping, wait for its pong,
@@ -3357,14 +3418,14 @@ impl FutOptWebSocketClient {
     /// asynchronously via the `message` callback, matching the old
     /// `@fugle/marketdata` Node SDK semantics.
     #[napi]
-    pub fn subscriptions(&self) -> napi::Result<()> {
-        send_command(&self.worker, WsCommand::QuerySubscriptions, "subscriptions")
+    pub fn subscriptions(&self, env: Env) -> napi::Result<()> {
+        send_command(&env, &self.worker, WsCommand::QuerySubscriptions, "subscriptions")
     }
 
     /// Disconnect from the WebSocket server
     #[napi]
-    pub fn disconnect(&self) -> napi::Result<()> {
-        request_disconnect(&self.worker)
+    pub fn disconnect(&self, env: Env) -> napi::Result<()> {
+        request_disconnect(&env, &self.worker)
     }
 
     /// The endpoint this client connects to, e.g.
@@ -3848,7 +3909,7 @@ mod tests {
         assert_eq!(parsed.overflow, marketdata_core::MessageOverflow::DropOldest);
         let err = MessageQueueSettings::parse(Some("drop_oldest"), None, None).err().unwrap();
         assert_eq!(
-            err.reason,
+            err,
             "messageOverflow must be 'dropNewest', 'dropOldest' or 'unbounded', got \"drop_oldest\""
         );
         let mut config = marketdata_core::ConnectionConfig::builder(
