@@ -226,6 +226,11 @@ class _Server:
                     self._open_conns.append(conn)
                 threading.Thread(target=self._serve, args=(conn, index), daemon=True).start()
 
+    @property
+    def open_connections(self):
+        with self._conns_lock:
+            return len(self._open_conns)
+
     def drop_connections(self):
         """Cut every open connection without a Close frame: the client sees
         the transport end (1006) and, if enabled, reconnects."""
@@ -449,6 +454,11 @@ class InProcessLoopbackServer:
     def connections_accepted(self):
         """Connections the server accepted, refused ones included."""
         return self._server.connections_accepted
+
+    @property
+    def open_connections(self):
+        """Connections open right now."""
+        return self._server.open_connections
 
     @property
     def subscribe_log(self):

@@ -1215,23 +1215,26 @@ struct CloseOnDrop {
     abandoned: Arc<AtomicBool>,
 }
 
+/// Whether an installed connection in `state` is over for good. `Disconnected`
+/// is not: it is the state around the attempts of an automatic reconnect.
+fn has_ended(state: &marketdata_core::websocket::ConnectionState) -> bool {
+    matches!(state, marketdata_core::websocket::ConnectionState::Closed { .. })
+}
+
 impl Drop for CloseOnDrop {
     fn drop(&mut self) {
-        use marketdata_core::websocket::ConnectionState;
-
         let Some(client) = self.client.take() else { return };
-        let ended =
-            matches!(client.state(), ConnectionState::Closed { .. } | ConnectionState::Disconnected);
+        let ended = has_ended(&client.state());
         self.abandoned.store(true, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
-        // Even if it ended: `Disconnected` is also the state just before an
-        // automatic reconnect.
         pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
             let _ = client.disconnect().await;
         });
         if !ended {
-            // Dropped by the garbage collector, or on a runtime thread.
-            // `None`: the interpreter is not there to warn.
+            // Usually on the thread that frees the client, which is attached;
+            // on a runtime thread if an awaitable held the state last.
+            // `None` only if the interpreter is not initialized: an abi3-py38
+            // build does not check whether it is finalizing (#395).
             let _ = Python::try_attach(warn_unclosed);
         }
     }
@@ -1241,16 +1244,26 @@ impl Drop for CloseOnDrop {
 /// deallocator, so an exception being raised is kept, and one the warning
 /// turns into (`-W error`) goes to `sys.unraisablehook`.
 fn warn_unclosed(py: Python<'_>) {
-    let raised = PyErr::take(py);
+    use pyo3::ffi;
+
+    // Not `PyErr::take`, which resumes a Rust panic passing through Python as
+    // `PanicException`: that would unwind out of a `Drop`.
+    let mut raised = [std::ptr::null_mut::<ffi::PyObject>(); 3];
+    let [kind, value, traceback] = &mut raised;
+    // SAFETY: attached to the interpreter; the pointers are valid for writes.
+    unsafe { ffi::PyErr_Fetch(kind, value, traceback) };
+
     let category = py.get_type::<pyo3::exceptions::PyResourceWarning>();
     let message = c"unclosed WebSocket connection: its client was dropped without disconnect_async(); \
         keep a reference to the client, and use `async with` or `await client.disconnect_async()`";
     if let Err(e) = PyErr::warn(py, &category, message, 1) {
         e.write_unraisable(py, None);
     }
-    if let Some(raised) = raised {
-        raised.restore(py);
-    }
+
+    let [kind, value, traceback] = raised;
+    // SAFETY: attached; gives back the references `PyErr_Fetch` handed over.
+    // All null, when nothing was being raised, clears the indicator.
+    unsafe { ffi::PyErr_Restore(kind, value, traceback) };
 }
 
 /// Keeps the program running while a connection made by the blocking
@@ -3165,6 +3178,9 @@ impl StockWebSocketClient {
     /// Called from a callback, it holds up the callbacks until the reconnect
     /// ends.
     ///
+    /// Keep a reference to the client while connected: once it is
+    /// garbage-collected the connection is closed, with a ResourceWarning.
+    ///
     /// Raises:
     ///     MarketDataError: If connection fails
     ///     WebSocketError: Code 2011 if already connected or another connect is
@@ -3667,6 +3683,9 @@ impl FutOptWebSocketClient {
     /// Called from a callback, it holds up the callbacks until the reconnect
     /// ends.
     ///
+    /// Keep a reference to the client while connected: once it is
+    /// garbage-collected the connection is closed, with a ResourceWarning.
+    ///
     /// Raises:
     ///     MarketDataError: If connection fails
     ///     WebSocketError: Code 2011 if already connected or another connect is
@@ -3801,6 +3820,25 @@ pub fn message_to_dict(py: Python<'_>, msg: &marketdata_core::WebSocketMessage) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_closed_connection_has_ended() {
+        use marketdata_core::websocket::{ConnectionConfig, ConnectionState};
+
+        // Around and during an automatic reconnect: dropping the client warns
+        // (#388).
+        assert!(!has_ended(&ConnectionState::Disconnected));
+        assert!(!has_ended(&ConnectionState::Connecting));
+        assert!(!has_ended(&ConnectionState::Authenticating));
+        assert!(!has_ended(&ConnectionState::Connected));
+
+        let auth = marketdata_core::AuthRequest::with_api_key("test-key");
+        let client =
+            marketdata_core::aio::WebSocketClient::new(ConnectionConfig::fugle_stock(auth));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(client.force_close()).unwrap();
+        assert!(has_ended(&client.state()));
+    }
 
     #[test]
     fn test_default_versions_match_core() {

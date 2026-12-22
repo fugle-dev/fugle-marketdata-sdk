@@ -29,10 +29,6 @@ pytestmark = [
 ]
 
 
-def open_connections(srv):
-    return len(srv._server._open_conns)
-
-
 def wait_until(condition):
     deadline = time.monotonic() + TIMEOUT_S
     while not condition():
@@ -68,7 +64,7 @@ async def connect_and_drop(srv, product):
     await client.connect_async()
     await client.subscribe_async(SUBSCRIPTIONS[product])
     await async_wait_until(lambda: calls.data > 0)
-    assert open_connections(srv) == 1
+    assert srv.open_connections == 1
     return calls
 
 
@@ -80,7 +76,7 @@ def unclosed(caught):
 
 
 async def assert_closed_silently(srv, calls):
-    await async_wait_until(lambda: open_connections(srv) == 0)
+    await async_wait_until(lambda: srv.open_connections == 0)
     # A callback already running when the client went may still have counted.
     await asyncio.sleep(0.1)
     delivered = calls.data
@@ -110,12 +106,12 @@ def test_client_dropped_after_its_event_loop_closed(product):
             await client.connect_async()
 
         asyncio.run(main())
-        assert open_connections(srv) == 1
+        assert srv.open_connections == 1
         assert unclosed(caught) == []
 
         kept.clear()
         gc.collect()
-        wait_until(lambda: open_connections(srv) == 0)
+        wait_until(lambda: srv.open_connections == 0)
         assert len(unclosed(caught)) == 1
 
 
@@ -125,7 +121,7 @@ async def test_client_dropped_while_connecting(product):
         warnings.simplefilter("always")
         await make_client(srv, product).connect_async()
         gc.collect()
-        await async_wait_until(lambda: open_connections(srv) == 0)
+        await async_wait_until(lambda: srv.open_connections == 0)
         assert srv.connections_accepted == 1
         assert len(unclosed(caught)) == 1
 
@@ -146,6 +142,24 @@ async def test_dropped_client_does_not_reconnect(product):
         assert len(unclosed(caught)) == 1
 
 
+async def test_client_dropped_as_its_connection_is_lost(product):
+    # As soon as the loss is reported, whether or not the reconnect has been:
+    # with one to follow, the client is unclosed all the same.
+    reconnect = ReconnectConfig(max_attempts=3, initial_delay_ms=500, max_delay_ms=500)
+    with InProcessLoopbackServer() as srv, warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        client = make_client(srv, product, reconnect=reconnect)
+        calls = Calls(client)
+        await client.connect_async()
+        srv.drop_connections()
+        await async_wait_until(lambda: "disconnect" in calls.lifecycle)
+        del client
+        gc.collect()
+        assert len(unclosed(caught)) == 1
+        await asyncio.sleep(1.2)
+        assert srv.connections_accepted == 1
+
+
 async def test_messages_iterator_ends_with_its_client(product):
     with InProcessLoopbackServer(flood=True) as srv, warnings.catch_warnings():
         warnings.simplefilter("ignore", ResourceWarning)
@@ -162,7 +176,7 @@ async def test_messages_iterator_ends_with_its_client(product):
                 pass
 
         await asyncio.wait_for(drain(), TIMEOUT_S)
-        await async_wait_until(lambda: open_connections(srv) == 0)
+        await async_wait_until(lambda: srv.open_connections == 0)
 
 
 @pytest.mark.parametrize("how", ["disconnect_async", "async with", "disconnect", "server close"])
@@ -201,8 +215,21 @@ async def test_warning_leaves_the_exception_being_raised(product):
         del client
         with pytest.raises(KeyError, match="boom"):
             [holder.pop(), {}["boom"]]
-        await async_wait_until(lambda: open_connections(srv) == 0)
+        await async_wait_until(lambda: srv.open_connections == 0)
         assert len(unclosed(caught)) == 1
+
+
+def test_blocking_client_does_not_warn(product):
+    # 2.x code that drops its client gets no new warning.
+    with InProcessLoopbackServer() as srv, warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        client = make_client(srv, product)
+        client.connect()
+        assert srv.open_connections == 1
+        del client
+        gc.collect()
+        wait_until(lambda: srv.open_connections == 0)
+        assert [w for w in caught if issubclass(w.category, ResourceWarning)] == []
 
 
 ERROR_SCRIPT = textwrap.dedent("""
