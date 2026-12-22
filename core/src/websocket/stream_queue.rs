@@ -10,7 +10,9 @@
 //! Messages and events have separate capacities: messages are bounded by
 //! `message_buffer` under [`MessageOverflow::DropNewest`] and
 //! [`MessageOverflow::DropOldest`], events by `event_buffer`. A full message
-//! allowance never costs an event. Each message is queued with the time it
+//! allowance never costs an event, and a full event allowance never costs
+//! one that changes what the consumer knows about the connection
+//! ([`always_queued`], #406). Each message is queued with the time it
 //! arrived, for `message_max_age`.
 //!
 //! Per connection, the lock also guards:
@@ -145,7 +147,8 @@ struct State {
     items: VecDeque<Queued>,
     /// Messages currently in `items`.
     messages: usize,
-    /// Events currently in `items`.
+    /// Events currently in `items`; above the event allowance by the
+    /// [`always_queued`] ones queued while it was full.
     events: usize,
     senders: usize,
     receiver_alive: bool,
@@ -260,6 +263,22 @@ impl Outcome {
     }
 }
 
+/// Whether `event` is queued even when the event allowance is full (#406).
+/// A consumer keeps its connection state from these: without an
+/// `Authenticated` it would hold back the connection's messages, and
+/// without the last `Disconnected` or `ReconnectFailed` it would wait
+/// forever. A connection queues a few at most, each attempt after a backoff,
+/// so they cannot pile up quickly.
+fn always_queued(event: &ConnectionEvent) -> bool {
+    matches!(
+        event,
+        ConnectionEvent::Authenticated { .. }
+            | ConnectionEvent::Unauthenticated { .. }
+            | ConnectionEvent::Disconnected { .. }
+            | ConnectionEvent::ReconnectFailed { .. }
+    )
+}
+
 /// A connection's `Disconnected`, before it is queued.
 struct Disconnect {
     code: Option<u16>,
@@ -327,7 +346,7 @@ impl Drop for StreamSender {
 
 impl StreamSender {
     /// Queue `event`, or drop it (counted in `events_dropped`) if the event
-    /// allowance is full.
+    /// allowance is full and it is not [`always_queued`].
     pub(crate) fn emit(&self, event: ConnectionEvent) {
         let mut state = self.shared.lock();
         let mut outcome = Outcome::default();
@@ -751,7 +770,7 @@ impl StreamSender {
         if !state.receiver_alive {
             return;
         }
-        if state.events >= self.shared.event_capacity {
+        if state.events >= self.shared.event_capacity && !always_queued(&event) {
             state.events_dropped.bump();
             outcome.dropped_event = Some(event);
             return;
@@ -2088,6 +2107,60 @@ mod tests {
                 assert!(dropped > 0, "{label}: the sequence drops");
             }
         }
+    }
+
+    /// The four events a consumer keeps its state from are queued past a
+    /// full event allowance, in order; any other is still dropped (#406).
+    #[test]
+    fn connection_state_events_are_queued_past_a_full_allowance() {
+        let f = fixture(8, 1);
+        let connection = RwLock::new(ConnectionState::Connecting);
+        f.tx.emit(ConnectionEvent::Connecting);
+        f.tx.start_connection();
+        f.tx.unauthenticated("no".into(), serde_json::Value::Null, Vec::new());
+        f.tx.start_connection();
+        f.tx.authenticated(serde_json::Value::Null, Vec::new());
+        f.tx.emit(ConnectionEvent::Connected);
+        f.tx.connection_lost(&connection, None, "lost".into(), DisconnectIntent::Network, true);
+        f.tx.emit(ConnectionEvent::Reconnecting { attempt: 1 });
+        f.tx.reconnect_failed(&connection, None, 1, "gave up".into(), DisconnectIntent::Network);
+        assert_counts_match(&f);
+        assert_eq!(f.events_dropped.load(), 2);
+
+        let items = drain(&f.rx);
+        let names: Vec<&str> = items
+            .iter()
+            .map(|item| item.split([' ', '(']).next().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            names,
+            ["Connecting", "Unauthenticated", "Authenticated", "Disconnected", "ReconnectFailed"],
+            "{items:?}"
+        );
+        assert_counts_match(&f);
+        // Read down to nothing, the allowance is free again.
+        f.tx.emit(ConnectionEvent::Connecting);
+        assert_eq!(drain(&f.rx), strings(&["Connecting"]));
+        assert_eq!(f.events_dropped.load(), 2);
+    }
+
+    /// With the events over their allowance, a `MessagesDropped` that would
+    /// take an evicted message's place is still lost and counted (#406).
+    #[test]
+    fn a_report_is_lost_while_events_are_over_the_allowance() {
+        let f = drop_oldest(1, 1);
+        open(&f.tx);
+        f.tx.emit_disconnected(None, "lost".into(), DisconnectIntent::Network, true);
+        open(&f.tx);
+        let start = Instant::now();
+        f.tx.push_message_at(message(0), start);
+        f.tx.push_message_at(message(1), start);
+        assert_counts_match(&f);
+        assert_eq!((f.messages_dropped.load(), f.events_dropped.load()), (1, 1));
+        let items = drain(&f.rx);
+        assert_eq!(items.len(), 4, "{items:?}");
+        assert_eq!(items[3], "m1");
+        assert_counts_match(&f);
     }
 
     #[test]

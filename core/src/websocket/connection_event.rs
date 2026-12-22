@@ -23,7 +23,13 @@
 //! - At most `event_buffer` (default
 //!   [`DEFAULT_EVENT_BUFFER`](crate::websocket::DEFAULT_EVENT_BUFFER)) unread
 //!   events are held; further events are dropped and counted by
-//!   `events_dropped_total()`. A healthy consumer never approaches the cap.
+//!   `events_dropped_total()`, except
+//!   [`Authenticated`](ConnectionEvent::Authenticated),
+//!   [`Unauthenticated`](ConnectionEvent::Unauthenticated),
+//!   [`Disconnected`](ConnectionEvent::Disconnected) and
+//!   [`ReconnectFailed`](ConnectionEvent::ReconnectFailed): these are what a
+//!   consumer keeps its connection state from, so they are always queued, in
+//!   order (#406). A healthy consumer never approaches the cap.
 //!
 //! Neither ever blocks the network task.
 //!
@@ -128,7 +134,7 @@
 //!    Reports of both kinds can be queued at once (`DropNewest` with a
 //!    `message_max_age`), so they are not read in the order they were made
 //!    and `total` need not grow from one to the next. Within a report,
-//!    `dropped` never exceeds `total`. Like any event a report is lost if
+//!    `dropped` never exceeds `total`. Like most events a report is lost if
 //!    the event allowance is full; `messages_dropped_total()` is the
 //!    authoritative count.
 //! 7. [`ConnectionEvent`] and [`StreamItem`](crate::websocket::StreamItem)

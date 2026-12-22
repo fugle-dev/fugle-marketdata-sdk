@@ -34,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   panic if the call was cancelled. 3.0.0-rc.18 is affected: the crash was seen
   on Linux with Python 3.8 and 3.12, the panic on 3.14 as well. Such a handler
   must still wait for its calls, or cancel them, before it returns (#397).
+- **All languages**: a WebSocket consumer that stopped reading long enough to
+  fill the event queue no longer loses the `authenticated`, rejected
+  credentials, `disconnected` or reconnect-failed event. Losing one could stop
+  all later messages from being delivered, or keep the client from noticing
+  that the connection had ended. Other events are still dropped while the
+  queue is full (#406).
+- **Rust**: subscriptions made before `connect()` are now sent once the first
+  connection is authenticated, by both the sync and async clients. They were
+  accepted but not sent until a reconnect (#407).
 
 ## [3.0.0] - Unreleased
 

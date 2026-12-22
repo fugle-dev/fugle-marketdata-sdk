@@ -15,7 +15,8 @@ use crate::websocket::protocol::{
     frame_unsubscribe, unsubscribe_wire_ids,
 };
 use crate::websocket::sync::owner_thread::{
-    do_auth_handshake, do_blocking_connect, replay_subscriptions, run_supervisor, OwnerShared,
+    do_auth_handshake, do_blocking_connect, queue_subscriptions, report_resubscribe_failures,
+    run_supervisor, OwnerShared,
     WRITE_QUEUE_CAPACITY,
 };
 use crate::websocket::credentials::CredentialsSlot;
@@ -26,7 +27,7 @@ use crate::websocket::{
 };
 use crate::MarketDataError;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::sync::{mpsc, Arc, Mutex, RwLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -49,6 +50,10 @@ pub struct WebSocketClient {
     /// Held for the duration of each `connect()`, so a concurrent one is
     /// refused rather than opening a second connection (#119).
     connect_gate: ConnectGate,
+    /// Held while a subscribe records its rows and reads whether to send
+    /// them, and while `connect()` reads the recorded rows and becomes
+    /// `Connected`: each row is sent by exactly one of the two (#407).
+    handoff: Mutex<()>,
 }
 
 /// Default drain timeout for [`WebSocketClient::disconnect`] when no
@@ -120,6 +125,7 @@ impl WebSocketClient {
             supervisor_handle: Mutex::new(None),
             supervisor_exit_rx: Mutex::new(None),
             connect_gate: ConnectGate::default(),
+            handoff: Mutex::new(()),
         }
     }
 
@@ -210,11 +216,25 @@ impl WebSocketClient {
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures, and code 2011 while already
     /// connected, connecting or reconnecting.
+    ///
+    /// Subscriptions made before the connection was up are sent on it, after
+    /// its `Authenticated`, one frame per channel and modifier. One that
+    /// cannot be sent is reported as an `Error` event, and `connect()` still
+    /// returns `Ok`.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.sync.connect", skip(self))
     )]
     pub fn connect(&self) -> Result<(), MarketDataError> {
+        // A subscription that could not be sent has been reported as an
+        // `Error` event; the connection itself is up.
+        self.open().map(drop)
+    }
+
+    /// [`connect`](Self::connect), with the result of sending the stored
+    /// subscriptions on the new connection as its `Ok` value: the first
+    /// failure, for [`reconnect`](Self::reconnect) to return.
+    fn open(&self) -> Result<Result<(), MarketDataError>, MarketDataError> {
         if self.is_closed() {
             return Err(MarketDataError::ClientClosed);
         }
@@ -267,15 +287,28 @@ impl WebSocketClient {
             }
         };
 
-        // Build the outbound queue + install sender into the shared slot
-        let (write_tx, write_rx) = mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY);
-        *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
-
-        self.set_state(ConnectionState::Connected);
+        // Build the outbound queue, put the stored subscriptions on it
+        // (#407) and install its sender into the shared slot. They are
+        // queued before the slot is shared, on a channel with room for all
+        // of them, so this thread cannot block on a queue nothing drains yet.
+        let (write_rx, failures) = {
+            let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            // Ids a previous connection issued are stale.
+            self.shared.subscriptions.clear_server_ids();
+            let frames = frame_resubscribe(self.shared.subscriptions.get_all());
+            let (write_tx, write_rx) =
+                mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + frames.len());
+            let failures = queue_subscriptions(frames, &write_tx);
+            *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
+            self.set_state(ConnectionState::Connected);
+            (write_rx, failures)
+        };
         crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
         // Before the supervisor reads anything; a new connection may report
         // its own close.
         self.shared.stream.authenticated(data, frames);
+        // After `Authenticated`, as on a reconnect (#174).
+        let replayed = report_resubscribe_failures(&self.shared.stream, failures);
 
         // Spawn supervisor thread + an exit-signal one-shot. The signal
         // lets `shutdown_with_timeout` bound its wait without using
@@ -297,7 +330,7 @@ impl WebSocketClient {
             .lock()
             .expect("supervisor_exit_rx lock poisoned") = Some(exit_rx);
 
-        Ok(())
+        Ok(replayed)
     }
 
     /// Disconnect gracefully with the default drain timeout
@@ -439,6 +472,9 @@ impl WebSocketClient {
 
     /// Subscribe to a stock-domain stream.
     ///
+    /// May be called before `connect()`: the subscription is recorded and
+    /// sent once the connection is up. It is also re-sent after a reconnect.
+    ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
@@ -455,17 +491,16 @@ impl WebSocketClient {
         }
 
         let (json, expanded) = frame_subscribe(sub)?;
-        for entry in expanded {
-            self.shared.subscriptions.subscribe(entry);
-        }
-
-        if self.is_connected() {
+        if self.record(expanded) {
             self.enqueue_write(json)?;
         }
         Ok(())
     }
 
     /// Subscribe to a FutOpt-domain stream.
+    ///
+    /// May be called before `connect()`: the subscription is recorded and
+    /// sent once the connection is up. It is also re-sent after a reconnect.
     ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
@@ -479,14 +514,20 @@ impl WebSocketClient {
         }
 
         let (json, expanded) = frame_subscribe_futopt(sub)?;
-        for entry in expanded {
-            self.shared.subscriptions.subscribe(entry);
-        }
-
-        if self.is_connected() {
+        if self.record(expanded) {
             self.enqueue_write(json)?;
         }
         Ok(())
+    }
+
+    /// Record `rows`. `true` when the caller is to send their frame: the
+    /// client is connected, so no `connect()` will (#407).
+    fn record(&self, rows: Vec<SubscribeRequest>) -> bool {
+        let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+        for row in rows {
+            self.shared.subscriptions.subscribe(row);
+        }
+        self.is_connected()
     }
 
     /// Unsubscribe by server id or local key.
@@ -570,7 +611,9 @@ impl WebSocketClient {
     ///
     /// Mirrors [`Self::messages_dropped_total`] for events. Drop-newest
     /// backpressure: while the event allowance is full, new events are
-    /// discarded rather than blocking the supervisor.
+    /// discarded rather than blocking the supervisor. `Authenticated`,
+    /// `Unauthenticated`, `Disconnected` and `ReconnectFailed` are the
+    /// exception: they are always queued.
     ///
     /// Counter is monotonic and thread-safe (`AtomicU64`).
     #[must_use]
@@ -627,30 +670,8 @@ impl WebSocketClient {
             mgr.reset();
         }
 
-        self.connect()?;
-        self.resubscribe_all()
-    }
-
-    /// Re-send every stored subscription on the connection `connect()` just
-    /// opened, one frame per channel and modifier. Failures are reported per
-    /// frame (see [`replay_subscriptions`]); the first one is returned.
-    fn resubscribe_all(&self) -> Result<(), MarketDataError> {
-        // Server ids from the previous connection are stale.
-        self.shared.subscriptions.clear_server_ids();
-        let sender = {
-            let guard = self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned");
-            guard.clone()
-        };
-        let Some(sender) = sender else {
-            return Err(MarketDataError::ConnectionError {
-                msg: "Not connected".to_string(),
-            });
-        };
-        replay_subscriptions(
-            frame_resubscribe(self.shared.subscriptions.get_all()),
-            &self.shared.stream,
-            &sender,
-        )
+        // `open()` sends the stored subscriptions itself.
+        self.open()?
     }
 
     /// Send an arbitrary WebSocket request frame.

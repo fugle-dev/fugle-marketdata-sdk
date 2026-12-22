@@ -24,7 +24,7 @@ use crate::websocket::{
 };
 use crate::MarketDataError;
 use futures_util::{SinkExt, StreamExt};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::{oneshot, Mutex, Notify};
 use tokio::task::JoinHandle;
@@ -70,7 +70,8 @@ pub struct WebSocketClient {
     messages_dropped: crate::metrics_compat::DropCounter,
     /// Monotonic counter incremented every time a [`ConnectionEvent`] is
     /// dropped because the stream's event allowance was full. Drop-newest
-    /// policy mirrors the message allowance. Exposed via
+    /// policy mirrors the message allowance; the connection state events are
+    /// never dropped (see [`ConnectionConfig::event_buffer`]). Exposed via
     /// [`Self::events_dropped_total`]. Mirrors to the `metrics` recorder
     /// under counter [`crate::metrics_compat::COUNTER_EVENTS_DROPPED`]
     /// when the `metrics` feature is enabled.
@@ -91,6 +92,10 @@ pub struct WebSocketClient {
     /// Held for the duration of each `connect()`, so a concurrent one is
     /// refused rather than opening a second connection (#119).
     connect_gate: ConnectGate,
+    /// Held while a subscribe records its rows and reads whether to send
+    /// them, and while `connect()` reads the recorded rows and becomes
+    /// `Connected`: each row is sent by exactly one of the two (#407).
+    handoff: std::sync::Mutex<()>,
     /// Held by `connect()` from its first shutdown check until it has either
     /// installed the connection or given it up. `disconnect()` and
     /// `force_close()` wait for it after setting `shutdown_requested`, so an
@@ -196,6 +201,7 @@ impl WebSocketClient {
             writer_handle: Arc::new(Mutex::new(None)),
             writer_generation: Arc::default(),
             connect_gate: ConnectGate::default(),
+            handoff: std::sync::Mutex::new(()),
             connecting: Mutex::new(()),
             waiters: Arc::default(),
         }
@@ -233,7 +239,9 @@ impl WebSocketClient {
     /// Mirrors [`Self::messages_dropped_total`] for events. The event
     /// allowance (default 1024) is separate from the message allowance and
     /// uses the same drop-newest policy: when full, new events are
-    /// discarded rather than blocking the producer.
+    /// discarded rather than blocking the producer. `Authenticated`,
+    /// `Unauthenticated`, `Disconnected` and `ReconnectFailed` are the
+    /// exception: they are always queued.
     ///
     /// A non-zero value indicates the consumer of `stream()` /
     /// `stream_receiver()` is too slow or stuck. Event volume is typically
@@ -497,6 +505,11 @@ impl WebSocketClient {
     ///
     /// Use [`reconnect`](Self::reconnect) to replace a live connection.
     ///
+    /// Subscriptions made before the connection was up are sent on it, after
+    /// its `Authenticated`, one frame per channel and modifier. One that
+    /// cannot be sent is reported as an `Error` event, and `connect()` still
+    /// returns `Ok`.
+    ///
     /// # Errors
     ///
     /// Returns error if:
@@ -516,6 +529,16 @@ impl WebSocketClient {
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.connect", skip(self))
     )]
     pub async fn connect(&self) -> Result<(), MarketDataError> {
+        // A subscription that could not be sent has been reported as an
+        // `Error` event; the connection itself is up.
+        self.open().await.map(drop)
+    }
+
+    /// [`connect`](Self::connect), with the result of sending the stored
+    /// subscriptions on the new connection as its `Ok` value: the first
+    /// failure, for [`reconnect`](Self::reconnect) to return. A call that
+    /// waited on someone else's connection sent nothing.
+    async fn open(&self) -> Result<Result<(), MarketDataError>, MarketDataError> {
         // Check if client is closed - cannot reconnect a closed client
         if self.is_closed().await {
             return Err(MarketDataError::ClientClosed);
@@ -535,7 +558,7 @@ impl WebSocketClient {
         // the others (#268).
         if let Some(join) = self.join_dispatch_task().await {
             join?;
-            return self.wait_connected().await;
+            return self.wait_connected().await.map(Ok);
         }
         #[cfg(test)]
         self.waiters.before_claim.reached().await;
@@ -552,7 +575,7 @@ impl WebSocketClient {
             #[cfg(test)]
             self.waiters.claim_released.reached().await;
             join?;
-            return self.wait_connected().await;
+            return self.wait_connected().await.map(Ok);
         }
         // No dispatch task, so no reconnect under way or left to report.
         self.waiters.fresh_connect();
@@ -667,12 +690,16 @@ impl WebSocketClient {
                 // subsequent outbound messages flow through its channel. A
                 // `disconnect()` from here on waits for `connecting`, then
                 // closes this connection as usual.
-                let write_failed = self.start_writer_task(ws_sink).await;
+                let (write_tx, write_failed) = self.start_writer_task(ws_sink).await;
 
-                {
-                    let mut state = write_state(&self.state);
-                    *state = ConnectionState::Connected;
-                }
+                // The stored subscriptions, to send on this connection (#407).
+                let stored = {
+                    let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+                    *write_state(&self.state) = ConnectionState::Connected;
+                    // Ids a previous connection issued are stale.
+                    self.subscriptions.clear_server_ids();
+                    frame_resubscribe(self.subscriptions.get_all())
+                };
                 crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
                 // Before the dispatch task reads anything; a new connection
                 // may report its own close.
@@ -683,7 +710,14 @@ impl WebSocketClient {
                 // (read-site `tokio::time::timeout`); no separate task needed.
                 self.spawn_dispatch_task(ws_read, write_failed).await;
 
-                Ok(())
+                // A `disconnect()` need not wait for the sends below.
+                drop(connecting);
+                // After `Authenticated`, as on a reconnect (#174). Sent once
+                // the dispatch task is running, so dropping this future here
+                // leaves a whole connection. `write_tx` belongs to this
+                // connection: nothing reaches a later one, which the
+                // reconnect loop subscribes itself.
+                Ok(replay_subscriptions(stored, &self.stream, &write_tx).await)
             }
             AuthHandshake::Rejected { message, data, frames } => {
                 {
@@ -1057,6 +1091,10 @@ impl WebSocketClient {
 
     /// Subscribe to a stock streaming channel.
     ///
+    /// May be called before [`connect`](Self::connect): the subscription is
+    /// recorded and sent once the connection is up. It is also re-sent after
+    /// a reconnect.
+    ///
     /// Accepts a [`StockSubscription`](crate::StockSubscription) carrying single or batch symbols and
     /// optional `intraday_odd_lot` modifier. On the wire the request is sent
     /// as one frame (`{channel, symbol, ...}` for single,
@@ -1085,11 +1123,7 @@ impl WebSocketClient {
         // len() for batch). Each row has its own local key for ACK
         // recording. On reconnect the rows fold back into one frame per
         // channel and modifier (see `frame_resubscribe`).
-        for entry in expanded {
-            self.subscriptions.subscribe(entry);
-        }
-
-        if self.is_connected().await {
+        if self.record(expanded) {
             self.enqueue_write(sub_json).await?;
         }
         Ok(())
@@ -1097,7 +1131,8 @@ impl WebSocketClient {
 
     /// Subscribe to a FutOpt streaming channel.
     ///
-    /// Mirror of [`subscribe`](Self::subscribe) for the FutOpt domain. Same
+    /// Mirror of [`subscribe`](Self::subscribe) for the FutOpt domain, and
+    /// like it callable before [`connect`](Self::connect). Same
     /// single/batch semantics; the modifier is `after_hours` instead of
     /// `intraday_odd_lot`.
     ///
@@ -1114,14 +1149,20 @@ impl WebSocketClient {
 
         let (sub_json, expanded) = frame_subscribe_futopt(sub)?;
 
-        for entry in expanded {
-            self.subscriptions.subscribe(entry);
-        }
-
-        if self.is_connected().await {
+        if self.record(expanded) {
             self.enqueue_write(sub_json).await?;
         }
         Ok(())
+    }
+
+    /// Record `rows`. `true` when the caller is to send their frame: the
+    /// client is connected, so no `connect()` will (#407).
+    fn record(&self, rows: Vec<SubscribeRequest>) -> bool {
+        let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+        for row in rows {
+            self.subscriptions.subscribe(row);
+        }
+        matches!(*read_state(&self.state), ConnectionState::Connected)
     }
 
     /// Unsubscribe by server id(s) or local key(s) — accepts single or batch
@@ -1225,36 +1266,8 @@ impl WebSocketClient {
             reconnection.reset();
         }
 
-        // Attempt connection
-        self.connect().await?;
-
-        // Resubscribe all
-        self.resubscribe_all().await?;
-
-        Ok(())
-    }
-
-    /// Internal: Resubscribe all stored subscriptions
-    ///
-    /// From CONTEXT.md: "重連後按原始訂閱順序重新訂閱"
-    /// Subscriptions are re-sent as one frame per channel and modifier. A
-    /// frame that cannot be re-sent is reported as an `Error` event naming
-    /// its key or batch; the rest are still sent and the first failure is
-    /// returned.
-    async fn resubscribe_all(&self) -> Result<(), MarketDataError> {
-        // Old server ids point at a dead connection — clear before replay so
-        // the fresh subscribed acks can overwrite cleanly. Without this,
-        // unsubscribe after reconnect could briefly pick up a zombie id.
-        self.subscriptions.clear_server_ids();
-
-        let sender = { self.write_tx.lock().await.clone() };
-        let Some(sender) = sender else {
-            return Err(MarketDataError::ConnectionError {
-                msg: "Not connected".to_string(),
-            });
-        };
-        replay_subscriptions(frame_resubscribe(self.subscriptions.get_all()), &self.stream, &sender)
-            .await
+        // `open()` sends the stored subscriptions itself.
+        self.open().await?
     }
 
     /// Send a WebSocket request message
@@ -1445,10 +1458,13 @@ impl WebSocketClient {
 
     /// Internal: Install `sink` and spawn the writer task that drains the
     /// outbound channel into it, replacing any previous writer (see
-    /// [`start_writer`]). Returns the receiver of the writer's failed write,
-    /// for the dispatch loop.
-    async fn start_writer_task(&self, sink: WsSink) -> oneshot::Receiver<WriteFailure> {
-        let (_, write_failed) = start_writer(
+    /// [`start_writer`]). Returns the channel's sender, and the receiver of
+    /// the writer's failed write for the dispatch loop.
+    async fn start_writer_task(
+        &self,
+        sink: WsSink,
+    ) -> (tokio_mpsc::Sender<String>, oneshot::Receiver<WriteFailure>) {
+        start_writer(
             sink,
             &self.ws_sink,
             &self.write_tx,
@@ -1458,8 +1474,7 @@ impl WebSocketClient {
             None,
         )
         .await
-        .expect("installed unconditionally");
-        write_failed
+        .expect("installed unconditionally")
     }
 
     /// Internal: Push a JSON string onto the outbound write channel. Returns
@@ -2032,10 +2047,7 @@ mod tests {
         client.stream.emit(ConnectionEvent::Connecting);
         client.stream.emit(ConnectionEvent::Connected);
         assert_eq!(client.events_dropped_total(), 0);
-        client.stream.emit(ConnectionEvent::Authenticated {
-            data: serde_json::Value::Null,
-            frame: String::new(),
-        });
+        client.stream.emit(ConnectionEvent::Reconnecting { attempt: 1 });
         assert_eq!(client.events_dropped_total(), 1);
 
         let items = client.stream_receiver();
