@@ -8,7 +8,7 @@
 //
 // Run: CGO_ENABLED=1 go test -run ProxyEnv -short .
 
-package marketdata_uniffi
+package marketdata
 
 import (
 	"bufio"
