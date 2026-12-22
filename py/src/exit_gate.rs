@@ -78,12 +78,12 @@ impl Origin {
         if let Ok(origin) = ORIGIN.try_with(Self::clone) {
             return origin;
         }
-        let running = CALLBACK.with_borrow_mut(|callback| {
-            callback.as_mut().map(|callback| {
+        let running = CALLBACK.try_with(|callback| {
+            callback.borrow_mut().as_mut().map(|callback| {
                 Arc::clone(callback.running.get_or_insert_with(|| Arc::new(AtomicBool::new(true))))
             })
         });
-        match running {
+        match running.ok().flatten() {
             Some(running) => Self::Callback(running),
             None if EXIT_THREAD.get() == Some(&std::thread::current().id()) => Self::ExitHandler,
             None => Self::Other,
@@ -100,19 +100,21 @@ impl Origin {
     }
 }
 
-/// Marks this thread as running a [`Callback`], until dropped.
+/// Marks this thread as running a [`Callback`], until dropped. Does nothing
+/// on a thread already destroying its thread-locals: [`attach`] can be reached
+/// from a `Drop`, where a panic would abort.
 struct RunningCallback;
 
 impl RunningCallback {
     fn start() -> Self {
-        CALLBACK.set(Some(Callback { running: None }));
+        let _ = CALLBACK.try_with(|callback| callback.replace(Some(Callback { running: None })));
         Self
     }
 }
 
 impl Drop for RunningCallback {
     fn drop(&mut self) {
-        if let Some(Callback { running: Some(running) }) = CALLBACK.take() {
+        if let Ok(Some(Callback { running: Some(running) })) = CALLBACK.try_with(RefCell::take) {
             running.store(false, Ordering::SeqCst);
         }
     }

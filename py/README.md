@@ -552,6 +552,16 @@ last registered handler first:
 
 Register handlers that use a client after importing `fugle_marketdata`.
 
+Once the program is exiting, awaitables complete only for code the exit waits
+for:
+
+- In a daemon thread, `*_async()` calls and `messages()` waits that are still
+  pending, or that start from then on, never complete.
+- A callback can still run one to completion with `asyncio.run()`. Do not hand
+  it to an event loop on another thread and wait for the result there
+  (`asyncio.run_coroutine_threadsafe(..., other_loop).result()`): it never
+  completes, and the callback holds the exit up for the full second.
+
 Both clients also have async versions, which do not block the event loop:
 
 ```python

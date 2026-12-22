@@ -329,11 +329,11 @@ def test_callback_awaiting_the_sdk_finishes_during_exit(call):
         + textwrap.dedent("""
             async def subscribe():
                 # Many, so that some are pending as the SDK's handler runs.
-                end = time.monotonic() + 0.4
+                end = time.monotonic() + 0.2
                 while time.monotonic() < end:
                     await asyncio.gather(*(ws.subscribe_async(SUBSCRIPTION) for _ in range(8)))
             async def disconnect():
-                await ws.disconnect_async()  # the test holds it for 0.3 s
+                await ws.disconnect_async()  # the test holds it for 0.2 s
             def in_callback(msg):
                 global count
                 if msg["event"] != "data" or count:
@@ -355,7 +355,7 @@ def test_callback_awaiting_the_sdk_finishes_during_exit(call):
 
         def release():
             if server.wait_close_held(CHILD_TIMEOUT_S):
-                time.sleep(0.3)
+                time.sleep(0.2)
             server.release_close()
 
         if call == "disconnect":
