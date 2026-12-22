@@ -33,7 +33,8 @@ pub struct Ticker {
     /// Stock name (Chinese)
     pub name: Option<String>,
 
-    /// Stock name (English)
+    /// Stock name (English). Not sent by `intraday/ticker` or
+    /// `intraday/tickers`.
     #[serde(rename = "nameEn")]
     pub name_en: Option<String>,
 
@@ -137,24 +138,24 @@ pub struct Ticker {
     #[serde(rename = "exerciseRatio")]
     pub exercise_ratio: Option<f64>,
 
-    /// Cap price
-    #[serde(rename = "capPrice")]
-    pub cap_price: Option<f64>,
+    /// Upper knock price (warrants only)
+    #[serde(rename = "knockInPrice")]
+    pub knock_in_price: Option<f64>,
 
-    /// Floor price
-    #[serde(rename = "floorPrice")]
-    pub floor_price: Option<f64>,
+    /// Lower knock price (warrants only)
+    #[serde(rename = "knockOutPrice")]
+    pub knock_out_price: Option<f64>,
 
     /// Maturity date
     #[serde(rename = "maturityDate")]
     pub maturity_date: Option<String>,
 
     // === Session times ===
-    /// Open time
+    /// Open time (indices only; the string "undefined" when the source has none)
     #[serde(rename = "openTime")]
     pub open_time: Option<String>,
 
-    /// Close time
+    /// Close time (indices only; the string "undefined" when the source has none)
     #[serde(rename = "closeTime")]
     pub close_time: Option<String>,
 }

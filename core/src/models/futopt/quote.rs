@@ -24,10 +24,10 @@ pub struct FutOptTotalStats {
     /// Total traded value
     #[serde(rename = "tradeValue", default)]
     pub trade_value: Option<f64>,
-    /// Total volume matched at bid price
+    /// Cumulative number of trades matched on the bid side
     #[serde(rename = "totalBidMatch")]
     pub total_bid_match: Option<i64>,
-    /// Total volume matched at ask price
+    /// Cumulative number of trades matched on the ask side
     #[serde(rename = "totalAskMatch")]
     pub total_ask_match: Option<i64>,
     /// Volume traded at the bid
@@ -38,7 +38,7 @@ pub struct FutOptTotalStats {
     pub trade_volume_at_ask: Option<i64>,
     /// Number of transactions
     pub transaction: Option<i64>,
-    /// Timestamp (Unix milliseconds)
+    /// Timestamp (Unix microseconds)
     pub time: Option<i64>,
 }
 
@@ -57,7 +57,7 @@ pub struct FutOptLastTrade {
     /// Trade size
     #[serde(default)]
     pub size: i64,
-    /// Trade timestamp (Unix milliseconds)
+    /// Trade timestamp (Unix microseconds)
     #[serde(default)]
     pub time: i64,
     /// Exchange sequence number for this trade.
@@ -195,7 +195,7 @@ pub struct FutOptQuote {
     #[serde(rename = "openPrice")]
     pub open_price: Option<f64>,
 
-    /// Open time (Unix milliseconds)
+    /// Open time (Unix microseconds)
     #[serde(rename = "openTime")]
     pub open_time: Option<i64>,
 
@@ -203,7 +203,7 @@ pub struct FutOptQuote {
     #[serde(rename = "highPrice")]
     pub high_price: Option<f64>,
 
-    /// High time (Unix milliseconds)
+    /// High time (Unix microseconds)
     #[serde(rename = "highTime")]
     pub high_time: Option<i64>,
 
@@ -211,7 +211,7 @@ pub struct FutOptQuote {
     #[serde(rename = "lowPrice")]
     pub low_price: Option<f64>,
 
-    /// Low time (Unix milliseconds)
+    /// Low time (Unix microseconds)
     #[serde(rename = "lowTime")]
     pub low_time: Option<i64>,
 
@@ -219,7 +219,7 @@ pub struct FutOptQuote {
     #[serde(rename = "closePrice")]
     pub close_price: Option<f64>,
 
-    /// Close time (Unix milliseconds)
+    /// Close time (Unix microseconds)
     #[serde(rename = "closeTime")]
     pub close_time: Option<i64>,
 
@@ -307,7 +307,7 @@ pub struct FutOptQuote {
     /// Exchange sequence number for this quote
     pub serial: Option<i64>,
 
-    /// Last updated timestamp (Unix milliseconds)
+    /// Last updated timestamp (Unix microseconds)
     #[serde(rename = "lastUpdated")]
     pub last_updated: Option<i64>,
 }

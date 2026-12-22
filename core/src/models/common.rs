@@ -99,7 +99,7 @@ pub struct TradeInfo {
     /// Trade size
     pub size: i64,
 
-    /// Trade timestamp (Unix milliseconds)
+    /// Trade timestamp (Unix microseconds)
     pub time: i64,
 
     /// Exchange sequence number, normalised to a string.
@@ -138,6 +138,30 @@ pub struct TotalStats {
 
     /// Timestamp
     pub time: Option<i64>,
+
+    /// Cumulative bid orders (indices only)
+    #[serde(rename = "bidOrders", default)]
+    pub bid_orders: Option<i64>,
+
+    /// Cumulative ask orders (indices only)
+    #[serde(rename = "askOrders", default)]
+    pub ask_orders: Option<i64>,
+
+    /// Cumulative bid volume (indices only)
+    #[serde(rename = "bidVolume", default)]
+    pub bid_volume: Option<i64>,
+
+    /// Cumulative ask volume (indices only)
+    #[serde(rename = "askVolume", default)]
+    pub ask_volume: Option<i64>,
+
+    /// Cumulative number of trades matched on the bid side, when the source provides it
+    #[serde(rename = "totalBidMatch", default)]
+    pub total_bid_match: Option<i64>,
+
+    /// Cumulative number of trades matched on the ask side, when the source provides it
+    #[serde(rename = "totalAskMatch", default)]
+    pub total_ask_match: Option<i64>,
 }
 
 /// Trading halt status
@@ -145,9 +169,10 @@ pub struct TotalStats {
 #[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
 #[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct TradingHalt {
-    /// Whether trading is halted
-    #[serde(rename = "isHalted")]
-    pub is_halted: bool,
+    /// Whether trading is halted (`false` once trading has resumed). `None`
+    /// when the server sends only the time.
+    #[serde(rename = "isHalted", default)]
+    pub is_halted: Option<bool>,
 
     /// Halt timestamp
     pub time: Option<i64>,

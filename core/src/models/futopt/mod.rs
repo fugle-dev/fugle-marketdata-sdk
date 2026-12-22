@@ -22,6 +22,7 @@
 //! ## REST API Models
 //! - [`FutOptQuote`] - Real-time quote data with OHLC, bid/ask, totals
 //! - [`FutOptTicker`] - Contract information with expiration dates
+//! - [`FutOptPriceLimitLevel`] - One step of a multi-level price limit ladder
 //! - [`Product`] - Tradeable product info from products endpoint
 //! - [`ProductsResponse`] - Products endpoint response wrapper
 //!
@@ -83,4 +84,4 @@ pub use quote::{
     FutOptLastTrade, FutOptPriceLevel, FutOptPriceLimits, FutOptQuote, FutOptTotalStats,
     FutOptTradingHalt,
 };
-pub use ticker::FutOptTicker;
+pub use ticker::{FutOptPriceLimitLevel, FutOptTicker};

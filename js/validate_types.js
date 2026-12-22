@@ -24,48 +24,45 @@ if (!API_KEY) {
 // ============================================================================
 
 // From QuoteResponse interface
-const QUOTE_REQUIRED_FIELDS = [
-  'date', 'symbol', 'bids', 'asks',
-  'isLimitDownPrice', 'isLimitUpPrice', 'isLimitDownBid', 'isLimitUpBid',
-  'isLimitDownAsk', 'isLimitUpAsk', 'isLimitDownHalt', 'isLimitUpHalt',
-  'isTrial', 'isDelayedOpen', 'isDelayedClose', 'isContinuous', 'isOpen', 'isClose'
-];
+const QUOTE_REQUIRED_FIELDS = ['date', 'symbol'];
 
 const QUOTE_OPTIONAL_FIELDS = [
-  'type', 'exchange', 'market', 'name',
+  'type', 'exchange', 'market', 'name', 'referencePrice', 'previousClose',
   'openPrice', 'openTime', 'highPrice', 'highTime', 'lowPrice', 'lowTime',
   'closePrice', 'closeTime', 'lastPrice', 'lastSize', 'avgPrice',
-  'change', 'changePercent', 'amplitude',
-  'total', 'lastTrade', 'lastTrial', 'tradingHalt', 'lastUpdated'
+  'change', 'changePercent', 'amplitude', 'bids', 'asks',
+  'total', 'lastTrade', 'lastTrial', 'tradingHalt',
+  'isLimitDownPrice', 'isLimitUpPrice', 'isLimitDownBid', 'isLimitUpBid',
+  'isLimitDownAsk', 'isLimitUpAsk', 'isLimitDownHalt', 'isLimitUpHalt',
+  'isTrial', 'isDelayedOpen', 'isDelayedClose', 'isContinuous', 'isOpen', 'isClose',
+  'serial', 'lastUpdated'
 ];
 
 // From TickerResponse interface
-const TICKER_REQUIRED_FIELDS = [
-  'date', 'symbol',
-  'canDayTrade', 'canBuyDayTrade', 'canBelowFlatMarginShortSell', 'canBelowFlatSBLShortSell',
-  'isAttention', 'isDisposition', 'isUnusuallyRecommended', 'isSpecificAbnormally', 'isNewlyCompiled'
-];
+const TICKER_REQUIRED_FIELDS = ['date', 'symbol'];
 
 const TICKER_OPTIONAL_FIELDS = [
   'type', 'exchange', 'market', 'name', 'nameEn', 'industry', 'securityType',
   'referencePrice', 'limitUpPrice', 'limitDownPrice', 'previousClose',
+  'canDayTrade', 'canBuyDayTrade', 'canBelowFlatMarginShortSell', 'canBelowFlatSBLShortSell',
+  'isAttention', 'isDisposition', 'isUnusuallyRecommended', 'isSpecificAbnormally', 'isNewlyCompiled',
   'matchingInterval', 'securityStatus', 'boardLot', 'tradingCurrency',
   'exercisePrice', 'exercisedVolume', 'cancelledVolume', 'remainingVolume',
-  'exerciseRatio', 'capPrice', 'floorPrice', 'maturityDate',
+  'exerciseRatio', 'knockInPrice', 'knockOutPrice', 'maturityDate',
   'openTime', 'closeTime'
 ];
 
 // From CandlesResponse interface
-const CANDLES_REQUIRED_FIELDS = ['date', 'symbol', 'data'];
-const CANDLES_OPTIONAL_FIELDS = ['type', 'exchange', 'market', 'timeframe'];
+const CANDLES_REQUIRED_FIELDS = ['date', 'symbol'];
+const CANDLES_OPTIONAL_FIELDS = ['type', 'exchange', 'market', 'timeframe', 'data'];
 
 // From TradesResponse interface
 const TRADES_REQUIRED_FIELDS = ['date', 'symbol', 'data'];
 const TRADES_OPTIONAL_FIELDS = ['type', 'exchange', 'market'];
 
 // From VolumesResponse interface
-const VOLUMES_REQUIRED_FIELDS = ['date', 'symbol', 'data'];
-const VOLUMES_OPTIONAL_FIELDS = ['type', 'exchange', 'market'];
+const VOLUMES_REQUIRED_FIELDS = ['date', 'symbol'];
+const VOLUMES_OPTIONAL_FIELDS = ['type', 'exchange', 'market', 'data'];
 
 // ============================================================================
 // Validation Functions
@@ -90,15 +87,10 @@ function warnExtraFields(obj, knownFields, typeName) {
 function validateTotalStats(total) {
   if (!total) return true;
 
-  const requiredFields = ['tradeValue', 'tradeVolume'];
-  const optionalFields = ['tradeVolumeAtBid', 'tradeVolumeAtAsk', 'transaction', 'time'];
-  const allFields = [...requiredFields, ...optionalFields];
-
-  const missing = requiredFields.filter(f => !(f in total));
-  if (missing.length > 0) {
-    console.error(`  FAIL: TotalStats missing required fields: ${missing.join(', ')}`);
-    return false;
-  }
+  const allFields = [
+    'tradeValue', 'tradeVolume', 'tradeVolumeAtBid', 'tradeVolumeAtAsk', 'transaction', 'time',
+    'bidOrders', 'askOrders', 'bidVolume', 'askVolume', 'totalBidMatch', 'totalAskMatch'
+  ];
 
   warnExtraFields(total, allFields, 'TotalStats');
   return true;
@@ -117,7 +109,7 @@ function validatePriceLevel(level, index) {
 }
 
 function validateIntradayCandle(candle, index) {
-  const requiredFields = ['open', 'high', 'low', 'close', 'volume', 'time'];
+  const requiredFields = ['date', 'volume'];
   const missing = requiredFields.filter(f => !(f in candle));
   if (missing.length > 0) {
     console.error(`  FAIL: IntradayCandle[${index}] missing: ${missing.join(', ')}`);
@@ -127,7 +119,7 @@ function validateIntradayCandle(candle, index) {
 }
 
 function validateTrade(trade, index) {
-  const requiredFields = ['price', 'size', 'time'];
+  const requiredFields = ['time'];
   const missing = requiredFields.filter(f => !(f in trade));
   if (missing.length > 0) {
     console.error(`  FAIL: Trade[${index}] missing: ${missing.join(', ')}`);

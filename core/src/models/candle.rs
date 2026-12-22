@@ -7,20 +7,24 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
 #[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct IntradayCandle {
-    /// Open price
-    pub open: f64,
+    /// Open price. The four prices are absent while an index has no price yet.
+    #[serde(default)]
+    pub open: Option<f64>,
 
     /// High price
-    pub high: f64,
+    #[serde(default)]
+    pub high: Option<f64>,
 
     /// Low price
-    pub low: f64,
+    #[serde(default)]
+    pub low: Option<f64>,
 
     /// Close price
-    pub close: f64,
+    #[serde(default)]
+    pub close: Option<f64>,
 
     /// Volume
-    pub volume: i64,
+    pub volume: f64,
 
     /// Average price (VWAP for the candle period)
     pub average: Option<f64>,
@@ -30,34 +34,34 @@ pub struct IntradayCandle {
 }
 
 impl IntradayCandle {
-    /// Check if bullish (close > open)
+    /// Check if bullish (close > open); `false` when either is absent
     pub fn is_bullish(&self) -> bool {
-        self.close > self.open
+        matches!((self.open, self.close), (Some(o), Some(c)) if c > o)
     }
 
-    /// Check if bearish (close < open)
+    /// Check if bearish (close < open); `false` when either is absent
     pub fn is_bearish(&self) -> bool {
-        self.close < self.open
+        matches!((self.open, self.close), (Some(o), Some(c)) if c < o)
     }
 
     /// Get the candle body size
-    pub fn body(&self) -> f64 {
-        (self.close - self.open).abs()
+    pub fn body(&self) -> Option<f64> {
+        Some((self.close? - self.open?).abs())
     }
 
     /// Get the candle range (high - low)
-    pub fn range(&self) -> f64 {
-        self.high - self.low
+    pub fn range(&self) -> Option<f64> {
+        Some(self.high? - self.low?)
     }
 
     /// Get upper wick size
-    pub fn upper_wick(&self) -> f64 {
-        self.high - self.close.max(self.open)
+    pub fn upper_wick(&self) -> Option<f64> {
+        Some(self.high? - self.close?.max(self.open?))
     }
 
     /// Get lower wick size
-    pub fn lower_wick(&self) -> f64 {
-        self.close.min(self.open) - self.low
+    pub fn lower_wick(&self) -> Option<f64> {
+        Some(self.close?.min(self.open?) - self.low?)
     }
 }
 
@@ -220,10 +224,10 @@ mod tests {
             "date": "2024-01-15T09:00:00.000+08:00"
         }"#;
         let candle: IntradayCandle = serde_json::from_str(json).unwrap();
-        assert_eq!(candle.open, 580.0);
-        assert_eq!(candle.close, 583.0);
+        assert_eq!(candle.open, Some(580.0));
+        assert_eq!(candle.close, Some(583.0));
         assert!(candle.is_bullish());
-        assert_eq!(candle.range(), 7.0);
+        assert_eq!(candle.range(), Some(7.0));
     }
 
     #[test]
@@ -290,32 +294,32 @@ mod tests {
     fn test_candle_patterns() {
         // Bullish candle
         let bullish = IntradayCandle {
-            open: 100.0,
-            high: 105.0,
-            low: 99.0,
-            close: 104.0,
-            volume: 1000,
+            open: Some(100.0),
+            high: Some(105.0),
+            low: Some(99.0),
+            close: Some(104.0),
+            volume: 1000.0,
             average: None,
             date: String::new(),
         };
         assert!(bullish.is_bullish());
-        assert_eq!(bullish.body(), 4.0);
-        assert_eq!(bullish.upper_wick(), 1.0);  // 105 - 104
-        assert_eq!(bullish.lower_wick(), 1.0);  // 100 - 99
+        assert_eq!(bullish.body(), Some(4.0));
+        assert_eq!(bullish.upper_wick(), Some(1.0));  // 105 - 104
+        assert_eq!(bullish.lower_wick(), Some(1.0));  // 100 - 99
 
         // Bearish candle
         let bearish = IntradayCandle {
-            open: 104.0,
-            high: 105.0,
-            low: 99.0,
-            close: 100.0,
-            volume: 1000,
+            open: Some(104.0),
+            high: Some(105.0),
+            low: Some(99.0),
+            close: Some(100.0),
+            volume: 1000.0,
             average: None,
             date: String::new(),
         };
         assert!(bearish.is_bearish());
-        assert_eq!(bearish.body(), 4.0);
-        assert_eq!(bearish.upper_wick(), 1.0);  // 105 - 104
-        assert_eq!(bearish.lower_wick(), 1.0);  // 100 - 99
+        assert_eq!(bearish.body(), Some(4.0));
+        assert_eq!(bearish.upper_wick(), Some(1.0));  // 105 - 104
+        assert_eq!(bearish.lower_wick(), Some(1.0));  // 100 - 99
     }
 }

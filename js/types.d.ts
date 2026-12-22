@@ -27,7 +27,7 @@ export interface TradeInfo {
   price: number;
   /** Trade size */
   size: number;
-  /** Trade timestamp (Unix milliseconds) */
+  /** Trade timestamp (Unix microseconds) */
   time: number;
   /**
    * Exchange sequence number. Stock sends a JSON number; futopt sends a
@@ -50,12 +50,24 @@ export interface TotalStats {
   transaction?: number;
   /** Timestamp */
   time?: number;
+  /** Cumulative bid orders (indices only) */
+  bidOrders?: number;
+  /** Cumulative ask orders (indices only) */
+  askOrders?: number;
+  /** Cumulative bid volume (indices only) */
+  bidVolume?: number;
+  /** Cumulative ask volume (indices only) */
+  askVolume?: number;
+  /** Cumulative number of trades matched on the bid side, when the source provides it */
+  totalBidMatch?: number;
+  /** Cumulative number of trades matched on the ask side, when the source provides it */
+  totalAskMatch?: number;
 }
 
 /** Trading halt status */
 export interface TradingHalt {
-  /** Whether trading is halted */
-  isHalted: boolean;
+  /** Whether trading is halted (`false` once resumed); absent when only `time` is sent */
+  isHalted?: boolean;
   /** Halt timestamp */
   time?: number;
 }
@@ -96,19 +108,19 @@ export interface QuoteResponse {
   // OHLC prices with timestamps
   /** Open price */
   openPrice?: number;
-  /** Open time (Unix milliseconds) */
+  /** Open time (Unix microseconds) */
   openTime?: number;
   /** High price */
   highPrice?: number;
-  /** High time (Unix milliseconds) */
+  /** High time (Unix microseconds) */
   highTime?: number;
   /** Low price */
   lowPrice?: number;
-  /** Low time (Unix milliseconds) */
+  /** Low time (Unix microseconds) */
   lowTime?: number;
   /** Close price */
   closePrice?: number;
-  /** Close time (Unix milliseconds) */
+  /** Close time (Unix microseconds) */
   closeTime?: number;
 
   // Current trading info
@@ -118,18 +130,18 @@ export interface QuoteResponse {
   lastSize?: number;
   /** Average price */
   avgPrice?: number;
-  /** Price change from previous close */
+  /** Price change from previous close. The server sends `0` when there is no price data. */
   change?: number;
-  /** Percentage change from previous close */
+  /** Percentage change from previous close. `0` when there is no price data. */
   changePercent?: number;
-  /** Price amplitude */
+  /** Price amplitude. `0` when there is no price data. */
   amplitude?: number;
 
   // Order book
-  /** Bid price levels */
-  bids: PriceLevel[];
-  /** Ask price levels */
-  asks: PriceLevel[];
+  /** Bid price levels. Absent without an order book, and for indices. */
+  bids?: PriceLevel[];
+  /** Ask price levels. Absent without an order book, and for indices. */
+  asks?: PriceLevel[];
 
   // Aggregated stats
   /** Total trading statistics */
@@ -178,9 +190,10 @@ export interface QuoteResponse {
   /**
    * Exchange sequence number for this quote (distinct from
    * `lastTrade.serial`, which numbers trades, not quote updates).
+   * `null` or absent until market data arrives.
    */
-  serial?: number;
-  /** Last updated timestamp (Unix milliseconds) */
+  serial?: number | null;
+  /** Last updated timestamp (Unix microseconds) */
   lastUpdated?: number;
 }
 
@@ -208,7 +221,7 @@ export interface TickerResponse {
   // Stock info
   /** Stock name (Chinese) */
   name?: string;
-  /** Stock name (English) */
+  /** Stock name (English). Not sent by `intraday/ticker` or `intraday/tickers`. */
   nameEn?: string;
   /** Industry category */
   industry?: string;
@@ -269,17 +282,17 @@ export interface TickerResponse {
   remainingVolume?: number;
   /** Exercise ratio */
   exerciseRatio?: number;
-  /** Cap price */
-  capPrice?: number;
-  /** Floor price */
-  floorPrice?: number;
+  /** Upper knock price (warrants only) */
+  knockInPrice?: number;
+  /** Lower knock price (warrants only) */
+  knockOutPrice?: number;
   /** Maturity date */
   maturityDate?: string;
 
   // Session times
-  /** Open time */
+  /** Open time (indices only; the string `"undefined"` when the source has none) */
   openTime?: string;
-  /** Close time */
+  /** Close time (indices only; the string `"undefined"` when the source has none) */
   closeTime?: string;
 }
 
@@ -298,20 +311,30 @@ export interface TickersResponse {
   exchange?: string;
   /** Market */
   market?: string;
+  /** Industry filter, echoed when the request had one */
+  industry?: string;
+  /** `isNormal` filter, echoed when the request had one */
+  isNormal?: boolean;
+  /** `isAttention` filter, echoed when the request had one */
+  isAttention?: boolean;
+  /** `isDisposition` filter, echoed when the request had one */
+  isDisposition?: boolean;
+  /** `isHalted` filter, echoed when the request had one */
+  isHalted?: boolean;
   /** Ticker data */
   data: TickerResponse[];
 }
 
 /** A single intraday candlestick bar */
 export interface IntradayCandle {
-  /** Open price */
-  open: number;
+  /** Open price. The four prices are absent while an index has no price yet. */
+  open?: number;
   /** High price */
-  high: number;
+  high?: number;
   /** Low price */
-  low: number;
+  low?: number;
   /** Close price */
-  close: number;
+  close?: number;
   /** Volume */
   volume: number;
   /** Average price (VWAP for the candle period) */
@@ -338,8 +361,8 @@ export interface CandlesResponse {
   symbol: string;
   /** Timeframe (e.g., "1", "5", "10", "15", "30", "60") */
   timeframe?: string;
-  /** Candle data */
-  data: IntradayCandle[];
+  /** Candle data. Empty array when there are no trades. */
+  data?: IntradayCandle[];
 }
 
 /** A single trade execution */
@@ -348,15 +371,24 @@ export interface Trade {
   bid?: number;
   /** Best ask price at trade time */
   ask?: number;
-  /** Trade price */
-  price: number;
-  /** Trade size (volume) */
-  size: number;
-  /** Trade timestamp (Unix milliseconds) */
+  /** Trade price (index value for indices; absent when an index record has only the traded value) */
+  price?: number;
+  /** Trade size (volume). Not sent for indices. */
+  size?: number;
+  /**
+   * Trade timestamp (Unix microseconds). The server may send an empty object
+   * for an expired trade record, in which case this is missing too.
+   */
   time: number;
-  /** Server-assigned monotonic sequence number (dedup / pagination anchor) */
-  serial?: number;
-  /** Cumulative volume at this trade (session total so far) */
+  /**
+   * Server-assigned monotonic sequence number (dedup / pagination anchor).
+   * May be a number or a zero-padded string (the padding is significant).
+   */
+  serial?: string | number;
+  /**
+   * Cumulative volume at this trade (session total so far). For indices this is
+   * the cumulative traded value. Not sent for trial trades.
+   */
   volume?: number;
 }
 
@@ -408,8 +440,8 @@ export interface VolumesResponse {
   market?: string;
   /** Symbol */
   symbol: string;
-  /** Volume data at each price level */
-  data: VolumeAtPrice[];
+  /** Volume data at each price level. Empty array when there are no trades. */
+  data?: VolumeAtPrice[];
 }
 
 // ============================================================================
@@ -432,8 +464,6 @@ export type FutOptType = 'FUTURE' | 'OPTION';
 export interface FutOptProduct {
   /** Product type (FUTURE/OPTION) */
   type?: string;
-  /** Exchange code */
-  exchange?: string;
   /** Contract symbol */
   symbol: string;
   /** Contract name */
@@ -460,8 +490,8 @@ export interface FutOptProduct {
   underlyingType?: string;
   /** Market close group */
   marketCloseGroup?: number;
-  /** End session */
-  endSession?: number;
+  /** End session, sent as a string (`"0"` or `"1"`) */
+  endSession?: string;
 }
 
 /**
@@ -470,12 +500,12 @@ export interface FutOptProduct {
  * Contains available futures/options contracts.
  */
 export interface ProductsResponse {
-  /** Trading date (YYYY-MM-DD) */
-  date?: string;
+  /** Exchange code (TAIFEX) */
+  exchange?: string;
   /** Product type */
   type?: string;
   /** Trading session */
-  session?: string;
+  session: string;
   /** Contract type filter applied */
   contractType?: string;
   /** Status filter applied */
@@ -503,13 +533,13 @@ export interface FutOptPriceLimits {
  * missing field is not an error.
  */
 export interface FutOptTotalStats {
-  /** Total trade volume */
+  /** Total trade volume. The server sends `0` when there are no trades. */
   tradeVolume?: number;
   /** Total traded value. Absent on FutOpt aggregates. */
   tradeValue?: number;
-  /** Total volume matched at bid price */
+  /** Cumulative number of trades matched on the bid side. `0` when there are no trades. */
   totalBidMatch?: number;
-  /** Total volume matched at ask price */
+  /** Cumulative number of trades matched on the ask side. `0` when there are no trades. */
   totalAskMatch?: number;
   /** Volume traded at the bid */
   tradeVolumeAtBid?: number;
@@ -517,7 +547,7 @@ export interface FutOptTotalStats {
   tradeVolumeAtAsk?: number;
   /** Number of transactions */
   transaction?: number;
-  /** Timestamp (Unix milliseconds) */
+  /** Timestamp (Unix microseconds) */
   time?: number;
 }
 
@@ -556,19 +586,19 @@ export interface FutOptQuoteResponse {
   // OHLC prices with timestamps
   /** Open price */
   openPrice?: number;
-  /** Open time (Unix milliseconds) */
+  /** Open time (Unix microseconds) */
   openTime?: number;
   /** High price */
   highPrice?: number;
-  /** High time (Unix milliseconds) */
+  /** High time (Unix microseconds) */
   highTime?: number;
   /** Low price */
   lowPrice?: number;
-  /** Low time (Unix milliseconds) */
+  /** Low time (Unix microseconds) */
   lowTime?: number;
   /** Close price */
   closePrice?: number;
-  /** Close time (Unix milliseconds) */
+  /** Close time (Unix microseconds) */
   closeTime?: number;
 
   // Current trading info
@@ -578,18 +608,18 @@ export interface FutOptQuoteResponse {
   lastSize?: number;
   /** Average price */
   avgPrice?: number;
-  /** Price change from previous close */
+  /** Price change from previous close. The server sends `0` when there is no price data. */
   change?: number;
-  /** Percentage change from previous close */
+  /** Percentage change from previous close. `0` when there is no price data. */
   changePercent?: number;
-  /** Price amplitude */
+  /** Price amplitude. `0` when there is no price data. */
   amplitude?: number;
 
   // Order book
   /** Bid price levels (best to worst) */
-  bids: PriceLevel[];
+  bids?: PriceLevel[];
   /** Ask price levels (best to worst) */
-  asks: PriceLevel[];
+  asks?: PriceLevel[];
 
   // Aggregated stats
   /** Total trading statistics */
@@ -618,9 +648,9 @@ export interface FutOptQuoteResponse {
   /** Is the session closed */
   isClose?: boolean;
 
-  /** Exchange sequence number for this quote */
-  serial?: number;
-  /** Last updated timestamp (Unix milliseconds) */
+  /** Exchange sequence number for this quote; `null` or absent until market data arrives */
+  serial?: number | null;
+  /** Last updated timestamp (Unix microseconds) */
   lastUpdated?: number;
 }
 
@@ -661,6 +691,38 @@ export interface FutOptTickerResponse {
   isSpread?: boolean;
   /** Flow group for trading */
   flowGroup?: number;
+  /** Market (single-ticker endpoint) */
+  market?: string;
+  /** Contract month (single-ticker endpoint) */
+  contractDate?: string;
+  /** Delivery date (single-ticker endpoint) */
+  settleDate?: string;
+  /** Listing type (single-ticker endpoint) */
+  listType?: string;
+  /** Session open time (ISO 8601) */
+  openDatetime?: string;
+  /** Session close time (ISO 8601) */
+  closeDatetime?: string;
+  /** Limit up price currently in effect */
+  limitUpPrice?: number;
+  /** Limit down price currently in effect */
+  limitDownPrice?: number;
+  /** Limit up level in effect (multi-level products only) */
+  limitUpLevel?: number;
+  /** Limit down level in effect (multi-level products only) */
+  limitDownLevel?: number;
+  /** Price limit ladder (multi-level products only) */
+  priceLimitLevels?: FutOptPriceLimitLevel[];
+}
+
+/** One step of a multi-level price limit ladder. */
+export interface FutOptPriceLimitLevel {
+  /** Level number (1 is the base level) */
+  level: number;
+  /** Limit up price of this level */
+  limitUpPrice?: number;
+  /** Limit down price of this level */
+  limitDownPrice?: number;
 }
 
 /** Tickers response from futopt/intraday/tickers (batch ticker list). */
@@ -670,9 +732,23 @@ export interface FutOptTickersResponse {
   /** Exchange code */
   exchange?: string;
   /** Queried session (REGULAR or AFTERHOURS) */
-  session?: string;
-  /** Ticker data */
-  data: FutOptTickerResponse[];
+  session: string;
+  /** Trading date the list was filtered by (YYYY-MM-DD) */
+  date?: string;
+  /** Product code prefix, echoed when the request had one */
+  product?: string;
+  /** Contract type filter, echoed when the request had one */
+  contractType?: string;
+  /** `isSpread` filter, echoed when the request had one */
+  isSpread?: boolean;
+  /**
+   * Ticker data. Items carry no `exchange` or `date` (both are on the
+   * response), nor the other single-ticker fields omitted here.
+   */
+  data: Omit<
+    FutOptTickerResponse,
+    'exchange' | 'date' | 'market' | 'contractDate' | 'settleDate' | 'listType'
+  >[];
 }
 
 // ============================================================================

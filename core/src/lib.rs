@@ -82,8 +82,9 @@ pub use websocket::StockSubscription;
 
 // Re-export FutOpt types (Phase 5)
 pub use models::futopt::{
-    ContractType, FutOptChannel, FutOptLastTrade, FutOptPriceLevel, FutOptQuote, FutOptSession,
-    FutOptTicker, FutOptTotalStats, FutOptType, OptionRight, Product, ProductsResponse,
+    ContractType, FutOptChannel, FutOptLastTrade, FutOptPriceLevel, FutOptPriceLimitLevel,
+    FutOptQuote, FutOptSession, FutOptTicker, FutOptTotalStats, FutOptType, OptionRight, Product,
+    ProductsResponse,
 };
 pub use websocket::channels::FutOptSubscription;
 

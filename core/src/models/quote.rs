@@ -51,7 +51,7 @@ pub struct Quote {
     #[serde(rename = "openPrice")]
     pub open_price: Option<f64>,
 
-    /// Open time (Unix ms)
+    /// Open time (Unix microseconds)
     #[serde(rename = "openTime")]
     pub open_time: Option<i64>,
 
@@ -59,7 +59,7 @@ pub struct Quote {
     #[serde(rename = "highPrice")]
     pub high_price: Option<f64>,
 
-    /// High time (Unix ms)
+    /// High time (Unix microseconds)
     #[serde(rename = "highTime")]
     pub high_time: Option<i64>,
 
@@ -67,7 +67,7 @@ pub struct Quote {
     #[serde(rename = "lowPrice")]
     pub low_price: Option<f64>,
 
-    /// Low time (Unix ms)
+    /// Low time (Unix microseconds)
     #[serde(rename = "lowTime")]
     pub low_time: Option<i64>,
 
@@ -75,7 +75,7 @@ pub struct Quote {
     #[serde(rename = "closePrice")]
     pub close_price: Option<f64>,
 
-    /// Close time (Unix ms)
+    /// Close time (Unix microseconds)
     #[serde(rename = "closeTime")]
     pub close_time: Option<i64>,
 
@@ -196,7 +196,7 @@ pub struct Quote {
     #[serde(default)]
     pub serial: Option<i64>,
 
-    /// Last updated timestamp (Unix ms)
+    /// Last updated timestamp (Unix microseconds)
     #[serde(rename = "lastUpdated")]
     pub last_updated: Option<i64>,
 }
