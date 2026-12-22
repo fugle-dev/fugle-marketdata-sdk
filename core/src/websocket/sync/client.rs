@@ -212,15 +212,15 @@ impl WebSocketClient {
     /// for an automatic reconnect in progress (#230), this still refuses it
     /// with code 2011.
     ///
-    /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
-    /// validation, or peer-initiated failures, and code 2011 while already
-    /// connected, connecting or reconnecting.
-    ///
     /// Subscriptions made before the connection was up are sent on it, after
     /// its `Authenticated`, one frame per channel and modifier. One that
     /// cannot be sent is reported as an `Error` event, and `connect()` still
     /// returns `Ok`.
+    ///
+    /// # Errors
+    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
+    /// validation, or peer-initiated failures, and code 2011 while already
+    /// connected, connecting or reconnecting.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.sync.connect", skip(self))

@@ -58,6 +58,10 @@ pub(crate) struct ConnectWaiters {
     /// to wait on, once it has released the gate.
     #[cfg(test)]
     pub(crate) claim_released: TestPause,
+    /// Test hook: a `connect()` that installed its connection, before it
+    /// spawns the dispatch task.
+    #[cfg(test)]
+    pub(crate) installed: TestPause,
     /// Test hook: the number of connection attempts the auto-reconnect has
     /// started, counted on the client side (#365).
     #[cfg(test)]

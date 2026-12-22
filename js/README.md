@@ -313,8 +313,10 @@ arrives in their place, as the next event. See
 
 While a listener keeps delivery held up, events can be lost too: the SDK holds
 up to 1024 unread events (connection events, errors and `messagesDropped`
-reports) separately from messages, and drops any beyond that. This takes a
-listener that stays blocked for a long time, since `messagesDropped` is
+reports) separately from messages, and drops any beyond that, except the
+`authenticated`, `unauthenticated` and `disconnect` events and the `error` with
+code 3005 that reports a failed reconnect, which are never dropped. This takes
+a listener that stays blocked for a long time, since `messagesDropped` is
 reported at most once per second.
 
 ### Auth Timeout

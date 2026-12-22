@@ -636,3 +636,86 @@ async fn sync_subscribe_during_connect_is_sent_exactly_once() {
     assert_each_symbol_sent_once(&mut frames).await;
     blocking(move || drop(client)).await;
 }
+
+/// A connection that records frames and drops when told to, then one that
+/// records.
+async fn server_that_records_then_drops_on_notify() -> (
+    common::MockServerHandle,
+    mpsc::UnboundedReceiver<String>,
+    mpsc::UnboundedReceiver<String>,
+    std::sync::Arc<tokio::sync::Notify>,
+) {
+    let (old_tx, old_rx) = mpsc::unbounded_channel();
+    let (new_tx, new_rx) = mpsc::unbounded_channel();
+    let drop_it = std::sync::Arc::new(tokio::sync::Notify::new());
+    let server = common::spawn_sequence(vec![
+        common::AfterAuth::RecordFramesThenDrop {
+            frames: old_tx,
+            notify: std::sync::Arc::clone(&drop_it),
+        },
+        common::AfterAuth::RecordFrames { frames: new_tx },
+    ])
+    .await;
+    (server, old_rx, new_rx, drop_it)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn async_auto_reconnect_after_early_subscribe_sends_once_per_connection() {
+    let (server, mut old, mut new, drop_it) = server_that_records_then_drops_on_notify().await;
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let client = AsyncWebSocketClient::with_reconnection_config(config, quick_reconnect());
+    for sub in early_stock() {
+        client.subscribe(sub).await.expect("subscribe");
+    }
+    client.subscribe_futopt(early_futopt()).await.expect("subscribe futopt");
+    client.connect().await.expect("connect");
+
+    assert_sent_once(&mut old).await;
+    drop_it.notify_one();
+    assert_sent_once(&mut new).await;
+}
+
+#[tokio::test]
+async fn sync_auto_reconnect_after_early_subscribe_sends_once_per_connection() {
+    let (server, mut old, mut new, drop_it) = server_that_records_then_drops_on_notify().await;
+    let url = server.url.clone();
+    let client = blocking(move || {
+        let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+        let client = WebSocketClient::with_reconnection_config(config, quick_reconnect());
+        for sub in early_stock() {
+            client.subscribe(sub).expect("subscribe");
+        }
+        client.subscribe_futopt(early_futopt()).expect("subscribe futopt");
+        client.connect().expect("connect");
+        client
+    })
+    .await;
+
+    assert_sent_once(&mut old).await;
+    drop_it.notify_one();
+    assert_sent_once(&mut new).await;
+    blocking(move || drop(client)).await;
+}
+
+#[tokio::test]
+async fn sync_closing_right_after_connect_reports_no_error() {
+    for force in [false, true] {
+        let (server, _old, _new) = acking_servers().await;
+        let url = server.url.clone();
+        let events = blocking(move || {
+            let client = sync_early_client(&url);
+            client.connect().expect("connect");
+            if force {
+                client.force_close().expect("force_close");
+            } else {
+                client.disconnect().expect("disconnect");
+            }
+            common::EventReceiver::of_sync(&client).try_iter().collect::<Vec<_>>()
+        })
+        .await;
+        assert!(
+            !events.iter().any(|event| matches!(event, ConnectionEvent::Error(_))),
+            "force {force}: {events:?}"
+        );
+    }
+}

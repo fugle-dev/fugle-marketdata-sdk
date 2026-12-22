@@ -3,8 +3,12 @@
 use crate::models::{Channel, SubscribeRequest, WebSocketRequest};
 use crate::websocket::aio::connect_wait::{ConnectWaiters, WakeOnDrop};
 use crate::websocket::aio::dispatch::dispatch_messages;
-use crate::websocket::aio::reconnect::{replay_subscriptions, tls_connector_for, try_reconnect};
-use crate::websocket::aio::writer::{retire_writer, start_writer, WriteFailure, WriterGeneration};
+use crate::websocket::aio::reconnect::{
+    queue_subscriptions, tls_connector_for, try_reconnect,
+};
+use crate::websocket::aio::writer::{
+    retire_writer, start_writer_with, write_queue, WriteFailure, WriterGeneration,
+};
 use crate::websocket::aio::{read_state, write_state, SharedState, WsSink, WsStream};
 use crate::websocket::connect_gate::ConnectGate;
 use crate::websocket::credentials::CredentialsSlot;
@@ -13,6 +17,7 @@ use crate::websocket::liveness::{
     LatencyWaiters,
 };
 use crate::websocket::stream_queue::{QueueReceiver, ReconnectConflictHandle, StreamSender};
+use crate::websocket::sync::owner_thread::report_resubscribe_failures;
 use crate::websocket::protocol::{
     frame_request, AuthHandshake, frame_resubscribe, frame_subscribe, frame_subscribe_futopt,
     frame_unsubscribe, unsubscribe_wire_ids,
@@ -690,34 +695,40 @@ impl WebSocketClient {
                 // subsequent outbound messages flow through its channel. A
                 // `disconnect()` from here on waits for `connecting`, then
                 // closes this connection as usual.
-                let (write_tx, write_failed) = self.start_writer_task(ws_sink).await;
-
-                // The stored subscriptions, to send on this connection (#407).
-                let stored = {
-                    let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-                    *write_state(&self.state) = ConnectionState::Connected;
-                    // Ids a previous connection issued are stale.
-                    self.subscriptions.clear_server_ids();
-                    frame_resubscribe(self.subscriptions.get_all())
-                };
-                crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
-                // Before the dispatch task reads anything; a new connection
-                // may report its own close.
-                self.stream.authenticated(data, frames);
+                // The stored subscriptions go on the channel before the
+                // writer starts and before its sender is shared (#407), so
+                // nothing here waits, and they are written only once
+                // `Authenticated` has been queued, as on a reconnect (#174).
+                let (write_failed, failures) = self
+                    .start_writer_task(ws_sink, || {
+                        let queued = {
+                            let _handoff =
+                                self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+                            // Ids a previous connection issued are stale.
+                            self.subscriptions.clear_server_ids();
+                            let stored = frame_resubscribe(self.subscriptions.get_all());
+                            let (write_tx, write_rx) = write_queue(stored.len());
+                            let failures = queue_subscriptions(stored, &write_tx);
+                            *write_state(&self.state) = ConnectionState::Connected;
+                            (write_tx, write_rx, failures)
+                        };
+                        crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
+                        // Before the dispatch task reads anything; a new
+                        // connection may report its own close.
+                        self.stream.authenticated(data, frames);
+                        queued
+                    })
+                    .await;
+                let replayed = report_resubscribe_failures(&self.stream, failures);
+                #[cfg(test)]
+                self.waiters.installed.reached().await;
 
                 // Spawn dispatch task to handle incoming messages (uses read half).
                 // Liveness detection is wrapped inside dispatch_messages itself
                 // (read-site `tokio::time::timeout`); no separate task needed.
                 self.spawn_dispatch_task(ws_read, write_failed).await;
 
-                // A `disconnect()` need not wait for the sends below.
-                drop(connecting);
-                // After `Authenticated`, as on a reconnect (#174). Sent once
-                // the dispatch task is running, so dropping this future here
-                // leaves a whole connection. `write_tx` belongs to this
-                // connection: nothing reaches a later one, which the
-                // reconnect loop subscribes itself.
-                Ok(replay_subscriptions(stored, &self.stream, &write_tx).await)
+                Ok(replayed)
             }
             AuthHandshake::Rejected { message, data, frames } => {
                 {
@@ -767,6 +778,8 @@ impl WebSocketClient {
     /// sent afterwards follows them. The exception is an automatic reconnect
     /// stopped by [`reconnect`](Self::reconnect): the wait ends when its new
     /// connection is up, which may be before it re-sends the subscriptions.
+    /// A wait on a first `connect()` may likewise end before the
+    /// subscriptions made ahead of it have been sent.
     ///
     /// Any number of callers may wait at once, and dropping the future
     /// cancels only that caller's wait.
@@ -1458,13 +1471,15 @@ impl WebSocketClient {
 
     /// Internal: Install `sink` and spawn the writer task that drains the
     /// outbound channel into it, replacing any previous writer (see
-    /// [`start_writer`]). Returns the channel's sender, and the receiver of
-    /// the writer's failed write for the dispatch loop.
-    async fn start_writer_task(
+    /// [`start_writer_with`], which `queue` is passed to). Returns the
+    /// receiver of the writer's failed write, for the dispatch loop, and
+    /// what `queue` returned.
+    async fn start_writer_task<T>(
         &self,
         sink: WsSink,
-    ) -> (tokio_mpsc::Sender<String>, oneshot::Receiver<WriteFailure>) {
-        start_writer(
+        queue: impl FnOnce() -> (tokio_mpsc::Sender<String>, tokio_mpsc::Receiver<String>, T),
+    ) -> (oneshot::Receiver<WriteFailure>, T) {
+        let (_, write_failed, queued) = start_writer_with(
             sink,
             &self.ws_sink,
             &self.write_tx,
@@ -1472,9 +1487,11 @@ impl WebSocketClient {
             &self.writer_generation,
             self.stream.clone(),
             None,
+            queue,
         )
         .await
-        .expect("installed unconditionally")
+        .expect("installed unconditionally");
+        (write_failed, queued)
     }
 
     /// Internal: Push a JSON string onto the outbound write channel. Returns
@@ -3015,12 +3032,139 @@ mod write_failure_tests {
     async fn deserialize_error_after_the_client_s_close_is_reported_is_not_reported() {
         assert_nothing_follows_the_client_s_close_dropped(Some("not json")).await;
     }
+
+    /// A client with two subscriptions made before `connect()`, against a
+    /// server recording what each connection sends.
+    async fn early_client() -> (Arc<WebSocketClient>, Received) {
+        let (url, received) = recording_server().await;
+        let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+        let client =
+            WebSocketClient::with_reconnection_config(config, ReconnectionConfig::disabled());
+        for channel in [Channel::Trades, Channel::Books] {
+            client
+                .subscribe(StockSubscription::new(channel, "2330"))
+                .await
+                .expect("subscribe");
+        }
+        (Arc::new(client), received)
+    }
+
+    /// `connect()` on its own task, held once its connection is installed.
+    async fn connect_held_installed(
+        client: &Arc<WebSocketClient>,
+    ) -> (JoinHandle<Result<(), MarketDataError>>, oneshot::Sender<()>) {
+        let (reached, resume) = client.waiters.installed.arm();
+        let connecting = Arc::clone(client);
+        let connect = tokio::spawn(async move { connecting.connect().await });
+        timeout(WAIT, reached).await.expect("held in time").expect("held");
+        (connect, resume)
+    }
+
+    /// Wait until `connection` has sent `count` frames.
+    async fn frames_from(received: &Received, connection: usize, count: usize) -> Vec<String> {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let frames = received.lock().unwrap().get(connection).cloned().unwrap_or_default();
+            if frames.len() >= count {
+                return frames;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "got only {frames:?}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// A `disconnect()` or `force_close()` that arrives while a `connect()`
+    /// with stored subscriptions is finishing adds no `Error` (#407).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn closing_as_the_stored_subscriptions_are_sent_reports_no_error() {
+        for force in [false, true] {
+            let (client, _received) = early_client().await;
+            let (connect, resume) = connect_held_installed(&client).await;
+            let closing = Arc::clone(&client);
+            let close = tokio::spawn(async move {
+                if force {
+                    closing.force_close().await
+                } else {
+                    closing.disconnect().await
+                }
+            });
+            while !client.stopping() {
+                tokio::task::yield_now().await;
+            }
+            resume.send(()).expect("connect is held");
+            connect.await.expect("connect task").expect("connect");
+            close.await.expect("close task").expect("close");
+
+            let events: Vec<ConnectionEvent> =
+                std::iter::from_fn(|| client.stream_receiver().try_receive())
+                    .filter_map(|item| match item {
+                        StreamItem::Event(event) => Some(event),
+                        _ => None,
+                    })
+                    .collect();
+            assert!(
+                matches!(
+                    events[..],
+                    [
+                        ConnectionEvent::Connecting,
+                        ConnectionEvent::Connected,
+                        ConnectionEvent::Authenticated { .. },
+                        ConnectionEvent::Disconnected { intent: DisconnectIntent::Client, .. },
+                    ]
+                ),
+                "force {force}: {events:?}"
+            );
+        }
+    }
+
+    /// A `connect()` dropped once the client reads `Connected` has already
+    /// queued every stored subscription (#407).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dropping_connect_once_connected_loses_no_subscription() {
+        let (client, received) = early_client().await;
+        let (connect, _resume) = connect_held_installed(&client).await;
+        connect.abort();
+        assert!(connect.await.expect_err("aborted").is_cancelled());
+
+        assert_eq!(client.state(), ConnectionState::Connected);
+        let frames = frames_from(&received, 0, 2).await;
+        assert!(frames[0].contains("trades") && frames[1].contains("books"), "{frames:?}");
+        client.force_close().await.expect("force_close");
+    }
+
+    /// A `connect()` dropped before that has installed nothing; the next one
+    /// sends every stored subscription (#407).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dropping_connect_before_connected_leaves_them_for_the_next() {
+        let (client, received) = early_client().await;
+        // Holds `connect()` inside the writer's installation.
+        let slot = client.writer_handle.lock().await;
+        let connecting = Arc::clone(&client);
+        let connect = tokio::spawn(async move { connecting.connect().await });
+        timeout(WAIT, async {
+            while client.write_tx.try_lock().is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("connect reaches the writer");
+        connect.abort();
+        assert!(connect.await.expect_err("aborted").is_cancelled());
+        drop(slot);
+        assert_ne!(client.state(), ConnectionState::Connected);
+
+        client.connect().await.expect("connect");
+        let frames = frames_from(&received, 1, 2).await;
+        assert!(frames[0].contains("trades") && frames[1].contains("books"), "{frames:?}");
+        client.force_close().await.expect("force_close");
+    }
 }
 
 /// `disconnect()` during an auto-reconnect stops it promptly (#110).
 #[cfg(test)]
 mod disconnect_during_reconnect_tests {
     use super::*;
+    use crate::websocket::aio::writer::start_writer;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
     use futures_util::{SinkExt, StreamExt};
