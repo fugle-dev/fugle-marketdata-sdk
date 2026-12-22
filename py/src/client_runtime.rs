@@ -45,12 +45,12 @@ pub(crate) fn current_thread_runtime() -> std::io::Result<SharedRuntime> {
     Ok(Arc::new(ClientRuntime(Some(runtime))))
 }
 
-/// A client's runtime, and the connects that are using it.
+/// A client's runtime, and the connects and closes that are using it.
 #[derive(Default)]
 pub(crate) struct RuntimeSlot {
     /// `None` until a connect needs one, and again once nothing does.
     pub(crate) runtime: Option<SharedRuntime>,
-    connecting: usize,
+    holds: usize,
 }
 
 impl RuntimeSlot {
@@ -81,9 +81,9 @@ pub(crate) enum Stored {
     Ended(Arc<WebSocketClient>),
 }
 
-/// Frees a client's runtime, threads and file descriptors, once no connect is
-/// in progress and no connection needs it. Holds neither the client nor its
-/// connection, so a stream reader can keep one.
+/// Frees a client's runtime, threads and file descriptors, once no connect or
+/// close is in progress and no connection needs it. Holds neither the client
+/// nor its connection, so a stream reader can keep one.
 #[derive(Clone)]
 pub(crate) struct IdleRuntime {
     slot: Weak<Mutex<RuntimeSlot>>,
@@ -108,7 +108,7 @@ impl IdleRuntime {
         };
         let (runtime, ended) = {
             let mut slot = lock(&slot);
-            if slot.connecting > 0 {
+            if slot.holds > 0 {
                 return;
             }
             let ended = match (self.stored)() {
@@ -146,25 +146,43 @@ fn close_ended(client: Arc<WebSocketClient>) {
     }
 }
 
-/// A connect's hold on the runtime: it is not freed while one is alive, and
-/// dropping it frees it if the connect left nothing that needs it.
-pub(crate) struct RuntimeLease {
+/// Keeps the runtime, if there is one, from being freed as idle while alive;
+/// dropping it frees the runtime if nothing needs it any more. A close holds
+/// one: the connection it is closing is no longer the client's stored one.
+pub(crate) struct RuntimeHold {
     slot: RuntimeCell,
     idle: IdleRuntime,
+}
+
+impl RuntimeHold {
+    pub(crate) fn new(slot: &RuntimeCell, idle: IdleRuntime) -> Self {
+        lock(slot).holds += 1;
+        Self {
+            slot: Arc::clone(slot),
+            idle,
+        }
+    }
+}
+
+impl Drop for RuntimeHold {
+    fn drop(&mut self) {
+        lock(&self.slot).holds -= 1;
+        self.idle.release();
+    }
+}
+
+/// A connect's hold on the runtime, which it makes if there is none.
+pub(crate) struct RuntimeLease {
+    hold: RuntimeHold,
     runtime: Option<SharedRuntime>,
 }
 
 impl RuntimeLease {
     pub(crate) fn new(slot: &RuntimeCell, idle: IdleRuntime) -> std::io::Result<Self> {
-        let runtime = {
-            let mut slot = lock(slot);
-            let runtime = slot.get_or_create()?;
-            slot.connecting += 1;
-            runtime
-        };
+        let hold = RuntimeHold::new(slot, idle);
+        let runtime = lock(slot).get_or_create()?;
         Ok(Self {
-            slot: Arc::clone(slot),
-            idle,
+            hold,
             runtime: Some(runtime),
         })
     }
@@ -172,7 +190,7 @@ impl RuntimeLease {
     /// The runtime to connect on, taken again from the client: a
     /// `disconnect()` may have taken the one this lease started with.
     pub(crate) fn current(&mut self) -> std::io::Result<SharedRuntime> {
-        let runtime = lock(&self.slot).get_or_create()?;
+        let runtime = lock(&self.hold.slot).get_or_create()?;
         if let Some(previous) = self.runtime.replace(Arc::clone(&runtime)) {
             shut_down_in_background(previous);
         }
@@ -182,8 +200,7 @@ impl RuntimeLease {
 
 impl Drop for RuntimeLease {
     fn drop(&mut self) {
-        lock(&self.slot).connecting -= 1;
-        self.idle.release();
+        // Before the hold, which then frees the client's own reference.
         if let Some(runtime) = self.runtime.take() {
             shut_down_in_background(runtime);
         }

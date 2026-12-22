@@ -38,8 +38,8 @@ use marketdata_core::aio::admission::{admit, Admission, ConnectClaim, ConnectGat
 use crate::callback::CallbackRegistry;
 use crate::errors;
 use crate::client_runtime::{
-    current_thread_runtime, IdleRuntime, RuntimeCell, RuntimeLease, RuntimeSlot, SharedRuntime,
-    Stored,
+    current_thread_runtime, IdleRuntime, RuntimeCell, RuntimeHold, RuntimeLease, RuntimeSlot,
+    SharedRuntime, Stored,
 };
 use crate::exit_gate::{self, future_into_py};
 use crate::handoff::Handoff;
@@ -2348,6 +2348,7 @@ fn disconnect_async_awaitable<'py>(
     closed: Arc<AtomicBool>,
     pending: PendingSlot,
     closing: Closing,
+    hold: RuntimeHold,
 ) -> PyResult<Bound<'py, PyAny>> {
     // Here, not in the task: the task runs on a runtime thread, while a
     // callback awaiting it — with `asyncio.run()`, say — holds its stream
@@ -2363,8 +2364,11 @@ fn disconnect_async_awaitable<'py>(
     // Before this returns, so a `disconnect()` that follows waits for it.
     let (in_flight, earlier) = closing.start();
     let close = close_connection(state_arc, parked_readers, closed, pending, from_callback);
-    exit_gate::spawn(async move {
+    exit_gate::spawn(&awaitable, async move {
         let result = close.await;
+        // A connection made by `connect()` runs on the client's runtime, which
+        // a connect that fails meanwhile is not to free.
+        drop(hold);
         // A close that found nothing to do still returns only once the one
         // that did has.
         if !from_callback && !earlier.is_empty() {
@@ -2375,7 +2379,7 @@ fn disconnect_async_awaitable<'py>(
         }
         drop(in_flight);
         let _ = done.send(result);
-    });
+    })?;
     Ok(awaitable)
 }
 
@@ -3602,6 +3606,7 @@ impl StockWebSocketClient {
             Arc::clone(&self.closed),
             Arc::clone(&self.pending),
             self.closing.clone(),
+            RuntimeHold::new(&self.runtime, self.idle_runtime()),
         )
     }
 
@@ -4136,6 +4141,7 @@ impl FutOptWebSocketClient {
             Arc::clone(&self.closed),
             Arc::clone(&self.pending),
             self.closing.clone(),
+            RuntimeHold::new(&self.runtime, self.idle_runtime()),
         )
     }
 

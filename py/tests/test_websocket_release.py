@@ -4,12 +4,14 @@ descriptor.
 
 Each script runs in a child process against a loopback server in this one.
 """
+import asyncio
 import os
 import textwrap
 import time
 
 import pytest
 
+from fugle_marketdata import MarketDataError, ReconnectConfig, WebSocketClient
 from tests.test_websocket_keepalive import SUBSCRIPTIONS, Child, assert_clean_exit
 from tests.ws_loopback import InProcessLoopbackServer
 
@@ -102,10 +104,10 @@ CANCELLED = script("""
 def test_cancelled_disconnect_async_still_closes(monkeypatch, product, after, then):
     monkeypatch.setenv("CANCEL_AFTER", str(after))
     with InProcessLoopbackServer() as srv:
+        srv.hold_next_close()
         child = Child(srv.url, product, then, "off", script=CANCELLED)
         try:
             child.wait_line("connected")
-            srv.hold_next_close()
             child.wait_line("cancelled")
             child.proc.wait(20)
             assert_clean_exit(child)
@@ -119,6 +121,36 @@ def test_cancelled_disconnect_async_still_closes(monkeypatch, product, after, th
         finally:
             srv.release_close()
             child.kill()
+
+
+@pytest.mark.parametrize("product", ["stock", "futopt"])
+def test_failed_connect_does_not_cut_a_close_short(product):
+    """The close runs on the runtime ``connect()`` made, which a later connect
+    that fails must leave alone."""
+    with InProcessLoopbackServer() as srv:
+        client = WebSocketClient(
+            api_key="test-key", base_url=srv.url, reconnect=ReconnectConfig.disabled()
+        )
+        ws = getattr(client, product)
+        ws.connect()
+        srv.hold_next_close()
+
+        async def main():
+            closing = ws.disconnect_async()
+            try:
+                assert await asyncio.get_running_loop().run_in_executor(
+                    None, srv.wait_close_held, 10
+                )
+                srv.refuse_connections()
+                with pytest.raises(MarketDataError):
+                    await ws.connect_async()
+                await asyncio.sleep(0.5)
+                assert not closing.done()
+            finally:
+                srv.release_close()
+                await closing
+
+        asyncio.run(main())
 
 
 FREED_ON_A_RUNTIME_THREAD = script("""
