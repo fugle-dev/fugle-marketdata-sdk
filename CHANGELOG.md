@@ -7,68 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Breaking
-
-- **`stock.intraday.tickers` no longer takes `symbol`** (#368): it is not in
-  the public API. Removed from core (`TickersRequestBuilder::symbol`), Python
-  (`symbol=`), JS (`RestStockIntradayTickersParams.symbol`), UniFFI
-  (`StockTickersParams.symbol`, and with it Go, Java and C++) and C#
-  (`TickersRequest.Symbol`). Passing it as a JS object key or a Python
-  keyword is now refused as an unknown parameter.
-- **C#: `MarketType.PSB` is removed** (#368). The market no longer exists
-  (merged into the emerging stock board); use `MarketType.ESB`.
-- **JS types: `SnapshotMarket` no longer includes `'PSB'` and `SnapshotType`
-  no longer includes `'ALL'`** (#368). TypeScript callers passing these
-  literals get a type error.
-
-### Fixed
-
-- **Snapshot `type` lists only `ALLBUT0999` and `COMMONSTOCK`** (#368). The
-  JS `SnapshotType` and the Python, UniFFI, C# and core docs also listed
-  `ALL`, which is not in the public documentation. `PSB` is gone from the
-  documented `market` values in every language.
-- **Stock intraday candles accept `timeframe` `3`** (#368): JS
-  `RestStockIntradayCandlesParams.timeframe` (new `StockIntradayTimeframe`)
-  and C# `IntradayTimeFrame.ThreeMin`. Futopt intraday candles are
-  unchanged.
-- **`js/README.md`: the TLS example's `RestClient` used
-  `baseUrl: 'wss://192.0.2.1/v1.0'`**, a WebSocket URL with a version
-  segment, which throws when copied (#377). It is now `https://192.0.2.1`.
-  Both READMEs now state the `base_url` / `baseUrl` rule for REST and
-  WebSocket, and MIGRATION.md gains
-  [§22](MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10)
-  for code written for Python 2.4 / Node 1.4, whose `base_url` included
-  `/v1.0`.
-
-### Changed
-
-- **The release pipeline can publish stable versions** (#350). Release
-  candidates are published exactly as before (npm `next`, pip needs
-  `--pre`), and no version changes. `X.Y.Z` is now accepted next to
-  `X.Y.Z-rc.N` by `scripts/release-versions.py` (`bump`, `resolve`, and
-  `require-releasable`, which replaces `require-rc`) and by the npm, NuGet,
-  Go and Java publish guards; alpha and beta versions are still refused, and
-  `bump` refuses a version lower than the current one. npm requires
-  release candidates on `next` and stable versions on `latest`. Verify
-  Release checks the npm dist-tag that `resolve` names, and what a plain
-  `pip install fugle-marketdata` resolves to. `docs/RELEASING.md` describes
-  a stable release, its stable-path rehearsal and how to roll one back.
-
-### Internal
-
-- CI: `smoke-real-api.yml`, started by hand, installs the Python, Node.js, C#
-  and Go packages from their registries and runs one REST and one WebSocket
-  check each against the real API with the `FUGLE_API_KEY` secret; the run
-  summary goes into the release PR (#353). The key is a secret of the `smoke`
-  environment, which only `main` can use; `java.yml` no longer runs the Java
-  integration tests with it. `test.yml`, which overlapped `ci.yml` and had
-  been failing, is removed (#346).
-- Release: the pull requests a GitHub Release lists start at the previous
-  published Release (#356). Left to GitHub, rc.2 to rc.7 started from rc.1
-  and rc.8 to rc.16 from rc.7, so rc.15 listed every pull request since
-  rc.7. `scripts/previous-release-tag.py` picks the tag; the rehearsal
-  summary shows the range.
-
 ## [Bindings 3.0.0 / uniffi 1.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
@@ -139,6 +77,89 @@ queue options and [error codes](docs/errors.md).
 
 Code written against a 0.x pre-release: the **Breaking** sections under
 [Unreleased] and in the entries below list every change since.
+
+## [Bindings 3.0.0-rc.17 / core 0.9.0-rc.14 / uniffi 0.2.0-rc.15] - 2026-12-22
+
+### Breaking
+
+- **`stock.intraday.tickers` no longer takes `symbol`** (#368): it is not in
+  the public API. Removed from core (`TickersRequestBuilder::symbol`), Python
+  (`symbol=`), JS (`RestStockIntradayTickersParams.symbol`), UniFFI
+  (`StockTickersParams.symbol`, and with it Go, Java and C++) and C#
+  (`TickersRequest.Symbol`). Passing it as a JS object key or a Python
+  keyword is now refused as an unknown parameter.
+- **C#: `MarketType.PSB` is removed** (#368). The market no longer exists
+  (merged into the emerging stock board); use `MarketType.ESB`.
+- **JS types: `SnapshotMarket` no longer includes `'PSB'` and `SnapshotType`
+  no longer includes `'ALL'`** (#368). TypeScript callers passing these
+  literals get a type error.
+
+### Fixed
+
+- **Snapshot `type` lists only `ALLBUT0999` and `COMMONSTOCK`** (#368). The
+  JS `SnapshotType` and the Python, UniFFI, C# and core docs also listed
+  `ALL`, which is not in the public documentation. `PSB` is gone from the
+  documented `market` values in every language.
+- **Stock intraday candles accept `timeframe` `3`** (#368): JS
+  `RestStockIntradayCandlesParams.timeframe` (new `StockIntradayTimeframe`)
+  and C# `IntradayTimeFrame.ThreeMin`. Futopt intraday candles are
+  unchanged.
+- **`js/README.md`: the TLS example's `RestClient` used
+  `baseUrl: 'wss://192.0.2.1/v1.0'`**, a WebSocket URL with a version
+  segment, which throws when copied (#377). It is now `https://192.0.2.1`.
+  Both READMEs now state the `base_url` / `baseUrl` rule for REST and
+  WebSocket, and MIGRATION.md gains
+  [§22](MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10)
+  for code written for Python 2.4 / Node 1.4, whose `base_url` included
+  `/v1.0`.
+
+### Changed
+
+- **The release pipeline can publish stable versions** (#350). Release
+  candidates are published exactly as before (npm `next`, pip needs
+  `--pre`). `X.Y.Z` is now accepted next to
+  `X.Y.Z-rc.N` by `scripts/release-versions.py` (`bump`, `resolve`, and
+  `require-releasable`, which replaces `require-rc`) and by the npm, NuGet,
+  Go and Java publish guards; alpha and beta versions are still refused, and
+  `bump` refuses a version lower than the current one. npm requires
+  release candidates on `next` and stable versions on `latest`. Verify
+  Release checks the npm dist-tag that `resolve` names, and what a plain
+  `pip install fugle-marketdata` resolves to. `docs/RELEASING.md` describes
+  a stable release, its stable-path rehearsal and how to roll one back.
+
+### Documentation
+
+- **Documentation, code comments and examples cite only public information**
+  (#373): what the SDK itself does, or the public Fugle documentation
+  (developer.fugle.tw). Custom `base_url` examples use `example.com`, and
+  `--url` in `js/ws_stream.js` takes a URL without the version segment, as the
+  SDK does since 0.8.0. `scripts/check-public-info.py` checks this in CI.
+  Older entries in this file are reworded; what they record is unchanged.
+
+### Internal
+
+- CI: `smoke-real-api.yml`, started by hand, installs the Python, Node.js, C#
+  and Go packages from their registries and runs one REST and one WebSocket
+  check each against the real API with the `FUGLE_API_KEY` secret; the run
+  summary goes into the release PR (#353). The key is a secret of the `smoke`
+  environment, which only `main` can use; `java.yml` no longer runs the Java
+  integration tests with it. `test.yml`, which overlapped `ci.yml` and had
+  been failing, is removed (#346).
+- Release: the pull requests a GitHub Release lists start at the previous
+  published Release (#356). Left to GitHub, rc.2 to rc.7 started from rc.1
+  and rc.8 to rc.16 from rc.7, so rc.15 listed every pull request since
+  rc.7. `scripts/previous-release-tag.py` picks the tag; the rehearsal
+  summary shows the range.
+- CI: the `Node.js binding` job builds with Node 22 and then runs the unit
+  tests on Node 18 and 20 as well as 22 (#375), covering the oldest version
+  `engines` allows (`>= 18`).
+- Release: the two macOS targets of each build are built in one job instead of
+  two (#367), so a release queues for 5 macOS runners rather than 10. The
+  artifacts and their names are unchanged.
+- Tests: the check that `disconnect()` stops reconnecting counts the client's
+  connection attempts instead of the connections the test server accepted,
+  which could be counted late on a busy runner (#371). The SDK's behavior is
+  unchanged.
 
 ## [Bindings 3.0.0-rc.16 / core 0.9.0-rc.13 / uniffi 0.2.0-rc.14] - 2026-12-22
 
