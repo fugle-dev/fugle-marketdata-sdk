@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using FugleMarketData;
 using FugleMarketData.QueryModels.Stock.Ownership;
 using SortType = FugleMarketData.QueryModels.Stock.History.SortType;
 
