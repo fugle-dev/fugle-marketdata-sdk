@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rust**: subscriptions made before `connect()` are now sent once the first
   connection is authenticated, by both the sync and async clients. They were
   accepted but not sent until a reconnect (#407).
+- **Python, C#, Go, Java, C++**: subscribing from the `authenticated`
+  callback (`OnAuthenticated` and its counterparts) no longer fails now and
+  then with "Not connected" although the connection is up. The callback for a
+  new connection now runs once the client holds that connection, so the other
+  calls that need it work there too. This works in Python `fugle-marketdata`
+  2.x and failed intermittently in the 3.0.0 release candidates (#405).
 
 ## [3.0.0] - Unreleased
 

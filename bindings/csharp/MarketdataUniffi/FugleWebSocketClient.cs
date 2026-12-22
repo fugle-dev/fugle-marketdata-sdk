@@ -56,7 +56,8 @@ namespace FugleMarketData
         void OnConnected();
 
         /// <summary>
-        /// Called when the server accepts the credentials.
+        /// Called when the server accepts the credentials. The connection is
+        /// ready: subscribing from here works.
         /// </summary>
         /// <param name="dataJson">The <c>data</c> member of the server's frame as JSON, or null when absent</param>
         void OnAuthenticated(string? dataJson);

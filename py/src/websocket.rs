@@ -27,9 +27,10 @@
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3::{PyTraverseError, PyVisit};
+use std::convert::Infallible;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use marketdata_core::aio::admission::{admit, Admission, ConnectClaim, ConnectGate, Delivered, StoredConnection};
@@ -1604,6 +1605,20 @@ fn handoff_capacity(config: &marketdata_core::ConnectionConfig) -> Option<usize>
     }
 }
 
+/// Held by a `connect()` until it has stored its connection or given it up;
+/// dropping it lets the stream reader hand `authenticated` to the callbacks,
+/// so those find the connection (#405). Nothing is ever sent: however the
+/// connect is left, a cancellation or a panic included, the drop releases.
+/// Drop it before anything that waits for the reader.
+type ReleaseAuthenticated = mpsc::Sender<Infallible>;
+
+/// The stream reader's end of a [`ReleaseAuthenticated`].
+type AuthenticatedReleased = mpsc::Receiver<Infallible>;
+
+fn hold_authenticated() -> (ReleaseAuthenticated, AuthenticatedReleased) {
+    mpsc::channel()
+}
+
 /// Start the thread that forwards a connection's core stream — its events
 /// and messages, in the order core produced them (#68) — to the callbacks.
 ///
@@ -1622,6 +1637,10 @@ fn handoff_capacity(config: &marketdata_core::ConnectionConfig) -> Option<usize>
 /// iterator. A message in flight while `off()` removes the last callback may
 /// reach neither. Once `abandoned` is set no callback runs; iterators still
 /// get the messages left. Nor does one run once the program is exiting (#395).
+///
+/// The first `Authenticated` waits, without the GIL, for `released`: the
+/// `connect()` that started this thread has stored the connection by then, or
+/// given it up (#405). Later ones, of reconnects, do not wait.
 fn spawn_stream_reader(
     name: &str,
     stream: Arc<marketdata_core::StreamReceiver>,
@@ -1633,6 +1652,7 @@ fn spawn_stream_reader(
     keepalive: Option<KeepaliveSignal>,
     abandoned: Arc<AtomicBool>,
     test_panic: Option<String>,
+    released: AuthenticatedReleased,
 ) -> PyResult<std::thread::JoinHandle<()>> {
     use crate::callback::EventType;
     use marketdata_core::websocket::{ConnectionEvent, StreamItem};
@@ -1646,6 +1666,7 @@ fn spawn_stream_reader(
             let handling = std::cell::Cell::new("event");
             let run = || {
                 let mut authenticated = false;
+                let mut released = Some(released);
                 while let Ok(item) = stream.receive() {
                     match item {
                         StreamItem::Event(event) => {
@@ -1658,6 +1679,12 @@ fn spawn_stream_reader(
                                 _ => {}
                             }
                             delivered.observe(&event);
+                            if matches!(event, ConnectionEvent::Authenticated { .. }) {
+                                if let Some(released) = released.take() {
+                                    // Only ever the sender's drop.
+                                    let _ = released.recv();
+                                }
+                            }
                             if abandoned.load(Ordering::SeqCst) {
                                 continue;
                             }
@@ -1772,6 +1799,19 @@ fn inject_test_panic(site: Option<&str>, here: &str) {
 #[cfg(not(debug_assertions))]
 #[inline(always)]
 fn inject_test_panic(_site: Option<&str>, _here: &str) {}
+
+/// Sleep if the test asked for it at `here`, to widen a race window
+/// (`ws_slow_settle`: core has connected, the connection is not stored yet).
+#[cfg(debug_assertions)]
+fn inject_test_delay(site: Option<&str>, here: &str) {
+    if site == Some(here) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[inline(always)]
+fn inject_test_delay(_site: Option<&str>, _here: &str) {}
 
 /// Map one core connection event onto the Python callback it stands for.
 fn forward_event(
@@ -2030,6 +2070,7 @@ impl AsyncConnect {
         let stop = Arc::new(AtomicBool::new(false));
         let abandoned = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
+        let (release_authenticated, released) = hold_authenticated();
         let reader_thread = spawn_stream_reader(
             reader_name,
             ws_client.stream_receiver(),
@@ -2041,7 +2082,8 @@ impl AsyncConnect {
             // The event loop decides how long the program runs (#383).
             None,
             Arc::clone(&abandoned),
-            test_panic,
+            test_panic.clone(),
+            released,
         )?;
 
         // From here a `disconnect()` aborts this connect (#143).
@@ -2055,6 +2097,7 @@ impl AsyncConnect {
 
         // Connect without holding GIL
         let result = ws_client.connect().await;
+        inject_test_delay(test_panic.as_deref(), "ws_slow_settle");
         let outcome = settle_connect(
             &pending,
             &state,
@@ -2075,6 +2118,8 @@ impl AsyncConnect {
                 }),
             },
         )?;
+        // Stored or given up; before the join below (#405).
+        drop(release_authenticated);
         match outcome {
             ConnectOutcome::Installed(lost_keepalive) => {
                 // No keepalive of its own to wait for (#383).
@@ -2503,6 +2548,7 @@ impl ProductClient {
         // Given to the reader before the connect: should the connection end
         // before its thread starts, that thread returns at once (#383).
         let keepalive = KeepaliveSignal::default();
+        let (release_authenticated, released) = hold_authenticated();
         let reader_thread = spawn_stream_reader(
             self.product.reader_name,
             ws_client.stream_receiver(),
@@ -2513,7 +2559,8 @@ impl ProductClient {
             Arc::clone(&self.last_disconnect),
             Some(keepalive.clone()),
             Arc::default(),
-            test_panic,
+            test_panic.clone(),
+            released,
         )?;
 
         let runtime = self.runtime.lock().map_err(lock_err)?.clone().ok_or_else(|| {
@@ -2531,6 +2578,7 @@ impl ProductClient {
         // from a server that needs this interpreter to run (#39).
         let (ws_client, result) = py.detach(move || {
             let result = runtime.block_on(ws_client.connect());
+            inject_test_delay(test_panic.as_deref(), "ws_slow_settle");
             (ws_client, result)
         });
 
@@ -2550,6 +2598,8 @@ impl ProductClient {
                 close_on_drop: None,
             },
         )?;
+        // Stored or given up; before the join below (#405).
+        drop(release_authenticated);
         match outcome {
             ConnectOutcome::Installed(lost_keepalive) => {
                 // The lost connection's keepalive goes only once this one's

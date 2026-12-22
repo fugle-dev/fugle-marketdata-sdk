@@ -319,8 +319,8 @@ def test_readers_disconnecting_from_callbacks_do_not_wait_for_each_other(
     # The lost connection's reader connects again from its `disconnect`
     # callback, then disconnects. The new connection's reader disconnects from
     # its `connect` callback — during the handshake, so it aborts that
-    # connect — or from `authenticated`, before or after the connect installs
-    # the connection.
+    # connect — or from `authenticated`, once the connect has installed the
+    # connection (#405).
     ws = product_ws(server.url, product)
     lock = threading.Lock()
     calls = {"disconnect": 0, new_reader_event: 0}
