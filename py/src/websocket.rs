@@ -50,6 +50,39 @@ use crate::handoff::Handoff;
 // breaking either form.
 // ---------------------------------------------------------------------------
 
+/// The value given under a parameter's name or under its 2.x name (#415);
+/// `TypeError` if both are.
+fn either_name<T>(
+    method: &str,
+    name: &str,
+    value: Option<T>,
+    legacy_name: &str,
+    legacy: Option<T>,
+) -> PyResult<Option<T>> {
+    if value.is_some() && legacy.is_some() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "{method}(): '{legacy_name}' and '{name}' are the same argument; give one"
+        )));
+    }
+    Ok(value.or(legacy))
+}
+
+/// [`either_name`] for a required argument, with the error Python raises for
+/// a missing one.
+fn required_either_name<T>(
+    method: &str,
+    name: &str,
+    value: Option<T>,
+    legacy_name: &str,
+    legacy: Option<T>,
+) -> PyResult<T> {
+    either_name(method, name, value, legacy_name, legacy)?.ok_or_else(|| {
+        pyo3::exceptions::PyTypeError::new_err(format!(
+            "{method}() missing 1 required positional argument: '{name}'"
+        ))
+    })
+}
+
 /// Resolve `(symbol, symbols)` kwargs into a non-empty `Vec<String>`. `call`
 /// names the method in error messages.
 fn resolve_symbol_args(
@@ -1619,6 +1652,36 @@ fn hold_authenticated() -> (ReleaseAuthenticated, AuthenticatedReleased) {
     mpsc::channel()
 }
 
+/// Held by the stream reader until the callbacks of the first `authenticated`
+/// have returned and the server's `authenticated` message has been delivered;
+/// dropping it lets the blocking `connect()` return, as 2.x did (#415).
+/// Nothing is ever sent: a reader that ends or panics drops it too.
+type AuthenticatedDelivered = mpsc::Sender<Infallible>;
+
+/// The blocking `connect()`'s end of an [`AuthenticatedDelivered`].
+type AwaitAuthenticated = mpsc::Receiver<Infallible>;
+
+/// How often a `connect()` waiting for `authenticated` handles signals.
+const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Wait, without the GIL, until the reader drops its [`AuthenticatedDelivered`].
+///
+/// Hold no lock or connect claim here: the callbacks waited for may call
+/// `disconnect()` or `connect()`. A `disconnect()` elsewhere needs no
+/// signal of its own, since the reader goes on once the running callback
+/// returns. A `connect()` from a callback does not wait for itself: the
+/// reader waited for is the new connection's.
+fn wait_for_authenticated(py: Python<'_>, mut delivered: AwaitAuthenticated) -> PyResult<()> {
+    loop {
+        let (waited, back) = py.detach(move || (delivered.recv_timeout(SIGNAL_INTERVAL), delivered));
+        match waited {
+            Err(mpsc::RecvTimeoutError::Timeout) => py.check_signals()?,
+            _ => return Ok(()),
+        }
+        delivered = back;
+    }
+}
+
 /// Start the thread that forwards a connection's core stream — its events
 /// and messages, in the order core produced them (#68) — to the callbacks.
 ///
@@ -1640,7 +1703,8 @@ fn hold_authenticated() -> (ReleaseAuthenticated, AuthenticatedReleased) {
 ///
 /// The first `Authenticated` waits, without the GIL, for `released`: the
 /// `connect()` that started this thread has stored the connection by then, or
-/// given it up (#405). Later ones, of reconnects, do not wait.
+/// given it up (#405). Later ones, of reconnects, do not wait. `delivered_first`
+/// is dropped once that first one and its message are delivered (#415).
 fn spawn_stream_reader(
     name: &str,
     stream: Arc<marketdata_core::StreamReceiver>,
@@ -1653,6 +1717,7 @@ fn spawn_stream_reader(
     abandoned: Arc<AtomicBool>,
     test_panic: Option<String>,
     released: AuthenticatedReleased,
+    delivered_first: Option<AuthenticatedDelivered>,
 ) -> PyResult<std::thread::JoinHandle<()>> {
     use crate::callback::EventType;
     use marketdata_core::websocket::{ConnectionEvent, StreamItem};
@@ -1667,9 +1732,30 @@ fn spawn_stream_reader(
             let run = || {
                 let mut authenticated = false;
                 let mut released = Some(released);
-                while let Ok(item) = stream.receive() {
+                // Moved in, so a panic drops it too.
+                let mut delivered_first = delivered_first;
+                // The text of the first `authenticated` message, until it has
+                // been delivered.
+                let mut auth_frame: Option<String> = None;
+                loop {
+                    let next = match auth_frame.is_some().then(|| stream.try_receive()) {
+                        Some(Some(item)) => Ok(item),
+                        // Core queued the message with `Authenticated`, so
+                        // with nothing queued it was dropped.
+                        Some(None) => {
+                            auth_frame = None;
+                            delivered_first.take();
+                            stream.receive()
+                        }
+                        None => stream.receive(),
+                    };
+                    let Ok(item) = next else { break };
                     match item {
                         StreamItem::Event(event) => {
+                            // Not held up by a later event's callbacks.
+                            if auth_frame.take().is_some() {
+                                delivered_first.take();
+                            }
                             handling.set("event");
                             inject_test_panic(test_panic.as_deref(), "ws_events");
                             match event {
@@ -1679,10 +1765,11 @@ fn spawn_stream_reader(
                                 _ => {}
                             }
                             delivered.observe(&event);
-                            if matches!(event, ConnectionEvent::Authenticated { .. }) {
+                            if let ConnectionEvent::Authenticated { frame, .. } = &event {
                                 if let Some(released) = released.take() {
                                     // Only ever the sender's drop.
                                     let _ = released.recv();
+                                    auth_frame = Some(frame.clone());
                                 }
                             }
                             if abandoned.load(Ordering::SeqCst) {
@@ -1709,8 +1796,13 @@ fn spawn_stream_reader(
                             inject_test_panic(test_panic.as_deref(), "ws_messages");
                             let wants_raw = callbacks.count(EventType::RawMessage) > 0;
                             let wants_dict = callbacks.count(EventType::Message) > 0;
+                            let is_auth_frame = auth_frame.as_deref() == Some(msg.raw.as_str());
                             if !wants_raw && !wants_dict {
                                 handoff.push(msg, &stop);
+                                if is_auth_frame {
+                                    auth_frame = None;
+                                    delivered_first.take();
+                                }
                                 continue;
                             }
                             if abandoned.load(Ordering::SeqCst) {
@@ -1731,6 +1823,10 @@ fn spawn_stream_reader(
                                     }
                                 }
                             });
+                            if is_auth_frame {
+                                auth_frame = None;
+                                delivered_first.take();
+                            }
                         }
                         _ => {}
                     }
@@ -2084,6 +2180,7 @@ impl AsyncConnect {
             Arc::clone(&abandoned),
             test_panic.clone(),
             released,
+            None,
         )?;
 
         // From here a `disconnect()` aborts this connect (#143).
@@ -2518,7 +2615,7 @@ impl ProductClient {
         self.ensure_runtime().map_err(|e| {
             pyo3::exceptions::PyRuntimeError::new_err(e)
         })?;
-        let Some(_claim) = admit_blocking(py, &self.connect_gate, &self.state, &self.runtime)? else {
+        let Some(claim) = admit_blocking(py, &self.connect_gate, &self.state, &self.runtime)? else {
             return Ok(());
         };
         // Again: the admission ran with the GIL released, where a
@@ -2549,6 +2646,7 @@ impl ProductClient {
         // before its thread starts, that thread returns at once (#383).
         let keepalive = KeepaliveSignal::default();
         let (release_authenticated, released) = hold_authenticated();
+        let (delivered_first, await_authenticated) = mpsc::channel();
         let reader_thread = spawn_stream_reader(
             self.product.reader_name,
             ws_client.stream_receiver(),
@@ -2561,6 +2659,7 @@ impl ProductClient {
             Arc::default(),
             test_panic.clone(),
             released,
+            Some(delivered_first),
         )?;
 
         let runtime = self.runtime.lock().map_err(lock_err)?.clone().ok_or_else(|| {
@@ -2609,7 +2708,14 @@ impl ProductClient {
                 if let Some(lost) = lost_keepalive {
                     lost.release();
                 }
-                started
+                started?;
+                // Stored: the callbacks may connect again.
+                drop(claim);
+                wait_for_authenticated(py, await_authenticated).inspect_err(|_| {
+                    // Interrupted (Ctrl+C): the connection is left open, but
+                    // is not to keep the program from exiting.
+                    keepalive.release();
+                })
             }
             ConnectOutcome::Failed(e, reader_thread) => {
                 // Dropping the client closes the stream; the reader first
@@ -2925,6 +3031,7 @@ impl StockWebSocketClient {
     /// Args:
     ///     event: Event type string
     ///     callback: Python callable to invoke
+    ///     listener: The 2.x name of `callback`; give one of the two
     ///
     /// Example:
     ///     ```python
@@ -2933,8 +3040,15 @@ impl StockWebSocketClient {
     ///
     ///     ws.stock.on("message", on_message)
     ///     ```
-    #[pyo3(signature = (event, callback))]
-    pub fn on(&self, event: &str, callback: &Bound<'_, PyAny>) -> PyResult<()> {
+    #[pyo3(signature = (event, callback=None, *, listener=None))]
+    pub fn on(
+        &self,
+        event: &str,
+        callback: Option<&Bound<'_, PyAny>>,
+        listener: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let method = "StockWebSocketClient.on";
+        let callback = required_either_name(method, "callback", callback, "listener", listener)?;
         self.callbacks.register(event, callback)
     }
 
@@ -2952,6 +3066,10 @@ impl StockWebSocketClient {
     }
 
     /// Connect to WebSocket server
+    ///
+    /// Returns once the "authenticated" callbacks have returned and the
+    /// server's `authenticated` message has reached "message" /
+    /// "raw_message", as in 2.x. connect_async() does not wait for them.
     ///
     /// A background thread delivers the connection's events and messages in
     /// order: each message goes to the `message` callbacks if any are
@@ -3023,15 +3141,20 @@ impl StockWebSocketClient {
     /// to it, a key it does not take, or a non-boolean flag is a `TypeError`
     /// (#294). The flag may be spelled `oddLot`, `odd_lot` or
     /// `intradayOddLot`.
-    #[pyo3(signature = (channel, symbol=None, *, symbols=None, odd_lot=None))]
+    ///
+    /// `params` is the 2.x name of the first argument; give one of the two.
+    #[pyo3(signature = (channel=None, symbol=None, *, symbols=None, odd_lot=None, params=None))]
     pub fn subscribe(
         &self,
         py: Python<'_>,
-        channel: &Bound<'_, PyAny>,
+        channel: Option<&Bound<'_, PyAny>>,
         symbol: Option<&str>,
         symbols: Option<Vec<String>>,
         odd_lot: Option<bool>,
+        params: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let channel =
+            required_either_name("StockWebSocketClient.subscribe", "channel", channel, "params", params)?;
         let (channel_str, target_symbols, effective_odd_lot) =
             resolve_subscribe_args("subscribe", channel, symbol, symbols, odd_lot, ODD_LOT)?;
 
@@ -3067,7 +3190,9 @@ impl StockWebSocketClient {
     /// ```
     ///
     /// Naming a channel together with an id is 1005 `INVALID_PARAMETER`.
-    #[pyo3(signature = (subscription_id=None, *, ids=None, channel=None, symbol=None, symbols=None, odd_lot=None))]
+    ///
+    /// `params` is the 2.x name of `subscription_id`; give one of the two.
+    #[pyo3(signature = (subscription_id=None, *, ids=None, channel=None, symbol=None, symbols=None, odd_lot=None, params=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn unsubscribe(
         &self,
@@ -3078,7 +3203,10 @@ impl StockWebSocketClient {
         symbol: Option<&str>,
         symbols: Option<Vec<String>>,
         odd_lot: Option<bool>,
+        params: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let subscription_id =
+            either_name("unsubscribe", "subscription_id", subscription_id, "params", params)?;
         let args = ChannelArgs { channel, symbol, symbols, modifier: odd_lot };
         // Checked before the connection, as in `subscribe()`.
         let target_ids = match resolve_unsubscribe_target(subscription_id, ids, args, ODD_LOT)? {
@@ -3197,8 +3325,9 @@ impl StockWebSocketClient {
     ///
     /// Raises:
     ///     RuntimeError: If not connected
-    #[pyo3(signature = (state=None))]
-    pub fn ping(&self, py: Python<'_>, state: Option<String>) -> PyResult<()> {
+    #[pyo3(signature = (state=None, *, message=None))]
+    pub fn ping(&self, py: Python<'_>, state: Option<String>, message: Option<String>) -> PyResult<()> {
+        let state = either_name("ping", "state", state, "message", message)?;
         self.client.ping(py, state)
     }
 
@@ -3463,8 +3592,16 @@ impl FutOptWebSocketClient {
     /// Args:
     ///     event: Event type string
     ///     callback: Python callable to invoke
-    #[pyo3(signature = (event, callback))]
-    pub fn on(&self, event: &str, callback: &Bound<'_, PyAny>) -> PyResult<()> {
+    ///     listener: The 2.x name of `callback`; give one of the two
+    #[pyo3(signature = (event, callback=None, *, listener=None))]
+    pub fn on(
+        &self,
+        event: &str,
+        callback: Option<&Bound<'_, PyAny>>,
+        listener: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let method = "FutOptWebSocketClient.on";
+        let callback = required_either_name(method, "callback", callback, "listener", listener)?;
         self.callbacks.register(event, callback)
     }
 
@@ -3482,6 +3619,10 @@ impl FutOptWebSocketClient {
     }
 
     /// Connect to WebSocket server
+    ///
+    /// Returns once the "authenticated" callbacks have returned and the
+    /// server's `authenticated` message has reached "message" /
+    /// "raw_message", as in 2.x. connect_async() does not wait for them.
     ///
     /// During an automatic reconnect it opens no connection of its own: it
     /// waits for that reconnect and returns once the connection is back and the
@@ -3542,15 +3683,20 @@ impl FutOptWebSocketClient {
     /// ws.futopt.subscribe("trades", "TXFC4")
     /// ws.futopt.subscribe("books", "MXFB4", after_hours=True)
     /// ```
-    #[pyo3(signature = (channel, symbol=None, *, symbols=None, after_hours=None))]
+    ///
+    /// `params` is the 2.x name of the first argument; give one of the two.
+    #[pyo3(signature = (channel=None, symbol=None, *, symbols=None, after_hours=None, params=None))]
     pub fn subscribe(
         &self,
         py: Python<'_>,
-        channel: &Bound<'_, PyAny>,
+        channel: Option<&Bound<'_, PyAny>>,
         symbol: Option<&str>,
         symbols: Option<Vec<String>>,
         after_hours: Option<bool>,
+        params: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let channel =
+            required_either_name("FutOptWebSocketClient.subscribe", "channel", channel, "params", params)?;
         let (channel_str, target_symbols, effective_after_hours) =
             resolve_subscribe_args("subscribe", channel, symbol, symbols, after_hours, AFTER_HOURS)?;
 
@@ -3572,7 +3718,9 @@ impl FutOptWebSocketClient {
     /// "afterHours"?}`, or `channel=` with `symbol=` / `symbols=` and
     /// `after_hours=`. Naming a channel together with an id is 1005
     /// `INVALID_PARAMETER`.
-    #[pyo3(signature = (subscription_id=None, *, ids=None, channel=None, symbol=None, symbols=None, after_hours=None))]
+    ///
+    /// `params` is the 2.x name of `subscription_id`; give one of the two.
+    #[pyo3(signature = (subscription_id=None, *, ids=None, channel=None, symbol=None, symbols=None, after_hours=None, params=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn unsubscribe(
         &self,
@@ -3583,7 +3731,10 @@ impl FutOptWebSocketClient {
         symbol: Option<&str>,
         symbols: Option<Vec<String>>,
         after_hours: Option<bool>,
+        params: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let subscription_id =
+            either_name("unsubscribe", "subscription_id", subscription_id, "params", params)?;
         let args = ChannelArgs { channel, symbol, symbols, modifier: after_hours };
         // Checked before the connection, as in `subscribe()`.
         let target_ids = match resolve_unsubscribe_target(subscription_id, ids, args, AFTER_HOURS)? {
@@ -3702,8 +3853,9 @@ impl FutOptWebSocketClient {
     ///
     /// Raises:
     ///     RuntimeError: If not connected
-    #[pyo3(signature = (state=None))]
-    pub fn ping(&self, py: Python<'_>, state: Option<String>) -> PyResult<()> {
+    #[pyo3(signature = (state=None, *, message=None))]
+    pub fn ping(&self, py: Python<'_>, state: Option<String>, message: Option<String>) -> PyResult<()> {
+        let state = either_name("ping", "state", state, "message", message)?;
         self.client.ping(py, state)
     }
 

@@ -179,6 +179,7 @@ class RestClient:
             bearer_token: Bearer token for authentication (exactly one non-empty auth method required)
             sdk_token: SDK token for authentication (exactly one non-empty auth method required)
             base_url: Optional custom base URL — host and path prefix ONLY.
+                An empty string means the default endpoint, as in 2.x.
                 The SDK appends the version segment; a base_url that already
                 ends in one (e.g. ".../v1.0") raises TypeError. Changed in
                 0.8.0, which reversed the 0.6-0.7 rule.
@@ -2028,6 +2029,7 @@ class WebSocketClient:
             bearer_token: Bearer token for authentication (exactly one non-empty auth method required)
             sdk_token: SDK token for authentication (exactly one non-empty auth method required)
             base_url: Optional custom base URL — host and path prefix ONLY.
+                An empty string means the default endpoint, as in 2.x.
                 The SDK appends the version segment; a base_url that already
                 ends in one (e.g. ".../v1.0") raises TypeError. Changed in
                 0.8.0, which reversed the 0.6-0.7 rule.
@@ -2201,6 +2203,10 @@ class StockWebSocketClient:
     def connect(self) -> None:
         """Connect to WebSocket server (blocking).
 
+        Returns once the "authenticated" callbacks have returned and the
+        server's ``authenticated`` message has reached "message" /
+        "raw_message", as in 2.x. connect_async() does not wait for them.
+
         If message callbacks are registered before connect(), a background
         thread will automatically dispatch incoming messages to the callbacks.
 
@@ -2348,11 +2354,12 @@ class StockWebSocketClient:
 
     def subscribe(
         self,
-        channel: Mapping[str, Any] | str,
+        channel: Mapping[str, Any] | str | None = None,
         symbol: str | None = None,
         *,
         symbols: list[str] | None = None,
         odd_lot: bool | None = None,
+        params: Mapping[str, Any] | None = None,
     ) -> None:
         """Subscribe to a channel for one or more symbols (blocking).
 
@@ -2376,6 +2383,8 @@ class StockWebSocketClient:
         does not take (``afterHours`` is FutOpt only) or a non-boolean flag.
         The flag may be spelled ``oddLot``, ``odd_lot`` or ``intradayOddLot``
         (the server's and Node's name); give one.
+
+        ``params`` is the 2.x name of the first argument; give one of the two.
         """
         ...
 
@@ -2407,6 +2416,7 @@ class StockWebSocketClient:
         symbol: str | None = None,
         symbols: list[str] | None = None,
         odd_lot: bool | None = None,
+        params: Mapping[str, Any] | str | None = None,
     ) -> None:
         """Unsubscribe from a channel.
 
@@ -2426,6 +2436,8 @@ class StockWebSocketClient:
             ws.stock.unsubscribe(channel="candles", symbols=["2330"], odd_lot=True)
 
         Naming a channel together with an id raises ``MarketDataError`` 1005.
+
+        ``params`` is the 2.x name of ``subscription_id``; give one of the two.
         """
         ...
 
@@ -2449,7 +2461,7 @@ class StockWebSocketClient:
         """
         ...
 
-    def ping(self, state: str | None = None) -> None:
+    def ping(self, state: str | None = None, *, message: str | None = None) -> None:
         """Send a ``ping`` frame to the server.
 
         Fire and forget: the server's pong reply is delivered to the message
@@ -2458,6 +2470,7 @@ class StockWebSocketClient:
 
         Args:
             state: Optional state string echoed back in the server's pong reply
+            message: The 2.x name of ``state``; give one of the two
 
         Raises:
             RuntimeError: If not connected
@@ -2482,7 +2495,13 @@ class StockWebSocketClient:
         """
         ...
 
-    def on(self, event: str, callback: Callable[..., None]) -> None:
+    def on(
+        self,
+        event: str,
+        callback: Optional[Callable[..., None]] = None,
+        *,
+        listener: Optional[Callable[..., None]] = None,
+    ) -> None:
         """Register a callback for an event type.
 
         Supported events:
@@ -2517,6 +2536,7 @@ class StockWebSocketClient:
         Args:
             event: Event type string
             callback: Python callable to invoke
+            listener: The 2.x name of ``callback``; give one of the two
         """
         ...
 
@@ -2620,6 +2640,10 @@ class FutOptWebSocketClient:
 
     def connect(self) -> None:
         """Connect to WebSocket server (blocking).
+
+        Returns once the "authenticated" callbacks have returned and the
+        server's ``authenticated`` message has reached "message" /
+        "raw_message", as in 2.x. connect_async() does not wait for them.
 
         During an automatic reconnect it opens no connection of its own: it
         waits for that reconnect and returns once the connection is back and the
@@ -2765,11 +2789,12 @@ class FutOptWebSocketClient:
 
     def subscribe(
         self,
-        channel: Mapping[str, Any] | str,
+        channel: Mapping[str, Any] | str | None = None,
         symbol: str | None = None,
         *,
         symbols: list[str] | None = None,
         after_hours: bool | None = None,
+        params: Mapping[str, Any] | None = None,
     ) -> None:
         """Subscribe to a channel for one or more FutOpt symbols (blocking).
 
@@ -2809,6 +2834,7 @@ class FutOptWebSocketClient:
         symbol: str | None = None,
         symbols: list[str] | None = None,
         after_hours: bool | None = None,
+        params: Mapping[str, Any] | str | None = None,
     ) -> None:
         """Unsubscribe from a channel.
 
@@ -2823,6 +2849,8 @@ class FutOptWebSocketClient:
             ws.futopt.unsubscribe(channel="books", symbol="TXFC4", after_hours=True)
 
         Naming a channel together with an id raises ``MarketDataError`` 1005.
+
+        ``params`` is the 2.x name of ``subscription_id``; give one of the two.
         """
         ...
 
@@ -2846,7 +2874,7 @@ class FutOptWebSocketClient:
         """
         ...
 
-    def ping(self, state: str | None = None) -> None:
+    def ping(self, state: str | None = None, *, message: str | None = None) -> None:
         """Send a ``ping`` frame to the server.
 
         Fire and forget: the server's pong reply is delivered to the message
@@ -2855,6 +2883,7 @@ class FutOptWebSocketClient:
 
         Args:
             state: Optional state string echoed back in the server's pong reply
+            message: The 2.x name of ``state``; give one of the two
 
         Raises:
             RuntimeError: If not connected
@@ -2883,7 +2912,13 @@ class FutOptWebSocketClient:
         """Async version of :meth:`measure_latency`."""
         ...
 
-    def on(self, event: str, callback: Callable[..., None]) -> None:
+    def on(
+        self,
+        event: str,
+        callback: Optional[Callable[..., None]] = None,
+        *,
+        listener: Optional[Callable[..., None]] = None,
+    ) -> None:
         """Register a callback for an event type.
 
         Same events as StockWebSocketClient.on(), "raw_message" included.
@@ -2894,6 +2929,7 @@ class FutOptWebSocketClient:
         Args:
             event: Event type string
             callback: Python callable to invoke
+            listener: The 2.x name of ``callback``; give one of the two
         """
         ...
 

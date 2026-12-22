@@ -102,6 +102,12 @@ futopt_quote = client.futopt.intraday.quote(front)
 print(f"{front} Price: {futopt_quote['closePrice']}")
 ```
 
+A `RestClient` may be used in a forked child process (the `fork` start method
+of `multiprocessing`, a pre-forking server): the child opens its own
+connections. That covers the blocking methods, not the `*_async` ones — once
+the parent has used one of those, their awaitables never complete in a forked
+child. Use the `spawn` start method for that.
+
 ### WebSocket Streaming
 
 ```python
@@ -161,6 +167,16 @@ for msg in stock2.messages():
     print(msg)
     # Add break condition as needed
 ```
+
+`connect()` returns once the `authenticated` callbacks have returned and the
+server's `authenticated` message has reached `message` / `raw_message`, as in
+2.x, so what they set up is ready on the next line. A callback that waits for
+`connect()` to return therefore deadlocks. `connect_async()` does not wait for
+them.
+
+The 2.x keyword names work too: `on(event=..., listener=...)`,
+`subscribe(params=...)`, `unsubscribe(params=...)` and `ping(message=...)`.
+An empty `base_url` means the default endpoint.
 
 ## Authentication
 

@@ -1,11 +1,12 @@
 //! REST client for Fugle marketdata API
 
 use super::auth::Auth;
+use super::fork_safe::{PerProcess, Swap};
 use super::retry::{self, RetryPolicy};
 use crate::errors::{HttpErrorContext, MarketDataError};
 use super::error::{body_error, dropped_before_response, status_error, transport_error};
 use crate::tls::{build_ureq_tls_config, TlsConfig};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 
 /// Idle connections kept per host.
 ///
@@ -25,6 +26,9 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Cloning the client is cheap: clones share the same connection pool, and
 /// the client is `Send + Sync`, so one client can serve many threads.
 ///
+/// A forked child process may keep using the client: its first request opens
+/// its own connections and leaves the parent's alone.
+///
 /// # Connection Pooling
 ///
 /// The underlying HTTP agent:
@@ -38,13 +42,17 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// [`RetryPolicy`] and does not count toward its `max_attempts`; if the
 /// second send fails too, that error is returned.
 pub struct RestClient {
-    agent: ureq::Agent,
+    /// The connection pool, shared by clones and built anew by a forked
+    /// child (#414).
+    agent: Arc<PerProcess<ureq::Agent>>,
     /// Credential header, validated at construction and by
     /// [`set_credentials`](Self::set_credentials). `Err` holds the message
     /// for a blank credential or one that is not a valid header value; it is
     /// reported from the first request so construction stays infallible.
     /// Shared by clones, so a credential set on one is sent by all (#322).
-    auth_header: Arc<RwLock<AuthHeader>>,
+    /// Lock-free, as a child forked while a lock was held would wait on it
+    /// forever (#414).
+    auth_header: Arc<Swap<AuthHeader>>,
     base_url: String,
     /// Optional retry policy. `None` (default) means each request is
     /// attempted once and its error propagates to the caller, apart from
@@ -133,8 +141,8 @@ impl RestClient {
             .build();
 
         Ok(Self {
-            agent: config.into(),
-            auth_header: Arc::new(RwLock::new(auth_header(&auth))),
+            agent: Arc::new(PerProcess::new(config.into())),
+            auth_header: Arc::new(Swap::new(auth_header(&auth))),
             base_url: crate::urls::REST_BASE.to_string(),
             retry_policy: None,
             config_error: None,
@@ -153,7 +161,7 @@ impl RestClient {
     /// then kept.
     pub fn set_credentials(&self, auth: Auth) -> Result<(), MarketDataError> {
         let header = auth_header(&auth).map_err(MarketDataError::ConfigError)?;
-        *self.auth_header.write().unwrap_or_else(PoisonError::into_inner) = Ok(header);
+        self.auth_header.store(Ok(header));
         Ok(())
     }
 
@@ -209,13 +217,11 @@ impl RestClient {
     /// One GET attempt: a fresh request per call, so retries resend it.
     fn send_get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // Read once per send, so a resend carries the header of its first try.
-        let (name, value) = self
-            .auth_header
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .map_err(MarketDataError::ConfigError)?;
-        let call = || self.agent.get(url).header(name, &value).call();
+        let (name, value) = self.auth_header.load().map_err(MarketDataError::ConfigError)?;
+        let agent = self
+            .agent
+            .get(|inherited| ureq::Agent::new_with_config(inherited.config().clone()));
+        let call = || agent.get(url).header(name, &value).call();
         // A pooled connection the server has just closed fails before a full
         // response header arrives. GET is idempotent, so send it once more
         // on its own, whether or not a retry policy is installed and without
@@ -269,6 +275,9 @@ impl RestClient {
     /// );
     /// ```
     ///
+    /// An empty `url` counts as not given and changes nothing, as in the 2.x
+    /// Python and 1.x Node.js SDKs (#415).
+    ///
     /// # Deferred rejection
     ///
     /// This setter is infallible so it stays chainable. A `url` that already
@@ -292,6 +301,9 @@ impl RestClient {
     }
 
     fn base_url_worded(mut self, url: &str, wording: crate::urls::BaseUrlWording<'_>) -> Self {
+        if url.is_empty() {
+            return self;
+        }
         // REST serves a single version: there is no version option to point at.
         let wording = crate::urls::BaseUrlWording {
             version_hint: "",
@@ -477,7 +489,7 @@ impl Clone for RestClient {
     /// one changes what every clone sends.
     fn clone(&self) -> Self {
         Self {
-            agent: self.agent.clone(),
+            agent: Arc::clone(&self.agent),
             auth_header: Arc::clone(&self.auth_header),
             base_url: self.base_url.clone(),
             retry_policy: self.retry_policy,
