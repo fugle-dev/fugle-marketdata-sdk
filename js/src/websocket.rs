@@ -651,10 +651,7 @@ fn decide(decision: &AtomicU8, to: u8) -> bool {
 /// read on the JS thread when connecting. Debug builds only.
 #[cfg(debug_assertions)]
 fn test_delay_after_connect() -> Option<Duration> {
-    std::env::var("FUGLE_MARKETDATA_TEST_DELAY_AFTER_CONNECT_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .map(Duration::from_millis)
+    test_delay("FUGLE_MARKETDATA_TEST_DELAY_AFTER_CONNECT_MS")
 }
 
 #[cfg(not(debug_assertions))]
@@ -664,8 +661,10 @@ fn test_delay_after_connect() -> Option<Duration> {
 
 /// Test-only delay on the stream reader after it handles `Authenticated`,
 /// before it reads the `authenticated` frame that follows (#381):
-/// `FUGLE_MARKETDATA_TEST_DELAY_AFTER_AUTH_MS`, read when the reader starts.
-/// Debug builds only.
+/// `FUGLE_MARKETDATA_TEST_DELAY_AFTER_AUTH_MS`. Unlike the other test
+/// settings it is read on the worker thread, when the reader starts, not on
+/// the JS thread when connecting: set it in the environment the process
+/// starts with (a test's child process). Debug builds only.
 #[cfg(debug_assertions)]
 fn test_delay_after_auth() -> Option<Duration> {
     test_delay("FUGLE_MARKETDATA_TEST_DELAY_AFTER_AUTH_MS")
@@ -678,7 +677,9 @@ fn test_delay_after_auth() -> Option<Duration> {
 
 /// Test-only delay in a panic's report before it takes the authentication
 /// decision (#386): `FUGLE_MARKETDATA_TEST_DELAY_BEFORE_PANIC_DECISION_MS`.
-/// Debug builds only.
+/// Unlike the other test settings it is read on the thread that panicked, not
+/// on the JS thread when connecting: set it in the environment the process
+/// starts with (a test's child process). Debug builds only.
 #[cfg(debug_assertions)]
 fn test_delay_before_panic_decision() -> Option<Duration> {
     test_delay("FUGLE_MARKETDATA_TEST_DELAY_BEFORE_PANIC_DECISION_MS")
@@ -3710,7 +3711,8 @@ struct PanicContext<'a> {
 ///
 /// Both events go through the [`EventSink`], so each carries a keep-alive
 /// clone and is delivered before the process may exit (#30). `ending` is set
-/// first, so connect() may be called again from either listener (#44).
+/// before either listener runs, so connect() may be called again from it
+/// (#44) — but only once the authentication decision is taken (#386).
 fn report_panic(ctx: &PanicContext<'_>, thread: &str, payload: &(dyn std::any::Any + Send)) {
     let detail = payload
         .downcast_ref::<&str>()
