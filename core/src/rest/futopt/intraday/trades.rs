@@ -48,9 +48,10 @@ impl<'a> TradesRequestBuilder<'a> {
 
     /// Query after-hours session data
     ///
-    /// Sets `session=afterhours` query parameter
-    pub fn after_hours(mut self) -> Self {
-        self.session = Some("afterhours".to_string());
+    /// `true` sets the `session=afterhours` query parameter; `false` (the
+    /// default) sends no `session` and queries the regular session.
+    pub fn after_hours(mut self, after_hours: bool) -> Self {
+        self.session = after_hours.then(|| "afterhours".to_string());
         self
     }
 
@@ -140,7 +141,7 @@ mod tests {
         let client = RestClient::new(Auth::SdkToken("test".to_string()));
         let builder = TradesRequestBuilder::new(&client)
             .symbol("TXFC4")
-            .after_hours();
+            .after_hours(true);
 
         assert_eq!(builder.symbol, Some("TXFC4".to_string()));
         assert_eq!(builder.session, Some("afterhours".to_string()));
@@ -175,10 +176,21 @@ mod tests {
         let client = RestClient::new(Auth::SdkToken("test".to_string()));
         let builder = TradesRequestBuilder::new(&client)
             .symbol("TXFC4")
-            .after_hours()
+            .after_hours(true)
             .is_trial(true);
 
         assert_eq!(builder.session, Some("afterhours".to_string()));
         assert_eq!(builder.is_trial, Some(true));
+    }
+
+    #[test]
+    fn test_after_hours_false_leaves_session_unset() {
+        let client = RestClient::new(Auth::SdkToken("test".to_string()));
+        let builder = TradesRequestBuilder::new(&client)
+            .symbol("TXFC4")
+            .after_hours(false);
+        assert_eq!(builder.session, None);
+        let builder = builder.after_hours(true).after_hours(false);
+        assert_eq!(builder.session, None);
     }
 }

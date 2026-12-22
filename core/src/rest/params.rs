@@ -1100,7 +1100,7 @@ mod tests {
                     .products()
                     .typ(FutOptType::Future)
                     .exchange("TAIFEX")
-                    .after_hours()
+                    .after_hours(true)
                     .contract_type(ContractType::Index)
                     .status("N")
                     .send()
@@ -1111,7 +1111,7 @@ mod tests {
                     .tickers()
                     .typ(FutOptType::Future)
                     .exchange("TAIFEX")
-                    .after_hours()
+                    .after_hours(true)
                     .product("TXF")
                     .contract_type(ContractType::Index)
                     .is_spread(false)
@@ -1122,7 +1122,7 @@ mod tests {
                     .intraday()
                     .ticker()
                     .symbol("TXFD6")
-                    .after_hours()
+                    .after_hours(true)
                     .send()
             }),
             (&["futopt", "intraday", "quote"], |c| {
@@ -1130,7 +1130,7 @@ mod tests {
                     .intraday()
                     .quote()
                     .symbol("TXFD6")
-                    .after_hours()
+                    .after_hours(true)
                     .send()
             }),
             (&["futopt", "intraday", "candles"], |c| {
@@ -1138,7 +1138,7 @@ mod tests {
                     .intraday()
                     .candles()
                     .symbol("TXFD6")
-                    .after_hours()
+                    .after_hours(true)
                     .timeframe("5")
                     .send()
             }),
@@ -1147,7 +1147,7 @@ mod tests {
                     .intraday()
                     .trades()
                     .symbol("TXFD6")
-                    .after_hours()
+                    .after_hours(true)
                     .offset(10)
                     .limit(5)
                     .is_trial(true)
@@ -1158,7 +1158,7 @@ mod tests {
                     .intraday()
                     .volumes()
                     .symbol("TXFD6")
-                    .after_hours()
+                    .after_hours(true)
                     .send()
             }),
             (&["futopt", "historical", "candles"], |c| {

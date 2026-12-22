@@ -2088,7 +2088,7 @@ impl FutOptIntradayClient {
                 builder = builder.exchange(e);
             }
             if after_hours.unwrap_or(false) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             if let Some(ct) = ct_enum {
                 builder = builder.contract_type(ct);

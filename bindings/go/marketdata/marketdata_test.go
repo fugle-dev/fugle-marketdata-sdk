@@ -93,9 +93,9 @@ func TestStockClient_Intraday(t *testing.T) {
 // ========== Channel Wrapper Tests ==========
 
 func TestMessageChannel_Creation(t *testing.T) {
-	ch := NewMessageChannel(50)
+	ch := newMessageChannel(50)
 	if ch == nil {
-		t.Fatal("MessageChannel is nil")
+		t.Fatal("messageChannel is nil")
 	}
 	defer ch.Close()
 
@@ -110,16 +110,16 @@ func TestMessageChannel_Creation(t *testing.T) {
 
 func TestMessageChannel_DefaultBufferSize(t *testing.T) {
 	// Zero buffer should use default (100)
-	ch := NewMessageChannel(0)
+	ch := newMessageChannel(0)
 	if ch == nil {
-		t.Fatal("MessageChannel is nil with zero buffer")
+		t.Fatal("messageChannel is nil with zero buffer")
 	}
 	defer ch.Close()
 
 	// Negative buffer should use default (100)
-	ch2 := NewMessageChannel(-10)
+	ch2 := newMessageChannel(-10)
 	if ch2 == nil {
-		t.Fatal("MessageChannel is nil with negative buffer")
+		t.Fatal("messageChannel is nil with negative buffer")
 	}
 	defer ch2.Close()
 }

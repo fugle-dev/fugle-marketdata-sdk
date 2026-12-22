@@ -45,12 +45,13 @@ impl<'a> TickersRequestBuilder<'a> {
 
     /// Query after-hours session data.
     ///
-    /// Sets `session=AFTERHOURS`. The `tickers` endpoint requires the
+    /// `true` sets `session=AFTERHOURS`; `false` (the default) sends no
+    /// `session` and queries the regular session. The `tickers` endpoint requires the
     /// **uppercase** value — lowercase `afterhours` is silently accepted but
     /// returns zero tickers. (Inconsistent with quote/candles/trades, which
     /// require lowercase — server-side quirk, not ours.)
-    pub fn after_hours(mut self) -> Self {
-        self.session = Some("AFTERHOURS".to_string());
+    pub fn after_hours(mut self, after_hours: bool) -> Self {
+        self.session = after_hours.then(|| "AFTERHOURS".to_string());
         self
     }
 
@@ -169,7 +170,7 @@ mod tests {
         let builder = TickersRequestBuilder::new(&client)
             .typ(FutOptType::Option)
             .exchange("TAIFEX")
-            .after_hours()
+            .after_hours(true)
             .contract_type(ContractType::Index);
 
         assert_eq!(builder.typ, Some(FutOptType::Option));
@@ -213,7 +214,7 @@ mod tests {
         let client = RestClient::new(Auth::SdkToken("test".to_string()));
         let url = TickersRequestBuilder::new(&client)
             .typ(FutOptType::Future)
-            .after_hours()
+            .after_hours(true)
             .product("TXF")
             .url()
             .unwrap();
@@ -224,5 +225,21 @@ mod tests {
                 client.get_base_url()
             )
         );
+    }
+
+    #[test]
+    fn test_after_hours_false_leaves_session_unset() {
+        let client = RestClient::new(Auth::SdkToken("test".to_string()));
+        let builder = TickersRequestBuilder::new(&client)
+            .typ(FutOptType::Future)
+            .after_hours(false);
+        assert_eq!(builder.session, None);
+        let builder = builder.after_hours(true).after_hours(false);
+        assert_eq!(builder.session, None);
+        let unset = TickersRequestBuilder::new(&client)
+            .typ(FutOptType::Future)
+            .url()
+            .unwrap();
+        assert_eq!(builder.url().unwrap(), unset);
     }
 }

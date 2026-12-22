@@ -163,10 +163,10 @@ func NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error) {
 
 	// Channel mode wraps core's events in a channelListener; callback mode
 	// hands the caller's listener to core as is, with already-closed channels.
-	var ch *MessageChannel
+	var ch *messageChannel
 	var coreListener WebSocketListener
 	if cfg.listener != nil {
-		ch = NewMessageChannel(1)
+		ch = newMessageChannel(1)
 		ch.Close()
 		coreListener = &guardedListener{l: cfg.listener}
 	} else {
@@ -174,7 +174,7 @@ func NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error) {
 		if cfg.channelBuffer != nil {
 			size = *cfg.channelBuffer
 		}
-		ch = NewMessageChannel(size)
+		ch = newMessageChannel(size)
 		coreListener = &channelListener{ch: ch}
 	}
 

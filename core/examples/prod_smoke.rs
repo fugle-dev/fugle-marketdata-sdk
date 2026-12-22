@@ -239,7 +239,7 @@ async fn discover_futopt_symbol(rest: Arc<RestClient>) -> String {
             .intraday()
             .tickers()
             .typ(FutOptType::Future)
-            .after_hours()
+            .after_hours(true)
             .send()
             .ok()
             .and_then(|v| {
@@ -379,7 +379,7 @@ async fn main() {
     // isSpread filter, new in 0.8.0.
     rest_probe!("rest futopt/intraday/tickers FUTURE isSpread", |c: &RestClient| c
         .futopt().intraday().tickers().typ(FutOptType::Future)
-        .after_hours().is_spread(true).send());
+        .after_hours(true).is_spread(true).send());
 
     // Resolve a live futures contract off-thread. The plain-session tickers
     // list is empty at most times; the AFTERHOURS list is populated, and a
@@ -417,7 +417,7 @@ async fn main() {
                 .intraday()
                 .tickers()
                 .typ(FutOptType::Future)
-                .after_hours()
+                .after_hours(true)
                 .is_spread(true)
                 .send()
                 .ok()

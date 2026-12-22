@@ -673,7 +673,7 @@ All clients require exactly one authentication method. An empty or whitespace-on
 #### Python
 
 ```python
-from marketdata_py import RestClient
+from fugle_marketdata import RestClient
 
 # API key authentication
 client = RestClient(api_key="your-api-key")
@@ -754,7 +754,7 @@ client, err := marketdata.NewFugleRestClient(
 #### C\#
 
 ```csharp
-using MarketdataUniffi;
+using FugleMarketData;
 
 // API key authentication
 var client = new RestClient(new RestClientOptions {

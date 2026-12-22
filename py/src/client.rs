@@ -2471,7 +2471,7 @@ impl FutOptIntradayClient {
                 let intraday = futopt.intraday();
                 let mut builder = intraday.quote().symbol(&symbol);
                 if after_hours == Some(true) {
-                    builder = builder.after_hours();
+                    builder = builder.after_hours(true);
                 }
                 builder.send()
             }).await
@@ -2531,7 +2531,7 @@ impl FutOptIntradayClient {
                     builder = builder.exchange(e);
                 }
                 if after_hours == Some(true) {
-                    builder = builder.after_hours();
+                    builder = builder.after_hours(true);
                 }
                 if let Some(c) = ct {
                     builder = builder.contract_type(c);
@@ -2603,7 +2603,7 @@ impl FutOptIntradayClient {
                     builder = builder.exchange(v);
                 }
                 if after_hours == Some(true) {
-                    builder = builder.after_hours();
+                    builder = builder.after_hours(true);
                 }
                 if let Some(v) = &status {
                     builder = builder.status(v);
@@ -2636,7 +2636,7 @@ impl FutOptIntradayClient {
             let intraday = futopt.intraday();
             let mut builder = intraday.quote().symbol(&symbol);
             if after_hours == Some(true) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             builder.send()
         });
@@ -2678,7 +2678,7 @@ impl FutOptIntradayClient {
                 builder = builder.exchange(e);
             }
             if after_hours == Some(true) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             if let Some(c) = ct {
                 builder = builder.contract_type(c);
@@ -2733,7 +2733,7 @@ impl FutOptIntradayClient {
                 builder = builder.exchange(v);
             }
             if after_hours == Some(true) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             if let Some(v) = &status {
                 builder = builder.status(v);
@@ -2776,7 +2776,7 @@ impl FutOptIntradayClient {
                 let intraday = futopt.intraday();
                 let mut builder = intraday.ticker().symbol(&symbol);
                 if after_hours == Some(true) {
-                    builder = builder.after_hours();
+                    builder = builder.after_hours(true);
                 }
                 builder.send()
             })
@@ -2812,7 +2812,7 @@ impl FutOptIntradayClient {
             let intraday = futopt.intraday();
             let mut builder = intraday.ticker().symbol(&symbol);
             if after_hours == Some(true) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             builder.send()
         });
@@ -2849,7 +2849,7 @@ impl FutOptIntradayClient {
                     builder = builder.timeframe(tf);
                 }
                 if after_hours == Some(true) {
-                    builder = builder.after_hours();
+                    builder = builder.after_hours(true);
                 }
                 builder.send()
             })
@@ -2884,7 +2884,7 @@ impl FutOptIntradayClient {
                 builder = builder.timeframe(tf);
             }
             if after_hours == Some(true) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             builder.send()
         });
@@ -2918,7 +2918,7 @@ impl FutOptIntradayClient {
                 let intraday = futopt.intraday();
                 let mut builder = intraday.trades().symbol(&symbol);
                 if after_hours == Some(true) {
-                    builder = builder.after_hours();
+                    builder = builder.after_hours(true);
                 }
                 if let Some(o) = offset {
                     builder = builder.offset(o);
@@ -2964,7 +2964,7 @@ impl FutOptIntradayClient {
             let intraday = futopt.intraday();
             let mut builder = intraday.trades().symbol(&symbol);
             if after_hours == Some(true) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             if let Some(o) = offset {
                 builder = builder.offset(o);
@@ -3001,7 +3001,7 @@ impl FutOptIntradayClient {
                 let intraday = futopt.intraday();
                 let mut builder = intraday.volumes().symbol(&symbol);
                 if after_hours == Some(true) {
-                    builder = builder.after_hours();
+                    builder = builder.after_hours(true);
                 }
                 builder.send()
             })
@@ -3032,7 +3032,7 @@ impl FutOptIntradayClient {
             let intraday = futopt.intraday();
             let mut builder = intraday.volumes().symbol(&symbol);
             if after_hours == Some(true) {
-                builder = builder.after_hours();
+                builder = builder.after_hours(true);
             }
             builder.send()
         });

@@ -337,11 +337,13 @@ var client = MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
 var insecure = new TlsConfigRecord(null, true);
 var devClient = MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(
-    "your-api-key", baseUrl: "wss://192.0.2.1/v1.0", tls: insecure);
+    "your-api-key", baseUrl: "https://192.0.2.1/marketdata", tls: insecure);
 ```
 
-For WebSocket use `NewWebsocketClientWithFullConfig(...)` — same pattern,
-accepts optional `TlsConfigRecord` plus reconnect/health check configs.
+For WebSocket use `WebSocketClient.NewWithFullConfig(apiKey, listener, endpoint,
+baseUrl, reconnectConfig, healthCheckConfig, tls, version)` from the same
+namespace: every argument after `endpoint` may be `null`, and `listener`
+implements that namespace's `WebSocketListener`.
 
 ## API Reference
 
@@ -414,11 +416,14 @@ string json = client.Stock.Intraday.GetQuote("2330");
 
 ### WebSocketClient
 
-#### Properties
+#### Creation
+
+One client streams one product; `endpoint` picks it (default: `Stock`).
 
 ```csharp
-ws.Stock    // Access stock market streaming
-ws.FutOpt   // Access futures/options streaming
+new WebSocketClient(string apiKey, IWebSocketListener listener)                              // stock
+new WebSocketClient(string apiKey, IWebSocketListener listener, WebSocketEndpoint endpoint)  // Stock or FutOpt
+new WebSocketClient(WebSocketClientOptions options, IWebSocketListener listener)             // every option
 ```
 
 #### Methods

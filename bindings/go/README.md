@@ -262,7 +262,8 @@ func main() {
                 return
             }
             messageCount++
-            if msg.Event == "data" {
+            // Channel and Symbol are pointers: nil on messages that carry none
+            if msg.Event == "data" && msg.Channel != nil && msg.Symbol != nil {
                 fmt.Printf("[%d] %s: %s\n", messageCount, *msg.Channel, *msg.Symbol)
             }
 
@@ -506,7 +507,7 @@ SubscribeMany(channel string, symbols []string, opts ...SubscribeOption) error  
 Unsubscribe(channel string, symbol string, opts ...SubscribeOption) error        // Unsubscribe one symbol (same opts as Subscribe)
 UnsubscribeMany(channel string, symbols []string, opts ...SubscribeOption) error // Unsubscribe several symbols in one frame
 UnsubscribeIds(ids ...string) error                                        // Unsubscribe by server ids (none: 1005)
-GetSubscriptions() []Subscription                    // List active subscriptions
+QuerySubscriptions() error                                                 // Ask the server for active subscriptions; the reply arrives on Messages()
 
 // Message channels (Go idiom)
 Messages() <-chan StreamMessage    // Receive messages (capacity 100, WithChannelBuffer); closed in callback mode

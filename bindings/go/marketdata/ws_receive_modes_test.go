@@ -210,7 +210,7 @@ func TestReceiveModes_ChannelBufferOverflowIsCounted(t *testing.T) {
 }
 
 func TestReceiveModes_UnreadErrorsNeverBlockMessages(t *testing.T) {
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 
 	within(t, "25 OnError calls", func() {
@@ -240,7 +240,7 @@ func TestReceiveModes_UnreadErrorsNeverBlockMessages(t *testing.T) {
 }
 
 func TestReceiveModes_ReconnectFailedClosesWithFullErrors(t *testing.T) {
-	ch := NewMessageChannel(4)
+	ch := newMessageChannel(4)
 	l := &channelListener{ch: ch}
 	for i := 0; i < 10; i++ {
 		l.OnError(ErrorInfo{Message: "old"})
@@ -260,7 +260,7 @@ func TestReceiveModes_ReconnectFailedClosesWithFullErrors(t *testing.T) {
 }
 
 func TestReceiveModes_ConcurrentErrorSendersDoNotBlockOrPanic(t *testing.T) {
-	ch := NewMessageChannel(1)
+	ch := newMessageChannel(1)
 	l := &channelListener{ch: ch}
 	var wg sync.WaitGroup
 	var sent atomic.Int32

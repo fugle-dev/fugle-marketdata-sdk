@@ -353,7 +353,6 @@ fn configuration_types_are_constructible() {
     connection.tls = tls;
     connection.client_id = None::<String>;
     connection.connect_timeout = second;
-    connection.read_timeout = second;
     connection.auth_timeout = second;
     connection.message_buffer = 1usize;
     connection.event_buffer = 1usize;

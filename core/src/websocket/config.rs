@@ -35,9 +35,6 @@ pub struct ConnectionConfig {
     /// HTTP upgrade before it. Must be greater than zero.
     pub auth_timeout: Duration,
 
-    /// Read timeout for messages (default: 30 seconds)
-    pub read_timeout: Duration,
-
     /// Optional TLS customization (custom CA / accept invalid certs).
     /// Default means "use the OS trust store" — identical to pre-3.0.1
     /// behaviour.
@@ -232,7 +229,6 @@ impl fmt::Debug for ConnectionConfig {
             .field("auth", &"<redacted>")
             .field("connect_timeout", &self.connect_timeout)
             .field("auth_timeout", &self.auth_timeout)
-            .field("read_timeout", &self.read_timeout)
             .field("tls", &self.tls)
             .field("message_buffer", &self.message_buffer)
             .field("message_overflow", &self.message_overflow)
@@ -251,7 +247,6 @@ impl ConnectionConfig {
             auth,
             connect_timeout: Duration::from_secs(30),
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
-            read_timeout: Duration::from_secs(30),
             tls: TlsConfig::default(),
             message_buffer: DEFAULT_MESSAGE_BUFFER,
             message_overflow: MessageOverflow::DropNewest,
@@ -276,7 +271,6 @@ impl ConnectionConfig {
             auth,
             connect_timeout: Duration::from_secs(30),
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
-            read_timeout: Duration::from_secs(30),
             tls: TlsConfig::default(),
             message_buffer: DEFAULT_MESSAGE_BUFFER,
             message_overflow: MessageOverflow::DropNewest,
@@ -346,7 +340,6 @@ pub struct ConnectionConfigBuilder {
     auth: AuthRequest,
     connect_timeout: Duration,
     auth_timeout: Duration,
-    read_timeout: Duration,
     tls: TlsConfig,
     message_buffer: usize,
     message_overflow: MessageOverflow,
@@ -379,12 +372,6 @@ impl ConnectionConfigBuilder {
     pub fn auth_timeout(mut self, timeout: Duration) -> Self {
         assert!(!timeout.is_zero(), "auth_timeout must be greater than zero");
         self.auth_timeout = timeout;
-        self
-    }
-
-    /// Set read timeout
-    pub fn read_timeout(mut self, timeout: Duration) -> Self {
-        self.read_timeout = timeout;
         self
     }
 
@@ -502,7 +489,6 @@ impl ConnectionConfigBuilder {
             auth: self.auth,
             connect_timeout: self.connect_timeout,
             auth_timeout: self.auth_timeout,
-            read_timeout: self.read_timeout,
             tls: self.tls,
             message_buffer: self.message_buffer,
             message_overflow: self.message_overflow,
@@ -525,7 +511,6 @@ mod tests {
         assert_eq!(config.url, "wss://example.com");
         assert_eq!(config.connect_timeout, Duration::from_secs(30));
         assert_eq!(config.auth_timeout, Duration::from_secs(10));
-        assert_eq!(config.read_timeout, Duration::from_secs(30));
     }
 
     /// The default is pinned at the 10 s every client hardcoded before #199,
@@ -595,12 +580,10 @@ mod tests {
         let auth = AuthRequest::with_api_key("test-key");
         let config = ConnectionConfig::builder("wss://example.com", auth)
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(20))
             .build();
 
         assert_eq!(config.url, "wss://example.com");
         assert_eq!(config.connect_timeout, Duration::from_secs(10));
-        assert_eq!(config.read_timeout, Duration::from_secs(20));
     }
 
     #[test]

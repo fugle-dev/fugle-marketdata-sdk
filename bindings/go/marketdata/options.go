@@ -91,7 +91,9 @@ func WithSdkToken(token string) Option {
 	}
 }
 
-// WithBaseUrl sets custom base URL for REST client
+// WithBaseUrl sets a custom base URL, for both the REST and the WebSocket
+// client. Give the host and path prefix without a version segment, with the
+// scheme of the client: https:// for REST, wss:// for WebSocket.
 func WithBaseUrl(url string) Option {
 	return func(cfg *clientConfig) error {
 		cfg.baseUrl = url
