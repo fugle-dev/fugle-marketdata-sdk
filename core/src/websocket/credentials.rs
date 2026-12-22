@@ -1,8 +1,8 @@
 //! The credential a WebSocket client authenticates with, replaceable while
 //! the client lives (#322).
 
-use crate::rest::fork_safe::PerProcess;
 use crate::models::AuthRequest;
+use crate::rest::fork_safe::PerProcess;
 use crate::{Auth, MarketDataError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 

@@ -9,10 +9,11 @@
 //! never echo the configured value.
 
 use crate::errors::MarketDataError;
+use crate::rest::fork_safe::PerProcess;
 use base64::Engine as _;
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Longest `CONNECT` response header accepted from a proxy.
 const MAX_CONNECT_RESPONSE: usize = 16 * 1024;
@@ -301,7 +302,7 @@ fn in_network(address: IpAddr, network: IpAddr, prefix: u8) -> bool {
 type Endpoint = Result<Arc<ProxyEndpoint>, String>;
 
 /// The proxy settings taken from a set of environment variables.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ProxyEnv {
     http: Option<Endpoint>,
     https: Option<Endpoint>,
@@ -343,11 +344,16 @@ impl ProxyEnv {
     }
 
     /// The process environment, read on first use and kept: later changes are
-    /// not seen, and reconnecting threads never race a `setenv`.
+    /// not seen, and reconnecting threads never race a `setenv`. A forked
+    /// child keeps what its parent had read (#424).
     pub fn process() -> &'static Self {
-        static ENV: OnceLock<ProxyEnv> = OnceLock::new();
-        ENV.get_or_init(|| {
-            Self::from_lookup(|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
+        static ENV: PerProcess<ProxyEnv> = PerProcess::empty();
+        ENV.get_or_build(|inherited| {
+            inherited.cloned().unwrap_or_else(|| {
+                Self::from_lookup(|name| {
+                    std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
+                })
+            })
         })
     }
 

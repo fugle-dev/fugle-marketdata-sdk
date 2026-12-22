@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Python**: a forked child process no longer panics and hangs when it
   disconnects, or only drops, a `WebSocketClient` the parent had connected,
   and no longer closes the parent's connection. The client is not connected in
-  the child, which may call `connect()` to open a connection of its own (#424).
+  the child, which may call `connect()` to open a connection of its own. Nor
+  does a child forked while the parent was making its first connection or REST
+  request hang on its own first one (#424).
 
 ## [3.0.0] - Unreleased
 

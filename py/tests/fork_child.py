@@ -157,7 +157,21 @@ def child_drops_client(client):
     check(client, "after", 5)
 
 
-SCENARIOS = {f.__name__: f for f in (distinct_symbols, busy_parent, child_drops_client)}
+def first_request_in_flight(client):
+    """Forks while the parent's first request is under way, when what a
+    process builds once for all its requests may be half built."""
+    thread = threading.Thread(target=check, args=(client, "parent", 1))
+    thread.start()
+    pid = fork(lambda: check(client, "child", 3))
+    wait([pid])
+    thread.join()
+    check(client, "after", 3)
+
+
+SCENARIOS = {
+    f.__name__: f
+    for f in (distinct_symbols, busy_parent, child_drops_client, first_request_in_flight)
+}
 
 
 def main(scenario):

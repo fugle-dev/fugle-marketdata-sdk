@@ -110,7 +110,10 @@ child. Use the `spawn` start method for that.
 
 A `WebSocketClient` connected before the fork stays the parent's. In the child
 `is_connected()` is `False`, `subscribe()` and the other calls report that
-there is no connection, an iterator from `messages()` has ended, and
+there is no connection, an iterator from `messages()` has ended, what the
+client reports about its connections starts over (`is_closed()` is `False`,
+`last_disconnect` is `None`, `messages_dropped_total()` is 0 and
+`local_subscriptions()` is empty), and
 `disconnect()` returns without closing anything. To stream in the child, call
 `connect()` there: it opens a connection of the child's own, with the callbacks
 registered before the fork. The same limit on `*_async` applies: once the

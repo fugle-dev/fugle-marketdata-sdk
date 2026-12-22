@@ -4,7 +4,7 @@
 //! [`build_rustls_config`] helper, so a user-supplied root CA or
 //! "accept invalid certs" flag applies uniformly across the SDK.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -13,6 +13,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 
 use crate::errors::MarketDataError;
+use crate::rest::fork_safe::PerProcess;
 
 /// Optional TLS customization. When all fields are default the SDK uses
 /// the OS trust store loaded by `rustls-native-certs`.
@@ -31,8 +32,10 @@ pub struct TlsConfig {
     pub accept_invalid_certs: bool,
 }
 
-static SYSTEM_ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
-static SYSTEM_ROOT_CERTS: OnceLock<Arc<Vec<CertificateDer<'static>>>> = OnceLock::new();
+// Not `OnceLock`: a child forked while a thread was loading would wait on it
+// for good (#424). A child keeps what its parent had finished loading.
+static SYSTEM_ROOTS: PerProcess<Arc<RootCertStore>> = PerProcess::empty();
+static SYSTEM_ROOT_CERTS: PerProcess<Arc<Vec<CertificateDer<'static>>>> = PerProcess::empty();
 
 /// The crypto provider used for every TLS config built by this crate.
 ///
@@ -48,21 +51,25 @@ fn crypto_provider() -> Arc<CryptoProvider> {
 
 /// OS trust store certificates, loaded once per process.
 fn system_root_certs() -> &'static Arc<Vec<CertificateDer<'static>>> {
-    SYSTEM_ROOT_CERTS.get_or_init(|| {
-        // rustls-native-certs 0.8 returns CertificateResult { certs, errors }.
-        // We ignore per-cert errors — reading some OS stores may fail on
-        // locked-down systems, but usable roots still load.
-        Arc::new(rustls_native_certs::load_native_certs().certs)
+    SYSTEM_ROOT_CERTS.get_or_build(|inherited| {
+        inherited.cloned().unwrap_or_else(|| {
+            // rustls-native-certs 0.8 returns CertificateResult { certs, errors }.
+            // We ignore per-cert errors — reading some OS stores may fail on
+            // locked-down systems, but usable roots still load.
+            Arc::new(rustls_native_certs::load_native_certs().certs)
+        })
     })
 }
 
 fn system_root_store() -> &'static Arc<RootCertStore> {
-    SYSTEM_ROOTS.get_or_init(|| {
-        let mut store = RootCertStore::empty();
-        for cert in system_root_certs().iter() {
-            let _ = store.add(cert.clone());
-        }
-        Arc::new(store)
+    SYSTEM_ROOTS.get_or_build(|inherited| {
+        inherited.cloned().unwrap_or_else(|| {
+            let mut store = RootCertStore::empty();
+            for cert in system_root_certs().iter() {
+                let _ = store.add(cert.clone());
+            }
+            Arc::new(store)
+        })
     })
 }
 
