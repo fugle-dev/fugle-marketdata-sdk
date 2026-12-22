@@ -449,7 +449,7 @@ class StockWebSocketClient {
   connect(): Promise<WebSocketAuthData | undefined>;
   ping(params?: string | { state?: unknown }): void;   // fire and forget; pong via 'message'
   measureLatency(timeoutMs?: number): Promise<number>; // round trip in ms
-  subscribe(options: { channel: string; symbol: string; oddLot?: boolean }): void;
+  subscribe(options: { channel: string; symbol?: string; symbols?: string[]; intradayOddLot?: boolean }): void; // FutOpt: afterHours
   // A server id, { id } / { ids }, or the subscribe() options (FutOpt: afterHours)
   unsubscribe(options: string | { id?: string; ids?: string[] } | { channel: string; symbol?: string; symbols?: string[]; intradayOddLot?: boolean }): void;
   disconnect(): void;
@@ -524,6 +524,37 @@ try {
 }
 ```
 
+`ping()`, `subscribe()`, `unsubscribe()` and `subscriptions()` throw an error
+with `code` 2001 before `connect()` and once the connection is over (after
+`disconnect()`, rejected credentials, or a drop that is not reconnected).
+They do not throw while a connection is being made or re-made, so not
+throwing does not mean the frame was sent. In 1.x these calls threw a
+`TypeError` before `connect()` and `WebSocket is not open` while connecting;
+only a closing or closed connection ignored them. If you call `ping()` on a
+timer, stop it on `disconnect` and catch the error:
+
+```javascript
+const { WebSocketClient } = require('@fugle/marketdata');
+
+const { stock } = new WebSocketClient({ apiKey: 'your-api-key' });
+let timer;
+
+stock.on('authenticated', () => {
+  clearInterval(timer);
+  timer = setInterval(() => {
+    try {
+      stock.ping();
+    } catch (e) {
+      if (e.code !== 2001) throw e;
+    }
+  }, 30000);
+});
+stock.on('disconnect', () => clearInterval(timer));
+stock.on('error', (e) => console.error(e.code, e.message));
+
+stock.connect().catch(console.error);
+```
+
 Errors thrown by constructors, rejected by REST methods and `connect()`, and
 passed to the WebSocket `error` event carry the same fields
 (TypeScript: `MarketDataError`):
@@ -578,7 +609,7 @@ client uses the OS trust store (rustls loads it via
 | 1002 | DeserializationError | Failed to parse a response or WebSocket frame |
 | 1003 | RuntimeError | Internal runtime error |
 | 1004 | ConfigError | Invalid configuration |
-| 1005 | InvalidParameter | Invalid or missing parameter (an unknown WebSocket channel, or a key the REST endpoint does not take in the object form) |
+| 1005 | InvalidParameter | Invalid or missing parameter (an unknown WebSocket channel or event name, missing or conflicting `subscribe()` / `unsubscribe()` fields, a REST argument value the SDK refuses before sending such as an unknown FutOpt `type` / `contractType` or the old `date` argument of `corporateActions`, or a key the REST endpoint does not take in the object form) |
 | 2001 | ConnectionError | Network connection failed |
 | 2002 | AuthError | Authentication failed |
 | 2003 | ApiError | API returned an error |

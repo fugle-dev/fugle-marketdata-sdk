@@ -759,12 +759,19 @@ export interface FutOptTickersResponse {
 export interface WebSocketMessage {
   /** Event type */
   event: string;
-  /** Message data */
-  data: Record<string, unknown>;
+  /**
+   * Message data. An array for the `subscribed` / `unsubscribed` answer to a
+   * batch (`symbols` / `ids`) and for the reply to `subscriptions()`.
+   */
+  data: Record<string, unknown> | Record<string, unknown>[];
   /** Channel name */
   channel?: string;
   /** Symbol */
   symbol?: string;
+  /** Subscription id */
+  id?: string;
+  /** Server error code, on `error` events */
+  code?: number;
 }
 
 /** Stock WebSocket channel types */
@@ -774,25 +781,31 @@ export type StockChannel = 'trades' | 'books' | 'candles' | 'aggregates' | 'indi
 export type FutOptChannel = 'trades' | 'books' | 'candles' | 'aggregates';
 
 /**
- * Subscribe options for stock WebSocket
+ * Subscribe options for stock WebSocket. Provide either `symbol` or
+ * `symbols`.
  */
 export interface StockSubscribeOptions {
   /** Channel to subscribe to */
   channel: StockChannel;
   /** Stock symbol */
-  symbol: string;
+  symbol?: string;
+  /** Batch of stock symbols */
+  symbols?: string[];
   /** Include intraday odd lot data */
   intradayOddLot?: boolean;
 }
 
 /**
- * Subscribe options for FutOpt WebSocket
+ * Subscribe options for FutOpt WebSocket. Provide either `symbol` or
+ * `symbols`.
  */
 export interface FutOptSubscribeOptions {
   /** Channel to subscribe to */
   channel: FutOptChannel;
   /** Contract symbol */
-  symbol: string;
+  symbol?: string;
+  /** Batch of contract symbols */
+  symbols?: string[];
   /** Include after-hours data */
   afterHours?: boolean;
 }
@@ -996,23 +1009,30 @@ export type WebSocketEvent = keyof WebSocketEventMap;
 // REST Response Types - Stock Historical
 // ============================================================================
 
-/** A single historical candlestick bar */
+/**
+ * A single historical candlestick bar.
+ *
+ * Everything but `date` is optional: the request's `fields` param chooses
+ * which ones the server returns.
+ */
 export interface HistoricalCandle {
-  /** Date (YYYY-MM-DD) */
+  /** Date (YYYY-MM-DD), or a timestamp for intraday timeframes */
   date: string;
   /** Open price */
-  open: number;
+  open?: number;
   /** High price */
-  high: number;
+  high?: number;
   /** Low price */
-  low: number;
+  low?: number;
   /** Close price */
-  close: number;
+  close?: number;
   /** Volume */
-  volume: number;
-  /** Turnover (total value traded) */
+  volume?: number;
+  /** Average price (intraday timeframes only) */
+  average?: number;
+  /** Turnover (total value traded; D / W / M only) */
   turnover?: number;
-  /** Price change from previous close */
+  /** Price change from previous close (D / W / M only) */
   change?: number;
 }
 
@@ -1100,6 +1120,8 @@ export interface SnapshotQuote {
   lowPrice?: number;
   /** Closing/last price */
   closePrice?: number;
+  /** Last trade price, trial matches included; absent for indices and before the first trade */
+  lastPrice?: number;
   /** Price change from previous close */
   change?: number;
   /** Percentage change from previous close */
@@ -1108,7 +1130,7 @@ export interface SnapshotQuote {
   tradeVolume?: number;
   /** Trading value */
   tradeValue?: number;
-  /** Last updated timestamp (Unix milliseconds) */
+  /** Snapshot timestamp (Unix microseconds) */
   lastUpdated?: number;
 }
 
@@ -1144,6 +1166,8 @@ export interface Mover {
   lowPrice?: number;
   /** Closing/last price */
   closePrice?: number;
+  /** Last trade price; absent before the first trade */
+  lastPrice?: number;
   /** Price change from previous close */
   change?: number;
   /** Percentage change from previous close */
@@ -1152,7 +1176,7 @@ export interface Mover {
   tradeVolume?: number;
   /** Trading value */
   tradeValue?: number;
-  /** Last updated timestamp */
+  /** Snapshot timestamp (Unix microseconds) */
   lastUpdated?: number;
 }
 
@@ -1188,6 +1212,8 @@ export interface Active {
   lowPrice?: number;
   /** Closing/last price */
   closePrice?: number;
+  /** Last trade price; absent before the first trade */
+  lastPrice?: number;
   /** Price change from previous close */
   change?: number;
   /** Percentage change from previous close */
@@ -1196,7 +1222,7 @@ export interface Active {
   tradeVolume?: number;
   /** Trading value */
   tradeValue?: number;
-  /** Last updated timestamp */
+  /** Snapshot timestamp (Unix microseconds) */
   lastUpdated?: number;
 }
 
@@ -1231,8 +1257,8 @@ export interface SmaDataPoint {
 /**
  * SMA response from technical/sma/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: responses omit
- * them, returning only `symbol`/`period`/`data`.
+ * `type`/`exchange`/`market` are not in the documented response, and
+ * `timeframe` is documented as always present. All four are typed optional.
  */
 export interface SmaResponse {
   /** Stock symbol */
@@ -1262,8 +1288,8 @@ export interface RsiDataPoint {
 /**
  * RSI response from technical/rsi/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: responses omit
- * them, returning only `symbol`/`period`/`data`.
+ * `type`/`exchange`/`market` are not in the documented response, and
+ * `timeframe` is documented as always present. All four are typed optional.
  */
 export interface RsiResponse {
   /** Stock symbol */
@@ -1297,7 +1323,8 @@ export interface KdjDataPoint {
 /**
  * KDJ response from technical/kdj/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: responses omit them.
+ * `type`/`exchange`/`market` are not in the documented response, and
+ * `timeframe` is documented as always present. All four are typed optional.
  * The response has three independent periods (`rPeriod`/`kPeriod`/
  * `dPeriod`), not a single `period`.
  */
@@ -1330,14 +1357,13 @@ export interface MacdDataPoint {
   macdLine: number;
   /** Signal line value (EMA of MACD) */
   signalLine: number;
-  /** Histogram value (MACD - Signal). Absent: the API does not return it. */
-  histogram?: number;
 }
 
 /**
  * MACD response from technical/macd/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe` are optional: responses omit them.
+ * `type`/`exchange`/`market` are not in the documented response, and
+ * `timeframe` is documented as always present. All four are typed optional.
  */
 export interface MacdResponse {
   /** Stock symbol */
@@ -1375,8 +1401,8 @@ export interface BbDataPoint {
 /**
  * Bollinger Bands response from technical/bb/{symbol}
  *
- * `type`/`exchange`/`market`/`timeframe`/`stddev` are optional: responses
- * omit them, returning only `symbol`/`period`/`data`.
+ * `type`/`exchange`/`market` are not in the documented response, and
+ * `timeframe` is documented as always present. All four are typed optional.
  */
 export interface BbResponse {
   /** Stock symbol */
@@ -1391,8 +1417,6 @@ export interface BbResponse {
   timeframe?: string;
   /** SMA period */
   period: number;
-  /** Standard deviation multiplier */
-  stddev?: number;
   /** Bollinger Bands data points */
   data: BbDataPoint[];
 }
@@ -1401,34 +1425,115 @@ export interface BbResponse {
 // REST Response Types - Corporate Actions
 // ============================================================================
 
-/** Capital change record */
-export interface CapitalChange {
+/** `raw` of a capital reduction (減資) */
+export interface CapitalReductionRaw {
+  /** Closing price before the halt */
+  previousClose?: number;
+  /** Reference price on resumption */
+  referencePrice?: number;
+  /** Limit up price */
+  limitUpPrice?: number;
+  /** Limit down price */
+  limitDownPrice?: number;
+  /** Opening auction reference price */
+  openingReferencePrice?: number;
+  /** Ex-rights reference price (with a cash capital increase only; otherwise 0) */
+  exrightReferencePrice?: number;
+  /** Reason for the reduction */
+  reason?: string;
+  /** New shares per 1,000 old shares */
+  sharesPerThousand?: number;
+  /** Cash refunded per share (TWD) */
+  refundPerShare?: number;
+  /** Cash capital increase ratio after the reduction; 0 without one */
+  cashIncreaseRatioAfterReduction?: number;
+  /** Subscription price of the cash capital increase (TWD); 0 without one */
+  subscriptionPrice?: number;
+}
+
+/** `raw` of a par value change (面額變更) */
+export interface ParValueChangeRaw {
+  /** Closing price before the halt */
+  previousClose?: number;
+  /** Reference price on resumption */
+  referencePrice?: number;
+  /** Limit up price */
+  limitUpPrice?: number;
+  /** Limit down price */
+  limitDownPrice?: number;
+  /** Opening auction reference price */
+  openingReferencePrice?: number;
+  /** Share exchange ratio */
+  splitRatio?: number;
+  /** Par value before the change */
+  parValueBefore?: number;
+  /** Par value after the change */
+  parValueAfter?: number;
+}
+
+/** `raw` of an ETF split or reverse split (分割／反分割) */
+export interface EtfSplitOrMergeRaw {
+  /** Closing price before the halt */
+  previousClose?: number;
+  /** Reference price on resumption */
+  referencePrice?: number;
+  /** Limit up price */
+  limitUpPrice?: number;
+  /** Limit down price */
+  limitDownPrice?: number;
+  /** Opening auction reference price */
+  openingReferencePrice?: number;
+  /** Share exchange ratio */
+  splitRatio?: number;
+  /** "分割" (split) or "反分割" (reverse split) */
+  splitType?: string;
+}
+
+/** Fields shared by every capital change record */
+interface CapitalChangeBase {
   /** Stock symbol */
   symbol: string;
-  /** Company name */
-  name?: string;
-  /** Date of the capital change (YYYY-MM-DD) */
-  date: string;
-  /** Previous capital (in TWD) */
-  previousCapital?: number;
-  /** Current capital (in TWD) */
-  currentCapital?: number;
-  /** Type of change */
-  changeType?: string;
-  /** Reason for the change */
-  reason?: string;
+  /** Stock name */
+  name: string;
+  /** Exchange */
+  exchange: string;
+  /** Date trading halts (YYYY-MM-DD) */
+  haltDate?: string;
+  /** Date trading resumes (YYYY-MM-DD) */
+  resumeDate: string;
 }
+
+/** A capital reduction */
+export interface CapitalReductionChange extends CapitalChangeBase {
+  actionType: 'capital_reduction';
+  raw: CapitalReductionRaw;
+}
+
+/** A par value change */
+export interface ParValueChange extends CapitalChangeBase {
+  actionType: 'par_value_change';
+  raw: ParValueChangeRaw;
+}
+
+/** An ETF split or reverse split */
+export interface EtfSplitOrMergeChange extends CapitalChangeBase {
+  actionType: 'etf_split_or_merge';
+  raw: EtfSplitOrMergeRaw;
+}
+
+/** Capital change record; `actionType` tells which `raw` it carries */
+export type CapitalChange = CapitalReductionChange | ParValueChange | EtfSplitOrMergeChange;
 
 /**
  * Capital changes response from corporate-actions/capital-changes
  */
 export interface CapitalChangesResponse {
-  /** Response type */
-  type: string;
-  /** Exchange code */
-  exchange: string;
-  /** Market */
-  market: string;
+  /** Start date of the range */
+  start_date: string;
+  /** End date of the range */
+  end_date: string;
+  /** Sort order ("asc" or "desc") */
+  sort: string;
   /** Capital change records */
   data: CapitalChange[];
 }
@@ -1595,64 +1700,97 @@ export interface TdccDistributionResponse {
   data: TdccDistributionEntry[];
 }
 
-/** Dividend record */
+/**
+ * Dividend record. The price fields are `null` for an announced dividend that
+ * has not gone ex yet.
+ */
 export interface Dividend {
+  /** Ex-dividend / ex-rights date (YYYY-MM-DD) */
+  date: string;
+  /** Exchange */
+  exchange: string | null;
   /** Stock symbol */
   symbol: string;
-  /** Company name */
-  name?: string;
-  /** Ex-dividend date (YYYY-MM-DD) */
-  exDividendDate?: string;
-  /** Payment date (YYYY-MM-DD) */
-  paymentDate?: string;
-  /** Cash dividend amount per share */
-  cashDividend?: number;
-  /** Stock dividend ratio */
-  stockDividend?: number;
-  /** Dividend year (fiscal year) */
-  dividendYear?: string;
+  /** Stock name */
+  name: string | null;
+  /** Closing price before going ex */
+  previousClose: number | null;
+  /** Ex-dividend / ex-rights reference price */
+  referencePrice: number | null;
+  /** Total value of the rights and dividend */
+  dividend: number | null;
+  /** "息" (dividend), "權" (rights) or "權息" (both) */
+  dividendType: string | null;
+  /** Limit up price after going ex */
+  limitUpPrice: number | null;
+  /** Limit down price after going ex */
+  limitDownPrice: number | null;
+  /** Opening auction reference price */
+  openingReferencePrice: number | null;
+  /** Reference price with the dividend deducted */
+  exdividendReferencePrice: number | null;
+  /** Cash dividend */
+  cashDividend: number | null;
+  /** Stock dividend shares per 1,000 shares */
+  stockDividendShares: number | null;
 }
 
 /**
  * Dividends response from corporate-actions/dividends
  */
 export interface DividendsResponse {
-  /** Response type */
-  type: string;
-  /** Exchange code */
-  exchange: string;
-  /** Market */
-  market: string;
+  /** Start date of the range */
+  start_date: string;
+  /** End date of the range */
+  end_date: string;
+  /** Sort order ("asc" or "desc") */
+  sort: string;
   /** Dividend records */
   data: Dividend[];
 }
 
-/** Listing applicant record (IPO) */
+/** Listing applicant record */
 export interface ListingApplicant {
-  /** Stock symbol */
+  /** Company symbol */
   symbol: string;
-  /** Company name */
-  name?: string;
+  /** Company short name */
+  name: string;
+  /** "TWSE" or "TPEx" */
+  exchange: string;
   /** Application date (YYYY-MM-DD) */
-  applicationDate?: string;
-  /** Expected or actual listing date (YYYY-MM-DD) */
-  listingDate?: string;
-  /** Application status */
-  status?: string;
-  /** Industry classification */
-  industry?: string;
+  applicationDate: string;
+  /** Chairman */
+  chairman: string;
+  /** Capital at application: thousands of TWD for TWSE, TWD for TPEx */
+  capitalAtApplication: number | null;
+  /** Listing review committee date; `null` before the review */
+  reviewCommitteeDate: string | null;
+  /** Exchange board approval date; `null` before approval */
+  boardApprovalDate: string | null;
+  /** Date the listing contract was filed with the regulator (TWSE only) */
+  contractFilingDate?: string | null;
+  /** Regulator approval date (TPEx only) */
+  contractApprovalDate?: string | null;
+  /** Listing date; `null` before listing */
+  listedDate: string | null;
+  /** Underwriter */
+  underwriter: string | null;
+  /** Underwriting price; `null` before pricing */
+  underwritingPrice: number | null;
+  /** Remarks */
+  remarks: string;
 }
 
 /**
  * Listing applicants response from corporate-actions/listing-applicants
  */
 export interface ListingApplicantsResponse {
-  /** Response type */
-  type: string;
-  /** Exchange code */
-  exchange: string;
-  /** Market */
-  market: string;
+  /** Start date of the range */
+  start_date: string;
+  /** End date of the range */
+  end_date: string;
+  /** Sort order ("asc" or "desc") */
+  sort: string;
   /** Listing applicant records */
   data: ListingApplicant[];
 }
@@ -1665,7 +1803,7 @@ export interface ListingApplicantsResponse {
  * A single FutOpt historical candlestick bar.
  *
  * Price fields are optional: the request's `fields` param chooses which ones
- * the server returns.
+ * the server returns. A price the server has no value for is `null`.
  */
 export interface FutOptHistoricalCandle {
   /** Date (YYYY-MM-DD), or a timestamp for intraday timeframes */
@@ -1675,22 +1813,22 @@ export interface FutOptHistoricalCandle {
    * `contractMonth` (`1!`) rolls over
    */
   contractMonth?: string;
-  /** Open price */
-  open?: number;
-  /** High price */
-  high?: number;
-  /** Low price */
-  low?: number;
-  /** Close price */
-  close?: number;
+  /** Open price; `null` when the bar had no trades */
+  open?: number | null;
+  /** High price; `null` when there were no trades or the exchange gives none */
+  high?: number | null;
+  /** Low price; `null` when there were no trades or the exchange gives none */
+  low?: number | null;
+  /** Close price; `null` when the bar had no trades */
+  close?: number | null;
   /** Volume (number of contracts) */
   volume?: number;
   /** Average price (intraday timeframes only) */
   average?: number;
   /** Number of transactions (intraday timeframes only) */
   transaction?: number;
-  /** Price change from previous close */
-  change?: number;
+  /** Price change (D / W / M only); `null` without trades and for spreads */
+  change?: number | null;
 }
 
 /**
@@ -2081,6 +2219,9 @@ export interface FutOptHistoricalClient {
   daily(product: string | RestFutOptHistoricalDailyParams, date?: string, afterHours?: boolean, contractMonth?: string): Promise<FutOptDailyResponse>;
 }
 
+// Keeps the declarations above without `export` private to this file.
+export {};
+
 
 /* auto-generated by NAPI-RS */
 /* eslint-disable */
@@ -2137,7 +2278,7 @@ export declare class FutOptIntradayClient {
    *
    * @example
    * ```javascript
-   * const client = new RestClient('your-api-key');
+   * const client = new RestClient({ apiKey: 'your-api-key' });
    * const quote = await client.futopt.intraday.quote('TXFC4');
    * console.log(quote.lastPrice);  // 17550.0
    * console.log(quote.symbol);     // "TXFC4"
@@ -2206,12 +2347,15 @@ export declare class FutOptIntradayClient {
  * });
  * ws.futopt.on('connect', () => console.log('FutOpt WebSocket connected'));
  *
- * // Connect
- * ws.futopt.connect();
+ * async function main() {
+ *   // Connect
+ *   await ws.futopt.connect();
  *
- * // Subscribe to channels
- * ws.futopt.subscribe({ channel: 'trades', symbol: 'TXFC4' });
- * ws.futopt.subscribe({ channel: 'books', symbol: 'MXFB4', afterHours: true });
+ *   // Subscribe to channels
+ *   ws.futopt.subscribe({ channel: 'trades', symbol: 'TXFC4' });
+ *   ws.futopt.subscribe({ channel: 'books', symbol: 'MXFB4', afterHours: true });
+ * }
+ * main().catch(console.error);
  * ```
  */
 export declare class FutOptWebSocketClient {
@@ -2368,15 +2512,18 @@ export declare class FutOptWebSocketClient {
  * const { RestClient } = require('@fugle/marketdata');
  *
  * // Create client with API key
- * const client = new RestClient('your-api-key');
+ * const client = new RestClient({ apiKey: 'your-api-key' });
  *
- * // Access stock market data
- * const quote = client.stock.intraday.quote('2330');
- * console.log(quote.lastPrice, quote.symbol);
+ * async function main() {
+ *   // Access stock market data
+ *   const quote = await client.stock.intraday.quote('2330');
+ *   console.log(quote.lastPrice, quote.symbol);
  *
- * // Access futures/options market data
- * const futoptQuote = client.futopt.intraday.quote('TXFC4');
- * console.log(futoptQuote.lastPrice, futoptQuote.symbol);
+ *   // Access futures/options market data
+ *   const futoptQuote = await client.futopt.intraday.quote('TXFC4');
+ *   console.log(futoptQuote.lastPrice, futoptQuote.symbol);
+ * }
+ * main().catch(console.error);
  * ```
  */
 export declare class RestClient {
@@ -2714,12 +2861,15 @@ export declare class StockTechnicalClient {
  * ws.stock.on('reconnect', (info) => console.log('Reconnecting:', info));
  * ws.stock.on('error', (err) => console.error('Error:', err));
  *
- * // Connect
- * ws.stock.connect();
+ * async function main() {
+ *   // Connect
+ *   await ws.stock.connect();
  *
- * // Subscribe to channels
- * ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
- * ws.stock.subscribe({ channel: 'candles', symbol: '2330' });
+ *   // Subscribe to channels
+ *   ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
+ *   ws.stock.subscribe({ channel: 'candles', symbol: '2330' });
+ * }
+ * main().catch(console.error);
  * ```
  */
 export declare class StockWebSocketClient {
@@ -2942,7 +3092,7 @@ export declare class StockWebSocketClient {
  * const { WebSocketClient } = require('@fugle/marketdata');
  *
  * // Create client with API key
- * const ws = new WebSocketClient('your-api-key');
+ * const ws = new WebSocketClient({ apiKey: 'your-api-key' });
  *
  * // Register event handlers for stock data
  * ws.stock.on('message', (data) => console.log(JSON.parse(data)));
@@ -2950,8 +3100,11 @@ export declare class StockWebSocketClient {
  * ws.stock.on('error', (err) => console.error(err));
  *
  * // Connect and subscribe
- * ws.stock.connect();
- * ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
+ * async function main() {
+ *   await ws.stock.connect();
+ *   ws.stock.subscribe({ channel: 'trades', symbol: '2330' });
+ * }
+ * main().catch(console.error);
  * ```
  */
 export declare class WebSocketClient {
@@ -3042,7 +3195,7 @@ export interface DirectorHoldingsParams {
   symbol: string
   from?: string
   to?: string
-  sort?: string
+  sort?: 'asc' | 'desc'
 }
 
 /**
@@ -3053,7 +3206,7 @@ export interface EtfHoldingsParams {
   symbol: string
   from?: string
   to?: string
-  sort?: string
+  sort?: 'asc' | 'desc'
 }
 
 /**
@@ -3109,7 +3262,7 @@ export interface InstitutionalTradesParams {
   symbol: string
   from?: string
   to?: string
-  sort?: string
+  sort?: 'asc' | 'desc'
 }
 
 /**
@@ -3175,14 +3328,14 @@ export interface RestClientOptions {
  */
 export interface StreamingVersionOptions {
   /** Stock streaming version. Only "v1.0" is served. */
-  stock?: string
+  stock?: 'v1.0'
   /**
    * FutOpt streaming version: "v1.0" or "v1.1" (default).
    *
    * v1.1 adds trial-matching (試撮) frames on trades / books — branch on
    * the frame's `isTrial` before acting on a price.
    */
-  futopt?: string
+  futopt?: 'v1.0' | 'v1.1'
 }
 
 /**
@@ -3193,7 +3346,7 @@ export interface TdccDistributionParams {
   symbol: string
   from?: string
   to?: string
-  sort?: string
+  sort?: 'asc' | 'desc'
 }
 
 /**

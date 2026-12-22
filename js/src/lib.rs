@@ -14,9 +14,12 @@
 //! ```javascript
 //! const { RestClient } = require('@fugle/marketdata');
 //!
-//! const client = new RestClient('your-api-key');
-//! const quote = await client.stock.intraday.quote('2330');
-//! console.log(quote);
+//! const client = new RestClient({ apiKey: 'your-api-key' });
+//! async function main() {
+//!   const quote = await client.stock.intraday.quote('2330');
+//!   console.log(quote);
+//! }
+//! main().catch(console.error);
 //! ```
 
 #![deny(clippy::all)]
