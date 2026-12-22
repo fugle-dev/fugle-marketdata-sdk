@@ -68,6 +68,19 @@ class InAuthenticated:
             self.done.set()
 
 
+def start_on_connect(ws, thread):
+    """Start ``thread`` from the ``connect`` callback; the event returned is
+    set once it has, which may be after ``connect()`` returned."""
+    started = threading.Event()
+
+    def start(*args):
+        thread.start()
+        started.set()
+
+    ws.on("connect", start)
+    return started
+
+
 def use_connection(ws):
     ws.subscribe("trades", "2330")
     assert ws.is_connected() is True
@@ -142,11 +155,12 @@ def test_disconnect_before_the_connection_is_stored_does_not_hang(server, slow_s
     ws = product_ws(server.url, product)
     closer = threading.Timer(0.1, ws.disconnect)
     closer.daemon = True
-    ws.on("connect", lambda *args: closer.start())
+    started = start_on_connect(ws, closer)
     try:
         ws.connect()
     except MarketDataError:
         pass  # aborted by the disconnect
+    assert started.wait(TIMEOUT_S)
     closer.join(TIMEOUT_S)
     assert not closer.is_alive(), "disconnect() hung"
     assert ws.is_closed() is True
@@ -193,11 +207,12 @@ def test_disconnect_around_authentication_does_not_hang(server, product):
     for _ in range(REPEATS):
         ws = product_ws(server.url, product)
         closer = threading.Thread(target=ws.disconnect, daemon=True)
-        ws.on("connect", lambda *args, closer=closer: closer.start())
+        started = start_on_connect(ws, closer)
         try:
             ws.connect()
         except MarketDataError:
             pass  # aborted by the disconnect
+        assert started.wait(TIMEOUT_S)
         closer.join(TIMEOUT_S)
         assert not closer.is_alive(), "disconnect() hung"
 

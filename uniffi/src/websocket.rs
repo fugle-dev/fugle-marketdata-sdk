@@ -4083,7 +4083,7 @@ mod tests {
 
             delay_after_connected();
             client.connect_impl().await.expect("connect");
-            listener.wait_authenticated(1).await;
+            listener.wait_for("subscribe(ok)").await;
             assert_eq!(subscribe_outcomes(&listener), ["subscribe(ok)"]);
             client.disconnect_impl().await;
         }
@@ -4101,7 +4101,7 @@ mod tests {
 
         delay_after_connected();
         client.connect_sync().expect("connect_sync");
-        server_rt.block_on(listener.wait_authenticated(1));
+        server_rt.block_on(listener.wait_for("subscribe(ok)"));
         assert_eq!(subscribe_outcomes(&listener), ["subscribe(ok)"]);
         client.disconnect_sync();
     }
@@ -4167,10 +4167,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn disconnect_from_on_authenticated_closes_that_connection() {
-        // `on_authenticated` reaches the listener around the moment
-        // `connect()` stores the connection: either it is there to close, or
-        // `connect()` gives it up (#121). The connection ends either way, so
-        // the run is repeated to cover both orders.
+        // `on_authenticated` runs once `connect()` has stored the connection
+        // (#405), while `connect()` itself may or may not have returned: the
+        // run is repeated to cover both orders.
         for _ in 0..10 {
             let server = MockWsServer::start().await;
             let listener = Arc::new(TestListener::new());

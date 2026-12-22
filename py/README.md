@@ -595,7 +595,7 @@ async with ws.futopt as client:            # connect_async() on entry, disconnec
 | `message` | `fn(msg: dict)` | Incoming data message |
 | `raw_message` | `fn(raw: str)` | The same message as the text the server sent, not turned into a dict |
 | `connect` | `fn()` | Connection established |
-| `authenticated` | `fn(frame: dict)` | Credentials accepted; the server's frame as in 2.x, `{"event": "authenticated", "data": {...}}` |
+| `authenticated` | `fn(frame: dict)` | Credentials accepted, and the connection is ready for `subscribe()`; the server's frame as in 2.x, `{"event": "authenticated", "data": {...}}` |
 | `unauthenticated` | `fn(frame: dict)` | Credentials rejected; the server's frame as in 2.x, `{"event": "error", "code": 1000, "data": {"message": ...}}` |
 | `disconnect` | `fn(code: int, reason: str)` | Connection closed |
 | `reconnect` | `fn(attempt: int)` | An automatic reconnect attempt starts (1, 2, ...) |
