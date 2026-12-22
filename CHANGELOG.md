@@ -7,27 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **All languages**: a `subscribe()` or `unsubscribe()` made while an
-  automatic reconnect was taking over could be sent twice on the new
-  connection, send an id of the lost connection, or (Rust sync client) be left
-  out of it. Each subscription is now sent on the new connection once, and
-  losing a connection at that moment is no longer an error from either call
-  when another connection follows. On the Rust sync client, calls made during
-  `reconnect()` no longer fail (for one, with `Client already closed`) or go
-  unrecorded, and a `disconnect()` made during `reconnect()` now leaves the
-  client closed. The docs now say that an `authenticated` callback need not
-  subscribe again (#409).
-- **Python**: a forked child process no longer panics and hangs when it
-  disconnects, or only drops, a `WebSocketClient` the parent had connected,
-  and no longer closes the parent's connection. The client is not connected in
-  the child, which may call `connect()` to open a connection of its own. What
-  the SDK sets up on the first connection or REST request no longer makes a
-  child forked in the middle of it hang or be killed; `WebSocketClient()` now
-  loads the system root certificates, as `RestClient()` does, so set
-  `SSL_CERT_FILE` before constructing it (#424).
-
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
@@ -106,6 +85,29 @@ Code written against a 0.x pre-release: the **Breaking** sections under
 
 `fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
 candidates straight to 3.0.0.
+
+## [3.0.0-rc.20] - 2026-12-23
+
+### Fixed
+
+- **All languages**: a `subscribe()` or `unsubscribe()` made while an
+  automatic reconnect was taking over could be sent twice on the new
+  connection, send an id of the lost connection, or (Rust sync client) be left
+  out of it. Each subscription is now sent on the new connection once, and
+  losing a connection at that moment is no longer an error from either call
+  when another connection follows. On the Rust sync client, calls made during
+  `reconnect()` no longer fail (for one, with `Client already closed`) or go
+  unrecorded, and a `disconnect()` made during `reconnect()` now leaves the
+  client closed. The docs now say that an `authenticated` callback need not
+  subscribe again (#409).
+- **Python**: a forked child process no longer panics and hangs when it
+  disconnects, or only drops, a `WebSocketClient` the parent had connected,
+  and no longer closes the parent's connection. The client is not connected in
+  the child, which may call `connect()` to open a connection of its own. What
+  the SDK sets up on the first connection or REST request no longer makes a
+  child forked in the middle of it hang or be killed; `WebSocketClient()` now
+  loads the system root certificates, as `RestClient()` does, so set
+  `SSL_CERT_FILE` before constructing it (#424).
 
 ## [3.0.0-rc.19] - 2026-12-23
 
