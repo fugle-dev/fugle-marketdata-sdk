@@ -36,10 +36,14 @@ SCRIPT = textwrap.dedent("""
     reconnect = {
         "off": ReconnectConfig.disabled(),
         "once": ReconnectConfig(max_attempts=1, initial_delay_ms=100, max_delay_ms=100),
+        # Long enough for the test to look while the reconnect waits.
+        "slow-once": ReconnectConfig(max_attempts=1, initial_delay_ms=1500, max_delay_ms=1500),
         "default": ReconnectConfig(),
     }[reconnect]
     main_done = False
     reported = set()
+    disconnects = 0
+    reconnected = False
 
     def say(line):
         print(line, flush=True)
@@ -52,6 +56,8 @@ SCRIPT = textwrap.dedent("""
     def on_message(msg):
         if msg.get("event") != "data":
             return
+        if reconnected:
+            once("data-after-reconnect")
         once("data-after-main" if main_done else "data")
         if mode == "from-callback":
             ws.disconnect()
@@ -60,8 +66,20 @@ SCRIPT = textwrap.dedent("""
         client = WebSocketClient(api_key="test-key", base_url=url, reconnect=reconnect)
         ws = getattr(client, product)
         ws.on("message", on_message)
-        ws.on("disconnect", lambda *args: say("disconnect"))
+        ws.on("disconnect", on_disconnect)
         return client, ws
+
+    def on_disconnect(*args):
+        global disconnects, reconnected
+        disconnects += 1
+        say("disconnect")
+        # 2.x's manual reconnect, from the callback, after the main module
+        # has ended.
+        if mode == "reconnect-in-callback" and disconnects == 1:
+            ws.connect()
+            ws.subscribe(subscription)
+            reconnected = True
+            say("reconnected")
 
     if mode == "async":
         async def run():
@@ -100,12 +118,20 @@ class Child:
         )
         self.lines = []
         self._queue = queue.Queue()
+        # Both pipes are drained as they fill, so a chatty child never blocks.
+        self._stderr = []
         threading.Thread(target=self._read, daemon=True).start()
+        self._stderr_reader = threading.Thread(target=self._read_stderr, daemon=True)
+        self._stderr_reader.start()
 
     def _read(self):
         for line in self.proc.stdout:
             self._queue.put(line.strip())
         self._queue.put(None)
+
+    def _read_stderr(self):
+        for line in self.proc.stderr:
+            self._stderr.append(line)
 
     def wait_line(self, expected, timeout=WAIT_S):
         if expected in self.lines:
@@ -129,14 +155,19 @@ class Child:
         except subprocess.TimeoutExpired:
             pytest.fail(f"still running {timeout}s later; output {self.lines}")
         while True:
-            line = self._queue.get(timeout=5)
+            try:
+                line = self._queue.get(timeout=5)
+            except queue.Empty:
+                pytest.fail(f"stdout not closed 5s after exit; output {self.lines}")
             if line is None:
                 break
             self.lines.append(line)
+        self._stderr_reader.join(timeout=5)
         return self.proc.returncode
 
     def stderr(self):
-        return self.proc.stderr.read() if self.proc.poll() is not None else ""
+        """What the child wrote to stderr so far; all of it once it exited."""
+        return "".join(self._stderr)
 
     def kill(self):
         if self.proc.poll() is None:
@@ -172,7 +203,12 @@ def test_ctrl_c_ends_the_wait():
         try:
             child.wait_line("data-after-main")
             child.proc.send_signal(signal.SIGINT)
-            child.wait_exit()
+            returncode = child.wait_exit()
+            stderr = child.stderr()
+            # CPython reports the interrupted wait ("Exception ignored in:
+            # <module 'threading'>") and exits normally, as with 2.x.
+            assert returncode == 0, stderr
+            assert "Fatal Python error" not in stderr, stderr
         finally:
             child.kill()
 
@@ -214,13 +250,38 @@ def test_exits_when_the_server_closes_and_no_reconnect_follows():
 
 def test_keeps_running_while_reconnecting_and_exits_once_it_gives_up():
     with InProcessLoopbackServer() as srv:
-        child = Child(srv.url, reconnect="once")
+        child = Child(srv.url, reconnect="slow-once")
         try:
             child.wait_line("main-done")
             srv.refuse_connections()
             srv.drop_connections()
+            child.wait_line("disconnect")
+            # Waiting out the reconnect delay: still connected, as far as the
+            # program's lifetime goes.
+            time.sleep(0.5)
+            assert child.proc.poll() is None, child.stderr()
             assert_clean_exit(child)
             assert srv.connections_accepted >= 2  # the reconnect attempt
+        finally:
+            child.kill()
+
+
+def test_connect_from_the_disconnect_callback_keeps_the_program_running():
+    # The lost connection's keepalive is released only once the new one's
+    # thread has started; released earlier, the program exited during the
+    # new connect.
+    with InProcessLoopbackServer(flood=True) as srv:
+        child = Child(srv.url, mode="reconnect-in-callback", reconnect="off")
+        try:
+            child.wait_line("main-done")
+            srv.close_connections(1000, "bye")
+            child.wait_line("reconnected")
+            child.wait_line("data-after-reconnect")
+            time.sleep(0.5)
+            assert child.proc.poll() is None, child.stderr()
+            srv.close_connections(1000, "bye")
+            assert_clean_exit(child)
+            assert child.lines.count("disconnect") == 2
         finally:
             child.kill()
 

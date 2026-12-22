@@ -524,9 +524,14 @@ program running: a script that connects, subscribes and reaches its end
 goes on receiving. It exits once `disconnect()` is called, the connection
 closes with no reconnect to follow, an automatic reconnect gives up, or the
 client is garbage-collected, which closes the connection as above; while a
-reconnect is in progress the program keeps running. Ctrl+C ends the wait.
-With `connect_async()` and `async with`, the event loop decides how long the
-program runs, as for any asyncio code.
+reconnect is in progress the program keeps running. An uncaught exception
+in the main module does not end the program either while the connection
+lasts, as in 2.x. Ctrl+C ends the wait. With `messages()`, keep reading:
+once unread messages fill its buffer, the end of the connection is not
+noticed, so the program does not exit when the connection closes on its
+own (`disconnect()` still ends it). With `connect_async()` and
+`async with`, the event loop decides how long the program runs, as for any
+asyncio code.
 
 Both clients also have async versions, which do not block the event loop:
 

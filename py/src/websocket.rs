@@ -1229,11 +1229,12 @@ impl KeepaliveWaiter {
     }
 }
 
-/// Start the non-daemon thread that waits on `signal`. Best effort: should
-/// the thread not start — `connect()` called while the interpreter shuts
-/// down, say — the connection works all the same, it just does not keep the
-/// program running.
-fn start_keepalive(py: Python<'_>, signal: &KeepaliveSignal, name: &str) {
+/// Start the non-daemon thread that waits on `signal`. `Thread.start()`
+/// raising `RuntimeError` — `connect()` called while the interpreter shuts
+/// down, say — is let go: the connection works all the same, it just does not
+/// keep the program running. Any other error, `KeyboardInterrupt` included,
+/// is raised.
+fn start_keepalive(py: Python<'_>, signal: &KeepaliveSignal, name: &str) -> PyResult<()> {
     let start = || -> PyResult<()> {
         let waiter = Py::new(py, KeepaliveWaiter { signal: signal.clone() })?;
         let kwargs = PyDict::new(py);
@@ -1246,7 +1247,10 @@ fn start_keepalive(py: Python<'_>, signal: &KeepaliveSignal, name: &str) {
             .call_method0("start")?;
         Ok(())
     };
-    let _ = start();
+    match start() {
+        Err(e) if !e.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py) => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Shared so blocking calls can clone it out of its lock before they block.
@@ -1372,8 +1376,10 @@ fn take_close_target(
 
 /// How a `connect()` ended, once its pending entry is settled.
 enum ConnectOutcome {
-    /// The connection is stored in `state`, with its reader.
-    Installed,
+    /// The connection is stored in `state`, with its reader. Carries the
+    /// keepalive of the lost connection it replaced, for the caller to
+    /// release once its own keepalive runs (#383).
+    Installed(Option<KeepaliveSignal>),
     /// The connect failed on its own; the caller joins the reader.
     Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>),
     /// A `disconnect()` took the pending entry and closes the connection;
@@ -1412,18 +1418,19 @@ fn settle_connect(
         // Under the `state` lock, so a `connect()` sees it with the connection.
         installed.delivered.connect_succeeded();
     }
+    let mut lost_keepalive = None;
     if let Some(mut lost) = replaced {
-        // Its reader may still be running, but the connection is gone (#383).
-        if let Some(keepalive) = lost.keepalive.take() {
-            keepalive.release();
-        }
+        // Not released here: a `connect()` from the lost connection's
+        // `disconnect` callback, after the main module ended, would let the
+        // program exit before its own keepalive starts (#383).
+        lost_keepalive = lost.keepalive.take();
         // Its stop is left unset: until a `disconnect()` waits for the reader,
         // iterators still get what core queued for them.
         if let Some(reader) = lost.reader.take() {
             park_reader_thread(parked, reader, Some(Arc::clone(&lost.stop)));
         }
     }
-    Ok(ConnectOutcome::Installed)
+    Ok(ConnectOutcome::Installed(lost_keepalive))
 }
 
 // Blocking calls wait with the GIL released (#39), so they must not hold a
@@ -1961,7 +1968,13 @@ impl AsyncConnect {
             },
         )?;
         match outcome {
-            ConnectOutcome::Installed => Ok(()),
+            ConnectOutcome::Installed(lost_keepalive) => {
+                // No keepalive of its own to wait for (#383).
+                if let Some(lost) = lost_keepalive {
+                    lost.release();
+                }
+                Ok(())
+            }
             ConnectOutcome::Failed(e, reader_thread) => {
                 // See `connect`: callbacks for the failure fire before we raise.
                 drop(ws_client);
@@ -2428,9 +2441,15 @@ impl ProductClient {
             },
         )?;
         match outcome {
-            ConnectOutcome::Installed => {
-                start_keepalive(py, &keepalive, self.product.keepalive_name);
-                Ok(())
+            ConnectOutcome::Installed(lost_keepalive) => {
+                // The lost connection's keepalive goes only once this one's
+                // thread has started, so the program never stands without
+                // one (#383).
+                let started = start_keepalive(py, &keepalive, self.product.keepalive_name);
+                if let Some(lost) = lost_keepalive {
+                    lost.release();
+                }
+                started
             }
             ConnectOutcome::Failed(e, reader_thread) => {
                 // Dropping the client closes the stream; the reader first
