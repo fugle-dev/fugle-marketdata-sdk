@@ -13,31 +13,41 @@ pub struct Trade {
     /// Best ask price at trade time
     pub ask: Option<f64>,
 
-    /// Trade price
-    pub price: f64,
+    /// Trade price (index value for indices; absent when an index record
+    /// carries only the traded value)
+    #[serde(default)]
+    pub price: Option<f64>,
 
-    /// Trade size (volume)
-    pub size: i64,
+    /// Trade size (volume). Not sent for indices.
+    #[serde(default)]
+    pub size: Option<i64>,
 
-    /// Trade timestamp (Unix milliseconds)
+    /// Trade timestamp (Unix microseconds). `0` for a record the server can no
+    /// longer fill in, which it sends as an empty object.
+    #[serde(default)]
     pub time: i64,
 
-    /// Server-assigned monotonic sequence number (dedup / pagination anchor)
-    #[serde(default)]
-    pub serial: Option<i64>,
+    /// Server-assigned monotonic sequence number (dedup / pagination anchor),
+    /// normalised to a string: a number or a zero-padded string on the wire.
+    #[serde(default, deserialize_with = "crate::models::common::deserialize_serial")]
+    pub serial: Option<String>,
 
-    /// Cumulative volume at this trade (session total so far)
+    /// Cumulative volume at this trade (session total so far). For indices this
+    /// is the cumulative traded value. Not sent for trial trades.
     #[serde(default)]
-    pub volume: Option<i64>,
+    pub volume: Option<f64>,
 }
 
 impl Trade {
     /// Infer trade direction based on price vs bid/ask
     /// Returns "B" for buy (at ask), "S" for sell (at bid), "N" for neutral
     pub fn infer_direction(&self) -> &'static str {
+        let Some(price) = self.price else {
+            return "N";
+        };
         match (self.bid, self.ask) {
-            (Some(bid), _) if (self.price - bid).abs() < 0.0001 => "S",
-            (_, Some(ask)) if (self.price - ask).abs() < 0.0001 => "B",
+            (Some(bid), _) if (price - bid).abs() < 0.0001 => "S",
+            (_, Some(ask)) if (price - ask).abs() < 0.0001 => "B",
             _ => "N",
         }
     }
@@ -84,24 +94,33 @@ pub struct TradesResponse {
 impl TradesResponse {
     /// Get total volume from all trades
     pub fn total_volume(&self) -> i64 {
-        self.data.iter().map(|t| t.size).sum()
+        self.data.iter().filter_map(|t| t.size).sum()
     }
 
     /// Get total value from all trades
     pub fn total_value(&self) -> f64 {
-        self.data.iter().map(|t| t.price * t.size as f64).sum()
+        self.data
+            .iter()
+            .filter_map(|t| Some(t.price? * t.size? as f64))
+            .sum()
     }
 
     /// Get VWAP (volume-weighted average price)
     pub fn vwap(&self) -> Option<f64> {
-        let total_volume = self.total_volume();
+        // Only trades with both a price and a size take part.
+        let total_volume: i64 = self
+            .data
+            .iter()
+            .filter(|t| t.price.is_some())
+            .filter_map(|t| t.size)
+            .sum();
         if total_volume == 0 {
             return None;
         }
         Some(self.total_value() / total_volume as f64)
     }
 
-    /// Get trades in a time range (Unix ms)
+    /// Get trades in a time range (Unix microseconds)
     pub fn trades_in_range(&self, start: i64, end: i64) -> Vec<&Trade> {
         self.data
             .iter()
@@ -124,8 +143,8 @@ mod tests {
             "time": 1705287000000
         }"#;
         let trade: Trade = serde_json::from_str(json).unwrap();
-        assert_eq!(trade.price, 583.0);
-        assert_eq!(trade.size, 1000);
+        assert_eq!(trade.price, Some(583.0));
+        assert_eq!(trade.size, Some(1000));
         assert!(trade.is_buyer_initiated());
     }
 
@@ -135,8 +154,8 @@ mod tests {
         let buy_trade = Trade {
             bid: Some(100.0),
             ask: Some(100.5),
-            price: 100.5,
-            size: 100,
+            price: Some(100.5),
+            size: Some(100),
             time: 0,
             ..Default::default()
         };
@@ -146,8 +165,8 @@ mod tests {
         let sell_trade = Trade {
             bid: Some(100.0),
             ask: Some(100.5),
-            price: 100.0,
-            size: 100,
+            price: Some(100.0),
+            size: Some(100),
             time: 0,
             ..Default::default()
         };
@@ -157,8 +176,8 @@ mod tests {
         let neutral_trade = Trade {
             bid: Some(100.0),
             ask: Some(101.0),
-            price: 100.5,
-            size: 100,
+            price: Some(100.5),
+            size: Some(100),
             time: 0,
             ..Default::default()
         };
@@ -189,8 +208,8 @@ mod tests {
     fn test_trades_vwap() {
         let response = TradesResponse {
             data: vec![
-                Trade { price: 100.0, size: 1000, ..Default::default() },
-                Trade { price: 101.0, size: 1000, ..Default::default() },
+                Trade { price: Some(100.0), size: Some(1000), ..Default::default() },
+                Trade { price: Some(101.0), size: Some(1000), ..Default::default() },
             ],
             ..Default::default()
         };

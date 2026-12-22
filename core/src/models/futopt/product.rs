@@ -36,7 +36,6 @@ where
 ///
 /// let json = r#"{
 ///     "type": "FUTURE",
-///     "exchange": "TAIFEX",
 ///     "symbol": "TX",
 ///     "name": "臺股期貨",
 ///     "underlyingSymbol": "FITX",
@@ -65,9 +64,6 @@ pub struct Product {
     /// Product type (FUTURE or OPTION)
     #[serde(rename = "type")]
     pub product_type: Option<String>,
-
-    /// Exchange code (TAIFEX)
-    pub exchange: Option<String>,
 
     /// Product symbol (e.g., "TX", "TXO")
     pub symbol: String,
@@ -171,7 +167,7 @@ impl Product {
 /// use marketdata_core::models::futopt::ProductsResponse;
 ///
 /// let json = r#"{
-///     "date": "2024-01-15",
+///     "exchange": "TAIFEX",
 ///     "type": "FUTURE",
 ///     "session": "REGULAR",
 ///     "contractType": "I",
@@ -187,8 +183,8 @@ impl Product {
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ProductsResponse {
-    /// Response date (YYYY-MM-DD)
-    pub date: Option<String>,
+    /// Exchange code (TAIFEX)
+    pub exchange: Option<String>,
 
     /// Queried product type (FUTURE or OPTION)
     #[serde(rename = "type")]
@@ -247,7 +243,6 @@ mod tests {
     fn test_product_deserialization() {
         let json = r#"{
             "type": "FUTURE",
-            "exchange": "TAIFEX",
             "symbol": "TX",
             "name": "臺股期貨",
             "underlyingSymbol": "FITX",
@@ -268,7 +263,6 @@ mod tests {
         assert_eq!(product.symbol, "TX");
         assert_eq!(product.name.as_deref(), Some("臺股期貨"));
         assert_eq!(product.product_type.as_deref(), Some("FUTURE"));
-        assert_eq!(product.exchange.as_deref(), Some("TAIFEX"));
         assert_eq!(product.underlying_symbol.as_deref(), Some("FITX"));
         assert_eq!(product.contract_type.as_deref(), Some("I"));
         assert_eq!(product.contract_size, Some(200.0));
@@ -354,7 +348,7 @@ mod tests {
     #[test]
     fn test_products_response_deserialization() {
         let json = r#"{
-            "date": "2024-01-15",
+            "exchange": "TAIFEX",
             "type": "FUTURE",
             "session": "REGULAR",
             "contractType": "I",
@@ -366,7 +360,7 @@ mod tests {
         }"#;
 
         let response: ProductsResponse = serde_json::from_str(json).unwrap();
-        assert_eq!(response.date.as_deref(), Some("2024-01-15"));
+        assert_eq!(response.exchange.as_deref(), Some("TAIFEX"));
         assert_eq!(response.product_type.as_deref(), Some("FUTURE"));
         assert_eq!(response.session.as_deref(), Some("REGULAR"));
         assert_eq!(response.contract_type.as_deref(), Some("I"));
@@ -419,7 +413,6 @@ mod tests {
     fn test_option_product_example() {
         let json = r#"{
             "type": "OPTION",
-            "exchange": "TAIFEX",
             "symbol": "TXO",
             "name": "臺指選擇權",
             "underlyingSymbol": "FITX",

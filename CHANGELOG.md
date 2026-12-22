@@ -14,6 +14,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and run `go get github.com/fugle-dev/fugle-marketdata-go/v3@<version>`. The
   `0.2.0-rc.N` pre-releases stay at the old path, which gets no new versions.
   The repository the module is published to is unchanged.
+- **Intraday REST response types match what the API returns** (#363). The
+  entries below are type changes only: REST methods still return the server's
+  JSON unchanged.
+- **Warrant tickers: `capPrice` / `floorPrice` are renamed to `knockInPrice` /
+  `knockOutPrice`** (JS types; Rust `Ticker::knock_in_price` /
+  `knock_out_price`). The old names never matched a response.
+- **JS types: fields that may be absent are now optional**, which is a type
+  error under `strictNullChecks`: `bids` / `asks` on `QuoteResponse` and
+  `FutOptQuoteResponse`; `open` / `high` / `low` / `close` on
+  `IntradayCandle`; `price` / `size` on `Trade`; `data` on `CandlesResponse`
+  and `VolumesResponse`; `isHalted` on `TradingHalt`. The quote `serial` may
+  also be `null`.
+- **JS types: futopt products and tickers.** `ProductsResponse` has no `date`
+  and gains `exchange`; `FutOptProduct` and the items of
+  `FutOptTickersResponse.data` have no `exchange`; `session` is required on
+  both responses; `FutOptProduct.endSession` is a `string`, not a `number`.
+- **Rust models.** `IntradayCandle::open` / `high` / `low` / `close` are
+  `Option<f64>`, `volume` is `f64`, and `body()`, `range()`, `upper_wick()`
+  and `lower_wick()` return `Option<f64>`. `Trade::price` / `size` are
+  `Option`, `Trade::volume` is `Option<f64>` (the traded value for indices).
+  `TradingHalt::is_halted` is `Option<bool>`. `Product::exchange` and
+  `ProductsResponse::date` are removed; `ProductsResponse::exchange` is new.
+  A missing `Trade::time` now decodes as `0` instead of failing.
+- **Trade `serial` may be a string.** JS `Trade.serial` is `string | number`;
+  Rust `Trade::serial` is `Option<String>` (was `Option<i64>`), like
+  `TradeInfo::serial`.
+- **Rust struct literals.** The new public fields on `TotalStats`,
+  `FutOptTicker` and `ProductsResponse` (see Added) break code that builds
+  these structs field by field without `..Default::default()`.
+
+### Added
+
+- Index fields on `TotalStats` (`bidOrders`, `askOrders`, `bidVolume`,
+  `askVolume`, `totalBidMatch`, `totalAskMatch`).
+- Futopt ticker fields: `market`, `contractDate`, `settleDate`, `listType`,
+  `openDatetime`, `closeDatetime`, `limitUpPrice`, `limitDownPrice`,
+  `limitUpLevel`, `limitDownLevel` and `priceLimitLevels` (new
+  `FutOptPriceLimitLevel`).
+- JS types: the echoed request filters on `TickersResponse` and
+  `FutOptTickersResponse`, and the latter's `date`.
 
 ### Changed
 

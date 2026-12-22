@@ -86,6 +86,67 @@ pub struct FutOptTicker {
     /// Flow group for trading
     #[serde(rename = "flowGroup")]
     pub flow_group: Option<i32>,
+
+    // === Single-ticker endpoint fields ===
+    /// Market
+    #[serde(default)]
+    pub market: Option<String>,
+
+    /// Contract month
+    #[serde(rename = "contractDate", default)]
+    pub contract_date: Option<String>,
+
+    /// Delivery date
+    #[serde(rename = "settleDate", default)]
+    pub settle_date: Option<String>,
+
+    /// Listing type
+    #[serde(rename = "listType", default)]
+    pub list_type: Option<String>,
+
+    // === Session times and price limits ===
+    /// Session open time (ISO 8601)
+    #[serde(rename = "openDatetime", default)]
+    pub open_datetime: Option<String>,
+
+    /// Session close time (ISO 8601)
+    #[serde(rename = "closeDatetime", default)]
+    pub close_datetime: Option<String>,
+
+    /// Limit up price currently in effect
+    #[serde(rename = "limitUpPrice", default)]
+    pub limit_up_price: Option<f64>,
+
+    /// Limit down price currently in effect
+    #[serde(rename = "limitDownPrice", default)]
+    pub limit_down_price: Option<f64>,
+
+    /// Limit up level in effect (multi-level products only)
+    #[serde(rename = "limitUpLevel", default)]
+    pub limit_up_level: Option<i32>,
+
+    /// Limit down level in effect (multi-level products only)
+    #[serde(rename = "limitDownLevel", default)]
+    pub limit_down_level: Option<i32>,
+
+    /// Price limit ladder (multi-level products only)
+    #[serde(rename = "priceLimitLevels", default)]
+    pub price_limit_levels: Option<Vec<FutOptPriceLimitLevel>>,
+}
+
+/// One step of a multi-level price limit ladder
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct FutOptPriceLimitLevel {
+    /// Level number (1 is the base level)
+    pub level: i32,
+
+    /// Limit up price of this level
+    #[serde(rename = "limitUpPrice", default)]
+    pub limit_up_price: Option<f64>,
+
+    /// Limit down price of this level
+    #[serde(rename = "limitDownPrice", default)]
+    pub limit_down_price: Option<f64>,
 }
 
 impl FutOptTicker {

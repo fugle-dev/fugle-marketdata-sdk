@@ -209,6 +209,7 @@ const INTERFACE_TO_STRUCT = {
   FutOptTradingHalt: 'FutOptTradingHalt',
   FutOptQuoteResponse: 'FutOptQuote',
   FutOptTickerResponse: 'FutOptTicker',
+  FutOptPriceLimitLevel: 'FutOptPriceLimitLevel',
   HistoricalCandle: 'HistoricalCandle',
   HistoricalCandlesResponse: 'HistoricalCandlesResponse',
   StatsResponse: 'StatsResponse',

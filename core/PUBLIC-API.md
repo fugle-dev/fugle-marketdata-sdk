@@ -37,6 +37,26 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — intraday response types match the API (#363)
+
+- `+` `FutOptPriceLimitLevel`, and `FutOptTicker::{market, contract_date,
+  settle_date, list_type, open_datetime, close_datetime, limit_up_price,
+  limit_down_price, limit_up_level, limit_down_level, price_limit_levels}`.
+- `+` `TotalStats::{bid_orders, ask_orders, bid_volume, ask_volume,
+  total_bid_match, total_ask_match}` (index responses).
+- `+` `ProductsResponse::exchange`.
+- `~` `Ticker::{cap_price, floor_price}` renamed to `knock_in_price` /
+  `knock_out_price`, the names the API sends.
+- `~` `IntradayCandle::{open, high, low, close}` are `Option<f64>`, `volume`
+  is `f64`; `body`, `range`, `upper_wick`, `lower_wick` return `Option<f64>`.
+- `~` `Trade::{price, size}` are `Option`, `Trade::volume` is `Option<f64>`.
+- `~` `Trade::serial` is `Option<String>` (was `Option<i64>`), decoded like
+  `TradeInfo::serial`.
+- `~` `TradingHalt::is_halted` is `Option<bool>`: the server can send only the
+  halt time.
+- `-` `Product::exchange`, `ProductsResponse::date`: the API does not return
+  them.
+
 ### Unreleased — message queue latency bound: `DropOldest` and `message_max_age` (#336)
 
 - `+` `MessageOverflow::DropOldest` — a full queue drops its oldest unread
