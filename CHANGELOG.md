@@ -202,6 +202,15 @@ Python, Node.js and the UniFFI bindings are unaffected.
   the old behaviour, such as a function that connects and returns without
   handing the client back, has to keep a reference to the client.
   `messages()` alone does not keep it.
+- **Python: exiting with a WebSocket connection still open no longer crashes**
+  (#395). The process could end with a segmentation fault or `Fatal Python
+  error` when the program exited while an async client was still connected,
+  on Ctrl+C while a blocking client was receiving, or with a WebSocket
+  awaitable such as `measure_latency_async()` still pending. The SDK now stops
+  calling callbacks as the program exits, waiting up to 1 second for one that
+  is running. `atexit` handlers registered before `fugle_marketdata` is
+  imported run after that point and get no callbacks; see the Python README.
+  This covers WebSocket clients only: for the async REST methods see #397.
 
 ### Internal
 

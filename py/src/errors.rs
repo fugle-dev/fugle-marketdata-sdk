@@ -153,7 +153,9 @@ pub fn to_py_err(err: marketdata_core::MarketDataError) -> PyErr {
         _ => MarketDataError::new_err((message.clone(), error_code)),
     };
 
-    Python::attach(|py| set_info_attrs(pyerr.value(py).as_any(), &info));
+    // Possibly on a runtime thread; if the program is exiting, nobody is left
+    // to read the fields.
+    crate::exit_gate::attach(|py| set_info_attrs(pyerr.value(py).as_any(), &info));
 
     pyerr
 }

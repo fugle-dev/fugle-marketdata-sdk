@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::exit_gate;
 use crate::handoff::Handoff;
 use crate::websocket::message_to_dict;
 
@@ -151,7 +152,7 @@ impl AnextWait {
     /// hand over to `Deliver` on the loop.
     fn spawn(self: Arc<Self>) {
         let counted = PendingWait::new();
-        pyo3_async_runtimes::tokio::get_runtime().spawn_blocking(move || {
+        exit_gate::spawn_wait(move || {
             let _counted = counted;
             let mut idle_wakeups = 0u32;
             while !self.done.load(Ordering::SeqCst) {
@@ -167,8 +168,8 @@ impl AnextWait {
                     continue;
                 }
                 let handoff = Arc::clone(&self.handoff);
-                // `None`: the interpreter is shutting down, nobody to deliver to.
-                let handed_over = Python::try_attach(|py| {
+                // `None`: the program is exiting, nobody to deliver to.
+                let handed_over = exit_gate::attach(|py| {
                     let done = self.future.bind(py).call_method0(pyo3::intern!(py, "done"));
                     if !matches!(done.and_then(|done| done.is_truthy()), Ok(false)) {
                         return false;
@@ -189,9 +190,9 @@ impl AnextWait {
         });
     }
 
-    /// Also true once the interpreter is shutting down.
+    /// Also true once the program is exiting.
     fn loop_closed(&self) -> bool {
-        Python::try_attach(|py| {
+        exit_gate::attach(|py| {
             let closed = self.event_loop.bind(py).call_method0(pyo3::intern!(py, "is_closed"));
             matches!(closed.and_then(|closed| closed.is_truthy()), Ok(true))
         })
