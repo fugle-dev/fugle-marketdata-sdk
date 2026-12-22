@@ -10,6 +10,7 @@
 pub(crate) mod auth;
 mod client;
 mod error;
+mod fork_safe;
 mod retry;
 mod symbol_path;
 

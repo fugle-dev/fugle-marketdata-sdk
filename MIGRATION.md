@@ -163,7 +163,7 @@ quote = client.stock.intraday.quote("2330")
 quote = await client.stock.intraday.quote_async("2330")
 ```
 
-Every REST method `name` has an `name_async` sibling taking the same
+Every REST method `name` has a `name_async` sibling taking the same
 arguments (`quote_async`, `etf_holdings_async`, `daily_async`, ...).
 
 #### 2. Python REST: keywords are checked, and the legacy spellings work
@@ -203,7 +203,11 @@ spellings are a runtime compatibility layer.
 
 Values are checked by type too, where 2.x sent whatever it got through
 `urlencode`: `timeframe` must be a `str` (`timeframe=5` raises `TypeError`;
-write `"5"`) and `limit` / `offset` an `int` (`limit="5"` raises).
+write `"5"`) and `limit` / `offset` an `int` (`limit="5"` raises). The ones
+2.x code is most likely to trip on: `symbol` must be a `str` (`symbol=2330`
+raises), dates are `str` too (`from_=date(2024, 1, 1)` raises; use
+`.isoformat()`), and so is `contractMonth`; numbers such as `period`, `fast`
+or `gt` must not be strings; `isTrial=1` is not a `bool`.
 
 #### 2a. Python WebSocket `subscribe` / `unsubscribe` accept dict OR positional
 
@@ -1073,7 +1077,30 @@ Each of these breaks only code that relied on it:
   closed the connection; read `ws.stock.last_disconnect.intent` instead
   (`"network"`, with the reason `Heartbeat timeout after …`).
 - **`authenticated` fires before the auth frame reaches `message`**; 2.x
-  delivered the frame to `message` first.
+  delivered the frame to `message` first. As in 2.x, both have happened when
+  `connect()` returns.
+- **After your own `disconnect()`, the `disconnect` callback gets
+  `(1000, "Normal closure")`**; 2.x passed `(None, None)`. To tell a close of
+  your own, read `ws.stock.last_disconnect.intent`, not `code is None`.
+- **A close by the server fires `disconnect` only.** 2.x fired `error` first,
+  so code that watched `error` alone to notice a lost connection must listen
+  to `disconnect`. (A connection that breaks without a close still fires
+  both.)
+- **A connection that never got up fires no `disconnect`.** When the server
+  cannot be reached there is only `error`; when it rejects the credentials
+  only `unauthenticated`, and the error frame does not reach `message`. Retry
+  from the exception `connect()` raises, not from `disconnect`.
+- **Subscribing from the `connect` callback fails** with `Not connected`
+  (reported through `error`): the connection is not authenticated yet.
+  Subscribe from `authenticated`, or after `connect()` returns.
+- **The clients are native objects.** A subclass, an attribute of your own
+  on an instance, `pickle`, `copy` and `weakref` worked in 2.x and raise
+  `TypeError` or `AttributeError` now. Wrap a client instead of subclassing
+  it, and create one in each `spawn` worker process instead of passing it
+  there. Patch the class, not an instance, in tests.
+- **CA bundles from the environment:** `REQUESTS_CA_BUNDLE`,
+  `CURL_CA_BUNDLE` and `WEBSOCKET_CLIENT_CA_BUNDLE` are not read. Set
+  `SSL_CERT_FILE`, or pass `tls_ca_file`.
 
 #### 21. Node: smaller differences from 1.x
 

@@ -276,6 +276,19 @@ where
     Ok(awaitable)
 }
 
+/// Run `fut`, which resolves `awaitable`, as a task of its own on the runtime
+/// the awaitables run on. It goes on when `awaitable` is cancelled, but if an
+/// `atexit` handler created that, no longer enters Python.
+pub(crate) fn spawn(
+    awaitable: &Bound<'_, PyAny>,
+    fut: impl Future<Output = ()> + Send + 'static,
+) -> PyResult<()> {
+    let origin = Origin::for_new_awaitable();
+    origin.end_when_done(awaitable)?;
+    get_runtime().spawn(ORIGIN.scope(origin, fut));
+    Ok(())
+}
+
 /// Run `f`, which resolves `awaitable`, on the runtime's blocking pool. `f` is
 /// not counted as running Python code: it uses [`attach`] for the parts that do.
 pub(crate) fn spawn_wait(

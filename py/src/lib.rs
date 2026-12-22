@@ -94,6 +94,7 @@
 
 use pyo3::prelude::*;
 
+mod client_runtime;
 mod callback;
 mod client;
 mod errors;

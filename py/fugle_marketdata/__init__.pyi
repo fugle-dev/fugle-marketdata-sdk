@@ -2,6 +2,7 @@
 
 Fugle Market Data SDK - Python bindings with full type annotations.
 """
+import asyncio
 from typing import Any, Awaitable, Callable, Generic, Literal, Mapping, Optional, List, Union, overload
 
 # TypeVar with a default (PEP 696); type checkers resolve this import in a
@@ -145,8 +146,8 @@ class RestClient:
 
     Provides access to stock and futures/options market data through
     REST endpoints. Each data method blocks and returns a dict, as in 2.x,
-    and has an ``_async`` sibling (e.g. ``quote_async``) that returns a
-    coroutine instead.
+    and has an ``_async`` sibling (e.g. ``quote_async``) that returns an
+    ``asyncio.Future`` instead: call it inside a running event loop.
 
     Example:
         ```python
@@ -179,6 +180,7 @@ class RestClient:
             bearer_token: Bearer token for authentication (exactly one non-empty auth method required)
             sdk_token: SDK token for authentication (exactly one non-empty auth method required)
             base_url: Optional custom base URL — host and path prefix ONLY.
+                An empty string means the default endpoint, as in 2.x.
                 The SDK appends the version segment; a base_url that already
                 ends in one (e.g. ".../v1.0") raises TypeError. Changed in
                 0.8.0, which reversed the 0.6-0.7 rule.
@@ -387,10 +389,11 @@ class StockIntradayClient:
 
     Access via `client.stock.intraday`. Each method (e.g. `quote`) blocks the
     calling thread and returns the dict, as in the legacy fugle-marketdata
-    SDK; its `_async` sibling (e.g. `quote_async`) returns a coroutine.
+    SDK; its `_async` sibling (e.g. `quote_async`) returns an
+    `asyncio.Future`.
     """
 
-    async def quote_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
+    def quote_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> asyncio.Future[dict[str, Any]]:
         """Get intraday quote for a stock symbol.
 
         Args:
@@ -412,7 +415,7 @@ class StockIntradayClient:
         """
         ...
 
-    async def ticker_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
+    def ticker_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> asyncio.Future[dict[str, Any]]:
         """Get ticker information for a stock symbol.
 
         Args:
@@ -427,14 +430,14 @@ class StockIntradayClient:
         """
         ...
 
-    async def candles_async(
+    def candles_async(
         self,
         symbol: str,
         *,
         timeframe: Optional[str] = None,
         odd_lot: Optional[_BoolParam] = None,
         sort: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get candlestick chart data.
 
         Args:
@@ -451,7 +454,7 @@ class StockIntradayClient:
         """
         ...
 
-    async def trades_async(
+    def trades_async(
         self,
         symbol: str,
         *,
@@ -460,7 +463,7 @@ class StockIntradayClient:
         limit: Optional[int] = None,
         sort: Optional[str] = None,
         is_trial: Optional[_BoolParam] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get trade ticks data.
 
         Args:
@@ -479,7 +482,7 @@ class StockIntradayClient:
         """
         ...
 
-    async def volumes_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
+    def volumes_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> asyncio.Future[dict[str, Any]]:
         """Get volume data.
 
         Args:
@@ -494,7 +497,7 @@ class StockIntradayClient:
         """
         ...
 
-    async def tickers_async(
+    def tickers_async(
         self,
         type: str,
         *,
@@ -505,7 +508,7 @@ class StockIntradayClient:
         is_attention: _BoolParam | None = None,
         is_disposition: _BoolParam | None = None,
         is_halted: _BoolParam | None = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get batch ticker list for a security type.
 
         Args:
@@ -584,11 +587,11 @@ class StockHistoricalClient:
     """Stock historical data endpoints client.
 
     Access via `client.stock.historical`. Each method blocks and
-    returns a dict; its `_async` sibling returns a coroutine that resolves
+    returns a dict; its `_async` sibling returns an `asyncio.Future` that resolves
     to the same dict.
     """
 
-    async def candles_async(
+    def candles_async(
         self,
         symbol: str,
         *,
@@ -598,7 +601,7 @@ class StockHistoricalClient:
         fields: Optional[str] = None,
         sort: Optional[str] = None,
         adjusted: Optional[_BoolParam] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get historical candles for a stock symbol.
 
         Args:
@@ -628,7 +631,7 @@ class StockHistoricalClient:
         """
         ...
 
-    async def stats_async(self, symbol: str) -> dict[str, Any]:
+    def stats_async(self, symbol: str) -> asyncio.Future[dict[str, Any]]:
         """Get historical stats for a stock symbol.
 
         Args:
@@ -673,16 +676,16 @@ class StockSnapshotClient:
     """Stock snapshot endpoints client.
 
     Access via `client.stock.snapshot`. Each method blocks and
-    returns a dict; its `_async` sibling returns a coroutine that resolves
+    returns a dict; its `_async` sibling returns an `asyncio.Future` that resolves
     to the same dict.
     """
 
-    async def quotes_async(
+    def quotes_async(
         self,
         market: str,
         *,
         type_filter: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get snapshot quotes for a market.
 
         Args:
@@ -702,7 +705,7 @@ class StockSnapshotClient:
         """
         ...
 
-    async def movers_async(
+    def movers_async(
         self,
         market: str,
         direction: Optional[str] = None,
@@ -714,7 +717,7 @@ class StockSnapshotClient:
         lt: Optional[float] = None,
         lte: Optional[float] = None,
         eq: Optional[float] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get top movers for a market.
 
         Args:
@@ -741,13 +744,13 @@ class StockSnapshotClient:
         """
         ...
 
-    async def actives_async(
+    def actives_async(
         self,
         market: str,
         trade: Optional[str] = None,
         *,
         type_filter: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get most active stocks for a market.
 
         Args:
@@ -801,11 +804,11 @@ class StockTechnicalClient:
     """Stock technical indicator endpoints client.
 
     Access via `client.stock.technical`. Each method blocks and
-    returns a dict; its `_async` sibling returns a coroutine that resolves
+    returns a dict; its `_async` sibling returns an `asyncio.Future` that resolves
     to the same dict.
     """
 
-    async def sma_async(
+    def sma_async(
         self,
         symbol: str,
         period: Optional[int] = None,
@@ -813,7 +816,7 @@ class StockTechnicalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get Simple Moving Average (SMA) data.
 
         Args:
@@ -831,7 +834,7 @@ class StockTechnicalClient:
         """
         ...
 
-    async def rsi_async(
+    def rsi_async(
         self,
         symbol: str,
         period: Optional[int] = None,
@@ -839,7 +842,7 @@ class StockTechnicalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get Relative Strength Index (RSI) data.
 
         Args:
@@ -857,7 +860,7 @@ class StockTechnicalClient:
         """
         ...
 
-    async def kdj_async(
+    def kdj_async(
         self,
         symbol: str,
         r_period: Optional[int] = None,
@@ -867,7 +870,7 @@ class StockTechnicalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get KDJ (Stochastic Oscillator) data.
 
         Args:
@@ -887,7 +890,7 @@ class StockTechnicalClient:
         """
         ...
 
-    async def macd_async(
+    def macd_async(
         self,
         symbol: str,
         fast: Optional[int] = None,
@@ -897,7 +900,7 @@ class StockTechnicalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get MACD (Moving Average Convergence Divergence) data.
 
         Args:
@@ -917,7 +920,7 @@ class StockTechnicalClient:
         """
         ...
 
-    async def bb_async(
+    def bb_async(
         self,
         symbol: str,
         period: Optional[int] = None,
@@ -925,7 +928,7 @@ class StockTechnicalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get Bollinger Bands (BB) data.
 
         Args:
@@ -1022,7 +1025,7 @@ class StockOwnershipClient:
     tdcc-distribution payloads may be `None`.
     """
 
-    async def etf_holdings_async(
+    def etf_holdings_async(
         self,
         symbol: str,
         *,
@@ -1031,7 +1034,7 @@ class StockOwnershipClient:
         sort: Optional[str] = None,
         from_: Optional[str] = None,
         to: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get the constituents an ETF held over a date range.
 
         Args:
@@ -1065,7 +1068,7 @@ class StockOwnershipClient:
         """Blocking version of `etf_holdings_async()`."""
         ...
 
-    async def institutional_trades_async(
+    def institutional_trades_async(
         self,
         symbol: str,
         *,
@@ -1074,7 +1077,7 @@ class StockOwnershipClient:
         sort: Optional[str] = None,
         from_: Optional[str] = None,
         to: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get daily trading by the three major institutional investors.
 
         Args:
@@ -1108,7 +1111,7 @@ class StockOwnershipClient:
         """Blocking version of `institutional_trades_async()`."""
         ...
 
-    async def director_holdings_async(
+    def director_holdings_async(
         self,
         symbol: str,
         *,
@@ -1117,7 +1120,7 @@ class StockOwnershipClient:
         sort: Optional[str] = None,
         from_: Optional[str] = None,
         to: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get monthly holdings and pledges disclosed by directors and supervisors.
 
         Args:
@@ -1152,7 +1155,7 @@ class StockOwnershipClient:
         """Blocking version of `director_holdings_async()`."""
         ...
 
-    async def tdcc_distribution_async(
+    def tdcc_distribution_async(
         self,
         symbol: str,
         *,
@@ -1161,7 +1164,7 @@ class StockOwnershipClient:
         sort: Optional[str] = None,
         from_: Optional[str] = None,
         to: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get the weekly TDCC shareholder distribution by holding-size bracket.
 
         Args:
@@ -1201,17 +1204,17 @@ class StockCorporateActionsClient:
     """Stock corporate actions endpoints client.
 
     Access via `client.stock.corporate_actions`. Each method blocks and
-    returns a dict; its `_async` sibling returns a coroutine that resolves
+    returns a dict; its `_async` sibling returns an `asyncio.Future` that resolves
     to the same dict.
     """
 
-    async def capital_changes_async(
+    def capital_changes_async(
         self,
         *,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         sort: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get capital changes (stock splits, rights issues, etc.)
 
         Args:
@@ -1235,14 +1238,14 @@ class StockCorporateActionsClient:
         """
         ...
 
-    async def dividends_async(
+    def dividends_async(
         self,
         *,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         exchange: Optional[str] = None,
         sort: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get dividend announcements.
 
         Args:
@@ -1267,14 +1270,14 @@ class StockCorporateActionsClient:
         """
         ...
 
-    async def listing_applicants_async(
+    def listing_applicants_async(
         self,
         *,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         exchange: Optional[str] = None,
         sort: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get IPO listing applicants.
 
         Args:
@@ -1370,11 +1373,11 @@ class FutOptIntradayClient:
     """FutOpt intraday (real-time) endpoints client.
 
     Access via `client.futopt.intraday`. Each method blocks and
-    returns a dict; its `_async` sibling returns a coroutine that resolves
+    returns a dict; its `_async` sibling returns an `asyncio.Future` that resolves
     to the same dict.
     """
 
-    async def quote_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
+    def quote_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> asyncio.Future[dict[str, Any]]:
         """Get intraday quote for a futures/options contract.
 
         Args:
@@ -1398,7 +1401,7 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def ticker_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
+    def ticker_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> asyncio.Future[dict[str, Any]]:
         """Get ticker information for a futures/options contract.
 
         Args:
@@ -1413,13 +1416,13 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def candles_async(
+    def candles_async(
         self,
         symbol: str,
         *,
         timeframe: Optional[str] = None,
         after_hours: Optional[_BoolParam] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get candlestick chart data for a futures/options contract.
 
         Args:
@@ -1435,7 +1438,7 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def trades_async(
+    def trades_async(
         self,
         symbol: str,
         *,
@@ -1443,7 +1446,7 @@ class FutOptIntradayClient:
         offset: Optional[int] = None,
         limit: Optional[int] = None,
         is_trial: Optional[_BoolParam] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get trade ticks for a futures/options contract.
 
         Args:
@@ -1461,7 +1464,7 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def volumes_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
+    def volumes_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> asyncio.Future[dict[str, Any]]:
         """Get volume by price level for a futures/options contract.
 
         Args:
@@ -1476,7 +1479,7 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def tickers_async(
+    def tickers_async(
         self,
         type: str,
         *,
@@ -1485,7 +1488,7 @@ class FutOptIntradayClient:
         contract_type: str | None = None,
         is_spread: _BoolParam | None = None,
         product: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get batch ticker list for a FutOpt contract type.
 
         Args:
@@ -1504,7 +1507,7 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def products_async(
+    def products_async(
         self,
         type: str,
         *,
@@ -1512,7 +1515,7 @@ class FutOptIntradayClient:
         exchange: str | None = None,
         after_hours: Optional[_BoolParam] = None,
         status: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get available FutOpt products list.
 
         Args:
@@ -1601,7 +1604,7 @@ class FutOptHistoricalClient:
     """
 
     @overload
-    async def candles_async(
+    def candles_async(
         self,
         symbol: str,
         *,
@@ -1614,7 +1617,7 @@ class FutOptHistoricalClient:
         sort: Optional[str] = None,
         strike_price: Optional[float] = None,
         call_put: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get historical candles for a FutOpt product.
 
         Args:
@@ -1649,7 +1652,7 @@ class FutOptHistoricalClient:
         """
         ...
     @overload
-    async def candles_async(
+    def candles_async(
         self,
         *,
         product: str,
@@ -1662,17 +1665,17 @@ class FutOptHistoricalClient:
         sort: Optional[str] = None,
         strike_price: Optional[float] = None,
         call_put: Optional[str] = None,
-    ) -> dict[str, Any]: ...
+    ) -> asyncio.Future[dict[str, Any]]: ...
 
     @overload
-    async def daily_async(
+    def daily_async(
         self,
         product: str,
         *,
         date: Optional[str] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> asyncio.Future[dict[str, Any]]:
         """Get one trading day's daily quotes for every contract of a FutOpt product.
 
         Args:
@@ -1698,14 +1701,14 @@ class FutOptHistoricalClient:
         """
         ...
     @overload
-    async def daily_async(
+    def daily_async(
         self,
         *,
         symbol: str,
         date: Optional[str] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
-    ) -> dict[str, Any]: ...
+    ) -> asyncio.Future[dict[str, Any]]: ...
 
     # ----- Sync siblings (legacy fugle-marketdata compatibility) -----
 
@@ -2028,6 +2031,7 @@ class WebSocketClient:
             bearer_token: Bearer token for authentication (exactly one non-empty auth method required)
             sdk_token: SDK token for authentication (exactly one non-empty auth method required)
             base_url: Optional custom base URL — host and path prefix ONLY.
+                An empty string means the default endpoint, as in 2.x.
                 The SDK appends the version segment; a base_url that already
                 ends in one (e.g. ".../v1.0") raises TypeError. Changed in
                 0.8.0, which reversed the 0.6-0.7 rule.
@@ -2201,6 +2205,14 @@ class StockWebSocketClient:
     def connect(self) -> None:
         """Connect to WebSocket server (blocking).
 
+        Returns once the "authenticated" callbacks have returned and the
+        server's ``authenticated`` message has reached "message" /
+        "raw_message", as in 2.x. connect_async() does not wait for them.
+
+        The connection stays up, and keeps the program running, until
+        disconnect(), or until it closes with no reconnect to follow, whether
+        or not the client is still referenced, as in 2.x.
+
         If message callbacks are registered before connect(), a background
         thread will automatically dispatch incoming messages to the callbacks.
 
@@ -2221,7 +2233,7 @@ class StockWebSocketClient:
         """
         ...
 
-    async def connect_async(self) -> None:
+    def connect_async(self) -> asyncio.Future[None]:
         """Connect to WebSocket server (async).
 
         Returns an awaitable that completes when connection is established.
@@ -2253,7 +2265,8 @@ class StockWebSocketClient:
         Returns once the stream readers of the connection it closes, of a
         connect it aborts, and of earlier connections left for it have ended,
         so their "disconnect" callbacks have fired. A connection that another
-        thread's connect() opens meanwhile is not waited for.
+        thread's connect() opens meanwhile is not waited for. A close whose
+        disconnect_async() was cancelled is waited for as well.
 
         Called from a callback of any client, this one or another, it waits
         for no stream reader: no "disconnect" callback is guaranteed to have
@@ -2267,10 +2280,11 @@ class StockWebSocketClient:
         """
         ...
 
-    async def disconnect_async(self) -> None:
+    def disconnect_async(self) -> asyncio.Future[None]:
         """Disconnect from WebSocket server (async).
 
         Returns an awaitable that completes when disconnection finishes.
+        Cancelling it only stops waiting: the connection is still closed.
 
         Waits for the same stream readers as disconnect(). Created in a
         callback of any client, this one or another — to wait for it with
@@ -2348,11 +2362,12 @@ class StockWebSocketClient:
 
     def subscribe(
         self,
-        channel: Mapping[str, Any] | str,
+        channel: Mapping[str, Any] | str | None = None,
         symbol: str | None = None,
         *,
         symbols: list[str] | None = None,
         odd_lot: bool | None = None,
+        params: Mapping[str, Any] | None = None,
     ) -> None:
         """Subscribe to a channel for one or more symbols (blocking).
 
@@ -2376,17 +2391,19 @@ class StockWebSocketClient:
         does not take (``afterHours`` is FutOpt only) or a non-boolean flag.
         The flag may be spelled ``oddLot``, ``odd_lot`` or ``intradayOddLot``
         (the server's and Node's name); give one.
+
+        ``params`` is the 2.x name of the first argument; give one of the two.
         """
         ...
 
-    async def subscribe_async(
+    def subscribe_async(
         self,
         channel: Mapping[str, Any] | str,
         symbol: str | None = None,
         *,
         symbols: list[str] | None = None,
         odd_lot: bool | None = None,
-    ) -> None:
+    ) -> asyncio.Future[None]:
         """Subscribe to a channel for one or more symbols (async).
 
         Accepts the same dual-shape input as :meth:`subscribe`. See its
@@ -2394,7 +2411,7 @@ class StockWebSocketClient:
         """
         ...
 
-    async def measure_latency_async(self, timeout_ms: int | None = None) -> float:
+    def measure_latency_async(self, timeout_ms: int | None = None) -> asyncio.Future[float]:
         """Async version of :meth:`measure_latency`."""
         ...
 
@@ -2407,6 +2424,7 @@ class StockWebSocketClient:
         symbol: str | None = None,
         symbols: list[str] | None = None,
         odd_lot: bool | None = None,
+        params: Mapping[str, Any] | str | None = None,
     ) -> None:
         """Unsubscribe from a channel.
 
@@ -2426,6 +2444,8 @@ class StockWebSocketClient:
             ws.stock.unsubscribe(channel="candles", symbols=["2330"], odd_lot=True)
 
         Naming a channel together with an id raises ``MarketDataError`` 1005.
+
+        ``params`` is the 2.x name of ``subscription_id``; give one of the two.
         """
         ...
 
@@ -2449,7 +2469,7 @@ class StockWebSocketClient:
         """
         ...
 
-    def ping(self, state: str | None = None) -> None:
+    def ping(self, state: str | None = None, *, message: str | None = None) -> None:
         """Send a ``ping`` frame to the server.
 
         Fire and forget: the server's pong reply is delivered to the message
@@ -2458,6 +2478,7 @@ class StockWebSocketClient:
 
         Args:
             state: Optional state string echoed back in the server's pong reply
+            message: The 2.x name of ``state``; give one of the two
 
         Raises:
             RuntimeError: If not connected
@@ -2482,7 +2503,13 @@ class StockWebSocketClient:
         """
         ...
 
-    def on(self, event: str, callback: Callable[..., None]) -> None:
+    def on(
+        self,
+        event: str,
+        callback: Optional[Callable[..., None]] = None,
+        *,
+        listener: Optional[Callable[..., None]] = None,
+    ) -> None:
         """Register a callback for an event type.
 
         Supported events:
@@ -2517,6 +2544,7 @@ class StockWebSocketClient:
         Args:
             event: Event type string
             callback: Python callable to invoke
+            listener: The 2.x name of ``callback``; give one of the two
         """
         ...
 
@@ -2621,6 +2649,14 @@ class FutOptWebSocketClient:
     def connect(self) -> None:
         """Connect to WebSocket server (blocking).
 
+        Returns once the "authenticated" callbacks have returned and the
+        server's ``authenticated`` message has reached "message" /
+        "raw_message", as in 2.x. connect_async() does not wait for them.
+
+        The connection stays up, and keeps the program running, until
+        disconnect(), or until it closes with no reconnect to follow, whether
+        or not the client is still referenced, as in 2.x.
+
         During an automatic reconnect it opens no connection of its own: it
         waits for that reconnect and returns once the connection is back and the
         subscriptions are re-sent, so a subscribe() afterwards follows them.
@@ -2638,7 +2674,7 @@ class FutOptWebSocketClient:
         """
         ...
 
-    async def connect_async(self) -> None:
+    def connect_async(self) -> asyncio.Future[None]:
         """Connect to WebSocket server (async).
 
         Returns an awaitable that completes when connection is established.
@@ -2670,7 +2706,8 @@ class FutOptWebSocketClient:
         Returns once the stream readers of the connection it closes, of a
         connect it aborts, and of earlier connections left for it have ended,
         so their "disconnect" callbacks have fired. A connection that another
-        thread's connect() opens meanwhile is not waited for.
+        thread's connect() opens meanwhile is not waited for. A close whose
+        disconnect_async() was cancelled is waited for as well.
 
         Called from a callback of any client, this one or another, it waits
         for no stream reader: no "disconnect" callback is guaranteed to have
@@ -2684,10 +2721,11 @@ class FutOptWebSocketClient:
         """
         ...
 
-    async def disconnect_async(self) -> None:
+    def disconnect_async(self) -> asyncio.Future[None]:
         """Disconnect from WebSocket server (async).
 
         Returns an awaitable that completes when disconnection finishes.
+        Cancelling it only stops waiting: the connection is still closed.
 
         Waits for the same stream readers as disconnect(). Created in a
         callback of any client, this one or another — to wait for it with
@@ -2765,11 +2803,12 @@ class FutOptWebSocketClient:
 
     def subscribe(
         self,
-        channel: Mapping[str, Any] | str,
+        channel: Mapping[str, Any] | str | None = None,
         symbol: str | None = None,
         *,
         symbols: list[str] | None = None,
         after_hours: bool | None = None,
+        params: Mapping[str, Any] | None = None,
     ) -> None:
         """Subscribe to a channel for one or more FutOpt symbols (blocking).
 
@@ -2785,14 +2824,14 @@ class FutOptWebSocketClient:
         """
         ...
 
-    async def subscribe_async(
+    def subscribe_async(
         self,
         channel: Mapping[str, Any] | str,
         symbol: str | None = None,
         *,
         symbols: list[str] | None = None,
         after_hours: bool | None = None,
-    ) -> None:
+    ) -> asyncio.Future[None]:
         """Subscribe to a channel for one or more FutOpt symbols (async).
 
         Accepts the same dual-shape input as :meth:`subscribe`. See its
@@ -2809,6 +2848,7 @@ class FutOptWebSocketClient:
         symbol: str | None = None,
         symbols: list[str] | None = None,
         after_hours: bool | None = None,
+        params: Mapping[str, Any] | str | None = None,
     ) -> None:
         """Unsubscribe from a channel.
 
@@ -2823,6 +2863,8 @@ class FutOptWebSocketClient:
             ws.futopt.unsubscribe(channel="books", symbol="TXFC4", after_hours=True)
 
         Naming a channel together with an id raises ``MarketDataError`` 1005.
+
+        ``params`` is the 2.x name of ``subscription_id``; give one of the two.
         """
         ...
 
@@ -2846,7 +2888,7 @@ class FutOptWebSocketClient:
         """
         ...
 
-    def ping(self, state: str | None = None) -> None:
+    def ping(self, state: str | None = None, *, message: str | None = None) -> None:
         """Send a ``ping`` frame to the server.
 
         Fire and forget: the server's pong reply is delivered to the message
@@ -2855,6 +2897,7 @@ class FutOptWebSocketClient:
 
         Args:
             state: Optional state string echoed back in the server's pong reply
+            message: The 2.x name of ``state``; give one of the two
 
         Raises:
             RuntimeError: If not connected
@@ -2879,11 +2922,17 @@ class FutOptWebSocketClient:
         """
         ...
 
-    async def measure_latency_async(self, timeout_ms: int | None = None) -> float:
+    def measure_latency_async(self, timeout_ms: int | None = None) -> asyncio.Future[float]:
         """Async version of :meth:`measure_latency`."""
         ...
 
-    def on(self, event: str, callback: Callable[..., None]) -> None:
+    def on(
+        self,
+        event: str,
+        callback: Optional[Callable[..., None]] = None,
+        *,
+        listener: Optional[Callable[..., None]] = None,
+    ) -> None:
         """Register a callback for an event type.
 
         Same events as StockWebSocketClient.on(), "raw_message" included.
@@ -2894,6 +2943,7 @@ class FutOptWebSocketClient:
         Args:
             event: Event type string
             callback: Python callable to invoke
+            listener: The 2.x name of ``callback``; give one of the two
         """
         ...
 

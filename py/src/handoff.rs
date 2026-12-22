@@ -8,10 +8,10 @@
 //! queued behind those messages wait too, until an iterator reads or
 //! `disconnect()` is called.
 
-use marketdata_core::WebSocketMessage;
+use marketdata_core::{ConnectionStateHandle, WebSocketMessage};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How often a reader blocked on a full queue re-checks its stop flag.
@@ -31,6 +31,36 @@ pub(crate) struct Handoff {
     writable: Condvar,
     /// `None`: unbounded.
     capacity: Option<usize>,
+    /// The connection whose end lifts `capacity`.
+    connection: Option<ConnectionStateHandle>,
+    /// `messages()` iterators alive, each counted by [`Reader`].
+    readers: AtomicUsize,
+    /// Called while `push` waits on a closed connection.
+    stalled_after_close: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+/// A `messages()` iterator's hold on the queue, counted while it is alive.
+pub(crate) struct Reader(Arc<Handoff>);
+
+impl Reader {
+    pub(crate) fn new(handoff: Arc<Handoff>) -> Self {
+        handoff.readers.fetch_add(1, Ordering::SeqCst);
+        Self(handoff)
+    }
+}
+
+impl std::ops::Deref for Reader {
+    type Target = Arc<Handoff>;
+
+    fn deref(&self) -> &Arc<Handoff> {
+        &self.0
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.0.readers.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Handoff {
@@ -43,7 +73,25 @@ impl Handoff {
             readable: Condvar::new(),
             writable: Condvar::new(),
             capacity,
+            connection: None,
+            readers: AtomicUsize::new(0),
+            stalled_after_close: None,
         }
+    }
+
+    /// No longer make `push` wait once `connection` is closed and no
+    /// iterator is alive. What is left to push then is what core had queued,
+    /// so it stays bounded.
+    pub(crate) fn unbounded_once_closed(mut self, connection: ConnectionStateHandle) -> Self {
+        self.connection = Some(connection);
+        self
+    }
+
+    /// Call `hook` while an idle iterator keeps `push` waiting on a closed
+    /// connection. It runs without the queue's lock, and more than once.
+    pub(crate) fn when_stalled_after_close(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.stalled_after_close = Some(Box::new(hook));
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -58,6 +106,17 @@ impl Handoff {
         while self.capacity.is_some_and(|capacity| state.items.len() >= capacity) {
             if stop.load(Ordering::SeqCst) || state.closed {
                 return;
+            }
+            if self.connection.as_ref().is_some_and(ConnectionStateHandle::is_closed) {
+                // Nobody is reading, and an iterator made later gets it all.
+                if self.readers.load(Ordering::SeqCst) == 0 {
+                    break;
+                }
+                if let Some(hook) = &self.stalled_after_close {
+                    drop(state);
+                    hook();
+                    state = self.lock();
+                }
             }
             state = self
                 .writable
@@ -159,7 +218,6 @@ impl Handoff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::thread;
 
     fn message(id: u32) -> WebSocketMessage {

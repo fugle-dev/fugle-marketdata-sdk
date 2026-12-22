@@ -69,6 +69,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **TypeScript**: `subscribe({ channel, symbols: [...] })` compiles; it
   already worked at run time. The snapshot types gain `lastPrice`, and their
   `lastUpdated` is documented in microseconds (#412).
+- **Python**: a `RestClient` used before a `fork` no longer shares its
+  connections with the child process, where a call could return the data of
+  another symbol, without an error, or fail. The child opens its own.
+  `multiprocessing` forks by default on Linux up to Python 3.13; 2.x is not
+  affected (#414).
+- **Python**: a connection opened with the blocking `connect()` stays up,
+  and keeps the program running, when nothing refers to its client any more,
+  as in 2.x. The 2.x README's example, whose client is a local variable of
+  `main()`, exited at once in the release candidates. It ends with
+  `disconnect()`, a close with no reconnect to follow, or a reconnect that
+  gives up; call `disconnect()` when done. A connection opened with
+  `connect_async()` or `async with` still closes when its client is
+  garbage-collected (#416).
+- **Python**: cancelling `disconnect_async()`, for example with
+  `asyncio.wait_for()`, only stops waiting. The close goes on, and a later
+  `disconnect()` or `disconnect_async()` waits for it (#416).
+- **Python**: freeing a client on a runtime thread, when the awaitable of
+  `disconnect_async()` held the last reference to it, no longer raises a Rust
+  panic (#416).
+- **Python**: a connection that is over (a close with no reconnect to follow, a
+  reconnect given up, or a failed `connect()`) keeps no thread or file
+  descriptor, and its `messages()` iterators end once they have read what is
+  queued, without waiting for `disconnect()`. A client whose callbacks referred
+  to it was never freed, so replacing such clients ended in "Too many open
+  files".
+- **Python**: `connect()` returns after the `authenticated` callbacks have
+  finished and the `authenticated` message has reached `message`, as in 2.x;
+  it could return first (#415).
+- **Python**: 2.x's keyword names work again: `on(event=, listener=)`,
+  `subscribe(params=)`, `unsubscribe(params=)`, `ping(message=)` (#415).
+- **All languages**: an empty `base_url` / `baseUrl` means the default
+  endpoint, as in 2.x / 1.x, for REST and WebSocket; it made every call fail
+  (#415).
+- **Python**: the type stubs declare the `_async` methods as returning an
+  `asyncio.Future`, which is what they return, instead of as coroutines. It
+  can be awaited and gathered, but `asyncio.create_task()` does not take it
+  (#415).
 - **Rust**: `RetryPolicy` also covers a connection that times out or is lost
   while the response body is being read (#400).
 - **Python**: a program that exits with REST `_async` calls still pending no

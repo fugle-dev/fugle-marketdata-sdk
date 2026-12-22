@@ -137,7 +137,7 @@ impl<S> WebSocketFactory<S> {
     /// Available in any state. `base` carries the **host and path prefix and
     /// nothing else** (e.g. `"wss://staging.example.com/marketdata"`); the
     /// factory appends the version segment and `/{stock|futopt}/streaming`.
-    /// Trailing slashes are stripped.
+    /// Trailing slashes are stripped. An empty `base` counts as not given.
     ///
     /// A `base` that already ends in a version segment is rejected by
     /// [`stock`](WebSocketFactory::stock) /
@@ -187,7 +187,8 @@ impl<S> WebSocketFactory<S> {
         version: &str,
         wording: BaseUrlWording<'_>,
     ) -> Result<String, MarketDataError> {
-        match self.base_url.as_deref() {
+        // An empty prefix counts as not given, as for REST (#415).
+        match self.base_url.as_deref().filter(|base| !base.is_empty()) {
             // No-override path: use the canonical full endpoints from
             // `crate::urls` when the resolved version is also the default,
             // otherwise build from the host root.
