@@ -66,7 +66,7 @@ namespace FugleMarketData
         /// </summary>
         /// <param name="options">Configuration options including authentication</param>
         /// <exception cref="ArgumentNullException">If options is null</exception>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided</exception>
+        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided, or if BaseUrl is not accepted</exception>
         public RestClient(RestClientOptions options)
         {
             if (options == null)
@@ -85,31 +85,23 @@ namespace FugleMarketData
             var tls = new uniffi.marketdata_uniffi.TlsConfigRecord(null, false);
             var baseUrl = string.IsNullOrEmpty(options.BaseUrl) ? null : options.BaseUrl;
 
-            try
+            if (kind == uniffi.marketdata_uniffi.CredentialKind.ApiKey)
             {
-                if (kind == uniffi.marketdata_uniffi.CredentialKind.ApiKey)
-                {
-                    _inner = baseUrl is null
-                        ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKey(options.ApiKey!)
-                        : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(options.ApiKey!, baseUrl, tls);
-                }
-                else if (kind == uniffi.marketdata_uniffi.CredentialKind.BearerToken)
-                {
-                    _inner = baseUrl is null
-                        ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerToken(options.BearerToken!)
-                        : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerTokenAndTls(options.BearerToken!, baseUrl, tls);
-                }
-                else // SdkToken
-                {
-                    _inner = baseUrl is null
-                        ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkToken(options.SdkToken!)
-                        : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkTokenAndTls(options.SdkToken!, baseUrl, tls);
-                }
+                _inner = baseUrl is null
+                    ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKey(options.ApiKey!)
+                    : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(options.ApiKey!, baseUrl, tls);
             }
-            catch (uniffi.marketdata_uniffi.MarketDataException ex)
+            else if (kind == uniffi.marketdata_uniffi.CredentialKind.BearerToken)
             {
-                // Wrap UniFFI exceptions in a general .NET exception
-                throw new InvalidOperationException($"Failed to create REST client: {ex.Message}", ex);
+                _inner = baseUrl is null
+                    ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerToken(options.BearerToken!)
+                    : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerTokenAndTls(options.BearerToken!, baseUrl, tls);
+            }
+            else // SdkToken
+            {
+                _inner = baseUrl is null
+                    ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkToken(options.SdkToken!)
+                    : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkTokenAndTls(options.SdkToken!, baseUrl, tls);
             }
         }
 

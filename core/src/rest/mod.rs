@@ -55,27 +55,15 @@ mod query_pair_tests {
 #[cfg(test)]
 mod http_tests;
 
-/// Decode a JSON response body.
+/// Parse a JSON response body, as returned by `RestClient::get`.
 ///
-/// Reads the whole (already decompressed) body, then parses it with
-/// `serde_json::from_slice`. Parsing from a reader works byte by byte through
+/// Takes the whole body: parsing from a reader works byte by byte through
 /// `io::Read` and is 1.2-3.5x slower per request, most of all for large or
 /// gzip-encoded bodies such as historical candles. See `benches/rest_decode.rs`.
 ///
-/// There is no body size limit, matching the SDK's behaviour before ureq 3,
-/// whose default limit is 10 MB.
-///
-/// Read and parse failures both map to `MarketDataError::Other`.
-pub(crate) fn read_json<T: serde::de::DeserializeOwned>(
-    mut response: client::HttpResponse,
-) -> Result<T, crate::errors::MarketDataError> {
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(u64::MAX)
-        .read_to_vec()
-        .map_err(|e| crate::errors::MarketDataError::Other(e.into()))?;
-    serde_json::from_slice(&body).map_err(|e| crate::errors::MarketDataError::Other(e.into()))
+/// A body that is not the expected JSON maps to `MarketDataError::Other`.
+pub(crate) fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, crate::errors::MarketDataError> {
+    serde_json::from_slice(body).map_err(|e| crate::errors::MarketDataError::Other(e.into()))
 }
 
 // Stock endpoints module

@@ -260,6 +260,100 @@ fn invalid_json_is_other_error() {
     assert!(matches!(quote(&client(&srv.base)), Err(MarketDataError::Other(_))));
 }
 
+/// `full` cut in the middle of its body; the header still announces all of it.
+fn cut_body(mut full: Vec<u8>) -> Vec<u8> {
+    let body = full.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    full.truncate(body + (full.len() - body) / 2);
+    full
+}
+
+/// Serves `response` and then closes the connection, `hold` later. The first
+/// request gets it, the following ones get a complete quote.
+fn cut_server(response: Vec<u8>, hold: Duration) -> (String, Arc<Mutex<usize>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}/marketdata", listener.local_addr().unwrap().port());
+    let count = Arc::new(Mutex::new(0));
+    let seen = count.clone();
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let (response, seen) = (response.clone(), seen.clone());
+            thread::spawn(move || {
+                // Read the whole request: closing with unread data resets
+                // the connection instead of ending it.
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let first = {
+                    let mut n = seen.lock().unwrap();
+                    *n += 1;
+                    *n == 1
+                };
+                if first {
+                    let _ = stream.write_all(&response);
+                    thread::sleep(hold);
+                } else {
+                    let _ = stream.write_all(&raw("200 OK", QUOTE));
+                }
+            });
+        }
+    });
+    (base, count)
+}
+
+#[test]
+fn connection_lost_in_the_body_is_connection_error() {
+    for full in [raw("200 OK", QUOTE), gzip_raw(QUOTE)] {
+        let (base, count) = cut_server(cut_body(full), Duration::ZERO);
+        let err = quote(&client(&base)).unwrap_err();
+        assert!(matches!(err, MarketDataError::ConnectionError { .. }), "got {err:?}");
+        assert!(err.to_string().contains("/stock/intraday/quote/2330"), "{err}");
+        assert_eq!(*count.lock().unwrap(), 1, "not resent without a retry policy");
+    }
+}
+
+#[test]
+fn body_that_stops_arriving_times_out() {
+    for full in [raw("200 OK", QUOTE), gzip_raw(QUOTE)] {
+        let (base, _) = cut_server(cut_body(full), Duration::from_secs(5));
+        let c = RestClient::with_tls_and_timeout(
+            Auth::ApiKey("k".into()),
+            TlsConfig::default(),
+            Duration::from_millis(200),
+        )
+        .unwrap()
+        .base_url(&base);
+        let err = quote(&c).unwrap_err();
+        assert!(matches!(err, MarketDataError::TimeoutError { .. }), "got {err:?}");
+    }
+}
+
+#[test]
+fn retry_policy_resends_after_connection_lost_in_the_body() {
+    let (base, count) = cut_server(cut_body(gzip_raw(QUOTE)), Duration::ZERO);
+    let policy = RetryPolicy::new(2, Duration::from_millis(1), Duration::from_millis(2));
+    let q = quote(&client(&base).with_retry(policy)).expect("second attempt should succeed");
+    assert_eq!(q["symbol"], "2330");
+    assert_eq!(*count.lock().unwrap(), 2);
+}
+
+#[test]
+fn corrupt_gzip_is_other_error() {
+    // Once in the gzip header, once in the compressed data.
+    for at in [0, 12] {
+        let mut response = gzip_raw(QUOTE);
+        let body = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        response[body + at..body + at + 4].fill(0xff);
+        let srv = server(vec![Some(response)]);
+        let err = quote(&client(&srv.base)).unwrap_err();
+        assert!(matches!(err, MarketDataError::Other(_)), "at {at}: got {err:?}");
+    }
+}
+
 #[test]
 fn connection_refused_is_connection_error() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();

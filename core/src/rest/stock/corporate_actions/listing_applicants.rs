@@ -57,8 +57,8 @@ impl<'a> ListingApplicantsRequestBuilder<'a> {
     /// or non-2xx API failures.
     pub fn send(self) -> Result<serde_json::Value, MarketDataError> {
         let url = self.url()?;
-        let response = self.client.get(&url)?;
-        crate::rest::read_json(response)
+        let body = self.client.get(&url)?;
+        crate::rest::parse_json(&body)
     }
 
     /// Build the request URL, including query parameters.

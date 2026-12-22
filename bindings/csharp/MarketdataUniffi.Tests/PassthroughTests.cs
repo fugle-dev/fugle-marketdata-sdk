@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using FugleMarketData;
 using FugleMarketData.QueryModels.Stock.Ownership;
 using SortType = FugleMarketData.QueryModels.Stock.History.SortType;
 
@@ -265,5 +266,29 @@ public class PassthroughTests
         });
 
         StringAssert.Contains(client.BaseUrl, "127.0.0.1:65123");
+    }
+
+    [TestMethod]
+    public void RejectedBaseUrlThrowsMarketDataException()
+    {
+        SkipIfNativeLibraryUnavailable();
+
+        // Used to be wrapped in an InvalidOperationException, which a
+        // catch (MarketDataException) misses (#400).
+        try
+        {
+            using var client = new FugleMarketData.RestClient(new FugleMarketData.RestClientOptions
+            {
+                ApiKey = "test-key",
+                BaseUrl = "http://127.0.0.1:65123/marketdata/v1.0",
+            });
+        }
+        catch (uniffi.marketdata_uniffi.MarketDataException ex)
+        {
+            Assert.AreEqual(1004, ex.GetInfo().code); // marketdata_core::error_code::CONFIG
+            return;
+        }
+
+        Assert.Fail("expected a MarketDataException");
     }
 }

@@ -3,7 +3,7 @@
 use super::auth::Auth;
 use super::retry::{self, RetryPolicy};
 use crate::errors::{HttpErrorContext, MarketDataError};
-use super::error::{dropped_before_response, status_error, transport_error};
+use super::error::{body_error, dropped_before_response, status_error, transport_error};
 use crate::tls::{build_ureq_tls_config, TlsConfig};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -19,9 +19,6 @@ const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 16;
 
 /// Network timeout applied to each phase of a request.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Response type returned by the transport.
-pub(crate) type HttpResponse = ureq::http::Response<ureq::Body>;
 
 /// Main REST client with connection pooling.
 ///
@@ -186,12 +183,15 @@ impl RestClient {
         self
     }
 
-    /// Send an authenticated GET, applying any installed [`RetryPolicy`].
+    /// Send an authenticated GET and return the whole (already decompressed)
+    /// response body, applying any installed [`RetryPolicy`].
     ///
     /// Every endpoint builder routes its request through here, so retry,
     /// status handling and error mapping stay in one place. Error statuses
     /// (4xx/5xx) are returned as `Err` with the response body as message.
-    pub(crate) fn get(&self, url: &str) -> Result<HttpResponse, MarketDataError> {
+    /// The body is read here so that a connection lost or timed out halfway
+    /// through it is a transport error like any other, and is retried (#400).
+    pub(crate) fn get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // `base_url` is an infallible builder setter, so a rejected prefix is
         // parked until here — the first point on the path that can report it.
         // Every endpoint routes its request through `execute`, so there is no
@@ -207,7 +207,7 @@ impl RestClient {
     }
 
     /// One GET attempt: a fresh request per call, so retries resend it.
-    fn send_get(&self, url: &str) -> Result<HttpResponse, MarketDataError> {
+    fn send_get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // Read once per send, so a resend carries the header of its first try.
         let (name, value) = self
             .auth_header
@@ -238,7 +238,14 @@ impl RestClient {
             let body = response.body_mut().read_to_string().ok();
             return Err(status_error(HttpErrorContext::new(status, body, headers)));
         }
-        Ok(response)
+        // No body size limit, matching the SDK's behaviour before ureq 3,
+        // whose default limit is 10 MB.
+        response
+            .body_mut()
+            .with_config()
+            .limit(u64::MAX)
+            .read_to_vec()
+            .map_err(|e| body_error(url, e))
     }
 
     /// Override the base URL (useful for testing or custom endpoints).
@@ -386,8 +393,8 @@ impl RestClient {
     ///
     /// # Errors
     /// Same as the typed builders' `send()`: [`MarketDataError::ApiError`] on
-    /// a non-2xx status, transport and timeout errors, and
-    /// [`MarketDataError::Other`] if the body is not JSON.
+    /// a non-2xx status, transport and timeout errors (also while the body is
+    /// being read), and [`MarketDataError::Other`] if the body is not JSON.
     ///
     /// Hidden from the docs and the public-API baseline: it exists for the
     /// bindings, not as a supported Rust API, and bypasses every typed check.
@@ -402,8 +409,8 @@ impl RestClient {
         V: AsRef<str>,
     {
         let url = self.endpoint_url(path, query);
-        let response = self.get(&url)?;
-        super::read_json(response)
+        let body = self.get(&url)?;
+        super::parse_json(&body)
     }
 
     /// Build `{base}/{segment}/...?{key}={value}&...`, encoding every part.

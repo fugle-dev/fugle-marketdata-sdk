@@ -706,7 +706,8 @@ using var ws = new WebSocketClient(options, listener);
 
 ## Error Handling
 
-API errors throw `MarketDataException` (one subclass per error type).
+API errors throw `MarketDataException` (one subclass per error type), and so
+does a constructor given options it does not accept (code 1004).
 `GetInfo()` returns the fields every language exposes:
 
 ```csharp

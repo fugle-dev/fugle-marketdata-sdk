@@ -37,6 +37,30 @@ pub(crate) fn transport_error(url: &str, error: ureq::Error) -> MarketDataError 
     }
 }
 
+/// Map a failure while reading a response body to a `MarketDataError`.
+///
+/// A timeout or a lost connection is classified by [`transport_error`], as
+/// before the header. Bodies are normally gzip-encoded, and ureq reports a
+/// connection lost inside one as a decompression failure, so the I/O error
+/// is taken back out of it. Only data that arrived but is not valid gzip is
+/// `Other`, like a body that is not valid JSON: flate2 reports that as
+/// `InvalidInput` without an OS error code (macOS also uses `InvalidInput`,
+/// with a code, for a socket the peer has reset). `InvalidData` is how
+/// rustls reports a broken TLS record, so it stays a connection error.
+/// Gzip data that ends early is one too: flate2 reports it like a lost
+/// connection, which is also its usual cause.
+pub(crate) fn body_error(url: &str, error: ureq::Error) -> MarketDataError {
+    match error {
+        ureq::Error::Decompress(_, ref io)
+            if io.raw_os_error().is_none() && io.kind() == std::io::ErrorKind::InvalidInput =>
+        {
+            MarketDataError::Other(error.into())
+        }
+        ureq::Error::Decompress(_, io) => transport_error(url, ureq::Error::Io(io)),
+        error => transport_error(url, error),
+    }
+}
+
 /// Whether the peer closed the connection before a full response header
 /// arrived, so an idempotent request can safely be sent once more.
 ///
@@ -227,6 +251,25 @@ mod tests {
             MarketDataError::ConnectionError { msg } => assert!(msg.starts_with("http://h/p: ")),
             other => panic!("expected ConnectionError, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn body_error_only_blames_the_data_for_corrupt_gzip() {
+        use std::io::{Error, ErrorKind};
+        let gzip = |io| body_error("http://h/p", ureq::Error::Decompress("gzip", io));
+        assert!(matches!(gzip(Error::new(ErrorKind::InvalidInput, "corrupt")), MarketDataError::Other(_)));
+        // A TLS record error inside the body, as rustls reports it.
+        assert!(matches!(
+            gzip(Error::new(ErrorKind::InvalidData, "bad record mac")),
+            MarketDataError::ConnectionError { .. }
+        ));
+        for kind in [ErrorKind::UnexpectedEof, ErrorKind::ConnectionReset] {
+            assert!(matches!(gzip(kind.into()), MarketDataError::ConnectionError { .. }), "{kind:?}");
+        }
+        assert!(matches!(gzip(ErrorKind::TimedOut.into()), MarketDataError::TimeoutError { .. }));
+        // macOS: EINVAL on a socket the peer has reset.
+        #[cfg(unix)]
+        assert!(matches!(gzip(Error::from_raw_os_error(22)), MarketDataError::ConnectionError { .. }));
     }
 
     // The macOS `InvalidInput` (EINVAL) case is only classified here: it
