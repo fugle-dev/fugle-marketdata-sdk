@@ -222,6 +222,7 @@ pub struct HttpErrorContext {
 impl HttpErrorContext {
     /// Build a context. Header names are lowercased, repeated headers joined
     /// with `", "`, and `set-cookie` dropped.
+    #[doc(hidden)]
     pub fn new<I, K, V>(status: u16, body: Option<String>, headers: I) -> Self
     where
         I: IntoIterator<Item = (K, V)>,
@@ -260,8 +261,8 @@ impl HttpErrorContext {
 /// The cross-language view of an error: the fields every binding exposes
 /// under the same names (cased per language).
 ///
-/// Built from a [`MarketDataError`] with [`MarketDataError::info`], or with
-/// [`ErrorInfo::new`] for errors that only exist in a binding.
+/// Built from a [`MarketDataError`] with [`MarketDataError::info`], or by the
+/// language bindings for errors that only exist there.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorInfo {
@@ -284,6 +285,7 @@ pub struct ErrorInfo {
 
 impl ErrorInfo {
     /// An error without HTTP details.
+    #[doc(hidden)]
     pub fn new(code: i32, source_kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             code,

@@ -39,17 +39,20 @@ let quote = client.stock().intraday().quote().symbol("2330").send()?;
 println!("{}", quote["lastPrice"].as_f64().unwrap_or(0.0));
 ```
 
-The typed models are still public, so you can opt back into them:
+`fugle-marketdata` does not export the typed response models. For static types,
+declare your own with the fields you use:
 
-```rust
-use marketdata_core::models::Quote;
+```rust,ignore
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Quote {
+    symbol: String,
+    last_price: Option<f64>,   // `lastPrice` on the wire
+}
 
 let raw = client.stock().intraday().quote().symbol("2330").send()?;
 let quote: Quote = serde_json::from_value(raw)?;
 ```
-
-Note that the models use Rust field names (`last_price`), while the raw JSON
-uses the wire names (`lastPrice`).
 
 ### Node and Python
 
@@ -155,8 +158,7 @@ zero-padded one (`"00379320"`) that would lose its leading zeros as a number.
 Raw passthrough does no such thing: stock `serial` arrives as a number and
 futopt's as a string, matching the API and the official SDK.
 
-If you need one consistent type, coerce at your boundary — or decode through
-`marketdata_core::models`, which still normalises.
+If you need one consistent type, coerce at your boundary.
 
 ## 6. Key order follows the server
 
@@ -200,8 +202,7 @@ Behaviour you may have worked around:
   `Disconnected` instead or you will handle the close twice.
 - `ReconnectFailed` no longer fires with `attempts: 0` when the reconnect
   policy does not retry a close. Use `Disconnected { will_reconnect: false }`
-  to learn that the client has stopped, instead of re-running
-  `ReconnectionManager::should_reconnect` yourself.
+  to learn that the client has stopped.
 
 ## 9. Python: connection callbacks
 
@@ -279,7 +280,7 @@ let mut stream = client.message_stream();         // async (aio)
 let events = client.events().lock().unwrap();     // lifecycle
 
 // After
-use marketdata_core::{StreamItem, websocket::ConnectionEvent};
+use fugle_marketdata::{StreamItem, websocket::ConnectionEvent};
 
 let items = client.stream_receiver();             // blocking, both clients
 while let Ok(item) = items.receive() {
@@ -424,7 +425,7 @@ as well; it was already a `MarketDataError` with code `1004`, so
 - `MarketDataError::ApiError` and `MarketDataError::AuthError` gain
   `http: Option<Box<HttpErrorContext>>` (status, raw body, headers). Add `..`
   to patterns. They can no longer be constructed outside the core crate
-  ([§23](#23-rust-builders-removed-and-public-types-are-non_exhaustive)).
+  ([§23](#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
 - A REST 401 / 403 is still `AuthError`, now with `http` set.
 - `ConnectionEvent::Error { message, code }` is now
   `ConnectionEvent::Error(ErrorInfo)`:
@@ -1042,7 +1043,27 @@ let msg = WebSocketMessage::parse(&frame)?;     // replaces struct literals
 - `Serialize` writes the same JSON as before. `Debug` prints `data` as the
   text of the frame until `data()` has parsed it.
 
-## 23. Rust: builders removed, and public types are `#[non_exhaustive]`
+## 23. Rust: explicit exports, builders removed, and `#[non_exhaustive]`
+
+`fugle-marketdata` used to re-export everything in `fugle-marketdata-core`. It
+now exports a list of names, which is what 3.x keeps compatible; the list is in
+[rust/README.md](rust/README.md#what-3x-keeps-compatible). The core crate is for
+internal use and may change in any release, so depending on it directly to get
+one of these back is not covered by the promise.
+
+| No longer in `fugle_marketdata` | Use instead |
+|---|---|
+| REST response types (`Quote`, `Ticker`, `IntradayCandlesResponse`, `FutOptQuote`, …, also under `models`) | Read the `serde_json::Value`, or decode into a type of your own (§1) |
+| Streaming data models (`StreamMessage`, `TradesData`, …, `models::streaming`), `parse_stream_message`, `parse_channel_data`, `ChannelData` | `WebSocketMessage`: `data()`, `data_json()` or `raw`, decoded into your own type (§22) |
+| `AsyncRuntime` | Create a `tokio` runtime of your own and drive `aio::WebSocketClient` on it |
+| `ReconnectionManager`, `SubscriptionManager` | `ReconnectionConfig` on the client; `ConnectionEvent::Disconnected { will_reconnect, .. }`; `subscriptions()` on the client |
+| `ReconnectConflictHandle` | Nothing: it is for the language bindings |
+| `tls::build_rustls_config` | `TlsConfig` on `ConnectionConfig` or `RestClient::with_tls` |
+| The `test-utils` feature and `testing::MockWsServer` | Run a WebSocket server of your own in the test and point `ConnectionConfig` or `WebSocketFactory::base_url` at it |
+| The module paths `errors`, `tls`, and submodules such as `websocket::config` | The same names at the crate root or in `websocket` |
+
+`fugle-marketdata` also pins the core crate with `=`, so a manifest that names
+`fugle-marketdata-core` as well must ask for the same version.
 
 `RetryPolicy::builder()`, `ReconnectionConfig::builder()` and
 `SubscribeRequest::builder()` are gone. Use the constructor or `Default`, then

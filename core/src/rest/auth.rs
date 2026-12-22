@@ -77,7 +77,8 @@ impl Auth {
     /// # Example
     ///
     /// ```rust
-    /// use marketdata_core::Auth;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::Auth;
     ///
     /// let auth = Auth::from_credentials(None, Some("token".into()), Some("".into())).unwrap();
     /// assert!(matches!(auth, Auth::BearerToken(_)));
@@ -138,7 +139,8 @@ impl Auth {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use marketdata_core::Auth;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::Auth;
     ///
     /// // FUGLE_API_KEY=my-key cargo run
     /// let auth = Auth::from_env().expect("set FUGLE_API_KEY");

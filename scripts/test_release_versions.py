@@ -81,7 +81,7 @@ edition = "2021"
 
 [workspace.dependencies]
 # comment with version = "9.9.9" that must not be touched
-marketdata-core = {{ path = "core", package = "fugle-marketdata-core", version = "{version}" }}
+marketdata-core = {{ path = "core", package = "fugle-marketdata-core", version = "={version}" }}
 serde = {{ version = "1.0", features = ["derive"] }}
 """,
         "js/package.json": json.dumps({"name": "@fugle/marketdata", "version": version, "napi": {}}, indent=2) + "\n",
@@ -126,7 +126,7 @@ Pre-releases need an explicit version such as `fugle-marketdata=={pep(d)}`.
 
 ```bash
 cargo add fugle-marketdata@={d}
-cargo add --dev fugle-marketdata@={d} --features test-utils
+cargo add --dev fugle-marketdata@={d} --features tokio-comp
 ```
 """,
         "bindings/go/README.md": f"""# fugle-marketdata-go
@@ -243,6 +243,23 @@ class TestCheck(Case):
                 code, out = self.run_cli("check")
                 self.assertEqual(code, 1)
                 self.assertIn(f"= '3.0.0-rc.9', expected '{VERSION}' (from js/package.json)", out)
+
+    def test_core_alias_must_be_an_exact_pin(self):
+        write_repo(self.root)
+        manifest = self.root / "Cargo.toml"
+        manifest.write_text(manifest.read_text().replace(f'version = "={VERSION}"', f'version = "{VERSION}"'))
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{rv.CORE_ALIAS} = '{VERSION}', expected '={VERSION}'", out)
+
+    def test_bump_refuses_a_core_alias_without_the_pin(self):
+        write_repo(self.root)
+        manifest = self.root / "Cargo.toml"
+        manifest.write_text(manifest.read_text().replace(f'version = "={VERSION}"', f'version = "{VERSION}"'))
+        before = snapshot(self.root)
+        code, out = self.run_cli("bump", NEXT)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(snapshot(self.root), before)
 
     def test_pyproject_must_use_the_pep440_spelling(self):
         write_repo(self.root)
@@ -412,7 +429,7 @@ class TestBump(Case):
         after = snapshot(self.root)
         self.assertEqual({k for k in before if before[k] != after[k]}, MANIFESTS | DOCS)
         self.assertEqual(rv.toml("py/pyproject.toml")["project"]["version"], "3.0.0rc5")
-        self.assertEqual(rv.toml("Cargo.toml")["workspace"]["dependencies"]["marketdata-core"]["version"], NEXT)
+        self.assertEqual(rv.toml("Cargo.toml")["workspace"]["dependencies"]["marketdata-core"]["version"], f"={NEXT}")
         for path in MANIFESTS | DOCS:
             with self.subTest(path=path):
                 self.assertNotIn(VERSION, after[path])
@@ -657,7 +674,11 @@ class TestAgainstRealRepo(unittest.TestCase):
         self.assertEqual([s.label for s in rv.MANIFEST_SLOTS], list(versions))
         for slot in rv.MANIFEST_SLOTS:
             with self.subTest(slot=slot.label):
-                self.assertEqual(rv.slot_values(rv.read(slot.path), slot), [versions[slot.label]])
+                expected = versions[slot.label]
+                if slot.label == rv.CORE_ALIAS:
+                    self.assertTrue(expected.startswith("="), expected)
+                    expected = expected[1:]  # the slot's group leaves the `=` out
+                self.assertEqual(rv.slot_values(rv.read(slot.path), slot), [expected])
 
     def test_each_doc_slot_matches_at_least_once(self):
         for slot in rv.DOC_SLOTS:

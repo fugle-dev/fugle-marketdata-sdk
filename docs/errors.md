@@ -2,7 +2,7 @@
 
 Every error the SDK reports — a failed REST call, a WebSocket `error` event, a
 rejected `connect()` — carries the same fields in every language. They are
-defined once in the Rust core (`marketdata_core::ErrorInfo`, built with
+defined once in the Rust core (`ErrorInfo`, `fugle_marketdata::ErrorInfo` in Rust, built with
 `MarketDataError::info()`) and each binding only renames them to its own
 casing.
 
@@ -111,7 +111,7 @@ same five members.
 Ranges: `1xxx` caller input and parsing, `2xxx` connection, authentication
 and API, `3xxx` timeouts and WebSocket, `9xxx` unexpected. New codes are
 added to this table within their range; existing values never change.
-Rust constants live in `marketdata_core::error_code`.
+Rust constants live in `fugle_marketdata::error_code`.
 
 | Code | Constant | Core variant | `source_kind` | Raised when |
 |---|---|---|---|---|
@@ -131,7 +131,7 @@ Rust constants live in `marketdata_core::error_code`.
 | 3003 | `HEARTBEAT_TIMEOUT` | `HeartbeatTimeout` | `network` | No inbound WebSocket frame within the heartbeat window. Not emitted as an `error` event: the timeout is reported by `disconnect` (Node `intent: 'network'`; Python / UniFFI `last_disconnect` with intent `network`), with no code and the reason `Heartbeat timeout after …`. |
 | 3004 | `CALLBACK_FAILED` | — | `client` | A WebSocket callback / listener raised an exception, or (Node) the Promise it returned rejected. See [Callback failures](#callback-failures). |
 | 3005 | `RECONNECT_FAILED` | `ReconnectFailed` | `network` | Automatic reconnection gave up: after its last attempt, or because an attempt's credentials were rejected (an `unauthenticated` event precedes it) (Node / Python `error`; C#, Go, Java and C++ have a dedicated reconnect-failed callback). A `connect()` waiting on the reconnect (see 2011) fails with it after the last attempt — Rust async client `ReconnectFailed { attempts }` (also `wait_connected()`), Node an `Error` with `code` 3005, Python `WebSocketError`, the C#, Go, Java and C++ bindings their `WebSocketError` variant; after a rejection it fails with `AuthError` (2002) instead (Node: rejects with the server's `data` object). |
-| 3006 | `RECONNECT_CONFLICT` | — | `client` | A warning, not a failure: `connect()` was called less than 30 seconds after `disconnect()` or `force_close()` closed a connection that automatic reconnect had restored less than 30 seconds before — what code that also reconnects on its own does, which loops (#226, #242, [migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default)). A close with no `connect()` after it, and a `connect()` that joins a reconnect under way, are not warned about. Reported once per client, by that `connect()` before its connecting event; the `connect()` goes ahead. In Rust a closed client cannot connect again: code that builds a new client for each connection shares `ReconnectConflictHandle` between them (`use_reconnect_conflict_handle`), as the bindings do. C#, Go, Java and C++ report it through their error callback (the C# legacy-compatible `FugleWebsocketClient` raises it as `OnException`), Rust as `ConnectionEvent::Error`. Python issues it as a `RuntimeWarning` and Node as a process warning (`FugleReconnectWarning`, code `FUGLE_RECONNECT_CONFLICT`) instead of an `error` event. |
+| 3006 | `RECONNECT_CONFLICT` | — | `client` | A warning, not a failure: `connect()` was called less than 30 seconds after `disconnect()` or `force_close()` closed a connection that automatic reconnect had restored less than 30 seconds before — what code that also reconnects on its own does, which loops (#226, #242, [migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default)). A close with no `connect()` after it, and a `connect()` that joins a reconnect under way, are not warned about. Reported once per client, by that `connect()` before its connecting event; the `connect()` goes ahead. In Rust a closed client cannot connect again, and a new client does not remember the old one, so only the language bindings, which carry that memory across the clients they build, report it in practice. C#, Go, Java and C++ report it through their error callback (the C# legacy-compatible `FugleWebsocketClient` raises it as `OnException`), Rust as `ConnectionEvent::Error`. Python issues it as a `RuntimeWarning` and Node as a process warning (`FugleReconnectWarning`, code `FUGLE_RECONNECT_CONFLICT`) instead of an `error` event. |
 | 9999 | `OTHER` | `Other` | `client` | Unexpected error. |
 | -1 | `THREAD_PANIC` | — | `protocol` | Node / Python: a WebSocket worker thread panicked. |
 

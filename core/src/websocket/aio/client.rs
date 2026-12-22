@@ -120,9 +120,10 @@ impl WebSocketClient {
     /// # Example
     ///
     /// ```rust
-    /// use marketdata_core::aio::WebSocketClient;
-    /// use marketdata_core::websocket::ConnectionConfig;
-    /// use marketdata_core::AuthRequest;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::aio::WebSocketClient;
+    /// use fugle_marketdata::websocket::ConnectionConfig;
+    /// use fugle_marketdata::AuthRequest;
     ///
     /// let config = ConnectionConfig::fugle_stock(
     ///     AuthRequest::with_api_key("my-api-key")
@@ -312,9 +313,10 @@ impl WebSocketClient {
     /// # Example
     ///
     /// ```rust
-    /// use marketdata_core::aio::WebSocketClient;
-    /// use marketdata_core::websocket::{ConnectionConfig, ConnectionState};
-    /// use marketdata_core::AuthRequest;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::aio::WebSocketClient;
+    /// use fugle_marketdata::websocket::{ConnectionConfig, ConnectionState};
+    /// use fugle_marketdata::AuthRequest;
     ///
     /// let config = ConnectionConfig::fugle_stock(
     ///     AuthRequest::with_api_key("my-api-key")
@@ -347,9 +349,10 @@ impl WebSocketClient {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use marketdata_core::aio::WebSocketClient;
-    /// use marketdata_core::websocket::{ConnectionConfig, ConnectionState};
-    /// use marketdata_core::AuthRequest;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::aio::WebSocketClient;
+    /// use fugle_marketdata::websocket::{ConnectionConfig, ConnectionState};
+    /// use fugle_marketdata::AuthRequest;
     ///
     /// # async fn example() {
     /// let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key("key"));
@@ -405,9 +408,10 @@ impl WebSocketClient {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use marketdata_core::aio::WebSocketClient;
-    /// use marketdata_core::websocket::{ConnectionConfig, ConnectionEvent, StreamItem};
-    /// use marketdata_core::AuthRequest;
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::aio::WebSocketClient;
+    /// use fugle_marketdata::websocket::{ConnectionConfig, ConnectionEvent, StreamItem};
+    /// use fugle_marketdata::AuthRequest;
     ///
     /// let client = WebSocketClient::new(
     ///     ConnectionConfig::fugle_stock(AuthRequest::with_api_key("key"))

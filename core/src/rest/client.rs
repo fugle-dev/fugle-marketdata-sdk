@@ -85,7 +85,8 @@ impl RestClient {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// ```
@@ -174,7 +175,8 @@ impl RestClient {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{Auth, RestClient, RetryPolicy};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{Auth, RestClient, RetryPolicy};
     ///
     /// let client = RestClient::new(Auth::SdkToken("t".into()))
     ///     .with_retry(RetryPolicy::conservative());
@@ -248,7 +250,8 @@ impl RestClient {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()))
     ///     .base_url("https://custom.api.example.com/marketdata");
@@ -370,14 +373,15 @@ impl RestClient {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::ApiKey("my-key".to_string()));
     /// let trades = client.get_json(
     ///     &["stock", "intraday", "trades", "2330"],
     ///     &[("limit", "5"), ("isTrial", "false")],
     /// )?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     ///
     /// # Errors
@@ -427,7 +431,8 @@ impl RestClient {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let stock_client = client.stock();
@@ -440,7 +445,8 @@ impl RestClient {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let futopt_client = client.futopt();
@@ -493,7 +499,8 @@ impl<'a> StockClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let intraday = client.stock().intraday();
@@ -508,7 +515,8 @@ impl<'a> StockClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let historical = client.stock().historical();
@@ -523,7 +531,8 @@ impl<'a> StockClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let technical = client.stock().technical();
@@ -536,7 +545,8 @@ impl<'a> StockClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let snapshot = client.stock().snapshot();
@@ -549,7 +559,8 @@ impl<'a> StockClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let corporate_actions = client.stock().corporate_actions();
@@ -564,7 +575,8 @@ impl<'a> StockClient<'a> {
     ///
     /// # Example
     /// ```
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let ownership = client.stock().ownership();
@@ -586,7 +598,8 @@ impl<'a> OwnershipClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let holdings = client
@@ -595,7 +608,7 @@ impl<'a> OwnershipClient<'a> {
     ///     .etf_holdings()
     ///     .symbol("0050")
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn etf_holdings(
         &self,
@@ -608,7 +621,8 @@ impl<'a> OwnershipClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let trades = client
@@ -617,7 +631,7 @@ impl<'a> OwnershipClient<'a> {
     ///     .institutional_trades()
     ///     .symbol("2330")
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn institutional_trades(
         &self,
@@ -630,7 +644,8 @@ impl<'a> OwnershipClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let holdings = client
@@ -639,7 +654,7 @@ impl<'a> OwnershipClient<'a> {
     ///     .director_holdings()
     ///     .symbol("2330")
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn director_holdings(
         &self,
@@ -652,7 +667,8 @@ impl<'a> OwnershipClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let distribution = client
@@ -661,7 +677,7 @@ impl<'a> OwnershipClient<'a> {
     ///     .tdcc_distribution()
     ///     .symbol("2330")
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn tdcc_distribution(
         &self,
@@ -680,11 +696,12 @@ impl<'a> CorporateActionsClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let changes = client.stock().corporate_actions().capital_changes().send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn capital_changes(&self) -> crate::rest::stock::corporate_actions::CapitalChangesRequestBuilder<'_> {
         crate::rest::stock::corporate_actions::CapitalChangesRequestBuilder::new(self.client)
@@ -694,11 +711,12 @@ impl<'a> CorporateActionsClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let dividends = client.stock().corporate_actions().dividends().send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn dividends(&self) -> crate::rest::stock::corporate_actions::DividendsRequestBuilder<'_> {
         crate::rest::stock::corporate_actions::DividendsRequestBuilder::new(self.client)
@@ -708,11 +726,12 @@ impl<'a> CorporateActionsClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let applicants = client.stock().corporate_actions().listing_applicants().send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn listing_applicants(&self) -> crate::rest::stock::corporate_actions::ListingApplicantsRequestBuilder<'_> {
         crate::rest::stock::corporate_actions::ListingApplicantsRequestBuilder::new(self.client)
@@ -729,7 +748,8 @@ impl<'a> HistoricalClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let candles = client.stock().historical().candles()
@@ -737,7 +757,7 @@ impl<'a> HistoricalClient<'a> {
     ///     .from("2024-01-01")
     ///     .to("2024-01-31")
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn candles(&self) -> crate::rest::stock::historical::HistoricalCandlesRequestBuilder<'_> {
         crate::rest::stock::historical::HistoricalCandlesRequestBuilder::new(self.client)
@@ -747,13 +767,14 @@ impl<'a> HistoricalClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let stats = client.stock().historical().stats()
     ///     .symbol("2330")
     ///     .send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn stats(&self) -> crate::rest::stock::historical::StatsRequestBuilder<'_> {
         crate::rest::stock::historical::StatsRequestBuilder::new(self.client)
@@ -770,11 +791,12 @@ impl<'a> IntradayClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let quote = client.stock().intraday().quote().symbol("2330").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn quote(&self) -> crate::rest::stock::intraday::QuoteRequestBuilder<'_> {
         crate::rest::stock::intraday::QuoteRequestBuilder::new(self.client)
@@ -784,11 +806,12 @@ impl<'a> IntradayClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let ticker = client.stock().intraday().ticker().symbol("2330").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn ticker(&self) -> crate::rest::stock::intraday::TickerRequestBuilder<'_> {
         crate::rest::stock::intraday::TickerRequestBuilder::new(self.client)
@@ -798,11 +821,12 @@ impl<'a> IntradayClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let tickers = client.stock().intraday().tickers().typ("EQUITY").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn tickers(&self) -> crate::rest::stock::intraday::TickersRequestBuilder<'_> {
         crate::rest::stock::intraday::TickersRequestBuilder::new(self.client)
@@ -812,11 +836,12 @@ impl<'a> IntradayClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let candles = client.stock().intraday().candles().symbol("2330").timeframe("5").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn candles(&self) -> crate::rest::stock::intraday::CandlesRequestBuilder<'_> {
         crate::rest::stock::intraday::CandlesRequestBuilder::new(self.client)
@@ -826,11 +851,12 @@ impl<'a> IntradayClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let trades = client.stock().intraday().trades().symbol("2330").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn trades(&self) -> crate::rest::stock::intraday::TradesRequestBuilder<'_> {
         crate::rest::stock::intraday::TradesRequestBuilder::new(self.client)
@@ -840,11 +866,12 @@ impl<'a> IntradayClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let volumes = client.stock().intraday().volumes().symbol("2330").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn volumes(&self) -> crate::rest::stock::intraday::VolumesRequestBuilder<'_> {
         crate::rest::stock::intraday::VolumesRequestBuilder::new(self.client)

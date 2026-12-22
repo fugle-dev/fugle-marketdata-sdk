@@ -49,7 +49,8 @@ impl Channel {
 /// Parses a channel name, ignoring case.
 ///
 /// ```rust
-/// use marketdata_core::models::Channel;
+/// # extern crate marketdata_core as fugle_marketdata;
+/// use fugle_marketdata::models::Channel;
 ///
 /// assert_eq!("Trades".parse::<Channel>().unwrap(), Channel::Trades);
 /// assert!("trade".parse::<Channel>().is_err());
@@ -176,6 +177,7 @@ impl SubscribeRequest {
     /// Modifier flags (`after_hours`, `intraday_odd_lot`) are duplicated to
     /// every expanded entry — batches always share their modifier flags
     /// across the symbols they enumerate.
+    #[doc(hidden)]
     pub fn expand(self) -> Vec<SubscribeRequest> {
         match self.symbols {
             Some(symbols) => symbols
@@ -203,6 +205,7 @@ impl SubscribeRequest {
     /// slots from their regular-session counterparts — the key is the
     /// identity used by `SubscriptionManager` for reconnect, replacement,
     /// and unsubscribe lookup.
+    #[doc(hidden)]
     pub fn key(&self) -> String {
         let base = match &self.symbol {
             Some(symbol) => format!("{}:{}", self.channel, symbol),

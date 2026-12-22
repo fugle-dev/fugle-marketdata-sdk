@@ -1,5 +1,10 @@
 # marketdata-core
 
+> **Internal use only.** `fugle-marketdata-core` is the kernel shared by the
+> Fugle SDK's language bindings. It makes no compatibility promise: any release,
+> a patch release included, may change or remove its API. Applications should
+> depend on [`fugle-marketdata`](https://crates.io/crates/fugle-marketdata).
+
 Rust library for Fugle market data streaming. Provides REST API and WebSocket clients for Taiwan stock and futures/options market data.
 
 ## Features

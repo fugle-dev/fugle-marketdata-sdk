@@ -30,11 +30,12 @@ impl<'a> SnapshotClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let quotes = client.stock().snapshot().quotes().market("TSE").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn quotes(&self) -> SnapshotQuotesRequestBuilder<'_> {
         SnapshotQuotesRequestBuilder::new(self.client)
@@ -44,11 +45,12 @@ impl<'a> SnapshotClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let movers = client.stock().snapshot().movers().market("TSE").direction("up").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn movers(&self) -> MoversRequestBuilder<'_> {
         MoversRequestBuilder::new(self.client)
@@ -58,11 +60,12 @@ impl<'a> SnapshotClient<'a> {
     ///
     /// # Example
     /// ```no_run
-    /// use marketdata_core::{RestClient, Auth};
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
     /// let actives = client.stock().snapshot().actives().market("TSE").trade("volume").send()?;
-    /// # Ok::<(), marketdata_core::MarketDataError>(())
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn actives(&self) -> ActivesRequestBuilder<'_> {
         ActivesRequestBuilder::new(self.client)

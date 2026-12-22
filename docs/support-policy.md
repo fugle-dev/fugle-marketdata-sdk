@@ -32,6 +32,7 @@ These may change in any release:
   constructors and TLS factories the [C#](../bindings/csharp/README.md) and
   [Go](../bindings/go/README.md) READMEs describe.
 - The `fugle-marketdata-core` crate. Depend on `fugle-marketdata` instead.
+- Rust items marked `#[doc(hidden)]`, which are for internal use.
 - The text of error and log messages. Branch on `code` or `source_kind`.
 - The contents of server responses, including fields the Fugle API adds.
 - C++, which is experimental.
@@ -48,7 +49,9 @@ releases is not promised. A minor release may:
   struct literals with field names; in C#, do not construct or deconstruct
   the generated records by position;
 - add a value to an enum, including a new error code or `source_kind`. Handle
-  unknown values, for example with a `default` branch.
+  unknown values, for example with a `default` branch;
+- change a default value, or lower the minimum a setting accepts. Raising a
+  minimum is a breaking change, since a setting that worked would be rejected.
 
 Adding a method to an interface you implement, such as the C#
 `IWebSocketListener` or the Go `WebSocketListener`, is a breaking change.

@@ -619,6 +619,8 @@ name = "fugle-marketdata"
 version = "3.0.0-rc.17"
 dependencies = [
  "fugle-marketdata-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
