@@ -352,6 +352,15 @@ Every method below blocks and returns the response as a `dict`. Each has an
 `_async` sibling that returns a coroutine instead, for asyncio code:
 `quote_async`, `candles_async`, ... (`await client.stock.intraday.quote_async("2330")`).
 
+The program may exit with `_async` calls still pending. Once it is exiting,
+these never complete:
+
+- calls in a daemon thread, pending or new;
+- calls made before the program began to exit, when an `atexit` handler
+  registered before importing `fugle_marketdata` waits for them. A call made on
+  that handler's own thread completes; wait for it, or cancel it, before the
+  handler returns, or the program can still crash.
+
 #### Stock
 
 ```python
@@ -548,7 +557,8 @@ last registered handler first:
   and `disconnect_async()` still close the connection, but no callback runs,
   `disconnect` included. Do not wait there for an awaitable created before the
   program began to exit, such as a pending `measure_latency_async()`: it never
-  completes.
+  completes. One created there does; wait for it, or cancel it, before the
+  handler returns, or the program can still crash.
 
 Register handlers that use a client after importing `fugle_marketdata`.
 

@@ -150,9 +150,10 @@ struct AnextWait {
 impl AnextWait {
     /// Wait off the event loop until there is something to deliver, then
     /// hand over to `Deliver` on the loop.
-    fn spawn(self: Arc<Self>) {
+    fn spawn(self: Arc<Self>, py: Python<'_>) -> PyResult<()> {
+        let future = self.future.clone_ref(py);
         let counted = PendingWait::new();
-        exit_gate::spawn_wait(move || {
+        exit_gate::spawn_wait(future.bind(py), move || {
             let _counted = counted;
             let mut idle_wakeups = 0u32;
             while !self.done.load(Ordering::SeqCst) {
@@ -187,7 +188,7 @@ impl AnextWait {
                 }
                 return;
             }
-        });
+        })
     }
 
     /// Also true once the program is exiting.
@@ -231,10 +232,10 @@ impl Deliver {
             None if wait.handoff.is_finished() => Err(
                 pyo3::exceptions::PyStopAsyncIteration::new_err("Message channel closed"),
             ),
-            // Another reader took it first: wait for the next one.
+            // Another reader took it first: wait for the next one. Somebody
+            // may await `future` by now, which `spawn_wait` allows here.
             None => {
-                Arc::clone(wait).spawn();
-                return Ok(());
+                return Arc::clone(wait).spawn(py);
             }
         };
         match result {
@@ -408,7 +409,7 @@ impl MessageIterator {
             // the loop run `Deliver`, with no thread in between.
             event_loop.call_method1(pyo3::intern!(py, "call_soon"), (Deliver(wait),))?;
         } else {
-            wait.spawn();
+            wait.spawn(py)?;
         }
         Ok(future)
     }

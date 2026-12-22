@@ -24,10 +24,14 @@ class RestLoopbackServer:
 
     ``url`` is the ``base_url`` to hand the client; ``requests`` lists the
     paths received, in order, and ``headers`` their headers, as dicts with
-    lower-case names.
+    lower-case names. ``before_reply``, if given, is called with the path on the
+    request's own thread before it is answered, and may block to delay that;
+    ``after_reply`` likewise, once the answer has been written. A client that
+    disconnects before its answer is ignored, for every test: it is not an error
+    here, and ``after_reply`` is not called.
     """
 
-    def __init__(self, status=401, body=UNAUTHORIZED):
+    def __init__(self, status=401, body=UNAUTHORIZED, before_reply=None, after_reply=None):
         payload = json.dumps(body).encode()
         requests = self.requests = []
         headers = self.headers = []
@@ -36,6 +40,16 @@ class RestLoopbackServer:
             def do_GET(self):  # noqa: N802 - name fixed by BaseHTTPRequestHandler
                 requests.append(self.path)
                 headers.append({k.lower(): v for k, v in self.headers.items()})
+                if before_reply is not None:
+                    before_reply(self.path)
+                try:
+                    self.reply()
+                except ConnectionError:
+                    return  # the client has gone
+                if after_reply is not None:
+                    after_reply(self.path)
+
+            def reply(self):
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -46,7 +60,10 @@ class RestLoopbackServer:
             def log_message(self, *_args):
                 pass
 
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Server(ThreadingHTTPServer):
+            request_queue_size = 128  # several clients sending many at once
+
+        self._httpd = Server(("127.0.0.1", 0), Handler)
         self._thread = None
         self.url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
 

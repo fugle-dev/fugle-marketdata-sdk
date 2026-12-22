@@ -6,9 +6,7 @@ child processes against a loopback server. The crash tests repeat theirs, as a
 crash is a matter of timing; the others look at what still runs once the SDK's
 ``atexit`` handler has, and do not depend on it.
 """
-import os
 import signal
-import subprocess
 import sys
 import textwrap
 import threading
@@ -17,11 +15,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from tests import exit_child
+from tests.exit_child import CHILD_TIMEOUT_S, assert_clean
 from tests.ws_loopback import InProcessLoopbackServer, LoopbackServer
 
-PY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# For a child to start, connect and exit on a slow CI runner.
-CHILD_TIMEOUT_S = 30
 RUNS = 20
 
 NO_SIGINT_ON_WINDOWS = pytest.mark.skipif(sys.platform == "win32", reason="no SIGINT to a child")
@@ -98,6 +95,32 @@ PENDING_ANEXT = textwrap.dedent("""
     loop.run_until_complete(main())
 """)
 
+# In an `atexit` handler that runs after the SDK's, and with it the program,
+# ends as soon as what it awaits is done (#397).
+IN_EXIT_HANDLER = textwrap.dedent("""
+    def registered_before_import():
+        asyncio.run(at_exit())
+        print("handler done", flush=True)
+    atexit.register(registered_before_import)
+    from fugle_marketdata import WebSocketClient
+    clients = [WebSocketClient(api_key="k", base_url=sys.argv[1]).stock for _ in range(4)]
+    async def connect():
+        await asyncio.gather(*(ws.connect_async() for ws in clients))
+    asyncio.run(connect())
+""")
+
+DISCONNECT_IN_EXIT_HANDLER = IN_EXIT_HANDLER + textwrap.dedent("""
+    async def at_exit():
+        await asyncio.gather(*(ws.disconnect_async() for ws in clients))
+""")
+
+ANEXT_IN_EXIT_HANDLER = IN_EXIT_HANDLER + textwrap.dedent("""
+    async def at_exit():
+        waits = [asyncio.ensure_future(ws.messages().__anext__()) for ws in clients]
+        await asyncio.gather(*(ws.subscribe_async(SUBSCRIPTION) for ws in clients))
+        await asyncio.gather(*waits)
+""")
+
 
 @pytest.fixture(scope="module")
 def server():
@@ -105,56 +128,8 @@ def server():
         yield srv
 
 
-def press_ctrl_c(proc):
-    """Ctrl+C until the child exits. One is not always enough, with or without
-    the SDK: CPython can miss it if it arrives just as the main thread starts to
-    wait for the non-daemon threads."""
-    deadline = time.monotonic() + CHILD_TIMEOUT_S
-    while True:
-        proc.send_signal(signal.SIGINT)
-        try:
-            return proc.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            if time.monotonic() > deadline:
-                raise
-
-
 def run_child(script, url, ctrl_c=False):
-    proc = subprocess.Popen(
-        [sys.executable, "-c", PRELUDE + script, url],
-        cwd=PY_DIR,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        first = ""
-        if ctrl_c:
-            # Ends the readline() should the child get stuck before "up".
-            watchdog = threading.Timer(CHILD_TIMEOUT_S, proc.kill)
-            watchdog.start()
-            first = proc.stdout.readline()
-            watchdog.cancel()
-            if first != "up\n":
-                proc.kill()
-                out, err = proc.communicate()
-                pytest.fail(f"child not up, stdout: {first + out!r}, stderr: {err}")
-            out, err = press_ctrl_c(proc)
-        else:
-            out, err = proc.communicate(timeout=CHILD_TIMEOUT_S)
-    finally:
-        # Only still running if something above raised.
-        if proc.poll() is None:
-            proc.kill()
-            proc.communicate()
-    return proc.returncode, first + out, err
-
-
-def assert_clean(result, allowed=(0,)):
-    returncode, _, err = result
-    assert returncode in allowed, f"exit code {returncode}, stderr: {err}"
-    for word in ("Fatal", "Segmentation", "panicked"):
-        assert word not in err
+    return exit_child.run_child(PRELUDE + script, url, ctrl_c)
 
 
 @pytest.mark.timeout(180, method="thread")
@@ -171,6 +146,8 @@ def assert_clean(result, allowed=(0,)):
         pytest.param("DROP = False" + PENDING_AWAITABLES, False, id="pending-awaitables"),
         pytest.param("DROP = True" + PENDING_AWAITABLES, False, id="pending-awaitables-client-dropped"),
         pytest.param(PENDING_ANEXT, False, id="pending-anext"),
+        pytest.param(DISCONNECT_IN_EXIT_HANDLER, False, id="disconnect-in-atexit"),
+        pytest.param(ANEXT_IN_EXIT_HANDLER, False, id="anext-in-atexit"),
     ],
 )
 def test_exit_does_not_crash(server, script, ctrl_c):
@@ -181,6 +158,8 @@ def test_exit_does_not_crash(server, script, ctrl_c):
     allowed = (0, -signal.SIGINT) if ctrl_c else (0,)
     for result in results:
         assert_clean(result, allowed)
+        if script.startswith(IN_EXIT_HANDLER):
+            assert result[1] == "handler done\n"
 
 
 @pytest.mark.timeout(60, method="thread")
@@ -244,6 +223,30 @@ def test_exit_does_not_wait_forever_for_a_callback(server):
     assert_clean(result)
     assert "callback done" not in result[1]
     assert time.monotonic() - started < 20
+
+
+@pytest.mark.timeout(60, method="thread")
+def test_stuck_callback_does_not_hold_up_an_exit_handler(server):
+    """The exit has given up on the callback by then. What an ``atexit``
+    handler awaits must not wait for it again, let alone once per call (#397)."""
+    script = (
+        textwrap.dedent("""
+            def registered_before_import():
+                async def subscribe():
+                    await asyncio.gather(*(ws.subscribe_async(SUBSCRIPTION) for _ in range(20)))
+                started = time.monotonic()
+                asyncio.run(subscribe())
+                print("within limit", time.monotonic() - started < 0.9, flush=True)
+            atexit.register(registered_before_import)
+            SLEEP = 25
+        """)
+        + SLOW_CALLBACK
+    )
+    started = time.monotonic()
+    result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1].splitlines() == ["within limit True"]
+    assert time.monotonic() - started < 15
 
 
 @pytest.mark.timeout(60, method="thread")

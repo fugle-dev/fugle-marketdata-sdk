@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Python**: a program that exits with REST `_async` calls still pending no
+  longer crashes with SIGSEGV or prints a Rust panic now and then, as already
+  fixed for WebSocket in 3.0.0-rc.18. Such calls are not completed once the
+  program is exiting; the README lists what that means for daemon threads and
+  `atexit` handlers (#397).
+- **Python**: waiting in an `atexit` handler, registered before importing
+  `fugle_marketdata`, for an SDK call such as `disconnect_async()` no longer
+  crashes the program now and then once the handler returns, or prints a Rust
+  panic if the call was cancelled. 3.0.0-rc.18 is affected: the crash was seen
+  on Linux with Python 3.8 and 3.12, the panic on 3.14 as well. Such a handler
+  must still wait for its calls, or cancel them, before it returns (#397).
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
