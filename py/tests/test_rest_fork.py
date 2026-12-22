@@ -16,9 +16,7 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="no os.fork")
 
 
 @pytest.mark.timeout(120, method="thread")
-@pytest.mark.parametrize(
-    "scenario", ["distinct_symbols", "busy_parent", "child_drops_client", "first_request_in_flight"]
-)
+@pytest.mark.parametrize("scenario", ["distinct_symbols", "busy_parent", "child_drops_client"])
 def test_fork(scenario):
     done = subprocess.run(
         [sys.executable, SCRIPT, scenario], capture_output=True, text=True, timeout=90

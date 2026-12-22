@@ -366,38 +366,6 @@ def reconnecting_parent(parent):
     assert parent.count("disconnect") == disconnects + 1
 
 
-def first_connect_in_flight(parent):
-    """Forks while the parent's first ``connect()`` is under way, when what a
-    process loads once for all its connections may be half loaded."""
-    client = parent.client
-    errors = []
-
-    def connect():
-        try:
-            client.connect()
-        except BaseException as e:  # noqa: BLE001 - asserted below
-            errors.append(e)
-
-    thread = threading.Thread(target=connect)
-    thread.start()
-    time.sleep(0.002)
-
-    def child():
-        # The parent's callbacks may have run already.
-        parent.events.names.clear()
-        client.connect()
-        client.subscribe("trades", "2330")
-        until(lambda: parent.count("message") >= 2, "messages in the child")
-        client.disconnect()
-        sys.exit(0)
-
-    wait(fork(child))
-    thread.join(TIMEOUT_S)
-    assert not thread.is_alive() and not errors, errors
-    parent.check()
-    client.disconnect()
-
-
 SCENARIOS = {
     f.__name__: f
     for f in (
@@ -408,7 +376,6 @@ SCENARIOS = {
         busy_parent,
         connecting_parent,
         reconnecting_parent,
-        first_connect_in_flight,
     )
 }
 

@@ -44,9 +44,24 @@ static SYSTEM_ROOT_CERTS: PerProcess<Arc<Vec<CertificateDer<'static>>>> = PerPro
 /// aws-lc-rs. The SDK never installs a process default itself, so a host that
 /// calls `CryptoProvider::install_default` after the SDK is unaffected.
 fn crypto_provider() -> Arc<CryptoProvider> {
-    CryptoProvider::get_default()
+    let provider = CryptoProvider::get_default()
         .cloned()
-        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+    seed_random(&provider);
+    provider
+}
+
+/// Take a byte of randomness while the config is being built, so the
+/// provider's one-time setup of its generator does not happen in the first
+/// handshake (#424).
+///
+/// aws-lc sets it up in a `pthread_once` on first use: a child forked while a
+/// thread was in there hangs, or is killed on macOS (`os_once_t is corrupt`),
+/// in its own first handshake. A Python client builds its config with the GIL
+/// held, so no `fork` falls inside this. A failure is left for the handshake
+/// to report.
+fn seed_random(provider: &CryptoProvider) {
+    let _ = provider.secure_random.fill(&mut [0u8; 1]);
 }
 
 /// OS trust store certificates, loaded once per process.

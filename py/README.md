@@ -108,6 +108,13 @@ connections. That covers the blocking methods, not the `*_async` ones — once
 the parent has used one of those, their awaitables never complete in a forked
 child. Use the `spawn` start method for that.
 
+Fork before the parent starts connecting or sending a request, or after that has
+finished: a child forked in the middle may still hang in the operating system's
+host name lookup.
+
+Both `RestClient` and `WebSocketClient` load the system root certificates when
+they are constructed, so set `SSL_CERT_FILE`, if you use it, before that.
+
 A `WebSocketClient` connected before the fork stays the parent's. In the child
 `is_connected()` is `False`, `subscribe()` and the other calls report that
 there is no connection, an iterator from `messages()` has ended, what the

@@ -22,7 +22,6 @@ SCENARIOS = [
     "busy_parent",
     "connecting_parent",
     "reconnecting_parent",
-    "first_connect_in_flight",
 ]
 
 
