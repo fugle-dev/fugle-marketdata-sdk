@@ -1,5 +1,6 @@
 //! State of a [`RestClient`](super::client::RestClient) that has to stay
-//! usable in a forked child (#414).
+//! usable in a forked child (#414). [`PerProcess`] also serves the Python
+//! binding's WebSocket clients and the credential handle (#424).
 //!
 //! `fork` copies the parent's memory but only the calling thread. A lock that
 //! another thread held is never released in the child, so nothing here locks.
@@ -20,14 +21,15 @@ struct Owned<T> {
 /// session from the child could end the parent's connection; and a thread of
 /// the parent may have been changing the pool when it forked. The child only
 /// keeps a few descriptors and their memory, once per client and fork.
-pub(super) struct PerProcess<T> {
+pub struct PerProcess<T> {
     current: AtomicPtr<Owned<T>>,
     /// Makes `Send`, `Sync` and the unwind-safety traits follow `T`.
     _owns: PhantomData<T>,
 }
 
 impl<T> PerProcess<T> {
-    pub(super) fn new(value: T) -> Self {
+    /// A cell holding `value`, this process's.
+    pub fn new(value: T) -> Self {
         let owned = Box::new(Owned {
             pid: std::process::id(),
             value,
@@ -46,9 +48,18 @@ impl<T> PerProcess<T> {
         }
     }
 
+    /// This process's value, if it has one: `None` in a forked child that has
+    /// not built its own yet.
+    pub fn current(&self) -> Option<&T> {
+        // SAFETY: as in `get_or_try_build`.
+        unsafe { self.current.load(Ordering::Acquire).as_ref() }
+            .filter(|owned| owned.pid == std::process::id())
+            .map(|owned| &owned.value)
+    }
+
     /// This process's value, built by `rebuild` from the inherited one on the
     /// first call after a fork.
-    pub(super) fn get(&self, rebuild: impl FnOnce(&T) -> T) -> &T {
+    pub fn get(&self, rebuild: impl FnOnce(&T) -> T) -> &T {
         let built: Result<&T, std::convert::Infallible> = self.get_or_try_build(|inherited| {
             Ok(rebuild(inherited.expect("a cell made by `new` holds a value")))
         });

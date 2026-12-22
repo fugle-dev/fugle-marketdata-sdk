@@ -343,6 +343,16 @@ impl ContextExt for GatedRuntime {
     }
 }
 
+/// The `os.register_at_fork` handler of a child: the threads counted inside
+/// the gate are not in it, apart from the forking thread if that is one of
+/// ours, in a callback (#424). Left counted, they would hold the child's exit
+/// up for [`EXIT_WAIT`].
+#[pyfunction]
+fn _reset_exit_gate_after_fork() {
+    let own = CALLBACK.try_with(|callback| callback.borrow().is_some()).unwrap_or(false);
+    GATE.inside.store(usize::from(own), Ordering::SeqCst);
+}
+
 /// The `atexit` handler. The wait releases the GIL, which the threads it
 /// waits for need.
 #[pyfunction]
@@ -353,7 +363,7 @@ fn _close_exit_gate(py: Python<'_>) {
     let _ = py.detach(|| GATE.close(EXIT_WAIT));
 }
 
-/// Register the `atexit` handler, when the module is imported.
+/// Register the `atexit` and fork handlers, when the module is imported.
 ///
 /// `atexit` runs after `threading._shutdown()` has joined the non-daemon
 /// threads, so a blocking `connect()` that keeps the program running (#383)
@@ -362,6 +372,13 @@ fn _close_exit_gate(py: Python<'_>) {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let handler = wrap_pyfunction!(_close_exit_gate, m)?;
     m.py().import("atexit")?.call_method1("register", (handler,))?;
+    let os = m.py().import("os")?;
+    // Not on Windows, which has no `fork`.
+    if os.hasattr("register_at_fork")? {
+        let kwargs = pyo3::types::PyDict::new(m.py());
+        kwargs.set_item("after_in_child", wrap_pyfunction!(_reset_exit_gate_after_fork, m)?)?;
+        os.call_method("register_at_fork", (), Some(&kwargs))?;
+    }
     Ok(())
 }
 

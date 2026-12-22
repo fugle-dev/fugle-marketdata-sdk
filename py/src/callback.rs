@@ -111,6 +111,24 @@ impl CallbackRegistry {
         }
     }
 
+    /// A registry of the same callbacks for a forked child (#424), which is
+    /// not to use this one: a thread it does not have may have held a lock.
+    /// The map's writers hold the GIL, as the forking thread did, so reading
+    /// does not wait.
+    pub(crate) fn fork_copy(&self, py: Python<'_>) -> Self {
+        let copy = Self::new();
+        let callbacks = match self.callbacks.try_read() {
+            Ok(callbacks) => Some(callbacks),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        for (event, handlers) in callbacks.iter().flat_map(|callbacks| callbacks.iter()) {
+            let handlers = handlers.iter().map(|handler| handler.clone_ref(py)).collect();
+            copy.write().insert(*event, handlers);
+        }
+        copy
+    }
+
     // The map is left consistent by every writer, so a lock poisoned by a
     // panic elsewhere (say, in a callback thread) is still safe to use — and
     // must be, or reporting that panic through `error` would panic too (#25).

@@ -1,6 +1,7 @@
 //! The credential a WebSocket client authenticates with, replaceable while
 //! the client lives (#322).
 
+use crate::rest::fork_safe::PerProcess;
 use crate::models::AuthRequest;
 use crate::{Auth, MarketDataError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -19,7 +20,10 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 /// is already authenticated is not authenticated again.
 #[derive(Clone)]
 pub struct CredentialsHandle {
-    inner: Arc<RwLock<AuthRequest>>,
+    /// Per process: a forked child gets a lock of its own, as a thread of the
+    /// parent reading the credential would hold the inherited one for good
+    /// (#424).
+    inner: Arc<PerProcess<RwLock<AuthRequest>>>,
 }
 
 impl CredentialsHandle {
@@ -40,7 +44,7 @@ impl CredentialsHandle {
     /// A client's own handle, built from `ConnectionConfig::auth`, which its
     /// `connect()` checks before the first attempt.
     fn unchecked(auth: AuthRequest) -> Self {
-        Self { inner: Arc::new(RwLock::new(auth)) }
+        Self { inner: Arc::new(PerProcess::new(RwLock::new(auth))) }
     }
 
     /// Replace the credential, which may be of another kind than the one it
@@ -53,7 +57,7 @@ impl CredentialsHandle {
     pub fn set(&self, auth: Auth) -> Result<(), MarketDataError> {
         auth.validate()?;
         let mut next = AuthRequest::from(auth);
-        let mut current = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        let mut current = self.lock().write().unwrap_or_else(PoisonError::into_inner);
         next.heartbeat_interval_ms = current.heartbeat_interval_ms;
         *current = next;
         Ok(())
@@ -61,7 +65,13 @@ impl CredentialsHandle {
 
     /// The credential the next connection attempt sends.
     pub(crate) fn current(&self) -> AuthRequest {
-        self.inner.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.lock().read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn lock(&self) -> &RwLock<AuthRequest> {
+        self.inner.get(|inherited| {
+            RwLock::new(inherited.read().unwrap_or_else(PoisonError::into_inner).clone())
+        })
     }
 }
 
