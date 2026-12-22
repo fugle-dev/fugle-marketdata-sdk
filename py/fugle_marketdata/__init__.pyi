@@ -2,7 +2,7 @@
 
 Fugle Market Data SDK - Python bindings with full type annotations.
 """
-from typing import Any, Awaitable, Callable, Generic, Literal, Mapping, Optional, List, overload
+from typing import Any, Awaitable, Callable, Generic, Literal, Mapping, Optional, List, Union, overload
 
 # TypeVar with a default (PEP 696); type checkers resolve this import in a
 # stub without typing_extensions being installed.
@@ -16,6 +16,10 @@ Message = dict[str, Any]
 # `Message` is spelled out: mypy 1.14, the last to target Python 3.8, rejects
 # the alias as the default of a constrained TypeVar.
 _Yielded = TypeVar("_Yielded", dict[str, Any], str, default=dict[str, Any])
+
+# A boolean REST query parameter: the strings are accepted in any case at
+# runtime, for code that passed them to the 2.x SDK.
+_BoolParam = Union[bool, Literal["true", "false"]]
 
 __version__: str
 
@@ -386,7 +390,7 @@ class StockIntradayClient:
     SDK; its `_async` sibling (e.g. `quote_async`) returns a coroutine.
     """
 
-    async def quote_async(self, symbol: str, *, odd_lot: Optional[bool] = None) -> dict[str, Any]:
+    async def quote_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Get intraday quote for a stock symbol.
 
         Args:
@@ -408,7 +412,7 @@ class StockIntradayClient:
         """
         ...
 
-    async def ticker_async(self, symbol: str, *, odd_lot: Optional[bool] = None) -> dict[str, Any]:
+    async def ticker_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Get ticker information for a stock symbol.
 
         Args:
@@ -428,7 +432,7 @@ class StockIntradayClient:
         symbol: str,
         *,
         timeframe: Optional[str] = None,
-        odd_lot: Optional[bool] = None,
+        odd_lot: Optional[_BoolParam] = None,
         sort: Optional[str] = None,
     ) -> dict[str, Any]:
         """Get candlestick chart data.
@@ -451,11 +455,11 @@ class StockIntradayClient:
         self,
         symbol: str,
         *,
-        odd_lot: Optional[bool] = None,
+        odd_lot: Optional[_BoolParam] = None,
         offset: Optional[int] = None,
         limit: Optional[int] = None,
         sort: Optional[str] = None,
-        is_trial: Optional[bool] = None,
+        is_trial: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Get trade ticks data.
 
@@ -475,7 +479,7 @@ class StockIntradayClient:
         """
         ...
 
-    async def volumes_async(self, symbol: str, *, odd_lot: Optional[bool] = None) -> dict[str, Any]:
+    async def volumes_async(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Get volume data.
 
         Args:
@@ -497,10 +501,10 @@ class StockIntradayClient:
         exchange: str | None = None,
         market: str | None = None,
         industry: str | None = None,
-        is_normal: bool | None = None,
-        is_attention: bool | None = None,
-        is_disposition: bool | None = None,
-        is_halted: bool | None = None,
+        is_normal: _BoolParam | None = None,
+        is_attention: _BoolParam | None = None,
+        is_disposition: _BoolParam | None = None,
+        is_halted: _BoolParam | None = None,
     ) -> dict[str, Any]:
         """Get batch ticker list for a security type.
 
@@ -524,11 +528,11 @@ class StockIntradayClient:
 
     # ----- Sync siblings (legacy fugle-marketdata compatibility) -----
 
-    def quote(self, symbol: str, *, odd_lot: Optional[bool] = None) -> dict[str, Any]:
+    def quote(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Blocking version of `quote()`."""
         ...
 
-    def ticker(self, symbol: str, *, odd_lot: Optional[bool] = None) -> dict[str, Any]:
+    def ticker(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Blocking version of `ticker()`."""
         ...
 
@@ -537,7 +541,7 @@ class StockIntradayClient:
         symbol: str,
         *,
         timeframe: Optional[str] = None,
-        odd_lot: Optional[bool] = None,
+        odd_lot: Optional[_BoolParam] = None,
         sort: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `candles()`."""
@@ -547,16 +551,16 @@ class StockIntradayClient:
         self,
         symbol: str,
         *,
-        odd_lot: Optional[bool] = None,
+        odd_lot: Optional[_BoolParam] = None,
         offset: Optional[int] = None,
         limit: Optional[int] = None,
         sort: Optional[str] = None,
-        is_trial: Optional[bool] = None,
+        is_trial: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `trades()`."""
         ...
 
-    def volumes(self, symbol: str, *, odd_lot: Optional[bool] = None) -> dict[str, Any]:
+    def volumes(self, symbol: str, *, odd_lot: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Blocking version of `volumes()`."""
         ...
 
@@ -567,10 +571,10 @@ class StockIntradayClient:
         exchange: str | None = None,
         market: str | None = None,
         industry: str | None = None,
-        is_normal: bool | None = None,
-        is_attention: bool | None = None,
-        is_disposition: bool | None = None,
-        is_halted: bool | None = None,
+        is_normal: _BoolParam | None = None,
+        is_attention: _BoolParam | None = None,
+        is_disposition: _BoolParam | None = None,
+        is_halted: _BoolParam | None = None,
     ) -> dict[str, Any]:
         """Blocking version of `tickers()`."""
         ...
@@ -593,7 +597,7 @@ class StockHistoricalClient:
         timeframe: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
-        adjusted: Optional[bool] = None,
+        adjusted: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Get historical candles for a stock symbol.
 
@@ -655,7 +659,7 @@ class StockHistoricalClient:
         timeframe: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
-        adjusted: Optional[bool] = None,
+        adjusted: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `candles()`."""
         ...
@@ -1370,7 +1374,7 @@ class FutOptIntradayClient:
     to the same dict.
     """
 
-    async def quote_async(self, symbol: str, *, after_hours: Optional[bool] = None) -> dict[str, Any]:
+    async def quote_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Get intraday quote for a futures/options contract.
 
         Args:
@@ -1394,7 +1398,7 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def ticker_async(self, symbol: str, *, after_hours: Optional[bool] = None) -> dict[str, Any]:
+    async def ticker_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Get ticker information for a futures/options contract.
 
         Args:
@@ -1414,7 +1418,7 @@ class FutOptIntradayClient:
         symbol: str,
         *,
         timeframe: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Get candlestick chart data for a futures/options contract.
 
@@ -1435,10 +1439,10 @@ class FutOptIntradayClient:
         self,
         symbol: str,
         *,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         offset: Optional[int] = None,
         limit: Optional[int] = None,
-        is_trial: Optional[bool] = None,
+        is_trial: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Get trade ticks for a futures/options contract.
 
@@ -1457,7 +1461,7 @@ class FutOptIntradayClient:
         """
         ...
 
-    async def volumes_async(self, symbol: str, *, after_hours: Optional[bool] = None) -> dict[str, Any]:
+    async def volumes_async(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Get volume by price level for a futures/options contract.
 
         Args:
@@ -1477,9 +1481,9 @@ class FutOptIntradayClient:
         type: str,
         *,
         exchange: str | None = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_type: str | None = None,
-        is_spread: bool | None = None,
+        is_spread: _BoolParam | None = None,
         product: str | None = None,
     ) -> dict[str, Any]:
         """Get batch ticker list for a FutOpt contract type.
@@ -1506,7 +1510,7 @@ class FutOptIntradayClient:
         *,
         contract_type: str | None = None,
         exchange: str | None = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         status: str | None = None,
     ) -> dict[str, Any]:
         """Get available FutOpt products list.
@@ -1528,11 +1532,11 @@ class FutOptIntradayClient:
 
     # ----- Sync siblings (legacy fugle-marketdata compatibility) -----
 
-    def quote(self, symbol: str, *, after_hours: Optional[bool] = None) -> dict[str, Any]:
+    def quote(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Blocking version of `quote()`."""
         ...
 
-    def ticker(self, symbol: str, *, after_hours: Optional[bool] = None) -> dict[str, Any]:
+    def ticker(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Blocking version of `ticker()`."""
         ...
 
@@ -1541,7 +1545,7 @@ class FutOptIntradayClient:
         symbol: str,
         *,
         timeframe: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `candles()`."""
         ...
@@ -1550,15 +1554,15 @@ class FutOptIntradayClient:
         self,
         symbol: str,
         *,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         offset: Optional[int] = None,
         limit: Optional[int] = None,
-        is_trial: Optional[bool] = None,
+        is_trial: Optional[_BoolParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `trades()`."""
         ...
 
-    def volumes(self, symbol: str, *, after_hours: Optional[bool] = None) -> dict[str, Any]:
+    def volumes(self, symbol: str, *, after_hours: Optional[_BoolParam] = None) -> dict[str, Any]:
         """Blocking version of `volumes()`."""
         ...
 
@@ -1567,9 +1571,9 @@ class FutOptIntradayClient:
         type: str,
         *,
         exchange: str | None = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_type: str | None = None,
-        is_spread: bool | None = None,
+        is_spread: _BoolParam | None = None,
         product: str | None = None,
     ) -> dict[str, Any]:
         """Blocking version of `tickers()`."""
@@ -1581,7 +1585,7 @@ class FutOptIntradayClient:
         *,
         contract_type: str | None = None,
         exchange: str | None = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         status: str | None = None,
     ) -> dict[str, Any]:
         """Blocking version of `products()`."""
@@ -1604,7 +1608,7 @@ class FutOptHistoricalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
@@ -1652,7 +1656,7 @@ class FutOptHistoricalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
@@ -1666,7 +1670,7 @@ class FutOptHistoricalClient:
         product: str,
         *,
         date: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> dict[str, Any]:
         """Get one trading day's daily quotes for every contract of a FutOpt product.
@@ -1699,7 +1703,7 @@ class FutOptHistoricalClient:
         *,
         symbol: str,
         date: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> dict[str, Any]: ...
 
@@ -1713,7 +1717,7 @@ class FutOptHistoricalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
@@ -1730,7 +1734,7 @@ class FutOptHistoricalClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         timeframe: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
@@ -1744,7 +1748,7 @@ class FutOptHistoricalClient:
         product: str,
         *,
         date: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `daily_async()`."""
@@ -1755,7 +1759,7 @@ class FutOptHistoricalClient:
         *,
         symbol: str,
         date: Optional[str] = None,
-        after_hours: Optional[bool] = None,
+        after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> dict[str, Any]: ...
 
