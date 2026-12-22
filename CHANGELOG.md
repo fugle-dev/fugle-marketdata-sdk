@@ -31,6 +31,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflow by hand is a rehearsal. A release candidate number with a leading
   zero (`rc.018`) is refused.
 
+### Fixed
+
+- **Python: a blocking `connect()` keeps the program running again while its
+  connection lasts, as in 2.x** (#383). In the 3.0 release
+  candidates, a script that called `connect()` and `subscribe()` and then
+  reached its end exited about a second later, having received only
+  `authenticated` and no data. The program now stays up until
+  `disconnect()`, a close with no reconnect to follow, a reconnect that
+  gives up, or the client being garbage-collected; an automatic reconnect
+  in progress counts as connected. Ctrl+C still ends the wait. A script
+  that relied on exiting without calling `disconnect()` now has to call it.
+  `py/README.md` no longer says that dropping a client always leaves its
+  connection open: a client connected with `connect()` that nothing refers
+  to is garbage-collected, which closes the connection without a
+  `disconnect` callback. After `connect_async()` the connection does stay
+  open.
+  `connect_async()` and `async with` are unchanged: the event loop decides
+  how long the program runs.
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the

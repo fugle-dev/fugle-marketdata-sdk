@@ -1179,6 +1179,74 @@ struct WebSocketState {
     /// This connection's stream reader, for the `disconnect()` that closes
     /// it to wait for (#277).
     reader: Option<std::thread::JoinHandle<()>>,
+    /// What keeps the interpreter from exiting while a blocking `connect()`'s
+    /// connection lasts (#383); `None` after `connect_async()`.
+    keepalive: Option<KeepaliveSignal>,
+}
+
+/// Keeps the program running while a connection made by the blocking
+/// `connect()` lasts, as 2.x's non-daemon `run_forever` thread did (#383).
+///
+/// The stream reader is a Rust thread, which CPython does not wait for at
+/// exit; so each such connection gets a non-daemon `threading.Thread`
+/// waiting here, which `threading._shutdown()` joins. Released — once, the
+/// rest are no-ops — when the stream reader has forwarded the connection's
+/// end (`Disconnected` with `will_reconnect=False`, or `ReconnectFailed`) or
+/// stops, when a `connect()` replaces the connection, and when the client is
+/// dropped. Releasing needs neither the GIL nor a join, so it can run
+/// anywhere, under any lock; the waiting thread holds no GIL while it waits.
+#[derive(Clone, Default)]
+struct KeepaliveSignal(Arc<(Mutex<bool>, std::sync::Condvar)>);
+
+impl KeepaliveSignal {
+    fn release(&self) {
+        let (released, cond) = &*self.0;
+        *released.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        cond.notify_all();
+    }
+
+    fn wait(&self) {
+        let (released, cond) = &*self.0;
+        let mut guard = released.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        while !*guard {
+            guard = cond.wait(guard).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+/// The target of a keepalive thread; internal, not exported.
+#[pyclass(frozen, name = "_WebSocketKeepalive", module = "fugle_marketdata")]
+struct KeepaliveWaiter {
+    signal: KeepaliveSignal,
+}
+
+#[pymethods]
+impl KeepaliveWaiter {
+    /// Return once the connection has ended, waiting without the GIL.
+    fn wait(&self, py: Python<'_>) {
+        let signal = self.signal.clone();
+        py.detach(move || signal.wait());
+    }
+}
+
+/// Start the non-daemon thread that waits on `signal`. Best effort: should
+/// the thread not start — `connect()` called while the interpreter shuts
+/// down, say — the connection works all the same, it just does not keep the
+/// program running.
+fn start_keepalive(py: Python<'_>, signal: &KeepaliveSignal, name: &str) {
+    let start = || -> PyResult<()> {
+        let waiter = Py::new(py, KeepaliveWaiter { signal: signal.clone() })?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("target", waiter.bind(py).getattr("wait")?)?;
+        kwargs.set_item("name", name)?;
+        kwargs.set_item("daemon", false)?;
+        py.import("threading")?
+            .getattr("Thread")?
+            .call((), Some(&kwargs))?
+            .call_method0("start")?;
+        Ok(())
+    };
+    let _ = start();
 }
 
 /// Shared so blocking calls can clone it out of its lock before they block.
@@ -1345,6 +1413,10 @@ fn settle_connect(
         installed.delivered.connect_succeeded();
     }
     if let Some(mut lost) = replaced {
+        // Its reader may still be running, but the connection is gone (#383).
+        if let Some(keepalive) = lost.keepalive.take() {
+            keepalive.release();
+        }
         // Its stop is left unset: until a `disconnect()` waits for the reader,
         // iterators still get what core queued for them.
         if let Some(reader) = lost.reader.take() {
@@ -1458,6 +1530,7 @@ fn spawn_stream_reader(
     stop: Arc<AtomicBool>,
     delivered: Delivered,
     last_disconnect: LastDisconnect,
+    keepalive: Option<KeepaliveSignal>,
     test_panic: Option<String>,
 ) -> PyResult<std::thread::JoinHandle<()>> {
     use crate::callback::EventType;
@@ -1484,9 +1557,21 @@ fn spawn_stream_reader(
                                 _ => {}
                             }
                             delivered.observe(&event);
+                            let ended = matches!(
+                                event,
+                                ConnectionEvent::Disconnected { will_reconnect: false, .. }
+                                    | ConnectionEvent::ReconnectFailed { .. }
+                            );
                             Python::attach(|py| {
                                 forward_event(py, &callbacks, &last_disconnect, event)
                             });
+                            // After the callbacks: the program may exit
+                            // once released, and they are to run first (#383).
+                            if ended {
+                                if let Some(keepalive) = &keepalive {
+                                    keepalive.release();
+                                }
+                            }
                         }
                         StreamItem::Message(msg) if authenticated => {
                             handling.set("message");
@@ -1521,6 +1606,9 @@ fn spawn_stream_reader(
             let result = std::panic::catch_unwind(AssertUnwindSafe(run));
             // Iterators end once they have read what is queued.
             handoff.close();
+            if let Some(keepalive) = &keepalive {
+                keepalive.release();
+            }
             if let Err(payload) = result {
                 report_thread_panic(&callbacks, handling.get(), &*payload);
             }
@@ -1842,6 +1930,8 @@ impl AsyncConnect {
             Arc::clone(&stop),
             delivered.clone(),
             last_disconnect,
+            // The event loop decides how long the program runs (#383).
+            None,
             test_panic,
         )?;
 
@@ -1867,6 +1957,7 @@ impl AsyncConnect {
                 stop,
                 delivered,
                 reader: Some(reader),
+                keepalive: None,
             },
         )?;
         match outcome {
@@ -2031,6 +2122,9 @@ struct ProductSpec {
     stream: WsProduct,
     /// Name of the thread that reads the stream.
     reader_name: &'static str,
+    /// Name of the thread that keeps the program running while a blocking
+    /// `connect()`'s connection lasts (#383).
+    keepalive_name: &'static str,
     /// The production endpoint, for a client built with a bad `base_url`.
     fallback_config: fn(marketdata_core::AuthRequest) -> marketdata_core::ConnectionConfig,
 }
@@ -2038,12 +2132,14 @@ struct ProductSpec {
 static STOCK: ProductSpec = ProductSpec {
     stream: WsProduct::Stock,
     reader_name: "stock_ws_stream",
+    keepalive_name: "fugle_marketdata-stock-keepalive",
     fallback_config: marketdata_core::ConnectionConfig::fugle_stock,
 };
 
 static FUTOPT: ProductSpec = ProductSpec {
     stream: WsProduct::FutOpt,
     reader_name: "futopt_ws_stream",
+    keepalive_name: "fugle_marketdata-futopt-keepalive",
     fallback_config: marketdata_core::ConnectionConfig::fugle_futopt,
 };
 
@@ -2092,6 +2188,17 @@ pub struct ProductClient {
     connect_gate: ConnectGate,
     /// The connect in progress, for `disconnect()` to abort (#143).
     pending: PendingSlot,
+}
+
+/// A client the garbage collector frees no longer keeps the program
+/// running (#383).
+impl Drop for ProductClient {
+    fn drop(&mut self) {
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(keepalive) = state.as_ref().and_then(|s| s.keepalive.as_ref()) {
+            keepalive.release();
+        }
+    }
 }
 
 impl ProductClient {
@@ -2272,6 +2379,9 @@ impl ProductClient {
         let handoff = Arc::new(Handoff::new(capacity));
         let stop = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
+        // Given to the reader before the connect: should the connection end
+        // before its thread starts, that thread returns at once (#383).
+        let keepalive = KeepaliveSignal::default();
         let reader_thread = spawn_stream_reader(
             self.product.reader_name,
             ws_client.stream_receiver(),
@@ -2280,6 +2390,7 @@ impl ProductClient {
             Arc::clone(&stop),
             delivered.clone(),
             Arc::clone(&self.last_disconnect),
+            Some(keepalive.clone()),
             test_panic,
         )?;
 
@@ -2313,10 +2424,14 @@ impl ProductClient {
                 stop,
                 delivered,
                 reader: Some(reader),
+                keepalive: Some(keepalive.clone()),
             },
         )?;
         match outcome {
-            ConnectOutcome::Installed => Ok(()),
+            ConnectOutcome::Installed => {
+                start_keepalive(py, &keepalive, self.product.keepalive_name);
+                Ok(())
+            }
             ConnectOutcome::Failed(e, reader_thread) => {
                 // Dropping the client closes the stream; the reader first
                 // delivers `unauthenticated` / `error`, so they fire before
