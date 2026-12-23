@@ -54,7 +54,7 @@ gen-bindings: gen-csharp gen-go gen-java gen-cpp
 
 # Generate C++ bindings from UniFFI (requires cpp feature to strip async methods)
 # gen-cpp-bindings.sh also runs patch-cpp-bindings.py, which fixes up errors,
-# listener calls and field defaults (#442, #490); ci.yml and build-uniffi.yml use it too.
+# listener calls, field defaults and includes (#442, #490, #491); ci.yml and build-uniffi.yml use it too.
 gen-cpp:
 	cargo build -p marketdata-uniffi --features cpp --release
 	scripts/gen-cpp-bindings.sh $(UNIFFI_LIB) bindings/cpp
@@ -139,8 +139,13 @@ test-python:
 		python -m pytest -v -k "not integration" tests \
 			--ignore=tests/benchmarks --ignore=tests/test_performance.py
 
+# Needs `npm ci` in js/ first (see docs/DEVELOPMENT.md). Same selection as
+# ci.yml: integration tests need an API key, and performance tests and
+# benchmarks are left out.
 test-nodejs:
-	cd js && npm test || echo "Node.js tests not yet configured"
+	cd js && npm run build:debug && \
+		npx jest --ci --testPathIgnorePatterns=integration \
+			--testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
 
 test-csharp:
 	cargo test -p marketdata-uniffi

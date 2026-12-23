@@ -22,17 +22,17 @@ use serde_json::{json, Value};
 /// use fugle_marketdata::models::futopt::FutOptChannel;
 /// use fugle_marketdata::FutOptSubscription;
 ///
-/// // Single contract
-/// let sub = FutOptSubscription::new(FutOptChannel::Trades, "TXFC4");
-/// assert_eq!(sub.keys(), vec!["trades:TXFC4".to_string()]);
+/// // Single contract; use a `symbol` from REST `futopt().intraday().tickers()`
+/// let sub = FutOptSubscription::new(FutOptChannel::Trades, "CONTRACT");
+/// assert_eq!(sub.keys(), vec!["trades:CONTRACT".to_string()]);
 ///
 /// // Batch
-/// let batch = FutOptSubscription::new(FutOptChannel::Trades, vec!["TXFC4", "MXFC4"]);
-/// assert_eq!(batch.keys(), vec!["trades:TXFC4".to_string(), "trades:MXFC4".to_string()]);
+/// let batch = FutOptSubscription::new(FutOptChannel::Trades, vec!["CONTRACT", "CONTRACT_2"]);
+/// assert_eq!(batch.keys(), vec!["trades:CONTRACT".to_string(), "trades:CONTRACT_2".to_string()]);
 ///
 /// // After-hours session
-/// let ah = FutOptSubscription::new(FutOptChannel::Trades, "TXFC4").with_after_hours(true);
-/// assert_eq!(ah.keys(), vec!["trades:TXFC4:afterhours".to_string()]);
+/// let ah = FutOptSubscription::new(FutOptChannel::Trades, "CONTRACT").with_after_hours(true);
+/// assert_eq!(ah.keys(), vec!["trades:CONTRACT:afterhours".to_string()]);
 /// ```
 #[non_exhaustive]
 #[derive(Debug, Clone)]

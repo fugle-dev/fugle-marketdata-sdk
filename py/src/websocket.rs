@@ -4195,14 +4195,15 @@ impl FutOptWebSocketClient {
     ///
     /// **Dict shape**:
     /// ```python
-    /// ws.futopt.subscribe({"channel": "trades", "symbol": "TXFC4"})
-    /// ws.futopt.subscribe({"channel": "books", "symbol": "MXFB4", "afterHours": True})
+    /// contract = "..."  # a `symbol` from RestClient's futopt.intraday.tickers()
+    /// ws.futopt.subscribe({"channel": "trades", "symbol": contract})
+    /// ws.futopt.subscribe({"channel": "books", "symbol": contract, "afterHours": True})
     /// ```
     ///
     /// **Positional shape**:
     /// ```python
-    /// ws.futopt.subscribe("trades", "TXFC4")
-    /// ws.futopt.subscribe("books", "MXFB4", after_hours=True)
+    /// ws.futopt.subscribe("trades", contract)
+    /// ws.futopt.subscribe("books", contract, after_hours=True)
     /// ```
     ///
     /// `params` is the 2.x name of the first argument; give one of the two.
@@ -4451,7 +4452,8 @@ impl FutOptWebSocketClient {
     ///
     /// Args:
     ///     channel: Channel name (trades, candles, books, aggregates)
-    ///     symbol: FutOpt symbol (e.g., "TXFC4")
+    ///     symbol: Contract symbol, as listed by `RestClient`'s
+    ///         `futopt.intraday.tickers()` (contracts expire)
     ///     after_hours: Whether to subscribe to after-hours data (default: False)
     ///
     /// Returns:
@@ -4459,8 +4461,9 @@ impl FutOptWebSocketClient {
     ///
     /// Example:
     ///     ```python
-    ///     await ws.futopt.subscribe_async("trades", "TXFC4")
-    ///     await ws.futopt.subscribe_async({"channel": "trades", "symbol": "TXFC4"})
+    ///     contract = "..."  # a `symbol` from RestClient's futopt.intraday.tickers()
+    ///     await ws.futopt.subscribe_async("trades", contract)
+    ///     await ws.futopt.subscribe_async({"channel": "trades", "symbol": contract})
     ///     ```
     #[pyo3(signature = (channel, symbol=None, *, symbols=None, after_hours=None))]
     pub fn subscribe_async<'py>(
@@ -4499,8 +4502,9 @@ impl FutOptWebSocketClient {
     ///
     /// Example:
     ///     ```python
-    ///     await ws.futopt.unsubscribe_async(channel="trades", symbol="TXFC4")
-    ///     await ws.futopt.unsubscribe_async({"channel": "trades", "symbol": "TXFC4"})
+    ///     contract = "..."  # the symbol subscribed
+    ///     await ws.futopt.unsubscribe_async(channel="trades", symbol=contract)
+    ///     await ws.futopt.unsubscribe_async({"channel": "trades", "symbol": contract})
     ///     ```
     #[pyo3(signature = (subscription_id=None, *, ids=None, channel=None, symbol=None, symbols=None, after_hours=None))]
     #[allow(clippy::too_many_arguments)]
@@ -4550,8 +4554,9 @@ impl FutOptWebSocketClient {
     ///
     /// Example:
     ///     ```python
+    ///     contract = "..."  # a `symbol` from RestClient's futopt.intraday.tickers()
     ///     with ws.futopt as client:
-    ///         client.subscribe("trades", "TXFC4")
+    ///         client.subscribe("trades", contract)
     ///         for msg in client.messages():
     ///             print(msg)
     ///     ```
@@ -4581,8 +4586,9 @@ impl FutOptWebSocketClient {
     ///
     /// Example:
     ///     ```python
+    ///     contract = "..."  # a `symbol` from RestClient's futopt.intraday.tickers()
     ///     async with ws.futopt as client:
-    ///         await client.subscribe_async("trades", "TXFC4")
+    ///         await client.subscribe_async("trades", contract)
     ///     ```
     fn __aenter__<'py>(slf: PyRef<'py, Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let connect = slf.async_connect()?;

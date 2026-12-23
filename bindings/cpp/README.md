@@ -11,6 +11,9 @@ covers Windows.
 
 ## Build and run the examples
 
+The examples and the code on this page need a release after 3.0.0-rc.20: they
+do not compile with the headers of rc.20.
+
 [`examples/`](examples) has two complete programs, one for
 [REST](examples/rest_example.cpp) and one for
 [WebSocket](examples/websocket_example.cpp). With `SDK_DIR` set as in the

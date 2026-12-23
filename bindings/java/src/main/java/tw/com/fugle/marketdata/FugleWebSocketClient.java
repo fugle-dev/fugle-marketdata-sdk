@@ -324,7 +324,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * sets the after-hours option, and the Stock endpoint rejects the option itself).
      *
      * @param channel Channel name (e.g., "trades", "candles", "books")
-     * @param symbol Symbol to subscribe (e.g., "TXFE6")
+     * @param symbol Contract symbol to subscribe
      * @param afterHours Whether to subscribe to the after-hours session
      * @return CompletableFuture that completes when subscribed
      * @throws ApiException if subscription fails

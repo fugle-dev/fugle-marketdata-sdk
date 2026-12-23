@@ -25,8 +25,8 @@
 //!
 //! # Case-sensitivity policy
 //!
-//! Dedup is **byte-for-byte case-sensitive**. `"TXFB6"`, `"txfb6"`, and
-//! `"TxFb6"` are three distinct subscription targets. This matches the
+//! Dedup is **byte-for-byte case-sensitive**. `"ABC"`, `"abc"`, and
+//! `"Abc"` are three distinct subscription targets. This matches the
 //! TWSE / Fugle wire-format contract: lowercase and uppercase contract
 //! identifiers are different on the server side. If your caller wants
 //! case folding (e.g. to normalize user input from a web form), apply

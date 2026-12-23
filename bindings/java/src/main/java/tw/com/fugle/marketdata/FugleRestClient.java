@@ -776,7 +776,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get quote for a futures/options contract (async, regular hours).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @return CompletableFuture containing the response body as JSON
          */
         public CompletableFuture<String> getQuoteAsync(String symbol) {
@@ -786,7 +786,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get quote for a futures/options contract (async).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @param params Query parameters (after-hours session), or null for regular hours
          * @return CompletableFuture containing the response body as JSON
          */
@@ -798,7 +798,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get ticker info for a futures/options contract (async, regular hours).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @return CompletableFuture containing the response body as JSON
          */
         public CompletableFuture<String> getTickerAsync(String symbol) {
@@ -808,7 +808,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get ticker info for a futures/options contract (async).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @param params Query parameters (after-hours session), or null for regular hours
          * @return CompletableFuture containing the response body as JSON
          */
@@ -844,7 +844,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get quote for a futures/options contract (sync/blocking, regular hours).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @return the response body as JSON
          * @throws FugleException if the request fails
          */
@@ -855,7 +855,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get quote for a futures/options contract (sync/blocking).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @param params Query parameters (after-hours session), or null for regular hours
          * @return the response body as JSON
          * @throws FugleException if the request fails
@@ -871,7 +871,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get ticker info for a futures/options contract (sync/blocking, regular hours).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @return the response body as JSON
          * @throws FugleException if the request fails
          */
@@ -882,7 +882,7 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get ticker info for a futures/options contract (sync/blocking).
          *
-         * @param symbol Contract symbol (e.g., "TXFA4")
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
          * @param params Query parameters (after-hours session), or null for regular hours
          * @return the response body as JSON
          * @throws FugleException if the request fails

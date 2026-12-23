@@ -883,13 +883,13 @@ they were.
   // Before
   var candles = await client.Stock.Intraday.GetCandlesAsync("2330", "1");
   var trades = await client.Stock.Intraday.GetTradesAsync("2330");
-  var quote = await client.FutOpt.Intraday.GetQuoteAsync("TXFE6", afterHours: true);
+  var quote = await client.FutOpt.Intraday.GetQuoteAsync(contract, afterHours: true);  // contract: a symbol from GetTickersAsync
   await ws.SubscribeAsync("trades", "2330");
   // After
   var candles = await client.Stock.Intraday.GetCandlesAsync("2330");          // server default timeframe
   var trades = await client.Stock.Intraday.GetTradesAsync("2330",
       new TradeRequest(TickerType.OddLot, limit: 5));
-  var quote = await client.FutOpt.Intraday.GetQuoteAsync("TXFE6",
+  var quote = await client.FutOpt.Intraday.GetQuoteAsync(contract,
       new FuOptIntraday.TickerVolumeRequest(TradeSession.AfterHours));
   await ws.SubscribeAsync("trades", "2330");                                 // kept
   await ws.SubscribeAsync("trades", new[] { "2330", "2317" });               // one frame

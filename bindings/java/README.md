@@ -84,12 +84,28 @@ for (JsonNode trade : trades.get("data")) {
 JsonNode movers = mapper.readTree(
     client.stock().snapshot().moversSync("TSE", "up", "percent", null));
 
-// FutOpt (futures/options) data
-JsonNode futoptQuote = mapper.readTree(client.futopt().intraday().getQuote("TXFC4"));
-System.out.printf("Futures Price: %.2f%n", futoptQuote.get("closePrice").asDouble());
+// FutOpt (futures/options) data: contract symbols expire, so look up the
+// TAIEX futures (TXF) contracts listed today and take the nearest month.
+// FugleRestClient has no method for the list; the generated client does.
+JsonNode txf;
+try (RestClient generated = MarketdataUniffi.newRestClientWithApiKey("your-api-key")) {
+    txf = mapper.readTree(generated.futopt().intraday().tickersSync("FUTURE",
+        new FutOptTickersParams(null, null, "TXF", null, false)));
+}
+String front = null;
+String nearest = null;
+for (JsonNode contract : txf.get("data")) {
+    String settles = contract.get("settlementDate").asText();
+    if (nearest == null || settles.compareTo(nearest) < 0) {
+        nearest = settles;
+        front = contract.get("symbol").asText();
+    }
+}
+JsonNode futoptQuote = mapper.readTree(client.futopt().intraday().getQuote(front));
+System.out.printf("%s Price: %.2f%n", front, futoptQuote.get("closePrice").asDouble());
 
 // After-hours session for a FutOpt contract
-JsonNode futoptAfterHours = mapper.readTree(client.futopt().intraday().getQuote("TXFC4",
+JsonNode futoptAfterHours = mapper.readTree(client.futopt().intraday().getQuote(front,
     new AfterHoursParams(true)));
 ```
 
@@ -492,7 +508,7 @@ CompletableFuture<Double> measureLatency()    // Same, with the default 5000ms t
 
 ```java
 public class StreamMessage {
-    String event()         // Event type: "subscribed", "snapshot", "data", "heartbeat"
+    String event()         // Event type: "authenticated", "subscribed", "snapshot", "data", "heartbeat", ...
     String channel()       // Channel name (may be null)
     String symbol()        // Symbol code (may be null)
     String dataJson()      // JSON data payload (may be null)

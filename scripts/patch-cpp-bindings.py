@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fix up the generated C++: exceptions, listener calls, field defaults (#442, #490).
+"""Fix up the generated C++: exceptions, listener calls, field defaults, includes (#442, #490, #491).
 
     python3 scripts/patch-cpp-bindings.py [DIR]   # DIR defaults to bindings/cpp
 
@@ -29,6 +29,12 @@ uniffi-bindgen-cpp v0.9.0+v0.29.4:
   glibc ends a cancelled thread, or one that calls pthread_exit(), with a
   `abi::__forced_unwind` that must not be swallowed, so that one is rethrown.
   libc++ has no type for it; built with libc++ on Linux, it is caught too.
+- uses `std::unordered_map` in the header without including it, which does not
+  compile with clang 14 and libc++ on Linux.
+
+An optional listener, one inside a list, map or record, and a second callback
+interface go through converters this script does not patch, so it refuses them:
+a null one would otherwise get past the check unnoticed.
 
 The C ABI, the Rust side and the checksums are unchanged.
 
@@ -95,6 +101,15 @@ READ = re.compile(
 )
 # Assigns only the std::runtime_error part: `info` is in the base class too.
 SET_WHAT = "        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);\n"
+
+# <unordered_map> goes between these, as the generator sorts its includes.
+INCLUDE_BEFORE_MAP = "#include <type_traits>\n"
+INCLUDE_AFTER_MAP = "#include <variant>\n"
+INCLUDE_MAP = "#include <unordered_map>\n"
+
+LISTENER = "WebSocketListener"
+CALLBACK_INTERFACE = re.compile(r"\bUniffiVTableCallbackInterface(\w+) vtable\b")
+NESTED_LISTENER = re.compile(rf"[<,]\s*std::shared_ptr<{LISTENER}>")
 
 INFO = "    ErrorInfo info;\n"
 BASE_FRIEND = f"struct {ERROR}: std::runtime_error {{\n    friend uniffi::FfiConverter{ERROR};\n"
@@ -209,6 +224,13 @@ def move_info(text: str, errors: list[str]) -> str:
     return text.replace(BASE_FRIEND, BASE_FRIEND + BASE_INFO)
 
 
+def check_nested_listener(text: str, errors: list[str]) -> None:
+    """Refuses a listener inside another type, which `require_listener` does not see."""
+    for line in text.splitlines():
+        if NESTED_LISTENER.search(line):
+            errors.append(f"found a {LISTENER} inside another type, where null is not refused: `{line.strip()}`")
+
+
 def patch_header(text: str) -> tuple[str, int, list[str]]:
     """Returns (patched text, number of defaults added, errors)."""
     errors: list[str] = []
@@ -227,6 +249,16 @@ def patch_header(text: str) -> tuple[str, int, list[str]]:
         errors.append(f"expected {ERROR} to be the only error type, found {', '.join(exceptions) or 'none'}")
     if "std::variant<" in text:
         errors.append("found a `std::variant<`: the fields of an enum with data are not patched")
+
+    interfaces = sorted(set(CALLBACK_INTERFACE.findall(text)))
+    if interfaces != [LISTENER]:
+        errors.append(f"expected {LISTENER} to be the only callback interface, found {', '.join(interfaces) or 'none'}")
+    check_nested_listener(text, errors)
+
+    includes = INCLUDE_BEFORE_MAP + INCLUDE_AFTER_MAP
+    if text.count(includes) != 1 or INCLUDE_MAP in text:
+        errors.append("expected <variant> right after <type_traits> and no <unordered_map> (already patched?)")
+    text = text.replace(includes, INCLUDE_BEFORE_MAP + INCLUDE_MAP + INCLUDE_AFTER_MAP)
 
     text = move_info(text, errors)
 
@@ -262,6 +294,7 @@ def patch_calls(text: str, errors: list[str]) -> str:
     if text.count(INCLUDE) != 1:
         errors.append("expected the source to open its namespaces right after including its header (already patched?)")
     text = text.replace(INCLUDE, PRELUDE)
+    check_nested_listener(text, errors)
     lowered = text.count(LISTENER_LOWERED)
     text, functions = LISTENER_FUNCTION.subn(lambda m: m[0] + REQUIRE_LISTENER, text)
     if not functions or functions != lowered:

@@ -7485,7 +7485,10 @@ func (_ FfiDestroyerStockTradesParams) Destroy(value StockTradesParams) {
 type StreamMessage struct {
 	// The frame verbatim, as received on the wire.
 	Raw string
-	// Event type: "data", "subscribed", "error", "authenticated", "pong".
+	// The frame's `event`: "subscribed", "snapshot", "data", "heartbeat",
+	// "pong", "unsubscribed", "subscriptions" or "error". The first message
+	// of a connection is the server's "authenticated", which comes after
+	// `on_authenticated`.
 	Event string
 	// Channel name, for data events.
 	Channel *string

@@ -36,7 +36,8 @@ impl<'a> FutOptIntradayClient<'a> {
     /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
-    /// let quote = client.futopt().intraday().quote().symbol("TXFC4").send()?;
+    /// let contract = "..."; // a `symbol` from `tickers()`
+    /// let quote = client.futopt().intraday().quote().symbol(contract).send()?;
     /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn quote(&self) -> QuoteRequestBuilder<'a> {
@@ -51,7 +52,8 @@ impl<'a> FutOptIntradayClient<'a> {
     /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
-    /// let ticker = client.futopt().intraday().ticker().symbol("TXFC4").send()?;
+    /// let contract = "..."; // a `symbol` from `tickers()`
+    /// let ticker = client.futopt().intraday().ticker().symbol(contract).send()?;
     /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn ticker(&self) -> TickerRequestBuilder<'a> {
@@ -84,8 +86,9 @@ impl<'a> FutOptIntradayClient<'a> {
     /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
+    /// let contract = "..."; // a `symbol` from `tickers()`
     /// let candles = client.futopt().intraday().candles()
-    ///     .symbol("TXFC4")
+    ///     .symbol(contract)
     ///     .timeframe("5")
     ///     .send()?;
     /// # Ok::<(), fugle_marketdata::MarketDataError>(())
@@ -102,7 +105,8 @@ impl<'a> FutOptIntradayClient<'a> {
     /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
-    /// let trades = client.futopt().intraday().trades().symbol("TXFC4").send()?;
+    /// let contract = "..."; // a `symbol` from `tickers()`
+    /// let trades = client.futopt().intraday().trades().symbol(contract).send()?;
     /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn trades(&self) -> TradesRequestBuilder<'a> {
@@ -117,7 +121,8 @@ impl<'a> FutOptIntradayClient<'a> {
     /// use fugle_marketdata::{RestClient, Auth};
     ///
     /// let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
-    /// let volumes = client.futopt().intraday().volumes().symbol("TXFC4").send()?;
+    /// let contract = "..."; // a `symbol` from `tickers()`
+    /// let volumes = client.futopt().intraday().volumes().symbol(contract).send()?;
     /// # Ok::<(), fugle_marketdata::MarketDataError>(())
     /// ```
     pub fn volumes(&self) -> VolumesRequestBuilder<'a> {

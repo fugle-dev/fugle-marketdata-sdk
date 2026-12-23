@@ -1396,7 +1396,7 @@ class FutOptIntradayClient:
         """Get intraday quote for a futures/options contract.
 
         Args:
-            symbol: Contract symbol (e.g., "TXFC4" for TAIEX futures)
+            symbol: Contract symbol, as listed by `tickers()` (contracts expire)
             after_hours: Whether to query after-hours session data
 
         Returns:
@@ -1407,11 +1407,13 @@ class FutOptIntradayClient:
 
         Example:
             ```python
+            contract = "..."  # a `symbol` from client.futopt.intraday.tickers()
+
             # Regular session
-            quote = await client.futopt.intraday.quote_async("TXFC4")
+            quote = await client.futopt.intraday.quote_async(contract)
 
             # After-hours session
-            ah_quote = await client.futopt.intraday.quote_async("TXFC4", after_hours=True)
+            ah_quote = await client.futopt.intraday.quote_async(contract, after_hours=True)
             ```
         """
         ...
@@ -1420,7 +1422,7 @@ class FutOptIntradayClient:
         """Get ticker information for a futures/options contract.
 
         Args:
-            symbol: Contract symbol (e.g., "TXFC4")
+            symbol: Contract symbol, as listed by `tickers()` (contracts expire)
             after_hours: Whether to query after-hours session data
 
         Returns:
@@ -1441,7 +1443,7 @@ class FutOptIntradayClient:
         """Get candlestick chart data for a futures/options contract.
 
         Args:
-            symbol: Contract symbol (e.g., "TXFC4")
+            symbol: Contract symbol, as listed by `tickers()` (contracts expire)
             timeframe: Timeframe in minutes (default: "1")
             after_hours: Whether to query after-hours session data
 
@@ -1465,7 +1467,7 @@ class FutOptIntradayClient:
         """Get trade ticks for a futures/options contract.
 
         Args:
-            symbol: Contract symbol (e.g., "TXFC4")
+            symbol: Contract symbol, as listed by `tickers()` (contracts expire)
             after_hours: Whether to query after-hours session data
             offset: Number of trades to skip
             limit: Maximum number of trades to return
@@ -1483,7 +1485,7 @@ class FutOptIntradayClient:
         """Get volume by price level for a futures/options contract.
 
         Args:
-            symbol: Contract symbol (e.g., "TXFC4")
+            symbol: Contract symbol, as listed by `tickers()` (contracts expire)
             after_hours: Whether to query after-hours session data
 
         Returns:
@@ -1614,8 +1616,8 @@ class FutOptHistoricalClient:
     """FutOpt historical data endpoints client.
 
     Access via `client.futopt.historical`. Both endpoints take a **product**
-    code (e.g. "TXF"); a contract code such as "TXFJ6" returns 400 pointing
-    at the product plus `contract_month`.
+    code (e.g. "TXF"); a contract symbol returns 400 pointing at the
+    product plus `contract_month`.
     """
 
     @overload
@@ -1694,8 +1696,8 @@ class FutOptHistoricalClient:
         """Get one trading day's daily quotes for every contract of a FutOpt product.
 
         Args:
-            product: Product code (e.g., "TXF", "TXO"); a contract code such
-                as "TXFJ6" returns 400. ``symbol=`` is accepted in its place
+            product: Product code (e.g., "TXF", "TXO"); a contract symbol
+                returns 400. ``symbol=`` is accepted in its place
             date: Trading date (YYYY-MM-DD, or a datetime.date); the server defaults to today
             after_hours: Query the after-hours session
             contract_month: One month only: "YYYYMM", "YYYYMMWn" /
@@ -2671,8 +2673,9 @@ class FutOptWebSocketClient:
 
     Example (async iterator mode):
         ```python
+        contract = "..."  # a `symbol` from RestClient's futopt.intraday.tickers()
         async with ws.futopt as client:
-            await client.subscribe_async("trades", "TXFC4")
+            await client.subscribe_async("trades", contract)
             async for msg in client.messages():
                 print(msg)
         ```
@@ -2874,10 +2877,11 @@ class FutOptWebSocketClient:
 
         Two call shapes are supported (legacy fugle-marketdata parity)::
 
-            ws.futopt.subscribe({"channel": "trades", "symbol": "TXFC4"})
-            ws.futopt.subscribe({"channel": "books", "symbol": "MXFB4", "afterHours": True})
-            ws.futopt.subscribe("trades", "TXFC4")
-            ws.futopt.subscribe("books", "MXFB4", after_hours=True)
+            contract = "..."  # a `symbol` from RestClient's futopt.intraday.tickers()
+            ws.futopt.subscribe({"channel": "trades", "symbol": contract})
+            ws.futopt.subscribe({"channel": "books", "symbol": contract, "afterHours": True})
+            ws.futopt.subscribe("trades", contract)
+            ws.futopt.subscribe("books", contract, after_hours=True)
 
         Both ``afterHours`` (camelCase) and ``after_hours`` keys are accepted
         in dict form.
@@ -2913,14 +2917,14 @@ class FutOptWebSocketClient:
         """Unsubscribe from a channel.
 
         Accepts the same shapes as the stock client, with ``afterHours`` /
-        ``after_hours`` as the modifier::
+        ``after_hours`` as the modifier (``contract`` is the symbol subscribed)::
 
             ws.futopt.unsubscribe({"id": "abc123"})
             ws.futopt.unsubscribe({"ids": ["abc123", "def456"]})
             ws.futopt.unsubscribe("abc123")
             ws.futopt.unsubscribe(ids=["abc123", "def456"])
-            ws.futopt.unsubscribe({"channel": "books", "symbol": "TXFC4", "afterHours": True})
-            ws.futopt.unsubscribe(channel="books", symbol="TXFC4", after_hours=True)
+            ws.futopt.unsubscribe({"channel": "books", "symbol": contract, "afterHours": True})
+            ws.futopt.unsubscribe(channel="books", symbol=contract, after_hours=True)
 
         Naming a channel together with an id raises ``MarketDataError`` 1005.
 
@@ -2938,10 +2942,11 @@ class FutOptWebSocketClient:
         symbols: list[str] | None = None,
         after_hours: bool | None = None,
     ) -> Coroutine[Any, Any, None]:
-        """Unsubscribe from a channel (async)::
+        """Unsubscribe from a channel (async); ``contract`` is the symbol
+        subscribed::
 
-            await ws.futopt.unsubscribe_async(channel="trades", symbol="TXFC4")
-            await ws.futopt.unsubscribe_async({"channel": "trades", "symbol": "TXFC4"})
+            await ws.futopt.unsubscribe_async(channel="trades", symbol=contract)
+            await ws.futopt.unsubscribe_async({"channel": "trades", "symbol": contract})
             await ws.futopt.unsubscribe_async("abc123")
 
         Accepts the same shapes as :meth:`unsubscribe`, without the 2.x name

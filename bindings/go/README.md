@@ -186,8 +186,32 @@ func main() {
     }
     fmt.Println(movers)
 
-    // FutOpt (futures/options) data
-    futoptQuote, err := client.Futopt().Intraday().GetQuote("TXFC4", nil)
+    // FutOpt (futures/options) data: contract symbols expire, so look up the
+    // TAIEX futures (TXF) contracts listed today and take the nearest month.
+    contracts, err := client.Futopt().Intraday().GetTickers("FUTURE", &marketdata.FutOptTickersParams{
+        Product:  marketdata.String("TXF"),
+        IsSpread: marketdata.Bool(false),
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+    var txf struct {
+        Data []struct {
+            Symbol         string `json:"symbol"`
+            SettlementDate string `json:"settlementDate"`
+        } `json:"data"`
+    }
+    json.Unmarshal([]byte(contracts), &txf)
+    if len(txf.Data) == 0 {
+        log.Fatal("no TXF contracts listed")
+    }
+    front := txf.Data[0]
+    for _, t := range txf.Data {
+        if t.SettlementDate < front.SettlementDate {
+            front = t
+        }
+    }
+    futoptQuote, err := client.Futopt().Intraday().GetQuote(front.Symbol, nil)
     if err != nil {
         log.Fatal(err)
     }
@@ -195,7 +219,9 @@ func main() {
         ClosePrice *float64 `json:"closePrice"`
     }
     json.Unmarshal([]byte(futoptQuote), &fq)
-    fmt.Printf("Futures Price: %.2f\n", *fq.ClosePrice)
+    if fq.ClosePrice != nil {
+        fmt.Printf("%s Price: %.2f\n", front.Symbol, *fq.ClosePrice)
+    }
 }
 ```
 
@@ -757,7 +783,7 @@ client, err := marketdata.NewFugleWebSocketClient(
 
 ```go
 type StreamMessage struct {
-    Event    string   // Event type: "subscribed", "snapshot", "data", "heartbeat"
+    Event    string   // Event type: "authenticated", "subscribed", "snapshot", "data", "heartbeat", ...
     Channel  *string  // Channel name (may be nil)
     Symbol   *string  // Symbol code (may be nil)
     DataJson *string  // JSON data payload (may be nil)

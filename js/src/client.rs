@@ -345,7 +345,8 @@ fn scalar_to_string(value: &Value) -> Option<String> {
 ///   console.log(quote.lastPrice, quote.symbol);
 ///
 ///   // Access futures/options market data
-///   const futoptQuote = await client.futopt.intraday.quote('TXFC4');
+///   const contract = '...'; // a `symbol` from client.futopt.intraday.tickers()
+///   const futoptQuote = await client.futopt.intraday.quote(contract);
 ///   console.log(futoptQuote.lastPrice, futoptQuote.symbol);
 /// }
 /// main().catch(console.error);
@@ -1762,15 +1763,16 @@ pub struct FutOptIntradayClient {
 impl FutOptIntradayClient {
     /// Get intraday quote for a futures/options contract
     ///
-    /// @param symbol - Contract symbol (e.g., "TXFC4" for TX futures, "TXO18000C4" for options)
+    /// @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
     /// @returns Promise resolving to Quote object with current price and volume data
     ///
     /// @example
     /// ```javascript
     /// const client = new RestClient({ apiKey: 'your-api-key' });
-    /// const quote = await client.futopt.intraday.quote('TXFC4');
+    /// const contract = '...'; // a `symbol` from client.futopt.intraday.tickers()
+    /// const quote = await client.futopt.intraday.quote(contract);
     /// console.log(quote.lastPrice);  // 17550.0
-    /// console.log(quote.symbol);     // "TXFC4"
+    /// console.log(quote.symbol);     // the contract asked for
     /// ```
     #[napi(
         ts_return_type = "Promise<FutOptQuoteResponse>",
@@ -1801,7 +1803,7 @@ impl FutOptIntradayClient {
 
     /// Get intraday ticker for a futures/options contract
     ///
-    /// @param symbol - Contract symbol (e.g., "TXFC4")
+    /// @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
     /// @returns Promise resolving to Ticker object with last trade info
     #[napi(
         ts_return_type = "Promise<FutOptTickerResponse>",
@@ -1832,7 +1834,7 @@ impl FutOptIntradayClient {
 
     /// Get intraday candles for a futures/options contract
     ///
-    /// @param symbol - Contract symbol (e.g., "TXFC4")
+    /// @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
     /// @param timeframe - Candle timeframe: "1", "5", "10", "15", "30", "60" (minutes)
     /// @returns Promise resolving to Candles response with OHLCV data
     #[napi(
@@ -1871,7 +1873,7 @@ impl FutOptIntradayClient {
 
     /// Get intraday trades for a futures/options contract
     ///
-    /// @param symbol - Contract symbol (e.g., "TXFC4")
+    /// @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
     /// @returns Promise resolving to Trades response with recent trade history
     #[napi(
         ts_return_type = "Promise<TradesResponse>",
@@ -1902,7 +1904,7 @@ impl FutOptIntradayClient {
 
     /// Get intraday volumes for a futures/options contract
     ///
-    /// @param symbol - Contract symbol (e.g., "TXFC4")
+    /// @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
     /// @returns Promise resolving to Volumes response with volume at each price level
     #[napi(
         ts_return_type = "Promise<VolumesResponse>",
@@ -2109,7 +2111,7 @@ pub struct FutOptHistoricalClient {
 impl FutOptHistoricalClient {
     /// Get historical candles for a futures/options product
     ///
-    /// @param symbol - Product code (e.g., "TXF"); a contract code such as "TXFJ6" returns 400
+    /// @param symbol - Product code (e.g., "TXF"); a contract symbol returns 400
     /// @param from - Start date (YYYY-MM-DD)
     /// @param to - End date (YYYY-MM-DD)
     /// @param timeframe - Timeframe ("D", "W", "M", "1", "5", "10", "15", "30", "60")
@@ -2192,7 +2194,7 @@ impl FutOptHistoricalClient {
 
     /// Get one trading day's daily quotes for every contract of a futures/options product
     ///
-    /// @param product - Product code (e.g., "TXF", "TXO"); a contract code such as "TXFJ6" returns 400
+    /// @param product - Product code (e.g., "TXF", "TXO"); a contract symbol returns 400
     /// @param date - Trading date (YYYY-MM-DD); the server defaults to today
     /// @param afterHours - Query the after-hours session
     /// @param contractMonth - One month only: "YYYYMM", "YYYYMMWn" / "YYYYMMFn", a futures spread "YYYYMM/YYYYMM", or (futures only) "1!", "2!", "3!"

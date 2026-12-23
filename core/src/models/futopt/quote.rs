@@ -169,7 +169,7 @@ pub struct FutOptQuote {
     /// Market
     pub market: Option<String>,
 
-    /// Contract symbol (e.g., "TXFC4", "TXO18000C4")
+    /// Contract symbol
     pub symbol: String,
 
     /// Contract name
