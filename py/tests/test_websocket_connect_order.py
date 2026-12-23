@@ -4,6 +4,7 @@
 before ``connect()`` returned, so code on the next line could use what they set
 up. The rest checks that waiting for them never leaves ``connect()`` stuck.
 """
+import asyncio
 import json
 import threading
 import time
@@ -303,3 +304,167 @@ def test_failed_connect_still_raises(server, product):
     ws = product_ws(server.url, product)
     with pytest.raises(MarketDataError):
         ws.connect()
+
+
+@pytest.fixture
+def slow_settle(monkeypatch):
+    """Hold every ``connect()`` for a while once core is done with it."""
+    if not is_debug_build():
+        pytest.skip("release build: no ws_slow_settle")
+    monkeypatch.setenv(PANIC_ENV, "ws_slow_settle")
+
+
+@pytest.fixture
+def ignores_first_auth(server, monkeypatch):
+    """The server leaves the first ``auth`` frame unanswered; the event is set
+    once it has arrived."""
+    arrived = threading.Event()
+    replies = server._server._replies
+
+    def ignore_first(frame):
+        if frame.get("event") == "auth" and not arrived.is_set():
+            arrived.set()
+            return []
+        return replies(frame)
+
+    monkeypatch.setattr(server._server, "_replies", ignore_first)
+    return arrived
+
+
+# `disconnect()` has closed the connection an aborted connect was opening, so
+# the next one is let in though the aborted one has yet to return (#461).
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_connect_right_after_aborting_a_connect(server, slow_settle, ignores_first_auth, product):
+    ws = product_ws(server.url, product)
+    aborted = []
+
+    def connect():
+        try:
+            ws.connect()
+        except MarketDataError as e:
+            aborted.append(e.args[1])
+
+    first = threading.Thread(target=connect, daemon=True)
+    first.start()
+    assert ignores_first_auth.wait(TIMEOUT_S)
+    ws.disconnect()
+    ws.connect()
+    first.join(TIMEOUT_S)
+    assert not first.is_alive()
+    assert aborted == [2010]
+    # The aborted one, returning meanwhile, left the new connection alone.
+    assert ws.is_connected() is True
+    ws.disconnect()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+async def test_connect_async_right_after_aborting_a_connect_async(
+    server, slow_settle, ignores_first_auth, product
+):
+    ws = product_ws(server.url, product)
+    first = asyncio.ensure_future(ws.connect_async())
+    assert await to_thread(ignores_first_auth.wait, TIMEOUT_S)
+    await ws.disconnect_async()
+    await ws.connect_async()
+    with pytest.raises(MarketDataError) as aborted:
+        await first
+    assert aborted.value.args[1] == 2010
+    assert ws.is_connected() is True
+    await ws.disconnect_async()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_abort_and_connect_in_the_connect_callback(server, slow_settle, product):
+    ws = product_ws(server.url, product)
+    done = []
+    finished = threading.Event()
+
+    def again():
+        if done:
+            return
+        done.append("called")
+        try:
+            ws.disconnect()
+            ws.connect()
+            done.append("reconnected")
+        except MarketDataError as e:
+            done.append(e)
+        finished.set()
+
+    ws.on("connect", again)
+    with pytest.raises(MarketDataError) as aborted:
+        ws.connect()
+    assert aborted.value.args[1] == 2010
+    assert finished.wait(TIMEOUT_S)
+    assert done == ["called", "reconnected"]
+    assert ws.is_connected() is True
+    ws.disconnect()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_connect_in_the_disconnect_callback_of_an_aborted_connect(
+    server, slow_settle, ignores_first_auth, product
+):
+    ws = product_ws(server.url, product)
+    done = []
+    finished = threading.Event()
+
+    def again(*_):
+        if done:
+            return
+        try:
+            ws.connect()
+            done.append("reconnected")
+        except MarketDataError as e:
+            done.append(e)
+        finished.set()
+
+    ws.on("disconnect", again)
+    aborted = []
+
+    def connect():
+        try:
+            ws.connect()
+        except MarketDataError as e:
+            aborted.append(e.args[1])
+
+    first = threading.Thread(target=connect, daemon=True)
+    first.start()
+    assert ignores_first_auth.wait(TIMEOUT_S)
+    ws.disconnect()
+    assert finished.wait(TIMEOUT_S)
+    first.join(TIMEOUT_S)
+    assert aborted == [2010]
+    assert done == ["reconnected"]
+    assert ws.is_connected() is True
+    ws.disconnect()
+
+
+# The refused connect waits for this callback. Let in, each connect made in one
+# would wait for the next, and the first would not return.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_connect_in_the_unauthenticated_callback_is_refused(server, monkeypatch, product):
+    monkeypatch.setattr(server._server, "reject_auth", True)
+    ws = product_ws(server.url, product)
+    codes = []
+
+    def again(*_):
+        if len(codes) == 5:
+            return
+        # The refused connect has got to waiting for this callback by then.
+        time.sleep(0.3)
+        try:
+            ws.connect()
+        except MarketDataError as e:
+            codes.append(e.args[1])
+
+    ws.on("unauthenticated", again)
+    with pytest.raises(MarketDataError):
+        ws.connect()
+    assert codes == [2011]
+    assert ws.is_connected() is False

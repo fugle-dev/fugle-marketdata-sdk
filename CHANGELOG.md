@@ -123,6 +123,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   machine above all. `connect()` and `connect_async()` let the callback run
   before they had finished with the connection
   ([#452](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/452)).
+- Python: after `disconnect()` or `disconnect_async()` aborts a connect that is
+  still connecting or authenticating, the client can connect again at once, in
+  the `disconnect` callback too. It could raise `Already connected` (2011) until
+  the aborted connect had returned
+  ([#461](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/461)).
 - Rust (sync `WebSocketClient`): a server that stops reading no longer hangs
   the client. `reconnect()` gives the old connection 5 seconds, then drops it
   and opens the new one. A `subscribe()`, `unsubscribe()` or `send()` waiting
