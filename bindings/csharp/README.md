@@ -217,6 +217,16 @@ failure comes back through `OnException` (code 3004).
 See [Event-style client](#event-style-client-fubonneo-shape) for the full
 surface and the differences from FubonNeo.
 
+### Blocking calls on a UI thread
+
+Prefer `await` on a UI thread (WPF, WinForms). Blocking with `.Result` or
+`.Wait()` returns too, but freezes the window meanwhile, and it still hangs if
+one of your callbacks waits for the UI thread: `DisconnectAsync().Wait()` waits
+for `OnDisconnected` to finish, and an `OnDisconnected` that calls
+`Dispatcher.Invoke` (WinForms: `Control.Invoke`) waits for the blocked UI
+thread. Use `Dispatcher.BeginInvoke` (`Control.BeginInvoke`) in callbacks: it
+does not wait.
+
 ## Authentication
 
 Three authentication methods are supported:
