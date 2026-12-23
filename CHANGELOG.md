@@ -231,6 +231,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frame, for example with `tokio::time::timeout()`, closes the socket. It used
   to stay open for as long as the client existed or until another close
   ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
+- C#, C++, Go, Java: a `disconnect()` now also ends a `connect()` that was
+  waiting on an automatic reconnect when the server closed the reconnected
+  connection at that moment: it fails with code 2010. It could open a new
+  connection after the `disconnect()`, which then stayed open
+  ([#451](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/451)).
 - Java: an async call no longer occupies a thread of
   `ForkJoinPool.commonPool()`, and a CPU core, until it completes. With as
   many calls waiting as that pool has threads (about one per CPU core), later
