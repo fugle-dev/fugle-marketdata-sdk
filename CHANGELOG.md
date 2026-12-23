@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list named `tryPoll()` and `getSubscriptions()`, which are `poll()` and
   `querySubscriptions()`. `./gradlew javadoc` no longer fails
   ([#505](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/505)).
+- **Python**: Ctrl+C during a blocking REST call or WebSocket `connect()` is
+  now tested on Windows too; it needed no change
+  ([#510](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/510)).
 
 ### Internal
 

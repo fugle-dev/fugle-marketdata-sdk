@@ -440,7 +440,7 @@ under `asyncio.run()` raises nothing but cancels the main task, which takes
 effect at its next `await`: a blocking call made there first runs to its end,
 unless Ctrl+C is pressed again.
 
-Ctrl+C during a blocking call is tested on macOS and Linux, not yet on Windows.
+Ctrl+C during a blocking call is tested on macOS, Linux and Windows.
 
 The program may exit with `_async` calls still pending. Once it is exiting,
 these never complete:
@@ -667,7 +667,7 @@ while one runs, call `disconnect()` first, or `connect()` raises
 begins, without waiting for the callback to end.
 
 As for REST, only a call on the main thread is interrupted, and this is tested
-on macOS and Linux, not yet on Windows. From Python 3.11 on, the first Ctrl+C
+on macOS, Linux and Windows. From Python 3.11 on, the first Ctrl+C
 does not interrupt a blocking `connect()` called under `asyncio.run()`, as
 [for REST](#restclient): use `connect_async()` or `async with` there.
 
