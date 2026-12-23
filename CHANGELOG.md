@@ -256,6 +256,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only `marketdata_uniffi.dll`, which MSVC cannot link against;
   `lib\marketdata_uniffi.dll.lib` is now next to it, and
   [docs/INSTALL.md](docs/INSTALL.md#c-1) shows the Windows build command.
+- **All languages**: error messages and `Debug` output no longer show a user
+  name and password written into `base_url` / `baseUrl`, for example
+  `http://user:password@host`: they show `http://***@host`. This covers REST
+  requests that fail and the error for a URL with a version segment (code
+  1004). Values of query parameters such as `token` and `apikey` are hidden
+  too. An unescaped `@` in the path or query hides more of the URL, such as
+  the host. The methods that return the URL still return it whole
+  ([#494](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/494)).
 - **C++: `what()`, record defaults and the macOS library**
   ([#442](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/442)).
   - `what()` of an SDK exception is its `info.message`; it was always empty.

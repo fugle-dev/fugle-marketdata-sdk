@@ -23,7 +23,8 @@ pub(crate) fn status_error(http: HttpErrorContext) -> MarketDataError {
 ///
 /// Timeouts become `TimeoutError`, a rejected server certificate
 /// `TlsCertificate` (#456); everything else is a `ConnectionError`.
-/// The request URL is prefixed so the message says where the call went.
+/// The request URL is prefixed so the message says where the call went; the
+/// caller has redacted it.
 pub(crate) fn transport_error(url: &str, error: ureq::Error) -> MarketDataError {
     let is_timeout = match &error {
         ureq::Error::Timeout(_) | ureq::Error::BodyStalled => true,
@@ -35,6 +36,8 @@ pub(crate) fn transport_error(url: &str, error: ureq::Error) -> MarketDataError 
         ureq::Error::Timeout(ureq::Timeout::Global) => format!("{url}: request timeout exceeded"),
         // Sooner than that: each address of a host gets a share of the time.
         ureq::Error::Timeout(ureq::Timeout::Connect) => format!("{url}: connecting timed out"),
+        // ureq repeats the URL here.
+        ureq::Error::BadUri(text) => format!("{url}: bad uri: {}", crate::urls::redact(text)),
         _ => format!("{url}: {error}"),
     };
     if is_timeout {

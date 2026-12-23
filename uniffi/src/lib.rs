@@ -194,7 +194,7 @@ pub fn new_rest_client_with_sdk_token_and_tls(
 
 /// Options of a REST client for [`new_rest_client_with_options`]. Leaving one
 /// unset keeps its default.
-#[derive(Debug, Clone, Default, uniffi::Record)]
+#[derive(Clone, Default, uniffi::Record)]
 pub struct RestClientOptionsRecord {
     /// Custom base URL: the host and path prefix, without a version segment
     #[uniffi(default = None)]
@@ -210,6 +210,17 @@ pub struct RestClientOptionsRecord {
     /// which C++ and Java let you pass, becomes a very long timeout.
     #[uniffi(default = None)]
     pub request_timeout_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for RestClientOptionsRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RestClientOptionsRecord")
+            // It may carry a user name and password.
+            .field("base_url", &self.base_url.as_deref().map(marketdata_core::urls::redact))
+            .field("tls", &self.tls)
+            .field("request_timeout_ms", &self.request_timeout_ms)
+            .finish()
+    }
 }
 
 /// Create a REST client with any of the three credentials and with options.
@@ -262,6 +273,17 @@ mod tests {
             websocket::CredentialsRecord { api_key: None, bearer_token: None, sdk_token: None },
             RestClientOptionsRecord::default(),
         ));
+    }
+
+    #[test]
+    fn rest_options_debug_hides_the_base_url_credentials() {
+        let options = RestClientOptionsRecord {
+            base_url: Some("https://zed:sekret@example.com/md".into()),
+            ..Default::default()
+        };
+        let rendered = format!("{options:?}");
+        assert!(rendered.contains("***@example.com/md"), "{rendered}");
+        assert!(!rendered.contains("sekret") && !rendered.contains("zed"), "{rendered}");
     }
 
     fn assert_config_error<T>(result: Result<T, MarketDataError>) {

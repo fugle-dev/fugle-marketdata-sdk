@@ -239,6 +239,34 @@ fn a_closed_port_and_a_bad_url(
     assert_no_secret(&(shown(&error) + &events));
 }
 
+/// A user name and password in the endpoint's own URL (#494).
+fn url_credentials_are_not_shown(
+    connect: impl Fn(ConnectionConfig) -> (Result<(), MarketDataError>, String),
+) {
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let proxy = TestProxy::start(Mode::Reject(502));
+    let direct = || ProxyConfig::Disabled;
+    for (url, proxy) in [
+        (format!("ws://{USERINFO}@127.0.0.1:{closed}/"), direct()),
+        (format!("wss://{USERINFO}@127.0.0.1:{closed}/"), direct()),
+        (format!("ws://{USERINFO}@proxied.test/"), through(proxy.url(USERINFO), None)),
+        (format!("ws://{USERINFO}@127.0.0.1:99999/"), direct()),
+        (format!("ws://{USERINFO}@/"), direct()),
+        (format!("{USERINFO}@127.0.0.1:{closed}/"), direct()),
+        (format!("//{USERINFO}@127.0.0.1:{closed}/"), direct()),
+        (format!("ftp://{USERINFO}@127.0.0.1:{closed}/"), direct()),
+    ] {
+        let config = default_config(&url, proxy);
+        let settings = format!("{config:?}");
+        let (result, events) = connect(config);
+        let error = result.expect_err(&url);
+        assert_no_secret(&(shown(&error) + &events + &settings));
+    }
+}
+
 /// Name each scenario as a test of one client.
 macro_rules! scenarios {
     ($connect:path) => {
@@ -265,6 +293,10 @@ macro_rules! scenarios {
         #[test]
         fn a_closed_port_and_a_bad_url() {
             super::a_closed_port_and_a_bad_url($connect);
+        }
+        #[test]
+        fn url_credentials_are_not_shown() {
+            super::url_credentials_are_not_shown($connect);
         }
     };
 }

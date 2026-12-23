@@ -1490,3 +1490,73 @@ fn setting_the_timeout_keeps_the_other_settings() {
     quote(&second).expect("same root CA and base URL");
     quote(&first).expect("unchanged");
 }
+
+/// A user name and password in the base URL are in no error (#494). The rest
+/// of the URL still says where the request went.
+#[test]
+fn errors_do_not_show_the_base_url_userinfo() {
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let with_userinfo = |base: &str| base.replace("http://", &format!("http://{USERINFO}@"));
+    let client = |base: &str| {
+        RestClient::new(Auth::ApiKey("k".into()))
+            .with_request_timeout(Duration::from_millis(500))
+            .unwrap()
+            .base_url(base)
+    };
+
+    let refused = quote(&client(&with_userinfo(&format!("http://127.0.0.1:{closed}/marketdata"))))
+        .expect_err("nothing listens");
+    assert!(matches!(refused, MarketDataError::ConnectionError { .. }), "{refused:?}");
+    assert_no_secret(&shown(&refused));
+    let text = refused.to_string();
+    let rest = format!("http://***@127.0.0.1:{closed}/marketdata/v1.0/stock/intraday/quote/2330: ");
+    assert!(text.contains(&rest), "{text}");
+
+    let query = format!("http://127.0.0.1:{closed}/md?mail=a@b.c&token=sekret");
+    let refused = quote(&client(&query)).expect_err("nothing listens");
+    assert_no_secret(&shown(&refused));
+
+    let silent = server(vec![None]);
+    let late = quote(&client(&with_userinfo(&silent.base))).expect_err("no answer");
+    assert!(matches!(late, MarketDataError::TimeoutError { .. }), "{late:?}");
+    assert_no_secret(&shown(&late));
+
+    // Cut off inside the body.
+    let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{".to_vec();
+    let srv = server(vec![Some([cut, b"\r\n".to_vec()].concat())]);
+    let body = quote(&client(&with_userinfo(&srv.base))).expect_err("a body cut short");
+    assert_no_secret(&shown(&body));
+
+    // The failure comes after a redirect that keeps the user name.
+    let srv = server(vec![Some(redirect(302, "/next")), None]);
+    let hop = quote(&client(&with_userinfo(&srv.base))).expect_err("no answer to the second hop");
+    assert_no_secret(&shown(&hop));
+
+    let proxy = TestProxy::start(Mode::Reject(407));
+    let base = format!("http://{USERINFO}@proxied.test/marketdata");
+    let rejected = quote(&proxied(&base, proxy.url(USERINFO), None)).expect_err("407");
+    assert!(rejected.to_string().contains("via proxy http://127.0.0.1:"), "{rejected}");
+    assert_no_secret(&shown(&rejected));
+}
+
+/// URLs that cannot be requested at all, some repeated by ureq in its error.
+#[test]
+fn errors_about_an_unusable_base_url_do_not_show_its_userinfo() {
+    for base in [
+        "//proxyuser:sekret@host/marketdata",
+        "proxyuser:sekret@host/marketdata",
+        "ftp://proxyuser:sekret@host/marketdata",
+        "http://proxyuser:sekret@host:99999/marketdata",
+        "http://proxyuser:sekret@/marketdata",
+        "http://proxyuser:se kret/sekret@host/marketdata",
+        "http://proxyuser:pa#sekret@host/marketdata",
+        "http://proxyuser:pa?sekret@host/marketdata",
+        "http://proxyuser:pa@sekret@/marketdata",
+    ] {
+        let error = quote(&RestClient::new(Auth::ApiKey("k".into())).base_url(base)).expect_err(base);
+        assert_no_secret(&shown(&error));
+    }
+}

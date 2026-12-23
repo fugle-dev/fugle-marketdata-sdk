@@ -569,6 +569,11 @@ impl MarketDataError {
                     format!("HTTP {} during WebSocket handshake", status),
                 )
             }
+            // The one variant that repeats the URL.
+            WsError::Url(tungstenite::error::UrlError::UnableToConnect(url)) => (
+                WebSocketErrorKind::Other,
+                format!("WebSocket error: URL error: Unable to connect to {}", crate::urls::redact(&url)),
+            ),
             _ => (
                 WebSocketErrorKind::Other,
                 format!("WebSocket error: {}", err),
@@ -1129,6 +1134,17 @@ mod tests {
             }
             other => panic!("expected WebSocketError, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn tungstenite_url_error_hides_credentials() {
+        use tungstenite::error::{Error, UrlError};
+        let url = "ws://zed:sekret@example.com/".to_string();
+        let err = MarketDataError::from_tungstenite(Error::Url(UrlError::UnableToConnect(url)));
+        assert_eq!(
+            err.to_string(),
+            "WebSocket error (Other): WebSocket error: URL error: Unable to connect to ws://***@example.com/"
+        );
     }
 
     #[test]
