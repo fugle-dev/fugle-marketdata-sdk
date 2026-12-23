@@ -146,6 +146,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StockSnapshotClient`, `StockTechnicalClient`, `StockOwnershipClient`,
   `StockCorporateActionsClient` and `FutOptHistoricalClient`
   ([#489](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/489)).
+- **Java**: `FugleRestClient` now has every intraday REST method. New are
+  `getTickers()` on `stock().intraday()`, and `getTickers()`, `getCandles()`,
+  `getTrades()` and `getVolumes()` on `futopt().intraday()`, each with an
+  `Async` version and an overload without params. They needed the generated
+  client before
+  ([#501](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/501)).
 
 ### Fixed
 

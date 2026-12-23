@@ -411,6 +411,29 @@ public class FugleRestClient implements AutoCloseable {
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
         }
 
+        /**
+         * Get the list of stocks or indices (async).
+         *
+         * @param type Security type (e.g., "EQUITY", "INDEX")
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getTickersAsync(String type) {
+            return getTickersAsync(type, null);
+        }
+
+        /**
+         * Get the list of stocks or indices (async).
+         *
+         * @param type Security type (e.g., "EQUITY", "INDEX")
+         * @param params Query parameters (exchange, market, industry; isNormal, isAttention,
+         *     isDisposition, isHalted), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getTickersAsync(String type, StockTickersParams params) {
+            return client.getTickers(type, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
         // Sync methods (block and return result directly)
 
         /**
@@ -544,6 +567,34 @@ public class FugleRestClient implements AutoCloseable {
         public String getCandles(String symbol, StockCandlesParams params) {
             try {
                 return client.candlesSync(symbol, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the list of stocks or indices (sync/blocking).
+         *
+         * @param type Security type (e.g., "EQUITY", "INDEX")
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getTickers(String type) {
+            return getTickers(type, null);
+        }
+
+        /**
+         * Get the list of stocks or indices (sync/blocking).
+         *
+         * @param type Security type (e.g., "EQUITY", "INDEX")
+         * @param params Query parameters (exchange, market, industry; isNormal, isAttention,
+         *     isDisposition, isHalted), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getTickers(String type, StockTickersParams params) {
+            try {
+                return client.tickersSync(type, params);
             } catch (MarketDataException e) {
                 throw FugleException.from(e);
             }
@@ -839,6 +890,96 @@ public class FugleRestClient implements AutoCloseable {
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
         }
 
+        /**
+         * Get the list of futures or options contracts (async).
+         *
+         * @param type "F" for futures, "O" for options
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getTickersAsync(String type) {
+            return getTickersAsync(type, null);
+        }
+
+        /**
+         * Get the list of futures or options contracts (async).
+         *
+         * @param type "F" for futures, "O" for options
+         * @param params Query parameters (exchange, after-hours session, product, contract type, isSpread),
+         *     or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getTickersAsync(String type, FutOptTickersParams params) {
+            return client.getTickers(type, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get trade history for a futures/options contract (async).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getTradesAsync(String symbol) {
+            return getTradesAsync(symbol, null);
+        }
+
+        /**
+         * Get trade history for a futures/options contract (async).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @param params Query parameters (after-hours session, offset, limit, isTrial), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getTradesAsync(String symbol, FutOptTradesParams params) {
+            return client.getTrades(symbol, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get volume breakdown for a futures/options contract (async).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getVolumesAsync(String symbol) {
+            return getVolumesAsync(symbol, null);
+        }
+
+        /**
+         * Get volume breakdown for a futures/options contract (async).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @param params Query parameters (after-hours session), or null for regular hours
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getVolumesAsync(String symbol, AfterHoursParams params) {
+            return client.getVolumes(symbol, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get candlestick data for a futures/options contract (async).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCandlesAsync(String symbol) {
+            return getCandlesAsync(symbol, null);
+        }
+
+        /**
+         * Get candlestick data for a futures/options contract (async).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @param params Query parameters (after-hours session; timeframe: "1", "5", "10", "15", "30", "60" minutes),
+         *     or null for regular hours and the server default timeframe
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCandlesAsync(String symbol, FutOptCandlesParams params) {
+            return client.getCandles(symbol, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
         // Sync methods
 
         /**
@@ -917,6 +1058,116 @@ public class FugleRestClient implements AutoCloseable {
         public String getProducts(String type, FutOptProductsParams params) {
             try {
                 return client.productsSync(type, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the list of futures or options contracts (sync/blocking).
+         *
+         * @param type "F" for futures, "O" for options
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getTickers(String type) {
+            return getTickers(type, null);
+        }
+
+        /**
+         * Get the list of futures or options contracts (sync/blocking).
+         *
+         * @param type "F" for futures, "O" for options
+         * @param params Query parameters (exchange, after-hours session, product, contract type, isSpread),
+         *     or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getTickers(String type, FutOptTickersParams params) {
+            try {
+                return client.tickersSync(type, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get trade history for a futures/options contract (sync/blocking).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getTrades(String symbol) {
+            return getTrades(symbol, null);
+        }
+
+        /**
+         * Get trade history for a futures/options contract (sync/blocking).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @param params Query parameters (after-hours session, offset, limit, isTrial), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getTrades(String symbol, FutOptTradesParams params) {
+            try {
+                return client.tradesSync(symbol, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get volume breakdown for a futures/options contract (sync/blocking).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getVolumes(String symbol) {
+            return getVolumes(symbol, null);
+        }
+
+        /**
+         * Get volume breakdown for a futures/options contract (sync/blocking).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @param params Query parameters (after-hours session), or null for regular hours
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getVolumes(String symbol, AfterHoursParams params) {
+            try {
+                return client.volumesSync(symbol, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get candlestick data for a futures/options contract (sync/blocking).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCandles(String symbol) {
+            return getCandles(symbol, null);
+        }
+
+        /**
+         * Get candlestick data for a futures/options contract (sync/blocking).
+         *
+         * @param symbol Contract symbol, as listed by the server (contracts expire)
+         * @param params Query parameters (after-hours session; timeframe: "1", "5", "10", "15", "30", "60" minutes),
+         *     or null for regular hours and the server default timeframe
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCandles(String symbol, FutOptCandlesParams params) {
+            try {
+                return client.candlesSync(symbol, params);
             } catch (MarketDataException e) {
                 throw FugleException.from(e);
             }
