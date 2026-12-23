@@ -20,8 +20,8 @@ public class TradesRequest : BaseRequest
     public bool? IsTrial { get; init; } = default;
 
     internal FutOptTradesParams ToParams() => new FutOptTradesParams(
-        afterHours: SessionValue.Flag(Session),
-        offset: QueryValue.Count(Offset, nameof(Offset)),
-        limit: QueryValue.Count(Limit, nameof(Limit)),
-        isTrial: IsTrial);
+        AfterHours: SessionValue.Flag(Session),
+        Offset: QueryValue.Count(Offset, nameof(Offset)),
+        Limit: QueryValue.Count(Limit, nameof(Limit)),
+        IsTrial: IsTrial);
 }

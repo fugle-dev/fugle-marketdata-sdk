@@ -31,15 +31,15 @@ public sealed class HistoricalCandlesRequest : BaseRequest
     public string? CallPut { get; init; } = default;
 
     internal FutOptHistoricalCandlesParams ToParams() => new FutOptHistoricalCandlesParams(
-        from: QueryValue.Date(From),
-        to: QueryValue.Date(To),
-        contractMonth: QueryValue.NonEmpty(ContractMonth),
-        fields: QueryValue.Flags(Fields, HistoricalFieldsType.All),
-        timeframe: TimeFrameValue(TimeFrame),
-        sort: QueryValue.Lower(Sort),
-        strikePrice: StrikePrice.HasValue ? (double)StrikePrice.Value : (double?)null,
-        callPut: QueryValue.NonEmpty(CallPut),
-        afterHours: SessionValue.Flag(Session));
+        From: QueryValue.Date(From),
+        To: QueryValue.Date(To),
+        ContractMonth: QueryValue.NonEmpty(ContractMonth),
+        Fields: QueryValue.Flags(Fields, HistoricalFieldsType.All),
+        Timeframe: TimeFrameValue(TimeFrame),
+        Sort: QueryValue.Lower(Sort),
+        StrikePrice: StrikePrice.HasValue ? (double)StrikePrice.Value : (double?)null,
+        CallPut: QueryValue.NonEmpty(CallPut),
+        AfterHours: SessionValue.Flag(Session));
 
     private static string? TimeFrameValue(HistoricalTimeFrame? value)
     {

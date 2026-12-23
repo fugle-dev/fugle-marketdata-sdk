@@ -48,8 +48,8 @@ public class ConfigOptionsTests
     {
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(create);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
-        Assert.AreEqual(1004, info.code); // marketdata_core::error_code::CONFIG
-        StringAssert.Contains(info.message, "exactly one non-empty credential");
+        Assert.AreEqual(1004, info.Code); // marketdata_core::error_code::CONFIG
+        StringAssert.Contains(info.Message, "exactly one non-empty credential");
     }
 
     // ========== RestClientOptions Tests ==========
@@ -67,7 +67,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // If we get here, auth validation passed (UniFFI may still fail, but that's OK)
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject a single auth method");
         }
@@ -89,7 +89,7 @@ public class ConfigOptionsTests
             using var client = new FugleMarketData.RestClient(options);
             Assert.IsNotNull(client);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject a single auth method");
         }
@@ -111,7 +111,7 @@ public class ConfigOptionsTests
             using var client = new FugleMarketData.RestClient(options);
             Assert.IsNotNull(client);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject a single auth method");
         }
@@ -268,12 +268,12 @@ public class ConfigOptionsTests
     {
         // The generated records take enabled as an optional argument: left
         // out, it is unset and core applies its default (on).
-        var reconnect = new uniffi.marketdata_uniffi.ReconnectConfigRecord(maxAttempts: 3, initialDelayMs: 0, maxDelayMs: 0);
-        Assert.IsNull(reconnect.enabled);
+        var reconnect = new uniffi.marketdata_uniffi.ReconnectConfigRecord(MaxAttempts: 3, InitialDelayMs: 0, MaxDelayMs: 0);
+        Assert.IsNull(reconnect.Enabled);
 
-        var healthCheck = new uniffi.marketdata_uniffi.HealthCheckConfigRecord(heartbeatTimeoutMs: 10000);
-        Assert.IsNull(healthCheck.enabled);
-        Assert.IsFalse(healthCheck.probeEnabled);
+        var healthCheck = new uniffi.marketdata_uniffi.HealthCheckConfigRecord(HeartbeatTimeoutMs: 10000);
+        Assert.IsNull(healthCheck.Enabled);
+        Assert.IsFalse(healthCheck.ProbeEnabled);
     }
 
     [TestMethod]
@@ -284,16 +284,16 @@ public class ConfigOptionsTests
 
         var reconnect = FugleMarketData.WebSocketClient.ToReconnectRecord(new FugleMarketData.ReconnectOptions { MaxAttempts = 3 });
         Assert.IsNotNull(reconnect);
-        Assert.IsNull(reconnect.enabled, "unset Enabled must stay unset");
-        Assert.AreEqual(3u, reconnect.maxAttempts);
+        Assert.IsNull(reconnect.Enabled, "unset Enabled must stay unset");
+        Assert.AreEqual(3u, reconnect.MaxAttempts);
 
         var healthCheck = FugleMarketData.WebSocketClient.ToHealthCheckRecord(new FugleMarketData.HealthCheckOptions { HeartbeatTimeoutMs = 10000 });
         Assert.IsNotNull(healthCheck);
-        Assert.IsNull(healthCheck.enabled, "unset Enabled must stay unset");
-        Assert.IsFalse(healthCheck.probeEnabled);
+        Assert.IsNull(healthCheck.Enabled, "unset Enabled must stay unset");
+        Assert.IsFalse(healthCheck.ProbeEnabled);
 
-        Assert.AreEqual(false, FugleMarketData.WebSocketClient.ToReconnectRecord(new FugleMarketData.ReconnectOptions { Enabled = false })!.enabled);
-        Assert.AreEqual(false, FugleMarketData.WebSocketClient.ToHealthCheckRecord(new FugleMarketData.HealthCheckOptions { Enabled = false })!.enabled);
+        Assert.AreEqual(false, FugleMarketData.WebSocketClient.ToReconnectRecord(new FugleMarketData.ReconnectOptions { Enabled = false })!.Enabled);
+        Assert.AreEqual(false, FugleMarketData.WebSocketClient.ToHealthCheckRecord(new FugleMarketData.HealthCheckOptions { Enabled = false })!.Enabled);
     }
 
     [TestMethod]
@@ -337,7 +337,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // Reconnect options stored for future use
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and reconnect config");
         }
@@ -369,7 +369,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // Health check options stored for future use
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and health check config");
         }
@@ -402,7 +402,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // Probe options stored for future use
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and probe config");
         }
@@ -448,8 +448,8 @@ public class ConfigOptionsTests
     {
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(create);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
-        Assert.AreEqual(1004, info.code); // marketdata_core::error_code::CONFIG
-        StringAssert.Contains(info.message, "must be >=");
+        Assert.AreEqual(1004, info.Code); // marketdata_core::error_code::CONFIG
+        StringAssert.Contains(info.Message, "must be >=");
     }
 
     // ========== Message queue (MessageOverflow / MessageBuffer) Tests ==========
@@ -502,7 +502,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             Assert.AreEqual(0ul, client.MessagesDroppedTotal);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid message queue config");
         }
@@ -568,7 +568,7 @@ public class ConfigOptionsTests
         var record = FugleMarketData.WebSocketClient.ToConnectionRecord(15000);
 
         Assert.IsNotNull(record);
-        Assert.AreEqual(15000ul, record.authTimeoutMs);
+        Assert.AreEqual(15000ul, record.AuthTimeoutMs);
     }
 
     [TestMethod]
@@ -625,7 +625,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             Assert.AreEqual(0ul, client.MessagesDroppedTotal);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and message queue config");
         }
@@ -653,7 +653,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             Assert.AreEqual(0ul, client.MessagesDroppedTotal);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code == 1004)
+        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and message queue config");
         }

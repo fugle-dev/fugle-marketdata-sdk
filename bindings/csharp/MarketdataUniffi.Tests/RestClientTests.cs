@@ -51,8 +51,8 @@ public class RestClientTests
     {
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(create);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
-        Assert.AreEqual(1004, info.code); // marketdata_core::error_code::CONFIG
-        StringAssert.Contains(info.message, "exactly one non-empty credential");
+        Assert.AreEqual(1004, info.Code); // marketdata_core::error_code::CONFIG
+        StringAssert.Contains(info.Message, "exactly one non-empty credential");
     }
 
     // ========== Structural Tests (Type Existence) ==========

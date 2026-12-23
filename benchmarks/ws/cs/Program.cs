@@ -54,7 +54,7 @@ GC.Collect();
 var listener = new BenchListener(
     onMsg: (StreamMessage msg) =>
     {
-        var ev = msg.@event;
+        var ev = msg.Event;
 
         // Discard warmup
         if (ev == "warmup") return;
@@ -62,9 +62,9 @@ var listener = new BenchListener(
         // Sentinel
         if (ev == "bench_done")
         {
-            if (msg.dataJson != null)
+            if (msg.DataJson != null)
             {
-                try { serverStats = JsonDocument.Parse(msg.dataJson).RootElement; } catch { }
+                try { serverStats = JsonDocument.Parse(msg.DataJson).RootElement; } catch { }
             }
             done.Set();
             return;
@@ -75,11 +75,11 @@ var listener = new BenchListener(
             if (!t0Set) { t0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); t0Set = true; }
             received++;
 
-            if (msg.dataJson != null)
+            if (msg.DataJson != null)
             {
                 try
                 {
-                    using var doc = JsonDocument.Parse(msg.dataJson);
+                    using var doc = JsonDocument.Parse(msg.DataJson);
                     var root = doc.RootElement;
                     if (root.TryGetProperty("server_ts", out var tsProp))
                     {
@@ -98,7 +98,7 @@ var listener = new BenchListener(
             }
         }
     },
-    onErr: (ErrorInfo err) => Console.Error.WriteLine($"error: {err.message}")
+    onErr: (ErrorInfo err) => Console.Error.WriteLine($"error: {err.Message}")
 );
 
 // ---------------------------------------------------------------------------

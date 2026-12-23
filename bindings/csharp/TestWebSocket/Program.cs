@@ -49,19 +49,19 @@ class MyListener : IWebSocketListener
     {
         ReceivedMessages.Add(message);
 
-        var eventType = message.@event;
-        var channel = message.channel ?? "?";
-        var symbol = message.symbol;
+        var eventType = message.Event;
+        var channel = message.Channel ?? "?";
+        var symbol = message.Symbol;
 
         // 如果頂層沒有 symbol，嘗試從 dataJson 解析
         string? dataSymbol = null;
         JsonDocument? doc = null;
 
-        if (!string.IsNullOrEmpty(message.dataJson))
+        if (!string.IsNullOrEmpty(message.DataJson))
         {
             try
             {
-                doc = JsonDocument.Parse(message.dataJson);
+                doc = JsonDocument.Parse(message.DataJson);
                 var root = doc.RootElement;
 
                 // 嘗試從 data 取得 symbol
@@ -108,7 +108,7 @@ class MyListener : IWebSocketListener
 
     public void OnError(ErrorInfo error)
     {
-        Console.WriteLine($"✗ 錯誤: {error.message} (code={error.code}, sourceKind={error.sourceKind})");
+        Console.WriteLine($"✗ 錯誤: {error.Message} (code={error.Code}, sourceKind={error.SourceKind})");
     }
 
     public void OnReconnecting(uint attempt)

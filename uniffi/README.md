@@ -57,6 +57,8 @@ make gen-cpp gen-java
 Always generate Go through `make gen-go`: it runs `scripts/patch-go-bindings.py`
 on the generator's output and renames its package to `marketdata`, and calling
 `uniffi-bindgen-go` directly leaves out both (#340, #417).
+Likewise generate C# through `make gen-csharp`, which runs
+`scripts/patch-csharp-bindings.py` to make record properties PascalCase (#435).
 
 ## Adding UniFFI Functions
 

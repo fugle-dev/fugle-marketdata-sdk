@@ -285,7 +285,7 @@ public class PassthroughTests
         }
         catch (uniffi.marketdata_uniffi.MarketDataException ex)
         {
-            Assert.AreEqual(1004, ex.GetInfo().code); // marketdata_core::error_code::CONFIG
+            Assert.AreEqual(1004, ex.GetInfo().Code); // marketdata_core::error_code::CONFIG
             return;
         }
 

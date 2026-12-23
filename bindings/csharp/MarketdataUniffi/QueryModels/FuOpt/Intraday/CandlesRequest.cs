@@ -15,8 +15,8 @@ public class CandlesRequest : BaseRequest
     public CandlesTimeFrame? TimeFrame { get; init; } = default;
 
     internal FutOptCandlesParams ToParams() => new FutOptCandlesParams(
-        afterHours: SessionValue.Flag(Session),
-        timeframe: QueryValue.Minutes(TimeFrame));
+        AfterHours: SessionValue.Flag(Session),
+        Timeframe: QueryValue.Minutes(TimeFrame));
 }
 
 public enum CandlesTimeFrame

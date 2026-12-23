@@ -10538,7 +10538,7 @@ class FfiConverterTypeWebSocketListener : FfiConverter<WebSocketListener, IntPtr
 /// The after-hours session flag for `futopt/intraday/ticker`, `quote` and
 /// `volumes`.
 /// </summary>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=afterhours`);
 /// unset or `false` is the regular session.
 /// </param>
@@ -10547,7 +10547,7 @@ public record AfterHoursParams(
     /// `true` asks for the after-hours session (`session=afterhours`);
     /// unset or `false` is the regular session.
     /// </summary>
-    bool? @afterHours = null
+    bool? AfterHours = null
 ) { }
 
 class FfiConverterTypeAfterHoursParams : FfiConverterRustBuffer<AfterHoursParams>
@@ -10557,17 +10557,17 @@ class FfiConverterTypeAfterHoursParams : FfiConverterRustBuffer<AfterHoursParams
 
     public override AfterHoursParams Read(BigEndianStream stream)
     {
-        return new AfterHoursParams(@afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream));
+        return new AfterHoursParams(AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream));
     }
 
     public override int AllocationSize(AfterHoursParams value)
     {
-        return 0 + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours);
+        return 0 + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours);
     }
 
     public override void Write(AfterHoursParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
     }
 }
 
@@ -10579,7 +10579,7 @@ class FfiConverterTypeAfterHoursParams : FfiConverterRustBuffer<AfterHoursParams
 /// record (C++ `ConnectionConfigRecord{}`, a Go `ConnectionConfigRecord{}`
 /// literal) is the full default. Omitting the record gives the same result.
 /// </summary>
-/// <param name="auth_timeout_ms">
+/// <param name="AuthTimeoutMs">
 /// How long the auth handshake may take once the WebSocket is open, in
 /// milliseconds: from the auth frame being sent until the server's
 /// verdict. Default 10000. Pass 0 to use the default. Applies to the
@@ -10594,7 +10594,7 @@ public record ConnectionConfigRecord(
     /// first `connect()` and to every reconnect; elapsing it fails the
     /// attempt with a `TimeoutError` (3001). The server itself allows 60 s.
     /// </summary>
-    ulong @authTimeoutMs = 0uL
+    ulong AuthTimeoutMs = 0uL
 ) { }
 
 class FfiConverterTypeConnectionConfigRecord : FfiConverterRustBuffer<ConnectionConfigRecord>
@@ -10604,17 +10604,17 @@ class FfiConverterTypeConnectionConfigRecord : FfiConverterRustBuffer<Connection
 
     public override ConnectionConfigRecord Read(BigEndianStream stream)
     {
-        return new ConnectionConfigRecord(@authTimeoutMs: FfiConverterUInt64.INSTANCE.Read(stream));
+        return new ConnectionConfigRecord(AuthTimeoutMs: FfiConverterUInt64.INSTANCE.Read(stream));
     }
 
     public override int AllocationSize(ConnectionConfigRecord value)
     {
-        return 0 + FfiConverterUInt64.INSTANCE.AllocationSize(value.@authTimeoutMs);
+        return 0 + FfiConverterUInt64.INSTANCE.AllocationSize(value.AuthTimeoutMs);
     }
 
     public override void Write(ConnectionConfigRecord value, BigEndianStream stream)
     {
-        FfiConverterUInt64.INSTANCE.Write(value.@authTimeoutMs, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.AuthTimeoutMs, stream);
     }
 }
 
@@ -10624,35 +10624,35 @@ class FfiConverterTypeConnectionConfigRecord : FfiConverterRustBuffer<Connection
 /// `capital-changes` has no `exchange`: setting it there is 1005
 /// `INVALID_PARAMETER`.
 /// </summary>
-/// <param name="start_date">
+/// <param name="StartDate">
 /// `YYYY-MM-DD`.
 /// </param>
-/// <param name="end_date">
+/// <param name="EndDate">
 /// `YYYY-MM-DD`.
 /// </param>
-/// <param name="exchange">
+/// <param name="Exchange">
 /// `TWSE` or `TPEx` (dividends and listing-applicants only).
 /// </param>
-/// <param name="sort">
+/// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
 public record CorporateActionsParams(
     /// <summary>
     /// `YYYY-MM-DD`.
     /// </summary>
-    string? @startDate = null,
+    string? StartDate = null,
     /// <summary>
     /// `YYYY-MM-DD`.
     /// </summary>
-    string? @endDate = null,
+    string? EndDate = null,
     /// <summary>
     /// `TWSE` or `TPEx` (dividends and listing-applicants only).
     /// </summary>
-    string? @exchange = null,
+    string? Exchange = null,
     /// <summary>
     /// `asc` or `desc`.
     /// </summary>
-    string? @sort = null
+    string? Sort = null
 ) { }
 
 class FfiConverterTypeCorporateActionsParams : FfiConverterRustBuffer<CorporateActionsParams>
@@ -10663,28 +10663,28 @@ class FfiConverterTypeCorporateActionsParams : FfiConverterRustBuffer<CorporateA
     public override CorporateActionsParams Read(BigEndianStream stream)
     {
         return new CorporateActionsParams(
-            @startDate: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @endDate: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @sort: FfiConverterOptionalString.INSTANCE.Read(stream)
+            StartDate: FfiConverterOptionalString.INSTANCE.Read(stream),
+            EndDate: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Sort: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(CorporateActionsParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@startDate)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@endDate)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@exchange)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@sort);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.StartDate)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.EndDate)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Exchange)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Sort);
     }
 
     public override void Write(CorporateActionsParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@startDate, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@endDate, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@exchange, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@sort, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.StartDate, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.EndDate, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Exchange, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Sort, stream);
     }
 }
 
@@ -10698,28 +10698,28 @@ class FfiConverterTypeCorporateActionsParams : FfiConverterRustBuffer<CorporateA
 /// them, but the generated types may not — a C# record's `ToString()` and
 /// Go's `fmt` `%v` print every field.
 /// </summary>
-/// <param name="api_key">
+/// <param name="ApiKey">
 /// Fugle API key, sent as `apikey`
 /// </param>
-/// <param name="bearer_token">
+/// <param name="BearerToken">
 /// OAuth bearer token, sent as `token`
 /// </param>
-/// <param name="sdk_token">
+/// <param name="SdkToken">
 /// Fugle SDK token, sent as `sdkToken`
 /// </param>
 public record CredentialsRecord(
     /// <summary>
     /// Fugle API key, sent as `apikey`
     /// </summary>
-    string? @apiKey,
+    string? ApiKey,
     /// <summary>
     /// OAuth bearer token, sent as `token`
     /// </summary>
-    string? @bearerToken,
+    string? BearerToken,
     /// <summary>
     /// Fugle SDK token, sent as `sdkToken`
     /// </summary>
-    string? @sdkToken
+    string? SdkToken
 ) { }
 
 class FfiConverterTypeCredentialsRecord : FfiConverterRustBuffer<CredentialsRecord>
@@ -10730,25 +10730,25 @@ class FfiConverterTypeCredentialsRecord : FfiConverterRustBuffer<CredentialsReco
     public override CredentialsRecord Read(BigEndianStream stream)
     {
         return new CredentialsRecord(
-            @apiKey: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @bearerToken: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @sdkToken: FfiConverterOptionalString.INSTANCE.Read(stream)
+            ApiKey: FfiConverterOptionalString.INSTANCE.Read(stream),
+            BearerToken: FfiConverterOptionalString.INSTANCE.Read(stream),
+            SdkToken: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(CredentialsRecord value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@apiKey)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@bearerToken)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@sdkToken);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ApiKey)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.BearerToken)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.SdkToken);
     }
 
     public override void Write(CredentialsRecord value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@apiKey, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@bearerToken, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@sdkToken, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ApiKey, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.BearerToken, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.SdkToken, stream);
     }
 }
 
@@ -10757,18 +10757,18 @@ class FfiConverterTypeCredentialsRecord : FfiConverterRustBuffer<CredentialsReco
 /// reconnect follows. Read it with `WebSocketClient::last_disconnect()`
 /// (#293).
 /// </summary>
-/// <param name="code">
+/// <param name="Code">
 /// WebSocket close code, or none when the connection ended without one
 /// (transport error, EOF, heartbeat timeout, or a server Close frame
 /// without a code).
 /// </param>
-/// <param name="reason">
+/// <param name="Reason">
 /// Close reason (may be empty).
 /// </param>
-/// <param name="intent">
+/// <param name="Intent">
 /// Who closed the connection.
 /// </param>
-/// <param name="will_reconnect">
+/// <param name="WillReconnect">
 /// The `will_reconnect` of the matching `on_disconnected`: true if a
 /// reconnect follows (unless `disconnect()` is called first), false if
 /// this connection is over.
@@ -10779,21 +10779,21 @@ public record DisconnectInfo(
     /// (transport error, EOF, heartbeat timeout, or a server Close frame
     /// without a code).
     /// </summary>
-    ushort? @code,
+    ushort? Code,
     /// <summary>
     /// Close reason (may be empty).
     /// </summary>
-    string @reason,
+    string Reason,
     /// <summary>
     /// Who closed the connection.
     /// </summary>
-    DisconnectIntent @intent,
+    DisconnectIntent Intent,
     /// <summary>
     /// The `will_reconnect` of the matching `on_disconnected`: true if a
     /// reconnect follows (unless `disconnect()` is called first), false if
     /// this connection is over.
     /// </summary>
-    bool @willReconnect
+    bool WillReconnect
 ) { }
 
 class FfiConverterTypeDisconnectInfo : FfiConverterRustBuffer<DisconnectInfo>
@@ -10803,28 +10803,28 @@ class FfiConverterTypeDisconnectInfo : FfiConverterRustBuffer<DisconnectInfo>
     public override DisconnectInfo Read(BigEndianStream stream)
     {
         return new DisconnectInfo(
-            @code: FfiConverterOptionalUInt16.INSTANCE.Read(stream),
-            @reason: FfiConverterString.INSTANCE.Read(stream),
-            @intent: FfiConverterTypeDisconnectIntent.INSTANCE.Read(stream),
-            @willReconnect: FfiConverterBoolean.INSTANCE.Read(stream)
+            Code: FfiConverterOptionalUInt16.INSTANCE.Read(stream),
+            Reason: FfiConverterString.INSTANCE.Read(stream),
+            Intent: FfiConverterTypeDisconnectIntent.INSTANCE.Read(stream),
+            WillReconnect: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(DisconnectInfo value)
     {
         return 0
-            + FfiConverterOptionalUInt16.INSTANCE.AllocationSize(value.@code)
-            + FfiConverterString.INSTANCE.AllocationSize(value.@reason)
-            + FfiConverterTypeDisconnectIntent.INSTANCE.AllocationSize(value.@intent)
-            + FfiConverterBoolean.INSTANCE.AllocationSize(value.@willReconnect);
+            + FfiConverterOptionalUInt16.INSTANCE.AllocationSize(value.Code)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Reason)
+            + FfiConverterTypeDisconnectIntent.INSTANCE.AllocationSize(value.Intent)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.WillReconnect);
     }
 
     public override void Write(DisconnectInfo value, BigEndianStream stream)
     {
-        FfiConverterOptionalUInt16.INSTANCE.Write(value.@code, stream);
-        FfiConverterString.INSTANCE.Write(value.@reason, stream);
-        FfiConverterTypeDisconnectIntent.INSTANCE.Write(value.@intent, stream);
-        FfiConverterBoolean.INSTANCE.Write(value.@willReconnect, stream);
+        FfiConverterOptionalUInt16.INSTANCE.Write(value.Code, stream);
+        FfiConverterString.INSTANCE.Write(value.Reason, stream);
+        FfiConverterTypeDisconnectIntent.INSTANCE.Write(value.Intent, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.WillReconnect, stream);
     }
 }
 
@@ -10832,27 +10832,27 @@ class FfiConverterTypeDisconnectInfo : FfiConverterRustBuffer<DisconnectInfo>
 /// The cross-language view of an error: the fields every binding exposes
 /// under the same names. Mirrors `marketdata_core::ErrorInfo`.
 /// </summary>
-/// <param name="code">
+/// <param name="Code">
 /// Numeric code from `marketdata_core::error_code`, stable across
 /// languages and releases.
 /// </param>
-/// <param name="source_kind">
+/// <param name="SourceKind">
 /// Category of the failure.
 /// </param>
-/// <param name="message">
+/// <param name="Message">
 /// Human-readable message.
 /// </param>
-/// <param name="status">
+/// <param name="Status">
 /// HTTP status, when the error came from an HTTP response (REST, or the
 /// WebSocket upgrade).
 /// </param>
-/// <param name="body">
+/// <param name="Body">
 /// Raw HTTP response body (REST only).
 /// </param>
-/// <param name="request_id">
+/// <param name="RequestId">
 /// Server-assigned request id (`x-request-id`), when present.
 /// </param>
-/// <param name="headers">
+/// <param name="Headers">
 /// HTTP response headers (REST only; empty otherwise).
 /// </param>
 public record ErrorInfo(
@@ -10860,32 +10860,32 @@ public record ErrorInfo(
     /// Numeric code from `marketdata_core::error_code`, stable across
     /// languages and releases.
     /// </summary>
-    int @code,
+    int Code,
     /// <summary>
     /// Category of the failure.
     /// </summary>
-    ErrorSourceKind @sourceKind,
+    ErrorSourceKind SourceKind,
     /// <summary>
     /// Human-readable message.
     /// </summary>
-    string @message,
+    string Message,
     /// <summary>
     /// HTTP status, when the error came from an HTTP response (REST, or the
     /// WebSocket upgrade).
     /// </summary>
-    ushort? @status,
+    ushort? Status,
     /// <summary>
     /// Raw HTTP response body (REST only).
     /// </summary>
-    string? @body,
+    string? Body,
     /// <summary>
     /// Server-assigned request id (`x-request-id`), when present.
     /// </summary>
-    string? @requestId,
+    string? RequestId,
     /// <summary>
     /// HTTP response headers (REST only; empty otherwise).
     /// </summary>
-    Dictionary<string, string> @headers
+    Dictionary<string, string> Headers
 ) { }
 
 class FfiConverterTypeErrorInfo : FfiConverterRustBuffer<ErrorInfo>
@@ -10895,58 +10895,58 @@ class FfiConverterTypeErrorInfo : FfiConverterRustBuffer<ErrorInfo>
     public override ErrorInfo Read(BigEndianStream stream)
     {
         return new ErrorInfo(
-            @code: FfiConverterInt32.INSTANCE.Read(stream),
-            @sourceKind: FfiConverterTypeErrorSourceKind.INSTANCE.Read(stream),
-            @message: FfiConverterString.INSTANCE.Read(stream),
-            @status: FfiConverterOptionalUInt16.INSTANCE.Read(stream),
-            @body: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @requestId: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @headers: FfiConverterDictionaryStringString.INSTANCE.Read(stream)
+            Code: FfiConverterInt32.INSTANCE.Read(stream),
+            SourceKind: FfiConverterTypeErrorSourceKind.INSTANCE.Read(stream),
+            Message: FfiConverterString.INSTANCE.Read(stream),
+            Status: FfiConverterOptionalUInt16.INSTANCE.Read(stream),
+            Body: FfiConverterOptionalString.INSTANCE.Read(stream),
+            RequestId: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Headers: FfiConverterDictionaryStringString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(ErrorInfo value)
     {
         return 0
-            + FfiConverterInt32.INSTANCE.AllocationSize(value.@code)
-            + FfiConverterTypeErrorSourceKind.INSTANCE.AllocationSize(value.@sourceKind)
-            + FfiConverterString.INSTANCE.AllocationSize(value.@message)
-            + FfiConverterOptionalUInt16.INSTANCE.AllocationSize(value.@status)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@body)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@requestId)
-            + FfiConverterDictionaryStringString.INSTANCE.AllocationSize(value.@headers);
+            + FfiConverterInt32.INSTANCE.AllocationSize(value.Code)
+            + FfiConverterTypeErrorSourceKind.INSTANCE.AllocationSize(value.SourceKind)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Message)
+            + FfiConverterOptionalUInt16.INSTANCE.AllocationSize(value.Status)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Body)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.RequestId)
+            + FfiConverterDictionaryStringString.INSTANCE.AllocationSize(value.Headers);
     }
 
     public override void Write(ErrorInfo value, BigEndianStream stream)
     {
-        FfiConverterInt32.INSTANCE.Write(value.@code, stream);
-        FfiConverterTypeErrorSourceKind.INSTANCE.Write(value.@sourceKind, stream);
-        FfiConverterString.INSTANCE.Write(value.@message, stream);
-        FfiConverterOptionalUInt16.INSTANCE.Write(value.@status, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@body, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@requestId, stream);
-        FfiConverterDictionaryStringString.INSTANCE.Write(value.@headers, stream);
+        FfiConverterInt32.INSTANCE.Write(value.Code, stream);
+        FfiConverterTypeErrorSourceKind.INSTANCE.Write(value.SourceKind, stream);
+        FfiConverterString.INSTANCE.Write(value.Message, stream);
+        FfiConverterOptionalUInt16.INSTANCE.Write(value.Status, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Body, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.RequestId, stream);
+        FfiConverterDictionaryStringString.INSTANCE.Write(value.Headers, stream);
     }
 }
 
 /// <summary>
 /// Parameters for `futopt/intraday/candles`.
 /// </summary>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=afterhours`).
 /// </param>
-/// <param name="timeframe">
+/// <param name="Timeframe">
 /// `1`, `5`, `10`, `15`, `30` or `60` minutes.
 /// </param>
 public record FutOptCandlesParams(
     /// <summary>
     /// `true` asks for the after-hours session (`session=afterhours`).
     /// </summary>
-    bool? @afterHours = null,
+    bool? AfterHours = null,
     /// <summary>
     /// `1`, `5`, `10`, `15`, `30` or `60` minutes.
     /// </summary>
-    string? @timeframe = null
+    string? Timeframe = null
 ) { }
 
 class FfiConverterTypeFutOptCandlesParams : FfiConverterRustBuffer<FutOptCandlesParams>
@@ -10957,35 +10957,35 @@ class FfiConverterTypeFutOptCandlesParams : FfiConverterRustBuffer<FutOptCandles
     public override FutOptCandlesParams Read(BigEndianStream stream)
     {
         return new FutOptCandlesParams(
-            @afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @timeframe: FfiConverterOptionalString.INSTANCE.Read(stream)
+            AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Timeframe: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(FutOptCandlesParams value)
     {
         return 0
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@timeframe);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Timeframe);
     }
 
     public override void Write(FutOptCandlesParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@timeframe, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Timeframe, stream);
     }
 }
 
 /// <summary>
 /// Parameters for `futopt/historical/daily`.
 /// </summary>
-/// <param name="date">
+/// <param name="Date">
 /// `YYYY-MM-DD`.
 /// </param>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=afterhours`).
 /// </param>
-/// <param name="contract_month">
+/// <param name="ContractMonth">
 /// One contract month only: `YYYYMM`, `YYYYMMWn` / `YYYYMMFn`, a futures
 /// spread `YYYYMM/YYYYMM`, or (futures only) `1!` / `2!` / `3!`. Unset
 /// returns every contract month.
@@ -10994,17 +10994,17 @@ public record FutOptDailyParams(
     /// <summary>
     /// `YYYY-MM-DD`.
     /// </summary>
-    string? @date = null,
+    string? Date = null,
     /// <summary>
     /// `true` asks for the after-hours session (`session=afterhours`).
     /// </summary>
-    bool? @afterHours = null,
+    bool? AfterHours = null,
     /// <summary>
     /// One contract month only: `YYYYMM`, `YYYYMMWn` / `YYYYMMFn`, a futures
     /// spread `YYYYMM/YYYYMM`, or (futures only) `1!` / `2!` / `3!`. Unset
     /// returns every contract month.
     /// </summary>
-    string? @contractMonth = null
+    string? ContractMonth = null
 ) { }
 
 class FfiConverterTypeFutOptDailyParams : FfiConverterRustBuffer<FutOptDailyParams>
@@ -11015,25 +11015,25 @@ class FfiConverterTypeFutOptDailyParams : FfiConverterRustBuffer<FutOptDailyPara
     public override FutOptDailyParams Read(BigEndianStream stream)
     {
         return new FutOptDailyParams(
-            @date: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @contractMonth: FfiConverterOptionalString.INSTANCE.Read(stream)
+            Date: FfiConverterOptionalString.INSTANCE.Read(stream),
+            AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            ContractMonth: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(FutOptDailyParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@date)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@contractMonth);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Date)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ContractMonth);
     }
 
     public override void Write(FutOptDailyParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@date, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@contractMonth, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Date, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ContractMonth, stream);
     }
 }
 
@@ -11043,72 +11043,72 @@ class FfiConverterTypeFutOptDailyParams : FfiConverterRustBuffer<FutOptDailyPara
 /// `strike_price` is `f64`, and 0 is a strike like any other: unlike the
 /// config records, an unset field is `None`, not 0.
 /// </summary>
-/// <param name="from">
+/// <param name="From">
 /// Start date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="to">
+/// <param name="To">
 /// End date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="contract_month">
+/// <param name="ContractMonth">
 /// `YYYYMM`, or a continuous contract: `1!` (the server default), `2!`,
 /// `3!`.
 /// </param>
-/// <param name="fields">
+/// <param name="Fields">
 /// Comma-separated field names.
 /// </param>
-/// <param name="timeframe">
+/// <param name="Timeframe">
 /// `D`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
 /// </param>
-/// <param name="sort">
+/// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
-/// <param name="strike_price">
+/// <param name="StrikePrice">
 /// Options only, with `call_put`.
 /// </param>
-/// <param name="call_put">
+/// <param name="CallPut">
 /// Options only, with `strike_price`: `CALL` or `PUT`.
 /// </param>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=afterhours`).
 /// </param>
 public record FutOptHistoricalCandlesParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
-    string? @from = null,
+    string? From = null,
     /// <summary>
     /// End date, `YYYY-MM-DD`.
     /// </summary>
-    string? @to = null,
+    string? To = null,
     /// <summary>
     /// `YYYYMM`, or a continuous contract: `1!` (the server default), `2!`,
     /// `3!`.
     /// </summary>
-    string? @contractMonth = null,
+    string? ContractMonth = null,
     /// <summary>
     /// Comma-separated field names.
     /// </summary>
-    string? @fields = null,
+    string? Fields = null,
     /// <summary>
     /// `D`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
     /// </summary>
-    string? @timeframe = null,
+    string? Timeframe = null,
     /// <summary>
     /// `asc` or `desc`.
     /// </summary>
-    string? @sort = null,
+    string? Sort = null,
     /// <summary>
     /// Options only, with `call_put`.
     /// </summary>
-    double? @strikePrice = null,
+    double? StrikePrice = null,
     /// <summary>
     /// Options only, with `strike_price`: `CALL` or `PUT`.
     /// </summary>
-    string? @callPut = null,
+    string? CallPut = null,
     /// <summary>
     /// `true` asks for the after-hours session (`session=afterhours`).
     /// </summary>
-    bool? @afterHours = null
+    bool? AfterHours = null
 ) { }
 
 class FfiConverterTypeFutOptHistoricalCandlesParams
@@ -11120,80 +11120,80 @@ class FfiConverterTypeFutOptHistoricalCandlesParams
     public override FutOptHistoricalCandlesParams Read(BigEndianStream stream)
     {
         return new FutOptHistoricalCandlesParams(
-            @from: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @to: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @contractMonth: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @fields: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @timeframe: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @sort: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @strikePrice: FfiConverterOptionalDouble.INSTANCE.Read(stream),
-            @callPut: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            From: FfiConverterOptionalString.INSTANCE.Read(stream),
+            To: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ContractMonth: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Fields: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Timeframe: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Sort: FfiConverterOptionalString.INSTANCE.Read(stream),
+            StrikePrice: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            CallPut: FfiConverterOptionalString.INSTANCE.Read(stream),
+            AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(FutOptHistoricalCandlesParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@from)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@to)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@contractMonth)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@fields)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@timeframe)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@sort)
-            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.@strikePrice)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@callPut)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.From)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.To)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ContractMonth)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Fields)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Timeframe)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Sort)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.StrikePrice)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.CallPut)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours);
     }
 
     public override void Write(FutOptHistoricalCandlesParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@from, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@to, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@contractMonth, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@fields, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@timeframe, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@sort, stream);
-        FfiConverterOptionalDouble.INSTANCE.Write(value.@strikePrice, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@callPut, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.From, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.To, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ContractMonth, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Fields, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Timeframe, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Sort, stream);
+        FfiConverterOptionalDouble.INSTANCE.Write(value.StrikePrice, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.CallPut, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
     }
 }
 
 /// <summary>
 /// Filters for `futopt/intraday/products`; `type` is the method's argument.
 /// </summary>
-/// <param name="exchange">
+/// <param name="Exchange">
 /// `TAIFEX`.
 /// </param>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=AFTERHOURS`);
 /// unset or `false` is the regular session.
 /// </param>
-/// <param name="contract_type">
+/// <param name="ContractType">
 /// `I`, `R`, `B`, `C`, `S` or `E`.
 /// </param>
-/// <param name="status">
+/// <param name="Status">
 /// `N` (normal) or `U` (unlisted).
 /// </param>
 public record FutOptProductsParams(
     /// <summary>
     /// `TAIFEX`.
     /// </summary>
-    string? @exchange = null,
+    string? Exchange = null,
     /// <summary>
     /// `true` asks for the after-hours session (`session=AFTERHOURS`);
     /// unset or `false` is the regular session.
     /// </summary>
-    bool? @afterHours = null,
+    bool? AfterHours = null,
     /// <summary>
     /// `I`, `R`, `B`, `C`, `S` or `E`.
     /// </summary>
-    string? @contractType = null,
+    string? ContractType = null,
     /// <summary>
     /// `N` (normal) or `U` (unlisted).
     /// </summary>
-    string? @status = null
+    string? Status = null
 ) { }
 
 class FfiConverterTypeFutOptProductsParams : FfiConverterRustBuffer<FutOptProductsParams>
@@ -11204,66 +11204,66 @@ class FfiConverterTypeFutOptProductsParams : FfiConverterRustBuffer<FutOptProduc
     public override FutOptProductsParams Read(BigEndianStream stream)
     {
         return new FutOptProductsParams(
-            @exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @contractType: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @status: FfiConverterOptionalString.INSTANCE.Read(stream)
+            Exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
+            AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            ContractType: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Status: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(FutOptProductsParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@exchange)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@contractType)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@status);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Exchange)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ContractType)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Status);
     }
 
     public override void Write(FutOptProductsParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@exchange, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@contractType, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@status, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Exchange, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ContractType, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Status, stream);
     }
 }
 
 /// <summary>
 /// Filters for `futopt/intraday/tickers`; `type` is the method's argument.
 /// </summary>
-/// <param name="exchange">
+/// <param name="Exchange">
 /// `TAIFEX`.
 /// </param>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=AFTERHOURS`);
 /// unset or `false` is the regular session.
 /// </param>
-/// <param name="product">
+/// <param name="Product">
 /// Product code, `TXF`.
 /// </param>
-/// <param name="contract_type">
+/// <param name="ContractType">
 /// `I`, `R`, `B`, `C`, `S` or `E`.
 /// </param>
 public record FutOptTickersParams(
     /// <summary>
     /// `TAIFEX`.
     /// </summary>
-    string? @exchange = null,
+    string? Exchange = null,
     /// <summary>
     /// `true` asks for the after-hours session (`session=AFTERHOURS`);
     /// unset or `false` is the regular session.
     /// </summary>
-    bool? @afterHours = null,
+    bool? AfterHours = null,
     /// <summary>
     /// Product code, `TXF`.
     /// </summary>
-    string? @product = null,
+    string? Product = null,
     /// <summary>
     /// `I`, `R`, `B`, `C`, `S` or `E`.
     /// </summary>
-    string? @contractType = null,
-    bool? @isSpread = null
+    string? ContractType = null,
+    bool? IsSpread = null
 ) { }
 
 class FfiConverterTypeFutOptTickersParams : FfiConverterRustBuffer<FutOptTickersParams>
@@ -11274,48 +11274,48 @@ class FfiConverterTypeFutOptTickersParams : FfiConverterRustBuffer<FutOptTickers
     public override FutOptTickersParams Read(BigEndianStream stream)
     {
         return new FutOptTickersParams(
-            @exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @product: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @contractType: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @isSpread: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            Exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
+            AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Product: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ContractType: FfiConverterOptionalString.INSTANCE.Read(stream),
+            IsSpread: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(FutOptTickersParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@exchange)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@product)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@contractType)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isSpread);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Exchange)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Product)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ContractType)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsSpread);
     }
 
     public override void Write(FutOptTickersParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@exchange, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@product, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@contractType, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@isSpread, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Exchange, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Product, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ContractType, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IsSpread, stream);
     }
 }
 
 /// <summary>
 /// Parameters for `futopt/intraday/trades`.
 /// </summary>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=afterhours`).
 /// </param>
 public record FutOptTradesParams(
     /// <summary>
     /// `true` asks for the after-hours session (`session=afterhours`).
     /// </summary>
-    bool? @afterHours = null,
-    uint? @offset = null,
-    uint? @limit = null,
-    bool? @isTrial = null
+    bool? AfterHours = null,
+    uint? Offset = null,
+    uint? Limit = null,
+    bool? IsTrial = null
 ) { }
 
 class FfiConverterTypeFutOptTradesParams : FfiConverterRustBuffer<FutOptTradesParams>
@@ -11326,28 +11326,28 @@ class FfiConverterTypeFutOptTradesParams : FfiConverterRustBuffer<FutOptTradesPa
     public override FutOptTradesParams Read(BigEndianStream stream)
     {
         return new FutOptTradesParams(
-            @afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @offset: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
-            @limit: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
-            @isTrial: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Offset: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            Limit: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            IsTrial: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(FutOptTradesParams value)
     {
         return 0
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours)
-            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.@offset)
-            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.@limit)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isTrial);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Offset)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Limit)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsTrial);
     }
 
     public override void Write(FutOptTradesParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
-        FfiConverterOptionalUInt32.INSTANCE.Write(value.@offset, stream);
-        FfiConverterOptionalUInt32.INSTANCE.Write(value.@limit, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@isTrial, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Offset, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IsTrial, stream);
     }
 }
 
@@ -11359,27 +11359,27 @@ class FfiConverterTypeFutOptTradesParams : FfiConverterRustBuffer<FutOptTradesPa
 /// literal) is the full default: detection on, no probe, 35 s timeout
 /// (#158, #161).
 /// </summary>
-/// <param name="heartbeat_timeout_ms">
+/// <param name="HeartbeatTimeoutMs">
 /// Maximum allowed gap between inbound frames before declaring the
 /// connection dead, in milliseconds. Default 35000; floor 5000.
 /// Pass 0 to use the default. Does not apply when `probe_enabled` is
 /// true.
 /// </param>
-/// <param name="enabled">
+/// <param name="Enabled">
 /// Whether liveness detection is active; `false` turns it off. Unset
 /// (the zero value) takes the core default, which is on.
 /// </param>
-/// <param name="probe_enabled">
+/// <param name="ProbeEnabled">
 /// Confirm a silent connection with a ping before declaring it dead
 /// (default: false). After `idle_probe_after_ms` of silence one ping is
 /// sent; if nothing arrives within `probe_timeout_ms` the connection is
 /// declared dead.
 /// </param>
-/// <param name="idle_probe_after_ms">
+/// <param name="IdleProbeAfterMs">
 /// Silence before the probe, in milliseconds. Default 30000 (the
 /// server's heartbeat period); floor 5000. Pass 0 to use the default.
 /// </param>
-/// <param name="probe_timeout_ms">
+/// <param name="ProbeTimeoutMs">
 /// Wait for any inbound frame after the probe, in milliseconds.
 /// Default 5000; floor 1000. Pass 0 to use the default.
 /// </param>
@@ -11395,29 +11395,29 @@ public record HealthCheckConfigRecord(
     /// Pass 0 to use the default. Does not apply when `probe_enabled` is
     /// true.
     /// </summary>
-    ulong @heartbeatTimeoutMs,
+    ulong HeartbeatTimeoutMs,
     /// <summary>
     /// Whether liveness detection is active; `false` turns it off. Unset
     /// (the zero value) takes the core default, which is on.
     /// </summary>
-    bool? @enabled = null,
+    bool? Enabled = null,
     /// <summary>
     /// Confirm a silent connection with a ping before declaring it dead
     /// (default: false). After `idle_probe_after_ms` of silence one ping is
     /// sent; if nothing arrives within `probe_timeout_ms` the connection is
     /// declared dead.
     /// </summary>
-    bool @probeEnabled = false,
+    bool ProbeEnabled = false,
     /// <summary>
     /// Silence before the probe, in milliseconds. Default 30000 (the
     /// server's heartbeat period); floor 5000. Pass 0 to use the default.
     /// </summary>
-    ulong @idleProbeAfterMs = 0uL,
+    ulong IdleProbeAfterMs = 0uL,
     /// <summary>
     /// Wait for any inbound frame after the probe, in milliseconds.
     /// Default 5000; floor 1000. Pass 0 to use the default.
     /// </summary>
-    ulong @probeTimeoutMs = 0uL
+    ulong ProbeTimeoutMs = 0uL
 ) { }
 
 class FfiConverterTypeHealthCheckConfigRecord : FfiConverterRustBuffer<HealthCheckConfigRecord>
@@ -11428,31 +11428,31 @@ class FfiConverterTypeHealthCheckConfigRecord : FfiConverterRustBuffer<HealthChe
     public override HealthCheckConfigRecord Read(BigEndianStream stream)
     {
         return new HealthCheckConfigRecord(
-            @enabled: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @heartbeatTimeoutMs: FfiConverterUInt64.INSTANCE.Read(stream),
-            @probeEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
-            @idleProbeAfterMs: FfiConverterUInt64.INSTANCE.Read(stream),
-            @probeTimeoutMs: FfiConverterUInt64.INSTANCE.Read(stream)
+            Enabled: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            HeartbeatTimeoutMs: FfiConverterUInt64.INSTANCE.Read(stream),
+            ProbeEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            IdleProbeAfterMs: FfiConverterUInt64.INSTANCE.Read(stream),
+            ProbeTimeoutMs: FfiConverterUInt64.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(HealthCheckConfigRecord value)
     {
         return 0
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@enabled)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.@heartbeatTimeoutMs)
-            + FfiConverterBoolean.INSTANCE.AllocationSize(value.@probeEnabled)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.@idleProbeAfterMs)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.@probeTimeoutMs);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Enabled)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.HeartbeatTimeoutMs)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.ProbeEnabled)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.IdleProbeAfterMs)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.ProbeTimeoutMs);
     }
 
     public override void Write(HealthCheckConfigRecord value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@enabled, stream);
-        FfiConverterUInt64.INSTANCE.Write(value.@heartbeatTimeoutMs, stream);
-        FfiConverterBoolean.INSTANCE.Write(value.@probeEnabled, stream);
-        FfiConverterUInt64.INSTANCE.Write(value.@idleProbeAfterMs, stream);
-        FfiConverterUInt64.INSTANCE.Write(value.@probeTimeoutMs, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.Enabled, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.HeartbeatTimeoutMs, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.ProbeEnabled, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.IdleProbeAfterMs, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.ProbeTimeoutMs, stream);
     }
 }
 
@@ -11461,13 +11461,13 @@ class FfiConverterTypeHealthCheckConfigRecord : FfiConverterRustBuffer<HealthChe
 ///
 /// `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
 /// </summary>
-/// <param name="overflow">
+/// <param name="Overflow">
 /// What happens while `buffer` messages are unread
 /// </param>
-/// <param name="buffer">
+/// <param name="Buffer">
 /// Unread messages held (default 4096; 0 means default)
 /// </param>
-/// <param name="max_age_ms">
+/// <param name="MaxAgeMs">
 /// Unread messages that have waited longer than this many milliseconds
 /// are dropped when the next message arrives, whatever `overflow` is
 /// (0: no limit). Bindings validate their own setting and pass 0 only
@@ -11477,18 +11477,18 @@ public record MessageQueueConfigRecord(
     /// <summary>
     /// What happens while `buffer` messages are unread
     /// </summary>
-    MessageOverflowRecord @overflow,
+    MessageOverflowRecord Overflow,
     /// <summary>
     /// Unread messages held (default 4096; 0 means default)
     /// </summary>
-    uint @buffer,
+    uint Buffer,
     /// <summary>
     /// Unread messages that have waited longer than this many milliseconds
     /// are dropped when the next message arrives, whatever `overflow` is
     /// (0: no limit). Bindings validate their own setting and pass 0 only
     /// when it is unset.
     /// </summary>
-    ulong @maxAgeMs
+    ulong MaxAgeMs
 ) { }
 
 class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQueueConfigRecord>
@@ -11499,25 +11499,25 @@ class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQ
     public override MessageQueueConfigRecord Read(BigEndianStream stream)
     {
         return new MessageQueueConfigRecord(
-            @overflow: FfiConverterTypeMessageOverflowRecord.INSTANCE.Read(stream),
-            @buffer: FfiConverterUInt32.INSTANCE.Read(stream),
-            @maxAgeMs: FfiConverterUInt64.INSTANCE.Read(stream)
+            Overflow: FfiConverterTypeMessageOverflowRecord.INSTANCE.Read(stream),
+            Buffer: FfiConverterUInt32.INSTANCE.Read(stream),
+            MaxAgeMs: FfiConverterUInt64.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(MessageQueueConfigRecord value)
     {
         return 0
-            + FfiConverterTypeMessageOverflowRecord.INSTANCE.AllocationSize(value.@overflow)
-            + FfiConverterUInt32.INSTANCE.AllocationSize(value.@buffer)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.@maxAgeMs);
+            + FfiConverterTypeMessageOverflowRecord.INSTANCE.AllocationSize(value.Overflow)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.Buffer)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.MaxAgeMs);
     }
 
     public override void Write(MessageQueueConfigRecord value, BigEndianStream stream)
     {
-        FfiConverterTypeMessageOverflowRecord.INSTANCE.Write(value.@overflow, stream);
-        FfiConverterUInt32.INSTANCE.Write(value.@buffer, stream);
-        FfiConverterUInt64.INSTANCE.Write(value.@maxAgeMs, stream);
+        FfiConverterTypeMessageOverflowRecord.INSTANCE.Write(value.Overflow, stream);
+        FfiConverterUInt32.INSTANCE.Write(value.Buffer, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.MaxAgeMs, stream);
     }
 }
 
@@ -11528,49 +11528,49 @@ class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQ
 /// The price bounds are `f64`, and 0 is a bound like any other: unlike the
 /// config records, an unset field is `None`, not 0.
 /// </summary>
-/// <param name="type_filter">
+/// <param name="TypeFilter">
 /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
 /// </param>
-/// <param name="gt">
+/// <param name="Gt">
 /// Change greater than.
 /// </param>
-/// <param name="gte">
+/// <param name="Gte">
 /// Change greater than or equal to.
 /// </param>
-/// <param name="lt">
+/// <param name="Lt">
 /// Change less than.
 /// </param>
-/// <param name="lte">
+/// <param name="Lte">
 /// Change less than or equal to.
 /// </param>
-/// <param name="eq">
+/// <param name="Eq">
 /// Change equal to.
 /// </param>
 public record MoversParams(
     /// <summary>
     /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     /// </summary>
-    string? @typeFilter = null,
+    string? TypeFilter = null,
     /// <summary>
     /// Change greater than.
     /// </summary>
-    double? @gt = null,
+    double? Gt = null,
     /// <summary>
     /// Change greater than or equal to.
     /// </summary>
-    double? @gte = null,
+    double? Gte = null,
     /// <summary>
     /// Change less than.
     /// </summary>
-    double? @lt = null,
+    double? Lt = null,
     /// <summary>
     /// Change less than or equal to.
     /// </summary>
-    double? @lte = null,
+    double? Lte = null,
     /// <summary>
     /// Change equal to.
     /// </summary>
-    double? @eq = null
+    double? Eq = null
 ) { }
 
 class FfiConverterTypeMoversParams : FfiConverterRustBuffer<MoversParams>
@@ -11580,48 +11580,48 @@ class FfiConverterTypeMoversParams : FfiConverterRustBuffer<MoversParams>
     public override MoversParams Read(BigEndianStream stream)
     {
         return new MoversParams(
-            @typeFilter: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @gt: FfiConverterOptionalDouble.INSTANCE.Read(stream),
-            @gte: FfiConverterOptionalDouble.INSTANCE.Read(stream),
-            @lt: FfiConverterOptionalDouble.INSTANCE.Read(stream),
-            @lte: FfiConverterOptionalDouble.INSTANCE.Read(stream),
-            @eq: FfiConverterOptionalDouble.INSTANCE.Read(stream)
+            TypeFilter: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Gt: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Gte: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Lt: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Lte: FfiConverterOptionalDouble.INSTANCE.Read(stream),
+            Eq: FfiConverterOptionalDouble.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(MoversParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@typeFilter)
-            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.@gt)
-            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.@gte)
-            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.@lt)
-            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.@lte)
-            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.@eq);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.TypeFilter)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Gt)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Gte)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Lt)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Lte)
+            + FfiConverterOptionalDouble.INSTANCE.AllocationSize(value.Eq);
     }
 
     public override void Write(MoversParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@typeFilter, stream);
-        FfiConverterOptionalDouble.INSTANCE.Write(value.@gt, stream);
-        FfiConverterOptionalDouble.INSTANCE.Write(value.@gte, stream);
-        FfiConverterOptionalDouble.INSTANCE.Write(value.@lt, stream);
-        FfiConverterOptionalDouble.INSTANCE.Write(value.@lte, stream);
-        FfiConverterOptionalDouble.INSTANCE.Write(value.@eq, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.TypeFilter, stream);
+        FfiConverterOptionalDouble.INSTANCE.Write(value.Gt, stream);
+        FfiConverterOptionalDouble.INSTANCE.Write(value.Gte, stream);
+        FfiConverterOptionalDouble.INSTANCE.Write(value.Lt, stream);
+        FfiConverterOptionalDouble.INSTANCE.Write(value.Lte, stream);
+        FfiConverterOptionalDouble.INSTANCE.Write(value.Eq, stream);
     }
 }
 
 /// <summary>
 /// The odd-lot session flag for `stock/intraday/ticker`, `quote` and `volumes`.
 /// </summary>
-/// <param name="odd_lot">
+/// <param name="OddLot">
 /// `true` asks for the intraday odd-lot session (`type=oddlot`).
 /// </param>
 public record OddLotParams(
     /// <summary>
     /// `true` asks for the intraday odd-lot session (`type=oddlot`).
     /// </summary>
-    bool? @oddLot = null
+    bool? OddLot = null
 ) { }
 
 class FfiConverterTypeOddLotParams : FfiConverterRustBuffer<OddLotParams>
@@ -11630,45 +11630,45 @@ class FfiConverterTypeOddLotParams : FfiConverterRustBuffer<OddLotParams>
 
     public override OddLotParams Read(BigEndianStream stream)
     {
-        return new OddLotParams(@oddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream));
+        return new OddLotParams(OddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream));
     }
 
     public override int AllocationSize(OddLotParams value)
     {
-        return 0 + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@oddLot);
+        return 0 + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.OddLot);
     }
 
     public override void Write(OddLotParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@oddLot, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.OddLot, stream);
     }
 }
 
 /// <summary>
 /// Parameters for the four `stock/ownership` endpoints.
 /// </summary>
-/// <param name="from">
+/// <param name="From">
 /// Start date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="to">
+/// <param name="To">
 /// End date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="sort">
+/// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
 public record OwnershipParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
-    string? @from = null,
+    string? From = null,
     /// <summary>
     /// End date, `YYYY-MM-DD`.
     /// </summary>
-    string? @to = null,
+    string? To = null,
     /// <summary>
     /// `asc` or `desc`.
     /// </summary>
-    string? @sort = null
+    string? Sort = null
 ) { }
 
 class FfiConverterTypeOwnershipParams : FfiConverterRustBuffer<OwnershipParams>
@@ -11678,25 +11678,25 @@ class FfiConverterTypeOwnershipParams : FfiConverterRustBuffer<OwnershipParams>
     public override OwnershipParams Read(BigEndianStream stream)
     {
         return new OwnershipParams(
-            @from: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @to: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @sort: FfiConverterOptionalString.INSTANCE.Read(stream)
+            From: FfiConverterOptionalString.INSTANCE.Read(stream),
+            To: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Sort: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(OwnershipParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@from)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@to)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@sort);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.From)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.To)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Sort);
     }
 
     public override void Write(OwnershipParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@from, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@to, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@sort, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.From, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.To, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Sort, stream);
     }
 }
 
@@ -11708,16 +11708,16 @@ class FfiConverterTypeOwnershipParams : FfiConverterRustBuffer<OwnershipParams>
 /// literal) is the full default: auto-reconnect on with the core delays
 /// (#158, #161). Omitting the record gives the same result.
 /// </summary>
-/// <param name="max_attempts">
+/// <param name="MaxAttempts">
 /// Maximum reconnection attempts; 0 means unlimited (the default)
 /// </param>
-/// <param name="initial_delay_ms">
+/// <param name="InitialDelayMs">
 /// Initial reconnection delay in milliseconds (default: 1000, min: 100)
 /// </param>
-/// <param name="max_delay_ms">
+/// <param name="MaxDelayMs">
 /// Maximum reconnection delay in milliseconds (default: 60000)
 /// </param>
-/// <param name="enabled">
+/// <param name="Enabled">
 /// Whether auto-reconnect is active; `false` turns it off. Unset (the
 /// zero value) takes the core default, which is on.
 /// </param>
@@ -11730,20 +11730,20 @@ public record ReconnectConfigRecord(
     /// <summary>
     /// Maximum reconnection attempts; 0 means unlimited (the default)
     /// </summary>
-    uint @maxAttempts,
+    uint MaxAttempts,
     /// <summary>
     /// Initial reconnection delay in milliseconds (default: 1000, min: 100)
     /// </summary>
-    ulong @initialDelayMs,
+    ulong InitialDelayMs,
     /// <summary>
     /// Maximum reconnection delay in milliseconds (default: 60000)
     /// </summary>
-    ulong @maxDelayMs,
+    ulong MaxDelayMs,
     /// <summary>
     /// Whether auto-reconnect is active; `false` turns it off. Unset (the
     /// zero value) takes the core default, which is on.
     /// </summary>
-    bool? @enabled = null
+    bool? Enabled = null
 ) { }
 
 class FfiConverterTypeReconnectConfigRecord : FfiConverterRustBuffer<ReconnectConfigRecord>
@@ -11754,42 +11754,42 @@ class FfiConverterTypeReconnectConfigRecord : FfiConverterRustBuffer<ReconnectCo
     public override ReconnectConfigRecord Read(BigEndianStream stream)
     {
         return new ReconnectConfigRecord(
-            @enabled: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @maxAttempts: FfiConverterUInt32.INSTANCE.Read(stream),
-            @initialDelayMs: FfiConverterUInt64.INSTANCE.Read(stream),
-            @maxDelayMs: FfiConverterUInt64.INSTANCE.Read(stream)
+            Enabled: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            MaxAttempts: FfiConverterUInt32.INSTANCE.Read(stream),
+            InitialDelayMs: FfiConverterUInt64.INSTANCE.Read(stream),
+            MaxDelayMs: FfiConverterUInt64.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(ReconnectConfigRecord value)
     {
         return 0
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@enabled)
-            + FfiConverterUInt32.INSTANCE.AllocationSize(value.@maxAttempts)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.@initialDelayMs)
-            + FfiConverterUInt64.INSTANCE.AllocationSize(value.@maxDelayMs);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Enabled)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.MaxAttempts)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.InitialDelayMs)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.MaxDelayMs);
     }
 
     public override void Write(ReconnectConfigRecord value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@enabled, stream);
-        FfiConverterUInt32.INSTANCE.Write(value.@maxAttempts, stream);
-        FfiConverterUInt64.INSTANCE.Write(value.@initialDelayMs, stream);
-        FfiConverterUInt64.INSTANCE.Write(value.@maxDelayMs, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.Enabled, stream);
+        FfiConverterUInt32.INSTANCE.Write(value.MaxAttempts, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.InitialDelayMs, stream);
+        FfiConverterUInt64.INSTANCE.Write(value.MaxDelayMs, stream);
     }
 }
 
 /// <summary>
 /// Parameters for `stock/snapshot/quotes` and `actives`.
 /// </summary>
-/// <param name="type_filter">
+/// <param name="TypeFilter">
 /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
 /// </param>
 public record SnapshotParams(
     /// <summary>
     /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     /// </summary>
-    string? @typeFilter = null
+    string? TypeFilter = null
 ) { }
 
 class FfiConverterTypeSnapshotParams : FfiConverterRustBuffer<SnapshotParams>
@@ -11798,31 +11798,31 @@ class FfiConverterTypeSnapshotParams : FfiConverterRustBuffer<SnapshotParams>
 
     public override SnapshotParams Read(BigEndianStream stream)
     {
-        return new SnapshotParams(@typeFilter: FfiConverterOptionalString.INSTANCE.Read(stream));
+        return new SnapshotParams(TypeFilter: FfiConverterOptionalString.INSTANCE.Read(stream));
     }
 
     public override int AllocationSize(SnapshotParams value)
     {
-        return 0 + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@typeFilter);
+        return 0 + FfiConverterOptionalString.INSTANCE.AllocationSize(value.TypeFilter);
     }
 
     public override void Write(SnapshotParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@typeFilter, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.TypeFilter, stream);
     }
 }
 
 /// <summary>
 /// Parameters for `stock/intraday/candles`.
 /// </summary>
-/// <param name="timeframe">
+/// <param name="Timeframe">
 /// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
 /// default.
 /// </param>
-/// <param name="odd_lot">
+/// <param name="OddLot">
 /// `true` asks for the intraday odd-lot session (`type=oddlot`).
 /// </param>
-/// <param name="sort">
+/// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
 public record StockCandlesParams(
@@ -11830,15 +11830,15 @@ public record StockCandlesParams(
     /// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
     /// default.
     /// </summary>
-    string? @timeframe = null,
+    string? Timeframe = null,
     /// <summary>
     /// `true` asks for the intraday odd-lot session (`type=oddlot`).
     /// </summary>
-    bool? @oddLot = null,
+    bool? OddLot = null,
     /// <summary>
     /// `asc` or `desc`.
     /// </summary>
-    string? @sort = null
+    string? Sort = null
 ) { }
 
 class FfiConverterTypeStockCandlesParams : FfiConverterRustBuffer<StockCandlesParams>
@@ -11849,74 +11849,74 @@ class FfiConverterTypeStockCandlesParams : FfiConverterRustBuffer<StockCandlesPa
     public override StockCandlesParams Read(BigEndianStream stream)
     {
         return new StockCandlesParams(
-            @timeframe: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @oddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @sort: FfiConverterOptionalString.INSTANCE.Read(stream)
+            Timeframe: FfiConverterOptionalString.INSTANCE.Read(stream),
+            OddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Sort: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(StockCandlesParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@timeframe)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@oddLot)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@sort);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Timeframe)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.OddLot)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Sort);
     }
 
     public override void Write(StockCandlesParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@timeframe, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@oddLot, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@sort, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Timeframe, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.OddLot, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Sort, stream);
     }
 }
 
 /// <summary>
 /// Parameters for `stock/historical/candles`.
 /// </summary>
-/// <param name="from">
+/// <param name="From">
 /// Start date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="to">
+/// <param name="To">
 /// End date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="timeframe">
+/// <param name="Timeframe">
 /// `D`, `W`, `M`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
 /// </param>
-/// <param name="fields">
+/// <param name="Fields">
 /// Comma-separated field names, `open,high,low,close,volume`.
 /// </param>
-/// <param name="sort">
+/// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
-/// <param name="adjusted">
+/// <param name="Adjusted">
 /// Adjusted prices.
 /// </param>
 public record StockHistoricalCandlesParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
-    string? @from = null,
+    string? From = null,
     /// <summary>
     /// End date, `YYYY-MM-DD`.
     /// </summary>
-    string? @to = null,
+    string? To = null,
     /// <summary>
     /// `D`, `W`, `M`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
     /// </summary>
-    string? @timeframe = null,
+    string? Timeframe = null,
     /// <summary>
     /// Comma-separated field names, `open,high,low,close,volume`.
     /// </summary>
-    string? @fields = null,
+    string? Fields = null,
     /// <summary>
     /// `asc` or `desc`.
     /// </summary>
-    string? @sort = null,
+    string? Sort = null,
     /// <summary>
     /// Adjusted prices.
     /// </summary>
-    bool? @adjusted = null
+    bool? Adjusted = null
 ) { }
 
 class FfiConverterTypeStockHistoricalCandlesParams
@@ -11928,66 +11928,66 @@ class FfiConverterTypeStockHistoricalCandlesParams
     public override StockHistoricalCandlesParams Read(BigEndianStream stream)
     {
         return new StockHistoricalCandlesParams(
-            @from: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @to: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @timeframe: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @fields: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @sort: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @adjusted: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            From: FfiConverterOptionalString.INSTANCE.Read(stream),
+            To: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Timeframe: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Fields: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Sort: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Adjusted: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(StockHistoricalCandlesParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@from)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@to)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@timeframe)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@fields)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@sort)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@adjusted);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.From)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.To)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Timeframe)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Fields)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Sort)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.Adjusted);
     }
 
     public override void Write(StockHistoricalCandlesParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@from, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@to, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@timeframe, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@fields, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@sort, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@adjusted, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.From, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.To, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Timeframe, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Fields, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Sort, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.Adjusted, stream);
     }
 }
 
 /// <summary>
 /// Filters for `stock/intraday/tickers`; `type` is the method's argument.
 /// </summary>
-/// <param name="exchange">
+/// <param name="Exchange">
 /// `TWSE` or `TPEx`.
 /// </param>
-/// <param name="market">
+/// <param name="Market">
 /// `TSE`, `OTC`, `ESB` or `TIB`.
 /// </param>
-/// <param name="industry">
+/// <param name="Industry">
 /// Industry code.
 /// </param>
 public record StockTickersParams(
     /// <summary>
     /// `TWSE` or `TPEx`.
     /// </summary>
-    string? @exchange = null,
+    string? Exchange = null,
     /// <summary>
     /// `TSE`, `OTC`, `ESB` or `TIB`.
     /// </summary>
-    string? @market = null,
+    string? Market = null,
     /// <summary>
     /// Industry code.
     /// </summary>
-    string? @industry = null,
-    bool? @isNormal = null,
-    bool? @isAttention = null,
-    bool? @isDisposition = null,
-    bool? @isHalted = null
+    string? Industry = null,
+    bool? IsNormal = null,
+    bool? IsAttention = null,
+    bool? IsDisposition = null,
+    bool? IsHalted = null
 ) { }
 
 class FfiConverterTypeStockTickersParams : FfiConverterRustBuffer<StockTickersParams>
@@ -11998,61 +11998,61 @@ class FfiConverterTypeStockTickersParams : FfiConverterRustBuffer<StockTickersPa
     public override StockTickersParams Read(BigEndianStream stream)
     {
         return new StockTickersParams(
-            @exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @market: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @industry: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @isNormal: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @isAttention: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @isDisposition: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @isHalted: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            Exchange: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Market: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Industry: FfiConverterOptionalString.INSTANCE.Read(stream),
+            IsNormal: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            IsAttention: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            IsDisposition: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            IsHalted: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(StockTickersParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@exchange)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@market)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@industry)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isNormal)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isAttention)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isDisposition)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isHalted);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Exchange)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Market)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Industry)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsNormal)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsAttention)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsDisposition)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsHalted);
     }
 
     public override void Write(StockTickersParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@exchange, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@market, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@industry, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@isNormal, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@isAttention, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@isDisposition, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@isHalted, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Exchange, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Market, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Industry, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IsNormal, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IsAttention, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IsDisposition, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IsHalted, stream);
     }
 }
 
 /// <summary>
 /// Parameters for `stock/intraday/trades`.
 /// </summary>
-/// <param name="odd_lot">
+/// <param name="OddLot">
 /// `true` asks for the intraday odd-lot session (`type=oddlot`).
 /// </param>
-/// <param name="sort">
+/// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
 public record StockTradesParams(
     /// <summary>
     /// `true` asks for the intraday odd-lot session (`type=oddlot`).
     /// </summary>
-    bool? @oddLot = null,
-    uint? @offset = null,
-    uint? @limit = null,
+    bool? OddLot = null,
+    uint? Offset = null,
+    uint? Limit = null,
     /// <summary>
     /// `asc` or `desc`.
     /// </summary>
-    string? @sort = null,
-    bool? @isTrial = null
+    string? Sort = null,
+    bool? IsTrial = null
 ) { }
 
 class FfiConverterTypeStockTradesParams : FfiConverterRustBuffer<StockTradesParams>
@@ -12063,31 +12063,31 @@ class FfiConverterTypeStockTradesParams : FfiConverterRustBuffer<StockTradesPara
     public override StockTradesParams Read(BigEndianStream stream)
     {
         return new StockTradesParams(
-            @oddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @offset: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
-            @limit: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
-            @sort: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @isTrial: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            OddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            Offset: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            Limit: FfiConverterOptionalUInt32.INSTANCE.Read(stream),
+            Sort: FfiConverterOptionalString.INSTANCE.Read(stream),
+            IsTrial: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(StockTradesParams value)
     {
         return 0
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@oddLot)
-            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.@offset)
-            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.@limit)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@sort)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@isTrial);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.OddLot)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Offset)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Limit)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Sort)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IsTrial);
     }
 
     public override void Write(StockTradesParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@oddLot, stream);
-        FfiConverterOptionalUInt32.INSTANCE.Write(value.@offset, stream);
-        FfiConverterOptionalUInt32.INSTANCE.Write(value.@limit, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@sort, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@isTrial, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.OddLot, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Offset, stream);
+        FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Sort, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IsTrial, stream);
     }
 }
 
@@ -12099,32 +12099,32 @@ class FfiConverterTypeStockTradesParams : FfiConverterRustBuffer<StockTradesPara
 /// out so callbacks can dispatch without decoding the whole frame first; they
 /// are a convenience, not the source of truth.
 /// </summary>
-/// <param name="raw">
+/// <param name="Raw">
 /// The frame verbatim, as received on the wire.
 /// </param>
-/// <param name="event">
+/// <param name="Event">
 /// Event type: "data", "subscribed", "error", "authenticated", "pong".
 /// </param>
-/// <param name="channel">
+/// <param name="Channel">
 /// Channel name, for data events.
 /// </param>
-/// <param name="symbol">
+/// <param name="Symbol">
 /// Symbol, for data events.
 /// </param>
-/// <param name="id">
+/// <param name="Id">
 /// Subscription id, for subscribed events.
 /// </param>
-/// <param name="data_json">
+/// <param name="DataJson">
 /// The `data` member of the frame, still encoded as JSON.
 /// </param>
-/// <param name="error_code">
+/// <param name="ErrorCode">
 /// Server error code, for error events: `1000` credentials rejected,
 /// `1001` subscription limit exceeded, `1002` command before
 /// authentication, `1003` request validation failed, `1004` no auth
 /// request within 60 s, `1011` auth service unavailable. Absent when the
 /// server sent an error frame without a code.
 /// </param>
-/// <param name="error_message">
+/// <param name="ErrorMessage">
 /// Error message, for error events: the frame's `data.message`, or its
 /// top-level `message` when the server sent the code-less shape.
 /// </param>
@@ -12132,27 +12132,27 @@ public record StreamMessage(
     /// <summary>
     /// The frame verbatim, as received on the wire.
     /// </summary>
-    string @raw,
+    string Raw,
     /// <summary>
     /// Event type: "data", "subscribed", "error", "authenticated", "pong".
     /// </summary>
-    string @event,
+    string Event,
     /// <summary>
     /// Channel name, for data events.
     /// </summary>
-    string? @channel,
+    string? Channel,
     /// <summary>
     /// Symbol, for data events.
     /// </summary>
-    string? @symbol,
+    string? Symbol,
     /// <summary>
     /// Subscription id, for subscribed events.
     /// </summary>
-    string? @id,
+    string? Id,
     /// <summary>
     /// The `data` member of the frame, still encoded as JSON.
     /// </summary>
-    string? @dataJson,
+    string? DataJson,
     /// <summary>
     /// Server error code, for error events: `1000` credentials rejected,
     /// `1001` subscription limit exceeded, `1002` command before
@@ -12160,12 +12160,12 @@ public record StreamMessage(
     /// request within 60 s, `1011` auth service unavailable. Absent when the
     /// server sent an error frame without a code.
     /// </summary>
-    int? @errorCode,
+    int? ErrorCode,
     /// <summary>
     /// Error message, for error events: the frame's `data.message`, or its
     /// top-level `message` when the server sent the code-less shape.
     /// </summary>
-    string? @errorMessage
+    string? ErrorMessage
 ) { }
 
 class FfiConverterTypeStreamMessage : FfiConverterRustBuffer<StreamMessage>
@@ -12175,40 +12175,40 @@ class FfiConverterTypeStreamMessage : FfiConverterRustBuffer<StreamMessage>
     public override StreamMessage Read(BigEndianStream stream)
     {
         return new StreamMessage(
-            @raw: FfiConverterString.INSTANCE.Read(stream),
-            @event: FfiConverterString.INSTANCE.Read(stream),
-            @channel: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @symbol: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @id: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @dataJson: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @errorCode: FfiConverterOptionalInt32.INSTANCE.Read(stream),
-            @errorMessage: FfiConverterOptionalString.INSTANCE.Read(stream)
+            Raw: FfiConverterString.INSTANCE.Read(stream),
+            Event: FfiConverterString.INSTANCE.Read(stream),
+            Channel: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Symbol: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Id: FfiConverterOptionalString.INSTANCE.Read(stream),
+            DataJson: FfiConverterOptionalString.INSTANCE.Read(stream),
+            ErrorCode: FfiConverterOptionalInt32.INSTANCE.Read(stream),
+            ErrorMessage: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(StreamMessage value)
     {
         return 0
-            + FfiConverterString.INSTANCE.AllocationSize(value.@raw)
-            + FfiConverterString.INSTANCE.AllocationSize(value.@event)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@channel)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@symbol)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@id)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@dataJson)
-            + FfiConverterOptionalInt32.INSTANCE.AllocationSize(value.@errorCode)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@errorMessage);
+            + FfiConverterString.INSTANCE.AllocationSize(value.Raw)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Event)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Channel)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Symbol)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Id)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.DataJson)
+            + FfiConverterOptionalInt32.INSTANCE.AllocationSize(value.ErrorCode)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.ErrorMessage);
     }
 
     public override void Write(StreamMessage value, BigEndianStream stream)
     {
-        FfiConverterString.INSTANCE.Write(value.@raw, stream);
-        FfiConverterString.INSTANCE.Write(value.@event, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@channel, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@symbol, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@id, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@dataJson, stream);
-        FfiConverterOptionalInt32.INSTANCE.Write(value.@errorCode, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@errorMessage, stream);
+        FfiConverterString.INSTANCE.Write(value.Raw, stream);
+        FfiConverterString.INSTANCE.Write(value.Event, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Channel, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Symbol, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Id, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.DataJson, stream);
+        FfiConverterOptionalInt32.INSTANCE.Write(value.ErrorCode, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.ErrorMessage, stream);
     }
 }
 
@@ -12219,10 +12219,10 @@ class FfiConverterTypeStreamMessage : FfiConverterRustBuffer<StreamMessage>
 /// C#/Go/Java/C++ at once, so this carries optional strings and validates
 /// them — the same shape the official SDK's version map has.
 /// </summary>
-/// <param name="stock">
+/// <param name="Stock">
 /// Stock streaming version. Only "v1.0" is served. None means latest.
 /// </param>
-/// <param name="futopt">
+/// <param name="Futopt">
 /// FutOpt streaming version: "v1.0" or "v1.1". None means latest (v1.1).
 ///
 /// v1.1 adds trial-matching (試撮) frames on trades / books — check the
@@ -12232,14 +12232,14 @@ public record StreamingVersionRecord(
     /// <summary>
     /// Stock streaming version. Only "v1.0" is served. None means latest.
     /// </summary>
-    string? @stock,
+    string? Stock,
     /// <summary>
     /// FutOpt streaming version: "v1.0" or "v1.1". None means latest (v1.1).
     ///
     /// v1.1 adds trial-matching (試撮) frames on trades / books — check the
     /// frame's `isTrial` before acting on a price.
     /// </summary>
-    string? @futopt
+    string? Futopt
 ) { }
 
 class FfiConverterTypeStreamingVersionRecord : FfiConverterRustBuffer<StreamingVersionRecord>
@@ -12250,22 +12250,22 @@ class FfiConverterTypeStreamingVersionRecord : FfiConverterRustBuffer<StreamingV
     public override StreamingVersionRecord Read(BigEndianStream stream)
     {
         return new StreamingVersionRecord(
-            @stock: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @futopt: FfiConverterOptionalString.INSTANCE.Read(stream)
+            Stock: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Futopt: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(StreamingVersionRecord value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@stock)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@futopt);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Stock)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Futopt);
     }
 
     public override void Write(StreamingVersionRecord value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@stock, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@futopt, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Stock, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Futopt, stream);
     }
 }
 
@@ -12277,21 +12277,21 @@ class FfiConverterTypeStreamingVersionRecord : FfiConverterRustBuffer<StreamingV
 /// (盤中零股) to Stock, `after_hours` (盤後) to FutOpt — and setting it on
 /// the other, to any value, is 1005 `INVALID_PARAMETER`.
 /// </summary>
-/// <param name="after_hours">
+/// <param name="AfterHours">
 /// FutOpt only: `true` subscribes to the after-hours session.
 /// </param>
-/// <param name="intraday_odd_lot">
+/// <param name="IntradayOddLot">
 /// Stock only: `true` subscribes to the intraday odd-lot session.
 /// </param>
 public record SubscribeOptions(
     /// <summary>
     /// FutOpt only: `true` subscribes to the after-hours session.
     /// </summary>
-    bool? @afterHours = null,
+    bool? AfterHours = null,
     /// <summary>
     /// Stock only: `true` subscribes to the intraday odd-lot session.
     /// </summary>
-    bool? @intradayOddLot = null
+    bool? IntradayOddLot = null
 ) { }
 
 class FfiConverterTypeSubscribeOptions : FfiConverterRustBuffer<SubscribeOptions>
@@ -12302,22 +12302,22 @@ class FfiConverterTypeSubscribeOptions : FfiConverterRustBuffer<SubscribeOptions
     public override SubscribeOptions Read(BigEndianStream stream)
     {
         return new SubscribeOptions(
-            @afterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
-            @intradayOddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+            AfterHours: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            IntradayOddLot: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(SubscribeOptions value)
     {
         return 0
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@afterHours)
-            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.@intradayOddLot);
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AfterHours)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.IntradayOddLot);
     }
 
     public override void Write(SubscribeOptions value, BigEndianStream stream)
     {
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@afterHours, stream);
-        FfiConverterOptionalBoolean.INSTANCE.Write(value.@intradayOddLot, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.AfterHours, stream);
+        FfiConverterOptionalBoolean.INSTANCE.Write(value.IntradayOddLot, stream);
     }
 }
 
@@ -12325,28 +12325,28 @@ class FfiConverterTypeSubscribeOptions : FfiConverterRustBuffer<SubscribeOptions
 /// The date range for the `stock/technical` endpoints; the periods are the
 /// method's arguments.
 /// </summary>
-/// <param name="from">
+/// <param name="From">
 /// Start date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="to">
+/// <param name="To">
 /// End date, `YYYY-MM-DD`.
 /// </param>
-/// <param name="timeframe">
+/// <param name="Timeframe">
 /// `D`, `W`, `M`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
 /// </param>
 public record TechnicalParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
-    string? @from = null,
+    string? From = null,
     /// <summary>
     /// End date, `YYYY-MM-DD`.
     /// </summary>
-    string? @to = null,
+    string? To = null,
     /// <summary>
     /// `D`, `W`, `M`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
     /// </summary>
-    string? @timeframe = null
+    string? Timeframe = null
 ) { }
 
 class FfiConverterTypeTechnicalParams : FfiConverterRustBuffer<TechnicalParams>
@@ -12356,25 +12356,25 @@ class FfiConverterTypeTechnicalParams : FfiConverterRustBuffer<TechnicalParams>
     public override TechnicalParams Read(BigEndianStream stream)
     {
         return new TechnicalParams(
-            @from: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @to: FfiConverterOptionalString.INSTANCE.Read(stream),
-            @timeframe: FfiConverterOptionalString.INSTANCE.Read(stream)
+            From: FfiConverterOptionalString.INSTANCE.Read(stream),
+            To: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Timeframe: FfiConverterOptionalString.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(TechnicalParams value)
     {
         return 0
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@from)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@to)
-            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@timeframe);
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.From)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.To)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.Timeframe);
     }
 
     public override void Write(TechnicalParams value, BigEndianStream stream)
     {
-        FfiConverterOptionalString.INSTANCE.Write(value.@from, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@to, stream);
-        FfiConverterOptionalString.INSTANCE.Write(value.@timeframe, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.From, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.To, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.Timeframe, stream);
     }
 }
 
@@ -12386,12 +12386,12 @@ class FfiConverterTypeTechnicalParams : FfiConverterRustBuffer<TechnicalParams>
 /// an additional CA, or set `accept_invalid_certs` to disable all
 /// verification (dev/testing only — exposes MITM risk).
 /// </summary>
-/// <param name="root_cert_pem">
+/// <param name="RootCertPem">
 /// PEM-encoded additional root CA bytes. Appended to the OS trust
 /// store; chains signed by either this CA or any OS-trusted root
 /// are accepted.
 /// </param>
-/// <param name="accept_invalid_certs">
+/// <param name="AcceptInvalidCerts">
 /// Disable ALL TLS verification (chain + hostname + expiry).
 /// Equivalent to `curl -k` / `wscat --no-check`. Do not use in
 /// production.
@@ -12402,13 +12402,13 @@ public record TlsConfigRecord(
     /// store; chains signed by either this CA or any OS-trusted root
     /// are accepted.
     /// </summary>
-    byte[]? @rootCertPem,
+    byte[]? RootCertPem,
     /// <summary>
     /// Disable ALL TLS verification (chain + hostname + expiry).
     /// Equivalent to `curl -k` / `wscat --no-check`. Do not use in
     /// production.
     /// </summary>
-    bool @acceptInvalidCerts
+    bool AcceptInvalidCerts
 ) { }
 
 class FfiConverterTypeTlsConfigRecord : FfiConverterRustBuffer<TlsConfigRecord>
@@ -12418,22 +12418,22 @@ class FfiConverterTypeTlsConfigRecord : FfiConverterRustBuffer<TlsConfigRecord>
     public override TlsConfigRecord Read(BigEndianStream stream)
     {
         return new TlsConfigRecord(
-            @rootCertPem: FfiConverterOptionalByteArray.INSTANCE.Read(stream),
-            @acceptInvalidCerts: FfiConverterBoolean.INSTANCE.Read(stream)
+            RootCertPem: FfiConverterOptionalByteArray.INSTANCE.Read(stream),
+            AcceptInvalidCerts: FfiConverterBoolean.INSTANCE.Read(stream)
         );
     }
 
     public override int AllocationSize(TlsConfigRecord value)
     {
         return 0
-            + FfiConverterOptionalByteArray.INSTANCE.AllocationSize(value.@rootCertPem)
-            + FfiConverterBoolean.INSTANCE.AllocationSize(value.@acceptInvalidCerts);
+            + FfiConverterOptionalByteArray.INSTANCE.AllocationSize(value.RootCertPem)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.AcceptInvalidCerts);
     }
 
     public override void Write(TlsConfigRecord value, BigEndianStream stream)
     {
-        FfiConverterOptionalByteArray.INSTANCE.Write(value.@rootCertPem, stream);
-        FfiConverterBoolean.INSTANCE.Write(value.@acceptInvalidCerts, stream);
+        FfiConverterOptionalByteArray.INSTANCE.Write(value.RootCertPem, stream);
+        FfiConverterBoolean.INSTANCE.Write(value.AcceptInvalidCerts, stream);
     }
 }
 

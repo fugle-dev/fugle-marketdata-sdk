@@ -21,10 +21,10 @@ public class ProductsRequest : BaseRequest
     public ProductStatus? ProductStatus { get; init; } = default;
 
     internal FutOptProductsParams ToParams() => new FutOptProductsParams(
-        exchange: QueryValue.Upper(Exchange),
-        afterHours: SessionValue.Flag(Session),
-        contractType: QueryValue.Upper(ContractType),
-        status: QueryValue.Name(ProductStatus));
+        Exchange: QueryValue.Upper(Exchange),
+        AfterHours: SessionValue.Flag(Session),
+        ContractType: QueryValue.Upper(ContractType),
+        Status: QueryValue.Name(ProductStatus));
 }
 
 public enum ProductStatus

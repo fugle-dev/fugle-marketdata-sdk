@@ -130,9 +130,9 @@ namespace FugleMarketData
         /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given, or if it cannot be sent in an HTTP header; the current credential is then kept</exception>
         public void SetCredentials(string? apiKey = null, string? bearerToken = null, string? sdkToken = null) =>
             _inner.SetCredentials(new uniffi.marketdata_uniffi.CredentialsRecord(
-                apiKey: apiKey,
-                bearerToken: bearerToken,
-                sdkToken: sdkToken
+                ApiKey: apiKey,
+                BearerToken: bearerToken,
+                SdkToken: sdkToken
             ));
 
         /// <summary>

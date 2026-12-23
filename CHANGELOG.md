@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **C#**: the properties of the generated records are now PascalCase, for
+  example `message.DataJson`, `error.Code` and `disconnect.WillReconnect`.
+  Rename property accesses and named constructor arguments; `ToString()` of a
+  record prints the new names. The `msg` and `info` fields of the
+  `MarketDataException` variants are unchanged
+  ([name list](bindings/csharp/README.md#property-names-on-generated-types))
+  ([#435](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/435)).
+
 ### Fixed
 
 - C#, Go, Java and C++: `disconnect()` / `disconnect_sync()` during a

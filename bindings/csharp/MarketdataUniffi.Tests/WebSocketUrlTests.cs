@@ -49,9 +49,9 @@ public class WebSocketUrlTests
         });
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(() => client.Url);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
-        Assert.AreEqual(1004, info.code);
+        Assert.AreEqual(1004, info.Code);
         // Names the version option, not the Rust builder call (#316).
-        StringAssert.Contains(info.message, "streaming version option");
-        Assert.IsFalse(info.message.Contains("futopt_version"), info.message);
+        StringAssert.Contains(info.Message, "streaming version option");
+        Assert.IsFalse(info.Message.Contains("futopt_version"), info.Message);
     }
 }

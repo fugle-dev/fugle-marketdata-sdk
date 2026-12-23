@@ -28,12 +28,12 @@ public sealed class HistoryCandlesRequest : BaseRequest
     public SortType? Sort { get; init; } = default;
 
     internal StockHistoricalCandlesParams ToParams() => new StockHistoricalCandlesParams(
-        from: QueryValue.Date(From),
-        to: QueryValue.Date(To),
-        timeframe: HistoryTimeFrameValue.Of(TimeFrame),
-        fields: QueryValue.Flags(Fields, FieldsType.All),
-        sort: QueryValue.Lower(Sort),
-        adjusted: Adjusted);
+        From: QueryValue.Date(From),
+        To: QueryValue.Date(To),
+        Timeframe: HistoryTimeFrameValue.Of(TimeFrame),
+        Fields: QueryValue.Flags(Fields, FieldsType.All),
+        Sort: QueryValue.Lower(Sort),
+        Adjusted: Adjusted);
 }
 
 public enum SortType

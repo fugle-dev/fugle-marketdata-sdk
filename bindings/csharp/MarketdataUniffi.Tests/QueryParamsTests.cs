@@ -116,7 +116,7 @@ public class QueryParamsTests
             () => client.Stock.CorporateActions.GetCapitalChangesAsync(
                 new CorporateActionsRequest { Exchange = "TWSE" }));
 
-        Assert.AreEqual(1005, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code);
+        Assert.AreEqual(1005, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
         // Rejected before any HTTP request is issued.
         Assert.IsFalse(server.Requests.Any());
     }
