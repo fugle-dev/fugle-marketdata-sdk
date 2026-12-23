@@ -2479,15 +2479,16 @@ export declare class FutOptWebSocketClient {
    *
    * Returns at once; the `disconnect` event follows once the connection is
    * closed. An established connection is closed within 5 seconds, also
-   * when the server has stopped reading. Commands made just before may not
-   * be sent; those still waiting for the server 100 ms later are not.
+   * when the server has stopped reading. Commands made before are sent
+   * first, as far as that time allows. If the server stops reading for over
+   * 100 ms while one of them waits, that one and those after it are not.
    *
    * A `connect()` that has not finished is aborted at once and rejects
    * with code `2010` (`Connection aborted`). `disconnect` is emitted then
    * too, without `connect` before it if the socket had not opened yet. If
    * an earlier connection is still being closed, that finishes first.
    *
-   * If the connection happens to be lost within 100 ms of this call, the
+   * If the connection happens to be lost before those commands are sent, the
    * events can be `error`, `disconnect` (`willReconnect: true`),
    * `reconnect` and `disconnect` (`willReconnect: false`), in that order.
    * The last one is the end: no connection is restored.
@@ -3078,15 +3079,16 @@ export declare class StockWebSocketClient {
    *
    * Returns at once; the `disconnect` event follows once the connection is
    * closed. An established connection is closed within 5 seconds, also
-   * when the server has stopped reading. Commands made just before may not
-   * be sent; those still waiting for the server 100 ms later are not.
+   * when the server has stopped reading. Commands made before are sent
+   * first, as far as that time allows. If the server stops reading for over
+   * 100 ms while one of them waits, that one and those after it are not.
    *
    * A `connect()` that has not finished is aborted at once and rejects
    * with code `2010` (`Connection aborted`). `disconnect` is emitted then
    * too, without `connect` before it if the socket had not opened yet. If
    * an earlier connection is still being closed, that finishes first.
    *
-   * If the connection happens to be lost within 100 ms of this call, the
+   * If the connection happens to be lost before those commands are sent, the
    * events can be `error`, `disconnect` (`willReconnect: true`),
    * `reconnect` and `disconnect` (`willReconnect: false`), in that order.
    * The last one is the end: no connection is restored.

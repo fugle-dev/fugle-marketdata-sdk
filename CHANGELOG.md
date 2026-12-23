@@ -317,8 +317,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer hangs when the server has stopped reading. It returns within its
   timeout (5 seconds, or the one given to Rust's `shutdown_with_timeout()`)
   and closes the socket; frames not yet written are lost. A `subscribe()` or
-  other call still waiting for room in the outbound queue fails with
-  `ConnectionError` (2001). Node.js and C++ `disconnect_sync()` have the fix
+  other call still waiting for room in the outbound queue when it elapses fails
+  with `ConnectionError` (2001). Node.js and C++ `disconnect_sync()` have the fix
   too (for calls waiting on a full queue in Node.js, C++ and Java, see the
   entries below).
   In Rust, a close with a shorter timeout, or a `force_close()`, made during
@@ -331,8 +331,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the server has stopped reading and earlier calls such as `subscribe()` are
   waiting for room in the outbound queue. It used to wait for them, so the
   connection stayed open with no `disconnect` event, and a `connect()` made
-  after it did not settle. Calls still waiting 100 ms after `disconnect()` are
-  not sent; a `measureLatency()` among them rejects
+  after it did not settle. Once `disconnect()` was called, calls that wait
+  over 100 ms for the server are not sent; a `measureLatency()` among them
+  rejects
   ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
 - **C++**: `disconnect_sync()` no longer waits for another thread's
   `subscribe_sync()` or other `*_sync` call to finish. With the server no
@@ -350,6 +351,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection at that moment: it fails with code 2010. It could open a new
   connection after the `disconnect()`, which then stayed open
   ([#451](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/451)).
+- All languages: `disconnect()` sends everything queued before it, then closes.
+  The Close frame could overtake the last messages, so that a `subscribe()` or
+  `unsubscribe()` made just before was lost although the server was reading.
+  With a server that reads slowly, `disconnect()` takes as long as sending them
+  does, up to its timeout as before; what is left then is lost. A `subscribe()`
+  or other call waiting for room in the outbound queue is now sent, and
+  succeeds, if the server makes room in time, instead of failing with
+  `ConnectionError` (2001).
+  In Node.js, a long run of calls made before `disconnect()` is no longer cut
+  short after 100 ms while the server is reading; only a server that stops
+  reading for over 100 ms cuts it short.
+  In Rust, the sync `WebSocketClient` lost messages on Linux when the server was
+  sending data at that moment, as it closed the socket without waiting for the
+  server to answer its Close frame. It now waits, for at most 2 seconds, as
+  documented; `reconnect()` and dropping the client do so too.
+  `force_close()` is unchanged
+  ([#478](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/478)).
 - Java: an async call no longer occupies a thread of
   `ForkJoinPool.commonPool()`, and a CPU core, until it completes. With as
   many calls waiting as that pool has threads (about one per CPU core), later

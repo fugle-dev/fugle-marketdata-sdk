@@ -2,7 +2,7 @@
 
 use crate::websocket::aio::connect_wait::{ConnectWaiters, ReconnectEnd};
 use crate::websocket::aio::writer::{
-    start_writer_with, write_queue, WriteFailure, WriterGeneration,
+    start_writer_with, write_queue, WriteFailure, Writers,
 };
 use crate::websocket::aio::{SharedState, WsSink, WsStream};
 use crate::websocket::connection_event::ConnectionClose;
@@ -195,7 +195,7 @@ pub(crate) async fn try_reconnect(
     ws_sink: Arc<Mutex<Option<WsSink>>>,
     write_tx_slot: Arc<Mutex<Option<tokio_mpsc::Sender<String>>>>,
     writer_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
-    writer_generation: WriterGeneration,
+    writers: Arc<Writers>,
     subscriptions: Arc<SubscriptionManager>,
     handoff: Arc<std::sync::Mutex<()>>,
     shutdown_requested: Arc<AtomicBool>,
@@ -309,7 +309,7 @@ pub(crate) async fn try_reconnect(
                                 &ws_sink,
                                 &write_tx_slot,
                                 &writer_handle,
-                                &writer_generation,
+                                &writers,
                                 stream.clone(),
                                 Some(&shutdown_requested),
                                 || {

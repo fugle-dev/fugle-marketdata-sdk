@@ -67,11 +67,20 @@ const WRITE_STALL_LIMIT: Duration = Duration::from_secs(5);
 
 pub(crate) type SyncWs = WebSocket<MaybeTlsStream<TcpStream>>;
 
-/// Drain pending outbound JSON frames from `write_rx` synchronously.
-/// Best-effort: write failures are ignored (the connection is shutting
-/// down anyway). Returns when the queue is empty or disconnected.
-fn drain_write_queue(ws: &mut SyncWs, write_rx: &mpsc::Receiver<String>, shared: &OwnerShared) {
-    while let Ok(json) = write_rx.try_recv() {
+/// How long the queue may stay empty while a caller still holds a sender:
+/// one that waited for room and is about to use it. Ample for its thread to
+/// get to run.
+const LATE_CALLER_WAIT: Duration = Duration::from_millis(100);
+
+/// Drain pending outbound JSON frames from `write_rx` synchronously, those
+/// of callers still waiting for room included. Best-effort: write failures
+/// are ignored (the connection is shutting down anyway). Takes the receiver,
+/// so that a caller too late to be sent gets an error.
+fn drain_write_queue(ws: &mut SyncWs, write_rx: mpsc::Receiver<String>, shared: &OwnerShared) {
+    while let Ok(json) = write_rx.recv_timeout(LATE_CALLER_WAIT) {
+        if shared.abort.load(Ordering::SeqCst) {
+            return;
+        }
         if ws.send(Message::Text(json.into())).is_err() {
             return;
         }
@@ -606,6 +615,33 @@ fn will_reconnect(shared: &OwnerShared, intent: DisconnectIntent, close: Connect
     will_reconnect_after(&mgr, intent, close, stopping)
 }
 
+/// End the connection of a client told to stop.
+///
+/// Unless it is a `force_close()`:
+///   a) drain any queued writes so subscribe/unsubscribe acks that the caller
+///      already enqueued reach the wire,
+///   b) send the WebSocket Close frame,
+///   c) bounded read until the server's Close ack arrives (RFC 6455 close
+///      handshake). A socket closed with data unread resets the connection,
+///      and the server may then lose what it had not read yet, the frames of
+///      a) included (#478).
+fn stop_connection(
+    ws: &mut SyncWs,
+    write_rx: mpsc::Receiver<String>,
+    shared: &OwnerShared,
+    last_error_code: Option<i32>,
+) -> ConnectionClose {
+    // `force_close()`: dropping `ws` closes the TCP socket as is.
+    if shared.abort.load(Ordering::SeqCst) {
+        return ConnectionClose { code: None, last_error_code };
+    }
+    drain_write_queue(ws, write_rx, shared);
+    let _ = ws.close(None);
+    let _ = ws.flush();
+    await_close_ack(ws, CLOSE_ACK_DEADLINE);
+    ConnectionClose { code: Some(1000), last_error_code }
+}
+
 /// The owner loop. Reads frames + drains outbound queue + emits events.
 /// Returns how the connection ended: the close code observed (`Some` on a
 /// clean close, `None` on error/heartbeat-timeout/stream-end) and the code
@@ -638,22 +674,7 @@ fn owner_loop(
 
     loop {
         if shared.should_stop.load(Ordering::SeqCst) {
-            // `force_close()`: dropping `ws` closes the TCP socket as is.
-            if shared.abort.load(Ordering::SeqCst) {
-                return no_code(last_error_code);
-            }
-            // Graceful shutdown sequence:
-            //   a) drain any queued writes so subscribe/unsubscribe acks
-            //      that the caller already enqueued reach the wire,
-            //   b) send the WebSocket Close frame,
-            //   c) bounded read until the server's Close ack arrives so
-            //      the peer can flush its own pending acks before TCP
-            //      teardown (RFC 6455 close handshake).
-            drain_write_queue(&mut ws, &write_rx, shared);
-            let _ = ws.close(None);
-            let _ = ws.flush();
-            await_close_ack(&mut ws, CLOSE_ACK_DEADLINE);
-            return ConnectionClose { code: Some(1000), last_error_code };
+            return stop_connection(&mut ws, write_rx, shared, last_error_code);
         }
 
         // 1. Try a bounded read
@@ -860,10 +881,9 @@ fn owner_loop(
                     Ok(json) => json,
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        // Client dropped its sender — typically a disconnect()
-                        // signal. Send close frame and exit.
-                        let _ = ws.close(None);
-                        return ConnectionClose { code: Some(1000), last_error_code };
+                        // The client dropped its sender: `should_stop` was
+                        // set during the read above.
+                        return stop_connection(&mut ws, write_rx, shared, last_error_code);
                     }
                 },
             };
@@ -1301,6 +1321,51 @@ mod tests {
         let config = ConnectionConfig::new("ws://localhost", AuthRequest::with_api_key("k"));
         let counter = || DropCounter::new("test", "localhost", "test");
         stream(&config, counter(), counter())
+    }
+
+    /// A caller that waited for room may put its frame on the queue a moment
+    /// after the queue ran empty: it is sent. One that is later still gets an
+    /// error, not an `Ok` for a frame nobody sends (#478).
+    #[test]
+    fn stopping_sends_the_frame_of_a_caller_that_just_got_room() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let tcp = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        let (peer, _) = listener.accept().expect("accept");
+        let server = std::thread::spawn(move || {
+            let mut ws = WebSocket::from_raw_socket(peer, tungstenite::protocol::Role::Server, None);
+            let mut frames = Vec::new();
+            while let Ok(message) = ws.read() {
+                if let Message::Text(text) = message {
+                    frames.push(text.to_string());
+                }
+            }
+            frames
+        });
+        let mut ws = WebSocket::from_raw_socket(
+            MaybeTlsStream::Plain(tcp),
+            tungstenite::protocol::Role::Client,
+            None,
+        );
+        let client = crate::WebSocketClient::new(ConnectionConfig::new(
+            "ws://localhost",
+            AuthRequest::with_api_key("k"),
+        ));
+        let (write_tx, write_rx) = mpsc::sync_channel(8);
+        write_tx.send("queued".to_string()).expect("queued");
+        let caller = std::thread::spawn(move || {
+            std::thread::sleep(LATE_CALLER_WAIT / 5);
+            let sent = write_tx.send("late".to_string());
+            std::thread::sleep(LATE_CALLER_WAIT * 5);
+            (sent, write_tx.send("too late".to_string()))
+        });
+
+        let close = stop_connection(&mut ws, write_rx, &client.shared, None);
+        assert_eq!(close.code, Some(1000));
+        drop(ws);
+        let (late, too_late) = caller.join().expect("caller");
+        late.expect("the queue is still there");
+        too_late.expect_err("nobody would send it");
+        assert_eq!(server.join().expect("server"), ["queued", "late"]);
     }
 
     #[test]

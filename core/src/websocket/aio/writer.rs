@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::oneshot;
+use tokio::sync::watch;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
@@ -25,15 +26,44 @@ pub(crate) struct WriteFailure {
 /// the sink stalls.
 const WRITE_QUEUE_CAPACITY: usize = 64;
 
-/// Generation of the connection whose writer is current. Each new writer
-/// takes the next generation; [`retire_writer`] moves past the current one
-/// once its connection is gone, so its writer stays silent (#105).
-pub(crate) type WriterGeneration = Arc<AtomicU64>;
+/// What a client's writer tasks, one per connection, share.
+#[derive(Debug, Default)]
+pub(crate) struct Writers {
+    /// Generation of the connection whose writer is current. Each new writer
+    /// takes the next generation; [`retire_writer`] moves past the current
+    /// one once its connection is gone, so its writer stays silent (#105).
+    pub(crate) generation: AtomicU64,
+    /// Each writer task holds a receiver for as long as it exists: a graceful
+    /// close waits for them to be gone, and the outbound queue with them
+    /// written, before its Close frame (#478).
+    pub(crate) running: watch::Sender<()>,
+    /// Set when a close is given up: whatever is stopping the writer then
+    /// leaves the sink to it, and the socket with it, while it is writing.
+    pub(crate) abandoned: AtomicBool,
+}
+
+/// Clears an [`abandoned`](Writers::abandoned) sink as the writer task ends,
+/// aborted in the middle of a write included.
+struct ReleaseSink {
+    ws_sink: Arc<Mutex<Option<WsSink>>>,
+    writers: Arc<Writers>,
+}
+
+impl Drop for ReleaseSink {
+    fn drop(&mut self) {
+        if self.writers.abandoned.load(Ordering::SeqCst) {
+            // Locked otherwise only by a close, which clears it itself.
+            if let Ok(mut sink) = self.ws_sink.try_lock() {
+                *sink = None;
+            }
+        }
+    }
+}
 
 /// Make the current writer stale: a failed write it has yet to report is
 /// dropped instead of reported as `Error`.
-pub(crate) fn retire_writer(generation: &WriterGeneration) {
-    generation.fetch_add(1, Ordering::SeqCst);
+pub(crate) fn retire_writer(writers: &Writers) {
+    writers.generation.fetch_add(1, Ordering::SeqCst);
 }
 
 /// [`start_writer_with`] on an empty channel.
@@ -43,7 +73,7 @@ pub(crate) async fn start_writer(
     ws_sink: &Arc<Mutex<Option<WsSink>>>,
     write_tx: &Mutex<Option<tokio_mpsc::Sender<String>>>,
     writer_handle: &Mutex<Option<JoinHandle<()>>>,
-    generation: &WriterGeneration,
+    writers: &Arc<Writers>,
     stream: StreamSender,
     shutdown_requested: Option<&AtomicBool>,
 ) -> Option<(tokio_mpsc::Sender<String>, oneshot::Receiver<WriteFailure>)> {
@@ -51,7 +81,7 @@ pub(crate) async fn start_writer(
         let (tx, rx) = write_queue(0);
         (tx, rx, ())
     };
-    start_writer_with(sink, ws_sink, write_tx, writer_handle, generation, stream, shutdown_requested, queue)
+    start_writer_with(sink, ws_sink, write_tx, writer_handle, writers, stream, shutdown_requested, queue)
         .await
         .map(|(tx, write_failed, ())| (tx, write_failed))
 }
@@ -86,7 +116,7 @@ pub(crate) async fn start_writer_with<T>(
     ws_sink: &Arc<Mutex<Option<WsSink>>>,
     write_tx: &Mutex<Option<tokio_mpsc::Sender<String>>>,
     writer_handle: &Mutex<Option<JoinHandle<()>>>,
-    generation: &WriterGeneration,
+    writers: &Arc<Writers>,
     stream: StreamSender,
     shutdown_requested: Option<&AtomicBool>,
     queue: impl FnOnce() -> (tokio_mpsc::Sender<String>, tokio_mpsc::Receiver<String>, T),
@@ -106,17 +136,17 @@ pub(crate) async fn start_writer_with<T>(
 
     let (tx, rx, queued) = queue();
     let (write_failed_tx, write_failed_rx) = oneshot::channel();
-    let current = generation.fetch_add(1, Ordering::SeqCst) + 1;
-    *writer_handle = Some(tokio::spawn(run_writer_task(
-        rx,
-        Arc::clone(ws_sink),
-        stream,
-        write_failed_tx,
-        Arc::clone(generation),
-        current,
-    )));
+    let current = writers.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let task =
+        run_writer_task(rx, Arc::clone(ws_sink), stream, write_failed_tx, Arc::clone(writers), current);
+    *writer_handle = Some(tokio::spawn(holding(task, writers.running.subscribe())));
     *write_tx = Some(tx.clone());
     Some((tx, write_failed_rx, queued))
+}
+
+/// Run `task`, dropping `_held` only once `task` is gone, aborted or not.
+pub(crate) async fn holding(task: impl std::future::Future<Output = ()>, _held: watch::Receiver<()>) {
+    task.await;
 }
 
 /// Single-writer task body. Drains pre-serialized JSON strings from `rx`
@@ -133,9 +163,11 @@ async fn run_writer_task(
     ws_sink: Arc<Mutex<Option<WsSink>>>,
     stream: StreamSender,
     write_failed: oneshot::Sender<WriteFailure>,
-    generation: WriterGeneration,
+    writers: Arc<Writers>,
     current: u64,
 ) {
+    // Dropped after the guard of a write in progress.
+    let _release = ReleaseSink { ws_sink: Arc::clone(&ws_sink), writers: Arc::clone(&writers) };
     while let Some(text) = rx.recv().await {
         let mut sink_guard = ws_sink.lock().await;
         let Some(sink) = sink_guard.as_mut() else {
@@ -156,7 +188,7 @@ async fn run_writer_task(
                 // and the emit. No seam reproduces that deterministically,
                 // so this gate has no test of its own: it is covered by
                 // the `emit_unless_closed` tests only.
-                if generation.load(Ordering::SeqCst) == current {
+                if writers.generation.load(Ordering::SeqCst) == current {
                     stream.emit_unless_closed(ConnectionEvent::error_with_message(
                         &failure.error,
                         failure.message,

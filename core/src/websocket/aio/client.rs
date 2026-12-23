@@ -7,7 +7,7 @@ use crate::websocket::aio::reconnect::{
     queue_subscriptions, tls_connector_for, try_reconnect,
 };
 use crate::websocket::aio::writer::{
-    retire_writer, start_writer_with, write_queue, WriteFailure, WriterGeneration,
+    holding, retire_writer, start_writer_with, write_queue, WriteFailure, Writers,
 };
 use crate::websocket::aio::{read_state, write_state, SharedState, WsSink, WsStream};
 use crate::websocket::connect_gate::ConnectGate;
@@ -101,8 +101,8 @@ pub struct WebSocketClient {
     // Internal handles
     dispatch_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
     writer_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
-    /// Generation of the current writer; see [`WriterGeneration`].
-    writer_generation: WriterGeneration,
+    /// See [`Writers`].
+    writers: Arc<Writers>,
     /// Held for the duration of each `connect()`, so a concurrent one is
     /// refused rather than opening a second connection (#119).
     connect_gate: ConnectGate,
@@ -224,7 +224,7 @@ impl WebSocketClient {
             dispatching: watch::Sender::new(()),
             dispatch_handle: Arc::new(Mutex::new(None)),
             writer_handle: Arc::new(Mutex::new(None)),
-            writer_generation: Arc::default(),
+            writers: Arc::default(),
             connect_gate: ConnectGate::default(),
             handoff: Arc::default(),
             connecting: Mutex::new(()),
@@ -862,15 +862,16 @@ impl WebSocketClient {
     ///
     /// Within the drain window the client signals the dispatch loop to
     /// exit (so auto-reconnect does not re-establish the connection),
-    /// drops the writer-task sender so any in-flight queued frames flush,
-    /// sends a Close frame to the peer, and awaits the peer's Close
+    /// waits for everything queued to be written, then sends a Close frame to
+    /// the peer, and awaits the peer's Close
     /// acknowledgement (manifested as the dispatch task exiting). On
     /// timeout the dispatch and writer tasks are forcibly aborted and
     /// the connection is force-closed: frames not yet written are lost, and
     /// the Close frame may not have been sent. That is what happens when the
-    /// server has stopped reading (#458). A `subscribe()`, `unsubscribe()` or
-    /// `send()` still waiting for room in the outbound queue then returns
-    /// [`MarketDataError::ConnectionError`] (code 2001).
+    /// server has stopped reading (#458), or is too slow for what is queued.
+    /// A `subscribe()`, `unsubscribe()` or `send()` waiting for room in the
+    /// outbound queue is sent too if the server makes room before the timeout;
+    /// otherwise it returns [`MarketDataError::ConnectionError`] (code 2001).
     ///
     /// A `connect()` in progress is stopped: it closes the socket it opened,
     /// if any, and returns [`MarketDataError::ConnectionAborted`] (code
@@ -889,7 +890,10 @@ impl WebSocketClient {
     /// it completes, neither has happened yet: call this again, or drop the
     /// client. Do drop it, or poll it to its end: a future that was polled
     /// and then set aside may hold up every later close, `force_close()`
-    /// included.
+    /// included. The same goes for a `subscribe()`, `unsubscribe()` or
+    /// `send()` that waits for room in the outbound queue: set aside, it makes
+    /// this wait out its timeout. Dropped while it waits for the server, this
+    /// closes the socket, and what is still queued is not sent.
     ///
     /// # Errors
     ///
@@ -923,7 +927,8 @@ impl WebSocketClient {
     /// A zero timeout still sends the Close frame on a best-effort basis
     /// before forcibly aborting the background tasks, so this call is
     /// always safe to use as the only cleanup step. Sending it may take up
-    /// to 50 ms, however short the timeout.
+    /// to 50 ms, however short the timeout. With a timeout of 50 ms or less,
+    /// it does not wait for queued frames, which may then be lost.
     ///
     /// Of several of these calls made at once, the timeout that elapses
     /// first closes the connection for all of them, and they all return
@@ -956,17 +961,22 @@ impl WebSocketClient {
             *tx_guard = None;
         }
 
-        // 3. Send the Close frame. `sink.close()` flushes it and closes the
-        //    underlying transport's send half. Neither can happen while the
-        //    server is not reading, so this may use up the timeout.
+        // 3. Wait for the writer to have written it all: the Close frame
+        //    would otherwise go out as soon as the frame being written is
+        //    done, ahead of the queue (#478). Then send the Close frame.
+        //    `sink.close()` flushes it and closes the underlying transport's
+        //    send half. None of this can happen while the server is not
+        //    reading, so it may use up the timeout.
         let graceful = async {
+            let _stop = StopTasksOnDrop(self);
+            let drain = remaining().saturating_sub(MIN_CLOSE_TIMEOUT);
+            let _ = timeout(drain, self.writers.running.closed()).await;
             self.send_close_frame(remaining().max(MIN_CLOSE_TIMEOUT)).await;
 
             // 4. Wait for the dispatch task to exit naturally. Server's Close
             //    ack arrives via the dispatch loop, which then sees the
             //    shutdown flag and breaks out of the reconnect loop. The
             //    writer has nothing left to do after the Close frame.
-            let _stop = StopTasksOnDrop(self);
             let _ = timeout(remaining(), self.dispatching.closed()).await;
         };
         tokio::select! {
@@ -1125,7 +1135,7 @@ impl WebSocketClient {
 
         // The writer is aborted without waiting; a write it fails meanwhile
         // belongs to the connection being closed, not reported (#105).
-        retire_writer(&self.writer_generation);
+        retire_writer(&self.writers);
         {
             let mut tx_guard = self.write_tx.lock().await;
             *tx_guard = None;
@@ -1378,7 +1388,7 @@ impl WebSocketClient {
         self.stop_dispatch_task().await;
         // The old writer may still fail a write before `connect()` replaces
         // it; that failure belongs to the connection being dropped (#105).
-        retire_writer(&self.writer_generation);
+        retire_writer(&self.writers);
 
         // Reset reconnection manager for fresh attempt
         {
@@ -1486,7 +1496,7 @@ impl WebSocketClient {
         let ws_sink = Arc::clone(&self.ws_sink);
         let write_tx_slot = Arc::clone(&self.write_tx);
         let writer_handle = Arc::clone(&self.writer_handle);
-        let writer_generation = Arc::clone(&self.writer_generation);
+        let writers = Arc::clone(&self.writers);
         let subscriptions = Arc::clone(&self.subscriptions);
         let handoff = Arc::clone(&self.handoff);
         let shutdown_requested = Arc::clone(&self.shutdown_requested);
@@ -1518,7 +1528,7 @@ impl WebSocketClient {
                 // The connection is gone. Retire its writer while the
                 // receiver is still alive, so a write failing from here on
                 // is never reported as `Error` (#105).
-                retire_writer(&writer_generation);
+                retire_writer(&writers);
 
                 // Graceful-shutdown short-circuit: when `disconnect()` /
                 // `shutdown_with_timeout()` set the flag, the dispatch
@@ -1544,7 +1554,7 @@ impl WebSocketClient {
                     Arc::clone(&ws_sink),
                     Arc::clone(&write_tx_slot),
                     Arc::clone(&writer_handle),
-                    Arc::clone(&writer_generation),
+                    Arc::clone(&writers),
                     Arc::clone(&subscriptions),
                     Arc::clone(&handoff),
                     Arc::clone(&shutdown_requested),
@@ -1556,11 +1566,10 @@ impl WebSocketClient {
                 {
                     Some((ws_read, write_failed)) => {
                         // `disconnect()` may have set the flag after the new
-                        // writer was installed; it closes that connection, so
-                        // do not wait on it for the peer's Close ack.
-                        if shutdown_requested.load(std::sync::atomic::Ordering::SeqCst) {
-                            break;
-                        }
+                        // writer was installed. It then closes this
+                        // connection like any other, what was replayed on it
+                        // sent first; the dispatch loop reads the peer's
+                        // Close ack (#478).
                         current_ws_read = ws_read;
                         current_write_failed = write_failed;
                         // Installed, its replay queued: release the waiters.
@@ -1594,7 +1603,7 @@ impl WebSocketClient {
             &self.ws_sink,
             &self.write_tx,
             &self.writer_handle,
-            &self.writer_generation,
+            &self.writers,
             self.stream.clone(),
             None,
             queue,
@@ -1631,7 +1640,7 @@ impl Drop for WebSocketClient {
         self.shutdown_notify.notify_waiters();
         // As in `force_close()`: a write failing from here on belongs to the
         // connection being closed.
-        retire_writer(&self.writer_generation);
+        retire_writer(&self.writers);
         // Before the abort, which may end the task while it still reports.
         self.stream.client_dropped(&self.state, running);
         if let Some(task) = dispatch {
@@ -1648,13 +1657,15 @@ impl Drop for WebSocketClient {
 
 /// Stops the client's background tasks when dropped, so that a close given
 /// up by its caller while it waits for the server does not leave the socket
-/// open (#441).
+/// open (#441). What is still queued is then not sent.
 struct StopTasksOnDrop<'a>(&'a WebSocketClient);
 
 impl Drop for StopTasksOnDrop<'_> {
     fn drop(&mut self) {
         // The client keeps the write half, and with it the socket, however
-        // its tasks end. Nobody is writing: the Close frame was the last.
+        // its tasks end. A writer in the middle of a write has it locked, and
+        // clears it as it ends.
+        self.0.writers.abandoned.store(true, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut sink) = self.0.ws_sink.try_lock() {
             *sink = None;
         }
@@ -1666,11 +1677,6 @@ impl Drop for StopTasksOnDrop<'_> {
             }
         }
     }
-}
-
-/// Run `task`, dropping `_held` only once `task` is gone, aborted or not.
-async fn holding(task: impl std::future::Future<Output = ()>, _held: watch::Receiver<()>) {
-    task.await;
 }
 
 // `run_writer_task` is now in `aio::writer` (PR2 split).
@@ -3506,7 +3512,7 @@ mod disconnect_during_reconnect_tests {
         let (ws, _) = tokio_tungstenite::connect_async(&url).await.expect("connect");
         let (sink, _read) = ws.split();
         let current = client.write_tx.lock().await.clone().expect("writer");
-        let generation = client.writer_generation.load(Ordering::SeqCst);
+        let generation = client.writers.generation.load(Ordering::SeqCst);
 
         client.shutdown_requested.store(true, Ordering::SeqCst);
         let started = start_writer(
@@ -3514,7 +3520,7 @@ mod disconnect_during_reconnect_tests {
             &client.ws_sink,
             &client.write_tx,
             &client.writer_handle,
-            &client.writer_generation,
+            &client.writers,
             client.stream.clone(),
             Some(&client.shutdown_requested),
         )
@@ -3523,7 +3529,7 @@ mod disconnect_during_reconnect_tests {
         assert!(started.is_none());
         let slot = client.write_tx.lock().await.clone().expect("writer kept");
         assert!(slot.same_channel(&current), "writer replaced");
-        assert_eq!(client.writer_generation.load(Ordering::SeqCst), generation);
+        assert_eq!(client.writers.generation.load(Ordering::SeqCst), generation);
         assert!(!current.is_closed(), "current writer stopped");
         client.force_close().await.expect("force_close");
     }
