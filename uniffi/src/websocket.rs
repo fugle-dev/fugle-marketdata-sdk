@@ -1175,6 +1175,7 @@ impl WebSocketClient {
         let stopping = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
         let (release_authenticated, released) = std::sync::mpsc::channel();
+        let kept = KeptClient::default();
         let reader = spawn_stream_reader(
             self.id,
             core_ws.stream_receiver(),
@@ -1184,6 +1185,7 @@ impl WebSocketClient {
             Arc::clone(&self.callback_failures),
             Arc::clone(&self.last_disconnect),
             released,
+            kept.clone(),
         );
         {
             // A `disconnect()` from here on is for this connection: it has a
@@ -1201,7 +1203,7 @@ impl WebSocketClient {
         run_after_connected();
         #[cfg(feature = "cpp")]
         let (connection_ws, connection_reader) = (Arc::downgrade(&core_ws), reader.clone());
-        let connection = Connection { ws: core_ws, stopping, reader, delivered };
+        let connection = Connection { ws: core_ws, stopping, reader, delivered, kept };
 
         // Stored in one step, or given up in one step: a `disconnect()` that
         // ran during the handshake found no connection to close and asked for
@@ -1216,6 +1218,8 @@ impl WebSocketClient {
                     // Under the lock, so a `connect()` sees it with the
                     // connection.
                     connection.delivered.connect_succeeded();
+                    #[cfg(not(feature = "cpp"))]
+                    connection.kept.set(&connection.ws);
                     slot.current = Some(connection.clone());
                 }
                 // What a later `disconnect()` waits for, once the
@@ -1266,7 +1270,10 @@ impl WebSocketClient {
     /// Close `connection` and wait for its listener calls (#126); see
     /// [`wait_for`](Self::wait_for).
     async fn close(&self, connection: Connection, in_listener: bool) {
-        let Connection { ws, stopping, reader, .. } = connection;
+        let Connection { ws, stopping, reader, kept, .. } = connection;
+        // Also if this is cancelled below: without the final event the
+        // reader would keep the client, and the client the reader.
+        let _release = ReleaseKept(kept);
         // No messages are delivered once `disconnect()` has been called; the
         // connection's remaining events still are.
         stopping.store(true, Ordering::SeqCst);
@@ -1275,8 +1282,8 @@ impl WebSocketClient {
         // `ws.disconnect()` emits.
         let _ = ws.disconnect().await;
         // Mid-reconnect too, core emits a final `Disconnected { intent:
-        // Client, will_reconnect: false }` (#98), which ends the reader;
-        // dropping the client closes the stream, so it ends regardless.
+        // Client, will_reconnect: false }` (#98), which ends the stream and
+        // the reader.
         drop(ws);
 
         Self::wait_for(reader, in_listener).await;
@@ -1776,6 +1783,41 @@ type ReleaseAuthenticated = std::sync::mpsc::Sender<Infallible>;
 /// The stream reader's end of a [`ReleaseAuthenticated`].
 type AuthenticatedReleased = std::sync::mpsc::Receiver<Infallible>;
 
+/// The core client a stream reader keeps while its connection lasts, set
+/// once `connect()` has stored that connection; empty until then, so a
+/// `connect()` given up releases its client.
+///
+/// Dropping a core client closes its connection (#441). A C#, Go or Java
+/// client object the garbage collector took must not: its listener goes on
+/// receiving, as before. The reader ends, and lets go of the client, with
+/// the connection's final event: after `disconnect()`, a reconnect given up,
+/// or a close no reconnect follows. A `disconnect()` cancelled before that
+/// event lets go of it too. Freeing the object explicitly looks the same
+/// from here, so it does not close the connection either.
+///
+/// Never set in the C++ build: there the client object owns the runtime, and
+/// destroying it has always ended the connection.
+#[derive(Clone, Default)]
+struct KeptClient(Arc<std::sync::Mutex<Option<Arc<CoreWebSocketClient>>>>);
+
+impl KeptClient {
+    #[cfg(not(feature = "cpp"))]
+    fn set(&self, client: &Arc<CoreWebSocketClient>) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(client));
+    }
+}
+
+/// Empties a [`KeptClient`] when dropped.
+struct ReleaseKept(KeptClient);
+
+impl Drop for ReleaseKept {
+    fn drop(&mut self) {
+        let client = self.0 .0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        // Unlocked first: this may drop the client.
+        drop(client);
+    }
+}
+
 /// Spawn the thread that forwards core's stream to the listener.
 ///
 /// Messages are forwarded only while the connection that produced them is
@@ -1800,6 +1842,7 @@ fn spawn_stream_reader(
     callback_failures: CallbackFailures,
     last_disconnect: LastDisconnect,
     released: AuthenticatedReleased,
+    kept: KeptClient,
 ) -> Option<StreamReader> {
     let (running, finished) = tokio::sync::watch::channel(());
     std::thread::Builder::new()
@@ -1807,6 +1850,9 @@ fn spawn_stream_reader(
         .spawn(move || {
             // Dropped when the thread ends, however it ends.
             let _running = running;
+            // Dropped before it, so a `disconnect()` that waited for this
+            // thread leaves no client behind.
+            let _kept = ReleaseKept(kept);
             // Dropped before it: what that wakes may run on this thread and
             // is no listener method.
             let _serving = Serving::new(client_id);
@@ -1902,6 +1948,8 @@ struct Connection {
     reader: Option<StreamReader>,
     /// What the stream reader has handed the listener, for `connect()`.
     delivered: Delivered,
+    /// The core client its stream reader keeps.
+    kept: KeptClient,
 }
 
 /// What a `connect()` did.
@@ -4497,6 +4545,150 @@ mod tests {
         release.send(()).unwrap();
         assert!(!early, "disconnect() did not wait for the aborted connection's listener");
         done.recv_timeout(HOOK_LIMIT).expect("disconnect() returned");
+    }
+
+    /// The stored connection's core client, without keeping it.
+    fn core_client(client: &WebSocketClient) -> std::sync::Weak<CoreWebSocketClient> {
+        Arc::downgrade(&client.client().expect("connected"))
+    }
+
+    async fn wait_released(core: &std::sync::Weak<CoreWebSocketClient>, listener: &Arc<TestListener>) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while core.strong_count() > 0 || Arc::strong_count(listener) > 1 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "core clients: {}, listeners: {}",
+                core.strong_count(),
+                Arc::strong_count(listener)
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    /// A client object freed without `disconnect()` — by a garbage
+    /// collector, `Dispose()` or `Destroy()`, all one call here — leaves its
+    /// connection up: messages and an automatic reconnect go on. The core
+    /// client is released once that connection ends (#441).
+    #[cfg(not(feature = "cpp"))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_freed_client_keeps_its_connection_until_that_ends() {
+        let server = MockWsServer::start_with_capacity(2).await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), reconnect_every(3, 100));
+        client.connect_impl().await.expect("connect");
+        listener.wait_authenticated(1).await;
+        let core = core_client(&client);
+
+        drop(client);
+
+        let before = listener.message_count.load(Ordering::SeqCst);
+        server
+            .inject_frame_for(0, marketdata_core::models::streaming::StreamMessage::Pong { state: None })
+            .await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while listener.message_count.load(Ordering::SeqCst) <= before {
+            assert!(std::time::Instant::now() < deadline, "no message after the client was freed");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        server.drop_transport_for(0).await;
+        listener.wait_authenticated(2).await;
+        assert_eq!(core.strong_count(), 1, "only the stream reader keeps it");
+
+        server.close_for(1, 1000, "bye").await;
+        listener.wait_for("disconnected(false)").await;
+        wait_released(&core, &listener).await;
+    }
+
+    /// The same when the connection ends with the reconnect given up.
+    #[cfg(not(feature = "cpp"))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_freed_client_is_released_when_its_reconnect_is_given_up() {
+        let (_server, listener, client) = lost_connection(1, one_fast_reconnect()).await;
+        let core = core_client(&client);
+        drop(client);
+        listener.wait_for("reconnect_failed(1)").await;
+        wait_released(&core, &listener).await;
+    }
+
+    /// With the client object still there, nothing but the object itself
+    /// keeps the core client of a connection that ended, and `disconnect()`
+    /// leaves none (#441).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_ended_connection_keeps_no_core_client() {
+        // disconnect(): released when it returns.
+        let server = MockWsServer::start_with_capacity(1).await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        client.connect_impl().await.expect("connect");
+        let core = core_client(&client);
+        client.disconnect_impl().await;
+        assert_eq!(core.strong_count(), 0);
+        drop(client);
+        wait_released(&core, &listener).await;
+
+        // A reconnect given up.
+        let (_server, listener, client) = lost_connection(1, one_fast_reconnect()).await;
+        let core = core_client(&client);
+        listener.wait_for("reconnect_failed(1)").await;
+        until("the stream reader still keeps it", || core.strong_count() == 1);
+        drop(client);
+        wait_released(&core, &listener).await;
+
+        // A connect() that fails leaves no reader, so no client either.
+        let server = MockWsServer::start().await;
+        server.set_auth_response(serde_json::json!({
+            "event": "error",
+            "code": 1000,
+            "data": {"message": "Invalid token"}
+        }));
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        client.connect_impl().await.expect_err("rejected");
+        // The object's own reference and this one.
+        until("the stream reader is still running", || Arc::strong_count(&listener) == 2);
+        assert!(client.client().is_none());
+    }
+
+    /// A `disconnect()` cancelled while it waits for the server — Java's
+    /// `cancel()` drops the future — keeps no core client and no reader, and
+    /// the next `disconnect()` returns (#441).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_disconnect_releases_the_core_client() {
+        let server = MockWsServer::start().await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        client.connect_impl().await.expect("connect");
+        listener.wait_authenticated(1).await;
+        let core = core_client(&client);
+        // Polled once, then dropped.
+        let mut disconnecting = Box::pin(client.disconnect_impl());
+        std::future::poll_fn(|cx| {
+            assert!(std::future::Future::poll(disconnecting.as_mut(), cx).is_pending(), "did not wait for the server");
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(disconnecting);
+
+        until("the core client is still kept", || core.strong_count() == 0);
+        tokio::time::timeout(std::time::Duration::from_secs(5), client.disconnect_impl())
+            .await
+            .expect("the next disconnect() returns");
+        drop(client);
+        wait_released(&core, &listener).await;
+    }
+
+    /// Destroying a C++ client object ends its connection, as before.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn destroying_a_connect_sync_client_ends_its_connection() {
+        let server_rt = tokio::runtime::Runtime::new().unwrap();
+        let server = server_rt.block_on(MockWsServer::start());
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), None);
+        client.connect_sync().expect("connect");
+        let core = core_client(&client);
+        drop(client);
+        server_rt.block_on(wait_released(&core, &listener));
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -29,6 +29,42 @@ version number as every other package. C#, Go and C++ are offered from 3.0
 | 0.4.0 | [MIGRATION-0.4.md](MIGRATION-0.4.md) | reconnect default flip, graceful shutdown |
 | 0.3.0 | [MIGRATION-0.3.md](MIGRATION-0.3.md) | sync-default + `tokio-comp` feature |
 
+### Rust 0.9 to 3.0: a client's stream ends when the client is closed
+
+`stream()` and `stream_receiver()` used to stay open until the client was
+dropped. Now the stream ends once the client is closed for good and
+everything queued has been read, on the sync and the async client: after
+`disconnect()`, `shutdown_with_timeout()` or `force_close()`, a close no
+reconnect follows, or an automatic reconnect that gave up. It does not end
+when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
+
+- **A loop that reads the stream finishes by itself.** Breaking out of it on
+  the last `Disconnected` or `ReconnectFailed` still works, but is no longer
+  needed:
+
+  ```rust
+  let mut stream = client.stream();
+  let reader = tokio::spawn(async move {
+      while let Some(item) = stream.recv().await { /* ... */ }
+  });
+  // ...
+  client.disconnect().await?;
+  let _ = reader.await; // 0.9: never returned while `client` was alive
+  ```
+
+- **`None` / `Err` from the stream means "closed", not "dropped".** If your
+  code took it for an error, check for it after `disconnect()` too. To stream
+  again, create a new client: `connect()` on a closed one returns
+  `ClientClosed` (2010), as before.
+- **Keep the async client while you need its connection.** Dropping
+  `aio::WebSocketClient` now closes the connection at once and stops
+  reconnecting. Code that kept only the stream, and let the client go out of
+  scope, stops receiving. To close gracefully, call `disconnect()` before
+  dropping it.
+- **The sync `connect()` returns `ConnectionAborted` (2010)** when another
+  thread calls `disconnect()` or `force_close()` meanwhile. It could return
+  `Ok`.
+
 ---
 
 ## Migrating from the legacy `fugle-marketdata` SDKs

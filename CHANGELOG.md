@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MarketDataException` variants are unchanged
   ([name list](bindings/csharp/README.md#property-names-on-generated-types))
   ([#435](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/435)).
+- **Rust**: a client's stream now ends once the client is closed for good and
+  everything queued has been read: after `disconnect()`,
+  `shutdown_with_timeout()` or `force_close()`, a close no reconnect follows,
+  or an automatic reconnect that gave up. It used to stay open until the
+  client was dropped, so a loop reading it never finished. A failed
+  `connect()` or `reconnect()` and a reconnect in progress do not end it.
+  Both the sync and the async client; the other languages are unchanged
+  ([what to change](MIGRATION.md#rust-09-to-30-a-clients-stream-ends-when-the-client-is-closed))
+  ([#441](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/441)).
 
 ### Fixed
 
@@ -88,6 +97,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still hangs when a callback itself waits for the UI thread
   ([details](bindings/csharp/README.md#blocking-calls-on-a-ui-thread))
   ([#438](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/438)).
+- Rust (async `aio::WebSocketClient`): dropping the client now closes its
+  connection and stops reconnecting, inside or outside a runtime. It used to
+  go on in the background. No Close frame is sent; call `disconnect()` first
+  to close gracefully. `disconnect()` also closes the socket when the server
+  does not answer its Close, instead of leaving it open, and a `connect()`
+  racing the connection's final close can no longer open a connection on the
+  closed client
+  ([#441](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/441)).
+- Rust (sync `WebSocketClient`): a `connect()` during which another thread
+  calls `disconnect()` or `force_close()` returns `ConnectionAborted` (2010),
+  like the async client. It could return `Ok` and leave a closed client
+  reading `Connected`
+  ([#441](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/441)).
 
 ## [3.0.0] - Unreleased
 

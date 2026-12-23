@@ -159,10 +159,9 @@ struct State {
     /// The current connection's `Disconnected` has been reported (#41).
     disconnect_claimed: bool,
     /// The client's close has been reported: a `Disconnected` with
-    /// `will_reconnect: false` or a `ReconnectFailed` is queued, and nothing
-    /// reconnects until a connection authenticates again (#98). The reconnect
-    /// loop (#145) and a failing connection (#159) report only while it is
-    /// unset.
+    /// `will_reconnect: false` or a `ReconnectFailed` is queued (#98), or the
+    /// client was dropped. Never unset: nothing is queued from then on (#145,
+    /// #159), and the stream ends once what was queued has been read (#441).
     close_reported: bool,
     /// When the reconnect loop authenticated the current connection; `None`
     /// once a caller's `connect()` has authenticated one since.
@@ -180,6 +179,13 @@ struct State {
     /// handle) would make the public receivers `!RefUnwindSafe`.
     messages_dropped: DropCounter,
     events_dropped: DropCounter,
+}
+
+impl State {
+    /// Nothing will be queued any more: the stream ends once it is empty.
+    fn ended(&self) -> bool {
+        self.close_reported || self.senders == 0
+    }
 }
 
 struct Shared {
@@ -313,8 +319,8 @@ impl Disconnect {
 }
 
 /// Producer end, shared by everything that reports on a client. Cloneable;
-/// the stream reports closed once every clone is dropped and the remaining
-/// items have been read.
+/// the stream reports closed once the client's close has been reported, or
+/// every clone is dropped, and the remaining items have been read.
 pub(crate) struct StreamSender {
     shared: Arc<Shared>,
 }
@@ -346,12 +352,11 @@ impl Drop for StreamSender {
 
 impl StreamSender {
     /// Queue `event`, or drop it (counted in `events_dropped`) if the event
-    /// allowance is full and it is not [`always_queued`].
+    /// allowance is full and it is not [`always_queued`]. Nothing is queued
+    /// after the client's close.
+    #[cfg_attr(not(feature = "tokio-comp"), allow(dead_code))]
     pub(crate) fn emit(&self, event: ConnectionEvent) {
-        let mut state = self.shared.lock();
-        let mut outcome = Outcome::default();
-        self.push_event(&mut state, event, &mut outcome);
-        self.finish(state, outcome);
+        self.emit_unless_closed(event);
     }
 
     /// Queue a message of the open connection. Outside a connection's window
@@ -389,6 +394,9 @@ impl StreamSender {
     /// came before are no longer accepted.
     pub(crate) fn start_connection(&self) {
         let mut state = self.shared.lock();
+        if state.close_reported {
+            return;
+        }
         state.open = false;
         state.messages_dropped.reset();
         state.drop_reports.reset();
@@ -412,6 +420,9 @@ impl StreamSender {
     /// (#226, #242). Either way that close is used up.
     pub(crate) fn caller_connecting(&self) {
         let mut state = self.shared.lock();
+        if state.close_reported {
+            return;
+        }
         let conflict = state.conflict.clone();
         let mut record = conflict.lock();
         let Some((elapsed, closed_at)) = record.closed.take() else {
@@ -433,13 +444,13 @@ impl StreamSender {
     }
 
     /// Report the connection authenticated: queue `Authenticated`, then the
-    /// frames the handshake read, and start accepting its messages.
-    pub(crate) fn authenticated(&self, data: serde_json::Value, frames: Vec<WebSocketMessage>) {
-        let mut state = self.shared.lock();
-        let mut outcome = Outcome::default();
-        state.reconnected_at = None;
-        self.open_connection(&mut state, data, frames, &mut outcome);
-        self.finish(state, outcome);
+    /// frames the handshake read, and start accepting its messages. `false`
+    /// if the client's close has been reported, and nothing was changed.
+    pub(crate) fn authenticated(&self, data: serde_json::Value, frames: Vec<WebSocketMessage>) -> bool {
+        self.unless_closed(|state, outcome| {
+            state.reconnected_at = None;
+            self.open_connection(state, data, frames, outcome);
+        })
     }
 
     fn open_connection(
@@ -450,7 +461,6 @@ impl StreamSender {
         outcome: &mut Outcome,
     ) {
         state.disconnect_claimed = false;
-        state.close_reported = false;
         state.open = true;
         let frame = auth_frame(&frames);
         self.push_event(state, ConnectionEvent::Authenticated { data, frame }, outcome);
@@ -461,45 +471,31 @@ impl StreamSender {
     }
 
     /// Report the credentials rejected: queue `Unauthenticated`, then the
-    /// frames the handshake read. The connection never opens.
+    /// frames the handshake read. The connection never opens. `false` if the
+    /// client's close has been reported, and nothing was queued (#145).
     pub(crate) fn unauthenticated(
         &self,
         message: String,
         data: serde_json::Value,
         frames: Vec<WebSocketMessage>,
-    ) {
-        let mut state = self.shared.lock();
-        let mut outcome = Outcome::default();
-        self.push_rejection(&mut state, message, data, frames, &mut outcome);
-        self.finish(state, outcome);
+    ) -> bool {
+        self.unless_closed(|state, outcome| {
+            let frame = auth_frame(&frames);
+            self.push_event(state, ConnectionEvent::Unauthenticated { message, data, frame }, outcome);
+            let now = Instant::now();
+            for frame in frames {
+                self.push_message_locked(state, frame, now, outcome);
+            }
+        })
     }
 
-    fn push_rejection(
-        &self,
-        state: &mut State,
-        message: String,
-        data: serde_json::Value,
-        frames: Vec<WebSocketMessage>,
-        outcome: &mut Outcome,
-    ) {
-        let frame = auth_frame(&frames);
-        self.push_event(state, ConnectionEvent::Unauthenticated { message, data, frame }, outcome);
-        let now = Instant::now();
-        for frame in frames {
-            self.push_message_locked(state, frame, now, outcome);
-        }
-    }
-
-    /// Report a step of the reconnect loop: set `connection` to `next` and
-    /// queue `event`, unless the client's close has been reported (#145).
-    /// `false` means it has: nothing was changed and the loop must stop, so
-    /// the final event stays final and its `Closed` state is kept.
-    ///
-    /// Only the reconnect loop reports through this: a `connect()` the caller
-    /// starts is never held back (a reported close leaves the client
-    /// `Closed`, which refuses `connect()` anyway). Same lock order as
+    /// Report a step of connecting, by the reconnect loop or the sync
+    /// client's `connect()`: set `connection` to `next` and queue `event`,
+    /// unless the client's close has been reported (#145). `false` means it
+    /// has: nothing was changed and the caller must stop, so the final event
+    /// stays final and its `Closed` state is kept. Same lock order as
     /// [`connection_lost`](Self::connection_lost).
-    pub(crate) fn reconnect_step(
+    pub(crate) fn connect_step(
         &self,
         connection: &RwLock<ConnectionState>,
         next: ConnectionState,
@@ -538,19 +534,6 @@ impl StreamSender {
                 ConnectionState::Connected;
             state.reconnected_at = Some(Instant::now());
             self.open_connection(state, data, frames, outcome);
-        })
-    }
-
-    /// [`unauthenticated`](Self::unauthenticated) for the reconnect loop,
-    /// unless the client's close has been reported (#145).
-    pub(crate) fn reconnect_rejected(
-        &self,
-        message: String,
-        data: serde_json::Value,
-        frames: Vec<WebSocketMessage>,
-    ) -> bool {
-        self.unless_closed(|state, outcome| {
-            self.push_rejection(state, message, data, frames, outcome);
         })
     }
 
@@ -638,8 +621,9 @@ impl StreamSender {
             // instead of reporting a failure of the same connection. Every
             // other report leaves them equal: `client_closed` sets both,
             // `reconnect_failed` sets `close_reported` after that
-            // `Disconnected` took the claim, and `open_connection` clears
-            // both. Were the claim taken anyway, `event` would be queued and
+            // `Disconnected` took the claim, and `open_connection`, which
+            // clears the claim, runs only while `close_reported` is unset.
+            // Were the claim taken anyway, `event` would be queued and
             // the `Disconnected` skipped, as before #159: not after a final
             // event, since that would have set `close_reported`.
             let disconnect = Disconnect {
@@ -735,6 +719,53 @@ impl StreamSender {
         let mut outcome = Outcome::default();
         self.push_event(&mut state, ConnectionEvent::ReconnectFailed { attempts }, &mut outcome);
         self.finish(state, outcome);
+    }
+
+    /// End the stream of a client that is being dropped: nothing is queued
+    /// from here on, and it ends once what was queued has been read (#441).
+    /// No `Disconnected` is added, as the sync client adds none when dropped.
+    ///
+    /// `connection` is set to `Closed` like `force_close()` does, unless it
+    /// is already or no connection was up or being reconnected: a client
+    /// whose `connect()` failed stays `Disconnected`, and one whose
+    /// `connect()` was cancelled becomes it. `running` is whether the client
+    /// had a dispatch task, or was being closed; that task changes neither
+    /// the state nor the stream afterwards. Same lock order as
+    /// [`connection_lost`](Self::connection_lost).
+    #[cfg(feature = "tokio-comp")]
+    pub(crate) fn client_dropped(&self, connection: &RwLock<ConnectionState>, running: bool) {
+        let mut state = self.shared.lock();
+        {
+            // Writers only assign, so a poisoned lock holds a whole value.
+            let mut current = connection.write().unwrap_or_else(PoisonError::into_inner);
+            match *current {
+                ConnectionState::Closed { .. } => {}
+                ConnectionState::Disconnected
+                | ConnectionState::Connecting
+                | ConnectionState::Authenticating
+                    if !running =>
+                {
+                    *current = ConnectionState::Disconnected;
+                }
+                _ => {
+                    *current = ConnectionState::Closed {
+                        code: Some(1006),
+                        reason: "Client dropped".to_string(),
+                        intent: DisconnectIntent::Client,
+                    };
+                }
+            }
+        }
+        state.close_reported = true;
+        // A connection lost at this moment reports nothing more either.
+        state.disconnect_claimed = true;
+        state.open = false;
+        let waker = state.waker.take();
+        drop(state);
+        self.shared.available.notify_all();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     /// Under `state`: claim the connection's `Disconnected`, set
@@ -974,7 +1005,7 @@ impl QueueReceiver {
         let mut state = self.shared.lock();
         match Self::pop(&mut state) {
             Some(item) => Ok(item),
-            None if state.senders == 0 => Err(TryRecvError::Disconnected),
+            None if state.ended() => Err(TryRecvError::Disconnected),
             None => Err(TryRecvError::Empty),
         }
     }
@@ -986,7 +1017,7 @@ impl QueueReceiver {
             if let Some(item) = Self::pop(&mut state) {
                 return Some(item);
             }
-            if state.senders == 0 {
+            if state.ended() {
                 return None;
             }
             state = self
@@ -1005,7 +1036,7 @@ impl QueueReceiver {
             if let Some(item) = Self::pop(&mut state) {
                 return Ok(item);
             }
-            if state.senders == 0 {
+            if state.ended() {
                 return Err(RecvTimeoutError::Disconnected);
             }
             let now = Instant::now();
@@ -1028,7 +1059,7 @@ impl QueueReceiver {
         if let Some(item) = Self::pop(&mut state) {
             return Poll::Ready(Some(item));
         }
-        if state.senders == 0 {
+        if state.ended() {
             return Poll::Ready(None);
         }
         match &state.waker {
@@ -1147,6 +1178,7 @@ mod tests {
         assert_eq!(drain(&f.rx).last(), Some(&format!("{:?}", closed(Some(4001)))));
 
         // Reconnecting next: not connected, not closed either.
+        let f = fixture(8, 8);
         let connection = RwLock::new(ConnectionState::Connected);
         open(&f.tx);
         f.tx.connection_lost(&connection, None, "lost".into(), DisconnectIntent::Network, true);
@@ -1253,17 +1285,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_client_warns_on_its_next_connect() {
-        let f = fixture(8, 8);
-        let connection = RwLock::new(ConnectionState::Connected);
-        reconnected(&f, &connection);
-        f.tx.client_closed(&connection, 1000, "Normal closure".into());
-        drain(&f.rx);
-        f.tx.caller_connecting();
-        assert!(drain(&f.rx).iter().any(|i| is_conflict_warning(i)));
-    }
-
-    #[test]
     fn closing_soon_after_a_reconnect_without_a_connect_does_not_warn() {
         let f = fixture(8, 8);
         let connection = RwLock::new(ConnectionState::Connected);
@@ -1353,10 +1374,9 @@ mod tests {
         // Warned already by another client: this close is recorded, and the
         // connect() after it takes it without a warning.
         f.tx.reconnect_conflict_handle().lock().warned = true;
-        f.tx.client_closed(&connection, 1000, "Normal closure".into());
-        drain(&f.rx);
-        f.tx.caller_connecting();
-        assert!(drain(&f.rx).is_empty());
+        let next = fixture(8, 8);
+        let (_, connecting) = close_then_connect(&f, &next, &connection);
+        assert!(connecting.is_empty(), "{connecting:?}");
         assert!(f.tx.reconnect_conflict_handle().lock().closed.is_none());
     }
 
@@ -1479,17 +1499,17 @@ mod tests {
     }
 
     /// Every step the reconnect loop reports; `true` if all were reported.
-    fn reconnect_steps(tx: &StreamSender, connection: &RwLock<ConnectionState>) -> Vec<bool> {
+    fn connect_steps(tx: &StreamSender, connection: &RwLock<ConnectionState>) -> Vec<bool> {
         vec![
-            tx.reconnect_step(
+            tx.connect_step(
                 connection,
                 ConnectionState::Reconnecting { attempt: 1 },
                 Some(ConnectionEvent::Reconnecting { attempt: 1 }),
             ),
-            tx.reconnect_step(connection, ConnectionState::Connecting, Some(ConnectionEvent::Connecting {})),
-            tx.reconnect_step(connection, ConnectionState::Disconnected, None),
+            tx.connect_step(connection, ConnectionState::Connecting, Some(ConnectionEvent::Connecting {})),
+            tx.connect_step(connection, ConnectionState::Disconnected, None),
             tx.emit_unless_closed(ConnectionEvent::Connected {}),
-            tx.reconnect_rejected("nope".into(), serde_json::Value::Null, vec![message(1)]),
+            tx.unauthenticated("nope".into(), serde_json::Value::Null, vec![message(1)]),
             tx.reconnect_authenticated(connection, serde_json::Value::Null, vec![message(2)]),
         ]
     }
@@ -1510,7 +1530,7 @@ mod tests {
             let closed_state = connection.read().unwrap().clone();
             let before = drain(&f.rx);
 
-            assert_eq!(reconnect_steps(&f.tx, &connection), vec![false; 6]);
+            assert_eq!(connect_steps(&f.tx, &connection), vec![false; 6]);
             assert!(drain(&f.rx).is_empty(), "nothing follows {before:?}");
             assert_eq!(*connection.read().unwrap(), closed_state);
             // Not reopened: messages are still refused.
@@ -1595,7 +1615,7 @@ mod tests {
         f.tx.connection_lost(&connection, None, "lost".into(), DisconnectIntent::Network, true);
         drain(&f.rx);
 
-        assert_eq!(reconnect_steps(&f.tx, &connection), vec![true; 6]);
+        assert_eq!(connect_steps(&f.tx, &connection), vec![true; 6]);
         assert_eq!(*connection.read().unwrap(), ConnectionState::Connected);
         assert_eq!(
             drain(&f.rx),
@@ -1611,21 +1631,108 @@ mod tests {
         );
     }
 
+    /// Nothing opens a stream again, whichever call reports it (#441).
     #[test]
-    fn a_new_connection_lets_the_reconnect_loop_report_again() {
+    fn nothing_is_queued_after_the_close() {
         let f = fixture(16, 16);
         open(&f.tx);
+        f.tx.push_message(message(0));
         let connection = RwLock::new(ConnectionState::Connected);
         f.tx.client_closed(&connection, 1000, "Normal closure".into());
-        // A `connect()` reports through the unconditional calls.
+        let closed = connection.read().unwrap().clone();
+
+        f.tx.caller_connecting();
+        f.tx.emit(ConnectionEvent::Connecting);
+        f.tx.start_connection();
+        assert!(!f.tx.authenticated(serde_json::Value::Null, vec![message(1)]));
+        f.tx.push_message(message(2));
+        assert!(!f.tx.unauthenticated("no".into(), serde_json::Value::Null, vec![message(3)]));
+        assert!(!f.tx.connect_step(&connection, ConnectionState::Connected, None));
+        f.tx.client_closed(&connection, 1006, "Force closed".into());
+        f.tx.reconnect_failed(&connection, None, 1, "gave up".into(), DisconnectIntent::Network);
+
+        let items = drain(&f.rx);
+        assert_eq!(items.len(), 3, "{items:?}");
+        assert!(items[2].starts_with("Disconnected"), "{items:?}");
+        assert_eq!(*connection.read().unwrap(), closed);
+    }
+
+    /// The stream ends once the final event is read, while senders are left;
+    /// a consumer already waiting is woken (#441).
+    #[test]
+    fn the_stream_ends_after_the_final_event() {
+        let final_events: [fn(&StreamSender, &RwLock<ConnectionState>); 3] = [
+            |tx, state| tx.client_closed(state, 1000, "Normal closure".into()),
+            |tx, state| tx.connection_lost(state, None, "lost".into(), DisconnectIntent::Network, false),
+            |tx, state| tx.reconnect_failed(state, None, 1, "gave up".into(), DisconnectIntent::Network),
+        ];
+        for report in final_events {
+            let f = fixture(8, 8);
+            open(&f.tx);
+            drain(&f.rx);
+            let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
+            let task = Waker::from(Arc::clone(&waker));
+            let mut cx = Context::from_waker(&task);
+            assert!(f.rx.poll_recv(&mut cx).is_pending());
+
+            report(&f.tx, &RwLock::new(ConnectionState::Connected));
+
+            assert_eq!(waker.0.load(Ordering::SeqCst), 1);
+            assert!(matches!(f.rx.poll_recv(&mut cx), Poll::Ready(Some(_))));
+            assert!(matches!(f.rx.poll_recv(&mut cx), Poll::Ready(None)));
+            assert!(f.rx.recv().is_none());
+            assert_eq!(f.rx.try_recv().err(), Some(TryRecvError::Disconnected));
+            assert_eq!(
+                f.rx.recv_timeout(Duration::from_secs(5)).err(),
+                Some(RecvTimeoutError::Disconnected)
+            );
+        }
+    }
+
+    /// A dropped client's stream keeps what was queued, adds nothing, and
+    /// wakes a waiting consumer although nothing is queued (#441).
+    #[cfg(feature = "tokio-comp")]
+    #[test]
+    fn dropping_the_client_ends_the_stream_without_an_event() {
+        let f = fixture(8, 8);
         open(&f.tx);
         drain(&f.rx);
+        let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        let task = Waker::from(Arc::clone(&waker));
+        assert!(f.rx.poll_recv(&mut Context::from_waker(&task)).is_pending());
+        let connection = RwLock::new(ConnectionState::Connected);
+        f.tx.client_dropped(&connection, true);
+        assert_eq!(waker.0.load(Ordering::SeqCst), 1);
+        assert_eq!(*connection.read().unwrap(), client_close(1006, "Client dropped"));
+        assert!(f.rx.recv().is_none());
+
+        let f = fixture(8, 8);
+        open(&f.tx);
+        drain(&f.rx);
+        f.tx.push_message(message(0));
+        let connection = RwLock::new(ConnectionState::Connected);
+        f.tx.client_dropped(&connection, true);
+        // The dispatch task was about to report the connection lost.
+        f.tx.push_message(message(1));
         f.tx.connection_lost(&connection, None, "lost".into(), DisconnectIntent::Network, true);
-        assert!(f.tx.reconnect_step(
-            &connection,
-            ConnectionState::Reconnecting { attempt: 1 },
-            Some(ConnectionEvent::Reconnecting { attempt: 1 }),
-        ));
+        assert_eq!(drain(&f.rx), strings(&["m0"]));
+        assert_eq!(*connection.read().unwrap(), client_close(1006, "Client dropped"));
+
+        // Without a dispatch task: no connection was up, unless the state
+        // says so.
+        let closed = client_close(1000, "Normal closure");
+        let dropped = client_close(1006, "Client dropped");
+        for (state, after) in [
+            (ConnectionState::Disconnected, ConnectionState::Disconnected),
+            (ConnectionState::Authenticating, ConnectionState::Disconnected),
+            (ConnectionState::Connected, dropped.clone()),
+            (ConnectionState::Reconnecting { attempt: 1 }, dropped),
+            (closed.clone(), closed),
+        ] {
+            let connection = RwLock::new(state);
+            fixture(8, 8).tx.client_dropped(&connection, false);
+            assert_eq!(*connection.read().unwrap(), after);
+        }
     }
 
     #[test]
@@ -1642,7 +1749,7 @@ mod tests {
                 let connection = Arc::clone(&connection);
                 thread::spawn(move || {
                     for _ in 0..500 {
-                        if !reconnect_steps(&tx, &connection).iter().all(|&ok| ok) {
+                        if !connect_steps(&tx, &connection).iter().all(|&ok| ok) {
                             break;
                         }
                     }
@@ -2138,10 +2245,6 @@ mod tests {
             "{items:?}"
         );
         assert_counts_match(&f);
-        // Read down to nothing, the allowance is free again.
-        f.tx.emit(ConnectionEvent::Connecting);
-        assert_eq!(drain(&f.rx), strings(&["Connecting"]));
-        assert_eq!(f.events_dropped.load(), 2);
     }
 
     /// With the events over their allowance, a `MessagesDropped` that would
@@ -2164,7 +2267,7 @@ mod tests {
     }
 
     #[test]
-    fn closes_only_when_every_sender_is_gone_and_items_are_read() {
+    fn without_a_final_event_it_ends_when_every_sender_is_gone() {
         let f = fixture(8, 8);
         let tx2 = f.tx.clone();
         f.tx.emit(ConnectionEvent::Connecting);

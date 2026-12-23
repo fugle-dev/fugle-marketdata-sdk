@@ -60,7 +60,7 @@ impl std::fmt::Debug for MessagesDroppedHandle {
     }
 }
 
-/// Error for a receiver whose client is gone and whose stream is drained.
+/// Error for a receiver whose stream has ended and is drained.
 fn closed() -> MarketDataError {
     MarketDataError::ConnectionError {
         msg: "Stream closed".to_string(),
@@ -71,8 +71,9 @@ fn closed() -> MarketDataError {
 /// client.
 ///
 /// Thread-safe: callers can share it across threads, and each item goes to
-/// exactly one of them. The stream closes once the client has been dropped
-/// and every queued item has been read.
+/// exactly one of them. The stream closes once the client is closed for good
+/// or dropped, and every queued item has been read; see
+/// [`connection_event`](crate::websocket::connection_event), guarantee 8.
 pub struct StreamReceiver {
     rx: QueueReceiver,
 }
@@ -119,8 +120,9 @@ impl StreamReceiver {
 ///
 /// Offers [`recv`](Self::recv), [`try_recv`](Self::try_recv) and
 /// [`poll_recv`](Self::poll_recv). With the `tokio-comp` feature it is also a
-/// `futures::Stream`. It ends once the client has been dropped and every
-/// queued item has been read.
+/// `futures::Stream`. It ends once the client is closed for good or dropped,
+/// and every queued item has been read; see
+/// [`connection_event`](crate::websocket::connection_event), guarantee 8.
 pub struct ConnectionStream {
     rx: QueueReceiver,
 }

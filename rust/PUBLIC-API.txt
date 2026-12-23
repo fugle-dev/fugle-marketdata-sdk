@@ -1041,6 +1041,8 @@ pub async fn fugle_marketdata::aio::WebSocketClient::wait_connected(&self) -> co
 pub fn fugle_marketdata::aio::WebSocketClient::with_full_config(fugle_marketdata::ConnectionConfig, fugle_marketdata::ReconnectionConfig, fugle_marketdata::HealthCheckConfig) -> Self
 pub fn fugle_marketdata::aio::WebSocketClient::with_health_check_config(fugle_marketdata::ConnectionConfig, fugle_marketdata::HealthCheckConfig) -> Self
 pub fn fugle_marketdata::aio::WebSocketClient::with_reconnection_config(fugle_marketdata::ConnectionConfig, fugle_marketdata::ReconnectionConfig) -> Self
+impl core::ops::drop::Drop for fugle_marketdata::aio::WebSocketClient
+pub fn fugle_marketdata::aio::WebSocketClient::drop(&mut self)
 impl !core::marker::Freeze for fugle_marketdata::aio::WebSocketClient
 impl core::marker::Send for fugle_marketdata::aio::WebSocketClient
 impl core::marker::Sync for fugle_marketdata::aio::WebSocketClient

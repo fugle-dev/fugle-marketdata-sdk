@@ -140,6 +140,14 @@
 //! 7. [`ConnectionEvent`] and [`StreamItem`](crate::websocket::StreamItem)
 //!    are `#[non_exhaustive]`: matches need a `_` arm, and a new diagnostic
 //!    variant may be added in a minor release.
+//! 8. The stream ends once the client cannot connect again and every queued
+//!    item has been read (#441). That is after the final event of guarantee
+//!    3 — `Disconnected` with `will_reconnect == false`, or
+//!    `ReconnectFailed` — and the state is then `Closed`: `connect()` and
+//!    `reconnect()` fail with `ClientClosed` (2010), and streaming again
+//!    takes a new client. It also ends when the client is dropped, without a
+//!    `Disconnected` for that. A `connect()` or `reconnect()` that failed,
+//!    a `reconnect()` in progress and an automatic reconnect do not end it.
 
 use std::time::Duration;
 

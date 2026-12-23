@@ -224,8 +224,9 @@ impl WebSocketClient {
     ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
-    /// validation, or peer-initiated failures, and code 2011 while already
-    /// connected, connecting or reconnecting.
+    /// validation, or peer-initiated failures, code 2011 while already
+    /// connected, connecting or reconnecting, and `ConnectionAborted` (2010)
+    /// if `disconnect()` or `force_close()` is called meanwhile.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.sync.connect", skip(self))
@@ -260,9 +261,7 @@ impl WebSocketClient {
             return Err(MarketDataError::AlreadyConnected);
         }
 
-        self.set_state(ConnectionState::Connecting);
-        self.shared.stream.emit(ConnectionEvent::Connecting {
-        });
+        self.connect_step(ConnectionState::Connecting, Some(ConnectionEvent::Connecting {}))?;
 
         let mut ws = match do_blocking_connect(
             &self.shared.config,
@@ -275,28 +274,24 @@ impl WebSocketClient {
                 return Err(MarketDataError::ConnectionAborted)
             }
             Err(e) => {
-                self.set_state(ConnectionState::Disconnected);
-                self.shared.stream.emit(ConnectionEvent::error(&e));
+                self.connect_step(ConnectionState::Disconnected, Some(ConnectionEvent::error(&e)))?;
                 return Err(e);
             }
         };
         crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws connected");
-        self.shared.stream.emit(ConnectionEvent::Connected {
-        });
+        self.connect_step(ConnectionState::Authenticating, Some(ConnectionEvent::Connected {}))?;
 
-        self.set_state(ConnectionState::Authenticating);
         let (data, frames) = match do_auth_handshake(&mut ws, auth, &self.shared.config, &self.shared.stream) {
             AuthHandshake::Authenticated { data, frames } => (data, frames),
             AuthHandshake::Rejected { message, data, frames } => {
-                self.set_state(ConnectionState::Disconnected);
+                self.connect_step(ConnectionState::Disconnected, None)?;
                 // Server-rejected credentials are reported only as
                 // Unauthenticated, never as a generic Error.
                 self.shared.stream.unauthenticated(message.clone(), data, frames);
                 return Err(MarketDataError::AuthError { msg: message, http: None });
             }
             AuthHandshake::Failed(e) => {
-                self.set_state(ConnectionState::Disconnected);
-                self.shared.stream.emit(ConnectionEvent::error(&e));
+                self.connect_step(ConnectionState::Disconnected, Some(ConnectionEvent::error(&e)))?;
                 return Err(e);
             }
         };
@@ -314,13 +309,21 @@ impl WebSocketClient {
                 mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + frames.len());
             let failures = queue_subscriptions(frames, &write_tx);
             *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
-            self.set_state(ConnectionState::Connected);
+            // A client closed meanwhile is not reopened: its stream has
+            // ended (#441). Dropping `ws` closes the socket.
+            if let Err(e) = self.connect_step(ConnectionState::Connected, None) {
+                *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
+                return Err(e);
+            }
             (write_rx, failures)
         };
         crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
         // Before the supervisor reads anything; a new connection may report
         // its own close.
-        self.shared.stream.authenticated(data, frames);
+        if !self.shared.stream.authenticated(data, frames) {
+            *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
+            return Err(MarketDataError::ConnectionAborted);
+        }
         // After `Authenticated`, as on a reconnect (#174).
         let replayed = report_resubscribe_failures(&self.shared.stream, failures);
 
@@ -344,6 +347,7 @@ impl WebSocketClient {
         // marked running did not wait for it (#426).
         if self.shared.closing.load(Ordering::SeqCst) {
             self.watch_supervisor(Instant::now());
+            return Err(MarketDataError::ConnectionAborted);
         }
 
         Ok(replayed)
@@ -399,6 +403,10 @@ impl WebSocketClient {
     ///
     /// A call made while another is stopping the client waits for the same
     /// supervisor, up to its own `timeout_dur`.
+    ///
+    /// The stream ends after this, once what was queued has been read, and
+    /// the client cannot connect again. A `connect()` in progress returns
+    /// `ConnectionAborted`.
     ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
@@ -899,9 +907,21 @@ impl WebSocketClient {
         }
     }
 
-    fn set_state(&self, new_state: ConnectionState) {
-        let mut st = self.shared.state.write().expect("state lock poisoned");
-        *st = new_state;
+    /// Report a step of a `connect()`: set the state to `next` and queue
+    /// `event`. `ConnectionAborted` once `disconnect()` or `force_close()`
+    /// has been called: nothing follows the final event they report, and
+    /// the state they leave is kept (#441).
+    fn connect_step(
+        &self,
+        next: ConnectionState,
+        event: Option<ConnectionEvent>,
+    ) -> Result<(), MarketDataError> {
+        if self.shared.closing.load(Ordering::SeqCst)
+            || !self.shared.stream.connect_step(&self.shared.state, next, event)
+        {
+            return Err(MarketDataError::ConnectionAborted);
+        }
+        Ok(())
     }
 }
 

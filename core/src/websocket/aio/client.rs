@@ -57,7 +57,7 @@ pub struct WebSocketClient {
     /// the dispatch loop.
     latency: Arc<LatencyWaiters>,
     /// The client's ordered stream of messages and events. The client keeps
-    /// a sender so the stream stays open until the client is dropped; the
+    /// a sender so the stream stays open until it is closed for good; the
     /// dispatch, writer and reconnect tasks report through clones. The
     /// receiver is taken by either `stream()` or `stream_receiver()` — see
     /// method docs.
@@ -401,7 +401,8 @@ impl WebSocketClient {
     ///
     /// Needs no tokio runtime: it may be called from any thread, before or
     /// after [`connect`]. The receiver reports a closed stream once the
-    /// client has been dropped and every queued item has been read.
+    /// client is closed for good or dropped, and every queued item has been
+    /// read.
     ///
     /// Event types:
     /// - `Connecting` - Connection attempt started
@@ -468,7 +469,8 @@ impl WebSocketClient {
     ///
     /// Returns a [`ConnectionStream`]: `.recv().await`, `try_recv()`, or use
     /// it as a `futures::Stream`. See [`stream_receiver`] for what it
-    /// carries.
+    /// carries. It ends once the client is closed for good or dropped, and
+    /// every queued item has been read.
     ///
     /// **Mutually exclusive with [`stream_receiver`]**: takes ownership of
     /// the stream; can only be called once per client and panics if
@@ -582,6 +584,12 @@ impl WebSocketClient {
             self.waiters.claim_released.reached().await;
             join?;
             return self.wait_connected().await.map(Ok);
+        }
+        // The connection of that one, or a reconnect waited on, may have
+        // closed the client for good since the check above: its stream has
+        // ended, and would deliver nothing of a new connection (#441).
+        if self.is_closed().await {
+            return Err(MarketDataError::ClientClosed);
         }
         // No dispatch task, so no reconnect under way or left to report.
         self.waiters.fresh_connect();
@@ -848,6 +856,11 @@ impl WebSocketClient {
     /// this client was already disconnected, no further `Disconnected` is
     /// emitted, and a `Closed` state recorded with that report is kept.
     ///
+    /// The stream ends after it, once what was queued has been read, and the
+    /// client cannot connect again. If the returned future is dropped before
+    /// it completes, neither has happened yet: call this again, or drop the
+    /// client.
+    ///
     /// # Errors
     ///
     /// Returns the error surfaced by the close-frame send if it failed.
@@ -915,7 +928,7 @@ impl WebSocketClient {
         .await;
 
         // 5. Force-abort background tasks if drain budget elapsed. Messages
-        //    already queued stay readable until the client is dropped.
+        //    already queued stay readable.
         if drained.is_err() {
             self.abort_background_tasks().await;
         }
@@ -988,16 +1001,22 @@ impl WebSocketClient {
         }
     }
 
-    /// Wait for both background tasks to exit naturally.
+    /// Wait for both background tasks to exit naturally. One still running
+    /// when this is dropped, on the drain timeout or with the caller's
+    /// future, is aborted: its handle is no longer in the slot for
+    /// [`abort_background_tasks`](Self::abort_background_tasks) to find, and
+    /// it would keep the socket open (#441).
     async fn await_background_tasks(&self) {
         // Drain writer first — it exits as soon as `write_tx` was dropped.
         if let Some(h) = self.writer_handle.lock().await.take() {
+            let _abort = AbortOnDrop(h.abort_handle());
             let _ = h.await;
         }
         // Then dispatch — relies on either the server sending Close (so
         // dispatch_messages returns) or the read end seeing EOF after
         // sink.close().
         if let Some(h) = self.dispatch_handle.lock().await.take() {
+            let _abort = AbortOnDrop(h.abort_handle());
             let _ = h.await;
         }
     }
@@ -1049,7 +1068,7 @@ impl WebSocketClient {
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     pub async fn force_close(&self) -> Result<(), MarketDataError> {
-        // Messages already queued stay readable until the client is dropped.
+        // Messages already queued stay readable.
 
         // A closed client stays closed: a `connect()` in progress gives up
         // its connection instead of installing it (#121).
@@ -1433,7 +1452,10 @@ impl WebSocketClient {
         let waiters = Arc::clone(&self.waiters);
         let credentials = Arc::clone(&self.credentials);
 
-        let handle = tokio::spawn(async move {
+        // Taken first, so nothing awaits once the task is spawned: a caller
+        // dropped here cannot lose its handle.
+        let mut dispatch_handle = self.dispatch_handle.lock().await;
+        *dispatch_handle = Some(tokio::spawn(async move {
             // Dispatch → reconnect → dispatch loop (avoids recursive async which breaks Send)
             let mut current_ws_read = ws_read;
             let mut current_write_failed = write_failed;
@@ -1511,10 +1533,7 @@ impl WebSocketClient {
             }
             // The state is final for this task; waiters read it (#230).
             waiters.reconnect_finished();
-        });
-
-        let mut dispatch_handle_guard = self.dispatch_handle.lock().await;
-        *dispatch_handle_guard = Some(handle);
+        }));
     }
 
     /// Internal: Install `sink` and spawn the writer task that drains the
@@ -1547,6 +1566,49 @@ impl WebSocketClient {
     async fn enqueue_write(&self, json: String) -> Result<(), MarketDataError> {
         let sender = { self.write_tx.lock().await.clone() };
         send_on(sender, json).await
+    }
+}
+
+/// Closes the connection at once, like [`force_close`](WebSocketClient::force_close):
+/// no Close frame is sent, frames not yet written are lost, and nothing
+/// reconnects. The stream ends once what was queued has been read; no
+/// `Disconnected` is added to it (#441). To close gracefully, call
+/// [`disconnect`](WebSocketClient::disconnect) first.
+///
+/// Needs no tokio runtime. The socket is closed by the runtime `connect()`
+/// ran on, as soon as it runs or shuts down.
+impl Drop for WebSocketClient {
+    fn drop(&mut self) {
+        // Nothing else locks this one while the client is being dropped.
+        let dispatch = self.dispatch_handle.try_lock().ok().and_then(|mut slot| slot.take());
+        // Read before the task is told to stop, which may end it at once. A
+        // `disconnect()` cancelled earlier has told it already.
+        let running = self.stopping() || dispatch.as_ref().is_some_and(|task| !task.is_finished());
+        self.shutdown_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.shutdown_notify.notify_waiters();
+        // As in `force_close()`: a write failing from here on belongs to the
+        // connection being closed.
+        retire_writer(&self.writer_generation);
+        // Before the abort, which may end the task while it still reports.
+        self.stream.client_dropped(&self.state, running);
+        if let Some(task) = dispatch {
+            task.abort();
+        }
+        // Locked only by a reconnect replacing the writer this instant. It
+        // either sees the flag above, or its writer ends when the dispatch
+        // task and this client have dropped the channel's sender.
+        if let Some(task) = self.writer_handle.try_lock().ok().and_then(|mut slot| slot.take()) {
+            task.abort();
+        }
+    }
+}
+
+/// Aborts a task when dropped; nothing happens to one that has ended.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -1648,6 +1710,51 @@ mod tests {
             assert!(matches!(err, MarketDataError::ConfigError(_)), "{err:?}");
             assert_eq!(client.state_async().await, ConnectionState::Disconnected);
         }
+    }
+
+    /// A `connect()` held up while another one connected and the server then
+    /// closed the client for good: it must not open a connection whose
+    /// messages the ended stream would not deliver (#441).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_does_not_reopen_a_client_closed_meanwhile() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = ConnectionConfig::new(
+            format!("ws://{}", listener.local_addr().unwrap()),
+            AuthRequest::with_api_key("test-key"),
+        );
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                let _ = ws.next().await; // auth
+                let authenticated = r#"{"event":"authenticated"}"#;
+                let _ = ws
+                    .send(tokio_tungstenite::tungstenite::Message::Text(authenticated.into()))
+                    .await;
+                let _ = ws.close(None).await;
+                while let Some(Ok(_)) = ws.next().await {}
+            }
+        });
+        let client = Arc::new(WebSocketClient::with_reconnection_config(
+            config,
+            ReconnectionConfig::disabled(),
+        ));
+        let (reached, resume) = client.waiters.before_claim.arm();
+        let held = tokio::spawn({
+            let client = Arc::clone(&client);
+            async move { client.connect().await }
+        });
+        reached.await.expect("held");
+        client.connect().await.expect("connect");
+        while !client.is_closed().await || client.dispatch_task_running().await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let closed = client.state();
+
+        resume.send(()).expect("resume");
+        let result = held.await.expect("task");
+
+        assert!(matches!(result, Err(MarketDataError::ClientClosed)), "{result:?}");
+        assert_eq!(client.state(), closed);
     }
 
     #[tokio::test]

@@ -166,19 +166,30 @@ use fugle_marketdata::{AuthRequest, Channel, StreamItem, websocket::{ConnectionC
 # async fn run() -> Result<(), fugle_marketdata::MarketDataError> {
 let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key("..."));
 let client = WebSocketClient::new(config);
+let mut stream = client.stream();
+let reader = tokio::spawn(async move {
+    // Ends after `disconnect()`, or once no reconnect follows.
+    while let Some(item) = stream.recv().await {
+        if let StreamItem::Message(msg) = item {
+            if msg.is_data() { /* ... */ }
+        }
+    }
+});
+
 client.connect().await?;
 client.subscribe(StockSubscription::new(Channel::Trades, "2330")).await?;
 
-let mut stream = client.stream();
-while let Some(item) = stream.recv().await {
-    if let StreamItem::Message(msg) = item {
-        if msg.is_data() { /* ... */ }
-    }
-}
+tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+
 client.disconnect().await?;
+let _ = reader.await; // everything queued has been read
 # Ok(())
 # }
 ```
+
+Keep the client for as long as you want the connection: dropping it closes
+the connection at once, without a Close frame. Call `disconnect()` first to
+close it gracefully.
 
 ### Connection events
 
@@ -229,6 +240,22 @@ while let Ok(item) = stream.receive() {
 `HeartbeatTimeout` and `Error` are diagnostic: a heartbeat timeout or
 transport error is always followed by `Disconnected`, which is the event to
 act on.
+
+The stream ends by itself once the client is closed for good and everything
+queued has been read, so the `break`s above are optional. The same holds for
+the sync and the async client:
+
+| What happened | Does the stream end? |
+|---|---|
+| `disconnect()`, `shutdown_with_timeout()` or `force_close()` | Yes, after `Disconnected` |
+| The connection closed and no reconnect follows | Yes, after `Disconnected` with `will_reconnect: false` |
+| Automatic reconnect gave up | Yes, after `ReconnectFailed` |
+| The client was dropped | Yes, with no event for it |
+| `connect()` or `reconnect()` failed, or credentials were rejected there | No, you can try again |
+| `reconnect()` or an automatic reconnect is in progress | No |
+
+A client whose stream has ended this way cannot connect again: `connect()`
+and `reconnect()` return `ClientClosed` (2010). Create a new client instead.
 
 The async client lives under `fugle_marketdata::aio::` and is only available
 when the `tokio-comp` feature is enabled. Upgrading from 0.2: see
