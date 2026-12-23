@@ -459,7 +459,8 @@ impl WebSocketClient {
     /// Unlike [`disconnect`](Self::disconnect), queued writes are discarded
     /// and no Close frame is sent: the socket is shut down at once, a write
     /// the server is not reading included, like the async client's
-    /// `force_close`.
+    /// `force_close`. A `connect()` or `reconnect()` still waiting for the
+    /// server to authenticate it keeps its socket until that wait ends.
     ///
     /// Like [`disconnect`](Self::disconnect), emits
     /// [`ConnectionEvent::Disconnected`] only if this connection has not
@@ -480,6 +481,10 @@ impl WebSocketClient {
         self.shared.shutdown_socket();
         // Drop the join handle without joining — supervisor will exit on its own.
         drop(self.take_supervisor());
+        // Should that one shutdown have missed a blocked write.
+        if self.shared.supervisor_running() {
+            self.watch_supervisor(Instant::now());
+        }
 
         self.shared
             .stream

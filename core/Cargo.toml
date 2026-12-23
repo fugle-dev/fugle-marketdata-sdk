@@ -90,7 +90,7 @@ tracing = { version = "0.1", optional = true }
 metrics = { version = "0.24", optional = true }
 
 # `CancelIoEx`, to end a socket write blocked in another thread. Already in the
-# graph via `tokio`, so this adds no new crate.
+# graph via `tokio` and `schannel`, so this adds no new crate.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO"] }
 

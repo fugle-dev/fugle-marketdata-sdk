@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `disconnect()` once 5 seconds pass without a whole frame written. Dropping
   such a client returns too, as do two of these calls made at once.
   `reconnect()`, `disconnect()` and dropping the client also no longer wait out
-  the delay before the next automatic reconnect, or its unanswered
-  authentication
+  the delay before the next automatic reconnect, nor more than 5 seconds for
+  its unanswered authentication
   ([#426](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/426)).
 
 ## [3.0.0] - Unreleased
