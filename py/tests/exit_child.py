@@ -13,6 +13,83 @@ PY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHILD_TIMEOUT_S = 30
 
 
+# Python code a child runs first, so that Ctrl+C reaches it as SIGINT: the tests
+# may run where it is ignored, which a child inherits.
+HEED_CTRL_C = """
+import signal, sys
+signal.signal(signal.SIGINT, signal.default_int_handler)
+if sys.platform == "win32":
+    import ctypes
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+"""
+
+# For a child that is to get a Ctrl+C of its own: on Windows that goes to every
+# process of a console, so it gets one, without a window.
+OWN_CONSOLE = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+
+# Joins the console of the process argv[1] and presses Ctrl+C there for every
+# line it reads.
+_KEYBOARD = """
+import ctypes, sys, time
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+def check(ok):
+    if not ok:
+        raise ctypes.WinError(ctypes.get_last_error())
+kernel32.FreeConsole()
+deadline = time.monotonic() + 10
+while not kernel32.AttachConsole(int(sys.argv[1])):  # it may still be starting
+    if time.monotonic() > deadline:
+        check(False)
+    time.sleep(0.01)
+check(kernel32.SetConsoleCtrlHandler(None, True))  # not for this process
+print("ready", flush=True)
+for _ in sys.stdin:
+    check(kernel32.GenerateConsoleCtrlEvent(0, 0))
+    print("pressed", flush=True)
+"""
+
+
+class Keyboard:
+    """Presses Ctrl+C for ``proc``, started with ``**OWN_CONSOLE``: SIGINT, and
+    on Windows the console event that the key causes."""
+
+    def __init__(self, proc):
+        self._proc = proc
+        self._helper = None
+        if sys.platform == "win32":
+            self._helper = subprocess.Popen(
+                [sys.executable, "-c", _KEYBOARD, str(proc.pid)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                **OWN_CONSOLE,
+            )
+            try:
+                self._expect("ready")
+            except BaseException:
+                proc.kill()
+                self.close()
+                raise
+
+    def _expect(self, word):
+        line = self._helper.stdout.readline().strip()
+        assert line == word, f"no Ctrl+C could be sent: {line!r}"
+
+    def ctrl_c(self):
+        if self._helper is None:
+            self._proc.send_signal(signal.SIGINT)
+            return
+        self._helper.stdin.write("\n")
+        self._helper.stdin.flush()
+        self._expect("pressed")
+
+    def close(self):
+        if self._helper is not None:
+            self._helper.stdin.close()
+            self._helper.wait()
+            self._helper.stdout.close()
+
+
 def press_ctrl_c(proc):
     """Ctrl+C until the child exits. One is not always enough, with or without
     the SDK: CPython can miss it if it arrives just as the main thread starts to

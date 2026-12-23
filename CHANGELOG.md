@@ -29,6 +29,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Async` methods report it through the future
   ([#506](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/506)).
 
+### Fixed
+
+- **Python**: when a signal handler forks during a blocking WebSocket
+  `connect()` and returns, that call now always raises `ConnectionError` in the
+  child process, which can then connect itself or exit. If the connection had
+  just been made or had just failed, it used to return as if connected, with a
+  thread that kept the child from exiting, or to raise `PanicException`. The
+  parent process is unaffected
+  ([#510](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/510)).
+- **Python**: when a WebSocket `connect()` has failed, calling `disconnect()`
+  now always lets you `connect()` again at once, also in the `unauthenticated`
+  or `error` callback of that attempt, or from another thread while the callback
+  runs. It used to raise `Already connected` (code 2011) now and then. Once the
+  new `connect()` begins, the failed one raises without waiting for the callback
+  to end. Without the `disconnect()`, the new one still raises 2011
+  ([#480](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/480)).
+
 ### Documentation
 
 - **Java**: fixed the examples that did not compile in the README,
@@ -40,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list named `tryPoll()` and `getSubscriptions()`, which are `poll()` and
   `querySubscriptions()`. `./gradlew javadoc` no longer fails
   ([#505](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/505)).
+- **Python**: Ctrl+C during a blocking REST call or WebSocket `connect()` is
+  now tested on Windows too; it needed no change
+  ([#510](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/510)).
 
 ### Internal
 

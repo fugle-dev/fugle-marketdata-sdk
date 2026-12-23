@@ -4,7 +4,7 @@
 It used to take effect only once the server had answered or the attempt had
 timed out, whose error was raised first.
 
-The client runs in a child process, which is what gets the SIGINT. The server
+The client runs in a child process, which is what gets the Ctrl+C. The server
 runs here, so that what is still open is read from its side, while the child
 is alive.
 """
@@ -20,7 +20,14 @@ import time
 
 import pytest
 
-from tests.exit_child import CHILD_TIMEOUT_S, PY_DIR, assert_clean
+from tests.exit_child import (
+    CHILD_TIMEOUT_S,
+    HEED_CTRL_C,
+    OWN_CONSOLE,
+    PY_DIR,
+    Keyboard,
+    assert_clean,
+)
 from tests.ws_loopback import (
     PANIC_ENV,
     SILENT_API_KEY,
@@ -28,10 +35,12 @@ from tests.ws_loopback import (
     is_debug_build,
 )
 
-pytestmark = [
-    pytest.mark.skipif(sys.platform == "win32", reason="no SIGINT to a child"),
-    pytest.mark.timeout(120, method="thread"),
-]
+pytestmark = pytest.mark.timeout(120, method="thread")
+
+needs_fork = pytest.mark.skipif(sys.platform == "win32", reason="no fork")
+
+# How a program that Ctrl+C ended exits; on Windows, STATUS_CONTROL_C_EXIT.
+INTERRUPTED_EXIT = 0xC000013A if sys.platform == "win32" else -signal.SIGINT
 
 PRODUCTS = ["stock", "futopt"]
 HOWS = ["connect", "with"]
@@ -42,10 +51,8 @@ PROMPT_S = 5
 AUTH_TIMEOUT_MS = 15000
 
 # `check()` lets the test look at the server while the child is alive.
-CLIENT = textwrap.dedent("""
+CLIENT = HEED_CTRL_C + textwrap.dedent("""
     import os, signal, subprocess, sys, threading, time
-    # The tests may run where SIGINT is ignored, which a child inherits.
-    signal.signal(signal.SIGINT, signal.default_int_handler)
     from fugle_marketdata import MarketDataError, ReconnectConfig, WebSocketClient
     url, product, how, key = sys.argv[1:5]
 
@@ -84,6 +91,8 @@ CLIENT = textwrap.dedent("""
         # Of the process, not only those Python knows.
         if sys.platform == "linux":
             return len(os.listdir("/proc/self/task"))
+        if sys.platform == "win32":
+            return 0  # not counted: Windows adds threads of its own
         out = subprocess.run(["ps", "-M", "-p", str(os.getpid())], stdout=subprocess.PIPE)
         return len(out.stdout.splitlines()) - 1
 
@@ -119,10 +128,12 @@ class Child:
             stdout=subprocess.PIPE,
             stderr=self._stderr,
             text=True,
+            **OWN_CONSOLE,
         )
         # Ends a read should the child be stuck.
         self._watchdog = threading.Timer(CHILD_TIMEOUT_S * 2, self.proc.kill)
         self._watchdog.start()
+        self._keyboard = Keyboard(self.proc)
 
     def __enter__(self):
         return self
@@ -132,6 +143,7 @@ class Child:
         if self.proc.poll() is None:
             self.proc.kill()
         self.proc.wait()
+        self._keyboard.close()
         self.proc.stdin.close()
         self.proc.stdout.close()
         self._stderr.close()
@@ -149,7 +161,10 @@ class Child:
     def interrupt(self):
         """Ctrl+C, once the client surely waits."""
         time.sleep(0.2)
-        self.proc.send_signal(signal.SIGINT)
+        self.ctrl_c()
+
+    def ctrl_c(self):
+        self._keyboard.ctrl_c()
         self._interrupted = time.monotonic()
 
     def prompt_line(self):
@@ -268,10 +283,15 @@ def test_ctrl_c_while_the_connection_opens(product, how):
 @pytest.mark.parametrize("how", HOWS)
 def test_connects_right_after_ctrl_c(server, product, how):
     script = CLIENT + textwrap.dedent("""
-        ws.on("disconnect", lambda *_: say("disconnect"))
+        called = threading.Event()
+        def disconnected(*_):
+            say("disconnect")
+            called.set()
+        ws.on("disconnect", disconnected)
         say(attempt(ws))
         client.set_credentials(api_key="good")
         ws.connect()
+        called.wait(10)  # or it may be removed before it has run
         ws.off("disconnect")
         check("connected", ws.is_connected())
         ws.disconnect()
@@ -293,7 +313,7 @@ def test_ctrl_c_uncaught_ends_the_program(server, how):
     with Child(CLIENT + "enter(ws)\n", server.url, how=how) as child:
         wait_until(lambda: server.auth_data, "auth")
         child.interrupt()
-        child.finish(allowed=(-signal.SIGINT,))
+        child.finish(allowed=(INTERRUPTED_EXIT,))
         assert time.monotonic() - child._interrupted < PROMPT_S
 
 
@@ -311,13 +331,14 @@ def test_ctrl_c_as_the_connect_succeeds(server, debug_env, site, how):
     with Child(script, server.url, how=how, key="good", env=debug_env(site)) as child:
         wait_until(lambda: server.auth_data, "auth")
         time.sleep(0.05)
-        child.proc.send_signal(signal.SIGINT)
+        child.ctrl_c()
         assert child.line() == "KeyboardInterrupt False True"
         wait_closed(server)
         child.go_on()
         assert child.finish() == ["threads back True"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no setitimer")
 @pytest.mark.parametrize("how", HOWS)
 def test_ctrl_c_at_any_moment_leaves_no_connection(server, how):
     """Either the call returned, connected, or it raised and nothing is left."""
@@ -476,7 +497,7 @@ def test_handler_that_disconnects(server, request, site):
     with Child(script, server.url, key="good" if site else SILENT_API_KEY, env=env) as child:
         wait_until(lambda: server.auth_data, "auth")
         time.sleep(0.05 if site else 0.2)
-        child.proc.send_signal(signal.SIGINT)
+        child.ctrl_c()
         assert child.line() == "disconnected"
         assert child.line() == "WebSocketError 2010 False True"
         wait_closed(server)
@@ -546,6 +567,7 @@ def test_a_connect_on_another_thread_is_not_interrupted(server):
         assert child.finish() == ["TimeoutError"]
 
 
+@needs_fork
 @pytest.mark.parametrize("raises", [False, True], ids=["returns", "raises"])
 def test_handler_that_forks(server, raises):
     """The child process has none of the threads that connect: its call raises,
@@ -582,6 +604,7 @@ def test_handler_that_forks(server, raises):
     ]
 
 
+@needs_fork
 @pytest.mark.parametrize("raises", [False, True], ids=["returns", "raises"])
 @pytest.mark.parametrize("stage", ["auth", "callback"])
 def test_handler_that_forks_and_connects_in_the_child(server, stage, raises):

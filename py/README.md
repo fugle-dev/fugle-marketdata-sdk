@@ -440,7 +440,7 @@ under `asyncio.run()` raises nothing but cancels the main task, which takes
 effect at its next `await`: a blocking call made there first runs to its end,
 unless Ctrl+C is pressed again.
 
-Ctrl+C during a blocking call is tested on macOS and Linux, not yet on Windows.
+Ctrl+C during a blocking call is tested on macOS, Linux and Windows.
 
 The program may exit with `_async` calls still pending. Once it is exiting,
 these never complete:
@@ -656,8 +656,29 @@ call goes on. A handler that wants to connect the same client again has to call
 `disconnect()` first: the interrupted `connect()` is still in progress, so
 another one raises `WebSocketError` with code 2011.
 
+A handler that forks and returns leaves the parent's `connect()` alone. In the
+child, that call raises `ConnectionError`: to stream there, call `connect()`
+again.
+
+The callbacks for a failed attempt, such as `unauthenticated`, run before
+`connect()` raises. To connect again in one of them, or from another thread
+while one runs, call `disconnect()` first, or `connect()` raises
+`WebSocketError` with code 2011. The failed call then raises once the new one
+begins, without waiting for the callback to end. When you connect again this
+way:
+
+- Catch that exception on the thread that called `connect()`, and keep the
+  program running until the new connection is up: if the main thread ends
+  first, so does the program.
+- Ctrl+C at the failed call raises `KeyboardInterrupt`, but does not close the
+  connection the callback is making or has made. Call `disconnect()` to stop
+  that one.
+- Do not wait in the callback for a thread that calls `disconnect()`,
+  `connect()` and then `disconnect()` again: the last call waits for the
+  callback to end, so neither goes on.
+
 As for REST, only a call on the main thread is interrupted, and this is tested
-on macOS and Linux, not yet on Windows. From Python 3.11 on, the first Ctrl+C
+on macOS, Linux and Windows. From Python 3.11 on, the first Ctrl+C
 does not interrupt a blocking `connect()` called under `asyncio.run()`, as
 [for REST](#restclient): use `connect_async()` or `async with` there.
 
