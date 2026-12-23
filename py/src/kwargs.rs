@@ -28,7 +28,7 @@ use std::convert::Infallible;
 use marketdata_core::rest::params::{EndpointSpec, ParamSpec};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDate, PyDateTime, PyDict};
 
 /// The value of a boolean REST query parameter: a Python `bool`, or the
 /// string `"true"` / `"false"` in any case. Nothing else is coerced — `1`,
@@ -60,6 +60,43 @@ impl<'a, 'py> FromPyObject<'a, 'py> for BoolParam {
         // pyo3's wording stays first.
         Ok(Self(Err(format!(
             "{}; expected True, False, 'true' or 'false' (any case)",
+            err.value(value.py())
+        ))))
+    }
+}
+
+/// The value of a date REST query parameter: a string, sent as given, or a
+/// Python `datetime.date`, sent as `YYYY-MM-DD` (#489).
+///
+/// A `datetime.datetime` is a `date` to Python, but is refused: its time
+/// would be dropped without a word, and its date depends on the time zone.
+///
+/// As with [`BoolParam`], [`Kwargs::take_date`] raises the reason kept here.
+pub struct DateParam(Result<String, String>);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for DateParam {
+    /// Only what `isoformat()` of a `date` subclass raises.
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        let err = match value.extract::<String>() {
+            Ok(text) => return Ok(Self(Ok(text))),
+            Err(err) => err,
+        };
+        // First: it is an instance of `date` too.
+        if value.is_instance_of::<PyDateTime>() {
+            return Ok(Self(Err(
+                "a datetime.datetime is not accepted, since its time would be dropped; \
+                 pass its date, value.date(), or a 'YYYY-MM-DD' string"
+                    .to_string(),
+            )));
+        }
+        if value.is_instance_of::<PyDate>() {
+            return Ok(Self(Ok(value.call_method0("isoformat")?.extract()?)));
+        }
+        // pyo3's wording stays first.
+        Ok(Self(Err(format!(
+            "{}; expected a 'YYYY-MM-DD' string or a datetime.date",
             err.value(value.py())
         ))))
     }
@@ -169,6 +206,21 @@ impl<'py> Kwargs<'py> {
     /// Merge into a typed `Option<String>` argument.
     pub fn take_string(&mut self, canonical: &str, typed: Option<String>) -> PyResult<Option<String>> {
         self.take(canonical, typed)
+    }
+
+    /// Merge into a typed date argument.
+    pub fn take_date(&mut self, canonical: &str, typed: Option<DateParam>) -> PyResult<Option<String>> {
+        let typed = self.check_date(py_name(self.param(canonical)), typed)?;
+        let Some(given) = self.given.remove(canonical) else { return Ok(typed) };
+        self.no_conflict(canonical, typed.is_some(), &given.key)?;
+        self.check_date(&given.key, extract::<Option<DateParam>>(&given.value)?)
+    }
+
+    /// [`Self::check_bool`] for a [`DateParam`].
+    fn check_date(&self, key: &str, value: Option<DateParam>) -> PyResult<Option<String>> {
+        value.map(|DateParam(date)| date).transpose().map_err(|reason| {
+            PyTypeError::new_err(format!("{}() argument '{key}': {reason}", self.method))
+        })
     }
 
     /// Merge into a typed `Option<T>` argument. A value of the wrong type

@@ -2,6 +2,7 @@
 
 Fugle Market Data SDK - Python bindings with full type annotations.
 """
+from datetime import date as _date
 from typing import Any, Awaitable, Callable, Coroutine, Generic, Literal, Mapping, Optional, List, Union, overload
 
 # TypeVar with a default (PEP 696); type checkers resolve this import in a
@@ -20,6 +21,11 @@ _Yielded = TypeVar("_Yielded", dict[str, Any], str, default=dict[str, Any])
 # A boolean REST query parameter: the strings are accepted in any case at
 # runtime, for code that passed them to the 2.x SDK.
 _BoolParam = Union[bool, Literal["true", "false"]]
+
+# A REST date parameter: a string is sent as given, a date as YYYY-MM-DD.
+# A `datetime.datetime` raises `TypeError` at runtime, which a type checker
+# does not report: it is a subclass of `date`. Pass its `.date()`.
+_DateParam = Union[str, _date]
 
 __version__: str
 
@@ -604,8 +610,8 @@ class StockHistoricalClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
@@ -615,8 +621,8 @@ class StockHistoricalClient:
 
         Args:
             symbol: Stock symbol (e.g., "2330" for TSMC)
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            from_date: Start date (YYYY-MM-DD, or a datetime.date)
+            to_date: End date (YYYY-MM-DD, or a datetime.date)
             timeframe: Timeframe ("D", "W", "M", "1", "5", "10", "15", "30", "60")
             fields: Optional field selection
             sort: Sort order ("asc" or "desc")
@@ -666,8 +672,8 @@ class StockHistoricalClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
         fields: Optional[str] = None,
         sort: Optional[str] = None,
@@ -822,8 +828,8 @@ class StockTechnicalClient:
         symbol: str,
         period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get Simple Moving Average (SMA) data.
@@ -831,8 +837,8 @@ class StockTechnicalClient:
         Args:
             symbol: Stock symbol (e.g., "2330" for TSMC)
             period: Moving average period
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            from_date: Start date (YYYY-MM-DD, or a datetime.date)
+            to_date: End date (YYYY-MM-DD, or a datetime.date)
             timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
 
         Returns:
@@ -848,8 +854,8 @@ class StockTechnicalClient:
         symbol: str,
         period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get Relative Strength Index (RSI) data.
@@ -857,8 +863,8 @@ class StockTechnicalClient:
         Args:
             symbol: Stock symbol (e.g., "2330" for TSMC)
             period: RSI period (default 14)
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            from_date: Start date (YYYY-MM-DD, or a datetime.date)
+            to_date: End date (YYYY-MM-DD, or a datetime.date)
             timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
 
         Returns:
@@ -876,8 +882,8 @@ class StockTechnicalClient:
         k_period: Optional[int] = None,
         d_period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get KDJ (Stochastic Oscillator) data.
@@ -887,8 +893,8 @@ class StockTechnicalClient:
             r_period: RSV period (e.g., 9)
             k_period: K smoothing period (e.g., 3)
             d_period: D smoothing period (e.g., 3)
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            from_date: Start date (YYYY-MM-DD, or a datetime.date)
+            to_date: End date (YYYY-MM-DD, or a datetime.date)
             timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
 
         Returns:
@@ -906,8 +912,8 @@ class StockTechnicalClient:
         slow: Optional[int] = None,
         signal: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get MACD (Moving Average Convergence Divergence) data.
@@ -917,8 +923,8 @@ class StockTechnicalClient:
             fast: Fast EMA period (default 12)
             slow: Slow EMA period (default 26)
             signal: Signal line period (default 9)
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            from_date: Start date (YYYY-MM-DD, or a datetime.date)
+            to_date: End date (YYYY-MM-DD, or a datetime.date)
             timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
 
         Returns:
@@ -934,8 +940,8 @@ class StockTechnicalClient:
         symbol: str,
         period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get Bollinger Bands (BB) data.
@@ -943,8 +949,8 @@ class StockTechnicalClient:
         Args:
             symbol: Stock symbol (e.g., "2330" for TSMC)
             period: Moving average period (default 20)
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            from_date: Start date (YYYY-MM-DD, or a datetime.date)
+            to_date: End date (YYYY-MM-DD, or a datetime.date)
             timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
 
         Returns:
@@ -962,8 +968,8 @@ class StockTechnicalClient:
         symbol: str,
         period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `sma()`."""
@@ -974,8 +980,8 @@ class StockTechnicalClient:
         symbol: str,
         period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `rsi()`."""
@@ -988,8 +994,8 @@ class StockTechnicalClient:
         k_period: Optional[int] = None,
         d_period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `kdj()`."""
@@ -1002,8 +1008,8 @@ class StockTechnicalClient:
         slow: Optional[int] = None,
         signal: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `macd()`."""
@@ -1014,8 +1020,8 @@ class StockTechnicalClient:
         symbol: str,
         period: Optional[int] = None,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `bb()`."""
@@ -1038,18 +1044,18 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get the constituents an ETF held over a date range.
 
         Args:
             symbol: ETF symbol (e.g. "0050")
-            from_date: Start of the date range (YYYY-MM-DD); alias `from_`
-            to_date: End of the date range (YYYY-MM-DD); alias `to`
+            from_date: Start of the date range (YYYY-MM-DD, or a datetime.date); alias `from_`
+            to_date: End of the date range (YYYY-MM-DD, or a datetime.date); alias `to`
             sort: "asc" (oldest first) or "desc" (newest first)
 
         Raises:
@@ -1068,11 +1074,11 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `etf_holdings_async()`."""
         ...
@@ -1081,18 +1087,18 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get daily trading by the three major institutional investors.
 
         Args:
             symbol: Stock symbol (e.g. "2330")
-            from_date: Start of the date range (YYYY-MM-DD); alias `from_`
-            to_date: End of the date range (YYYY-MM-DD); alias `to`
+            from_date: Start of the date range (YYYY-MM-DD, or a datetime.date); alias `from_`
+            to_date: End of the date range (YYYY-MM-DD, or a datetime.date); alias `to`
             sort: "asc" (oldest first) or "desc" (newest first)
 
         Raises:
@@ -1111,11 +1117,11 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `institutional_trades_async()`."""
         ...
@@ -1124,18 +1130,18 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get monthly holdings and pledges disclosed by directors and supervisors.
 
         Args:
             symbol: Stock symbol (e.g. "2330")
-            from_date: Start of the date range (YYYY-MM-DD); alias `from_`
-            to_date: End of the date range (YYYY-MM-DD); alias `to`
+            from_date: Start of the date range (YYYY-MM-DD, or a datetime.date); alias `from_`
+            to_date: End of the date range (YYYY-MM-DD, or a datetime.date); alias `to`
             sort: "asc" (oldest first) or "desc" (newest first)
 
         Raises:
@@ -1155,11 +1161,11 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `director_holdings_async()`."""
         ...
@@ -1168,18 +1174,18 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get the weekly TDCC shareholder distribution by holding-size bracket.
 
         Args:
             symbol: Stock symbol (e.g. "2330")
-            from_date: Start of the date range (YYYY-MM-DD); alias `from_`
-            to_date: End of the date range (YYYY-MM-DD); alias `to`
+            from_date: Start of the date range (YYYY-MM-DD, or a datetime.date); alias `from_`
+            to_date: End of the date range (YYYY-MM-DD, or a datetime.date); alias `to`
             sort: "asc" (oldest first) or "desc" (newest first)
 
         Raises:
@@ -1199,11 +1205,11 @@ class StockOwnershipClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
-        from_: Optional[str] = None,
-        to: Optional[str] = None,
+        from_: Optional[_DateParam] = None,
+        to: Optional[_DateParam] = None,
     ) -> dict[str, Any]:
         """Blocking version of `tdcc_distribution_async()`."""
         ...
@@ -1220,15 +1226,15 @@ class StockCorporateActionsClient:
     def capital_changes_async(
         self,
         *,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[_DateParam] = None,
+        end_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get capital changes (stock splits, rights issues, etc.)
 
         Args:
-            start_date: Start date for range query (YYYY-MM-DD)
-            end_date: End date for range query (YYYY-MM-DD)
+            start_date: Start date for range query (YYYY-MM-DD, or a datetime.date)
+            end_date: End date for range query (YYYY-MM-DD, or a datetime.date)
             sort: Sort order, "asc" or "desc"
 
         Returns:
@@ -1250,16 +1256,16 @@ class StockCorporateActionsClient:
     def dividends_async(
         self,
         *,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[_DateParam] = None,
+        end_date: Optional[_DateParam] = None,
         exchange: Optional[str] = None,
         sort: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get dividend announcements.
 
         Args:
-            start_date: Start date for range query (YYYY-MM-DD)
-            end_date: End date for range query (YYYY-MM-DD)
+            start_date: Start date for range query (YYYY-MM-DD, or a datetime.date)
+            end_date: End date for range query (YYYY-MM-DD, or a datetime.date)
             exchange: Exchange filter, "TWSE" or "TPEx"
             sort: Sort order, "asc" or "desc"
 
@@ -1282,16 +1288,16 @@ class StockCorporateActionsClient:
     def listing_applicants_async(
         self,
         *,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[_DateParam] = None,
+        end_date: Optional[_DateParam] = None,
         exchange: Optional[str] = None,
         sort: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
         """Get IPO listing applicants.
 
         Args:
-            start_date: Start date for range query (YYYY-MM-DD)
-            end_date: End date for range query (YYYY-MM-DD)
+            start_date: Start date for range query (YYYY-MM-DD, or a datetime.date)
+            end_date: End date for range query (YYYY-MM-DD, or a datetime.date)
             exchange: Exchange filter, "TWSE" or "TPEx"
             sort: Sort order, "asc" or "desc"
 
@@ -1313,8 +1319,8 @@ class StockCorporateActionsClient:
     def capital_changes(
         self,
         *,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[_DateParam] = None,
+        end_date: Optional[_DateParam] = None,
         sort: Optional[str] = None,
     ) -> dict[str, Any]:
         """Blocking version of `capital_changes()`."""
@@ -1323,8 +1329,8 @@ class StockCorporateActionsClient:
     def dividends(
         self,
         *,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[_DateParam] = None,
+        end_date: Optional[_DateParam] = None,
         exchange: Optional[str] = None,
         sort: Optional[str] = None,
     ) -> dict[str, Any]:
@@ -1334,8 +1340,8 @@ class StockCorporateActionsClient:
     def listing_applicants(
         self,
         *,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[_DateParam] = None,
+        end_date: Optional[_DateParam] = None,
         exchange: Optional[str] = None,
         sort: Optional[str] = None,
     ) -> dict[str, Any]:
@@ -1617,8 +1623,8 @@ class FutOptHistoricalClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
@@ -1632,8 +1638,8 @@ class FutOptHistoricalClient:
         Args:
             symbol: Product code (e.g., "TXF"); 2.x's ``product=`` keyword is
                 accepted in its place
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            from_date: Start date (YYYY-MM-DD, or a datetime.date)
+            to_date: End date (YYYY-MM-DD, or a datetime.date)
             timeframe: Timeframe ("D", "W", "M", "1", "5", "10", "15", "30", "60")
             after_hours: Query the after-hours session
             contract_month: "YYYYMM", or a continuous contract: "1!" (server default), "2!", "3!"
@@ -1665,8 +1671,8 @@ class FutOptHistoricalClient:
         self,
         *,
         product: str,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
@@ -1681,7 +1687,7 @@ class FutOptHistoricalClient:
         self,
         product: str,
         *,
-        date: Optional[str] = None,
+        date: Optional[_DateParam] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]:
@@ -1690,7 +1696,7 @@ class FutOptHistoricalClient:
         Args:
             product: Product code (e.g., "TXF", "TXO"); a contract code such
                 as "TXFJ6" returns 400. ``symbol=`` is accepted in its place
-            date: Trading date (YYYY-MM-DD); the server defaults to today
+            date: Trading date (YYYY-MM-DD, or a datetime.date); the server defaults to today
             after_hours: Query the after-hours session
             contract_month: One month only: "YYYYMM", "YYYYMMWn" /
                 "YYYYMMFn", a futures spread "YYYYMM/YYYYMM", or (futures
@@ -1714,7 +1720,7 @@ class FutOptHistoricalClient:
         self,
         *,
         symbol: str,
-        date: Optional[str] = None,
+        date: Optional[_DateParam] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> Coroutine[Any, Any, dict[str, Any]]: ...
@@ -1726,8 +1732,8 @@ class FutOptHistoricalClient:
         self,
         symbol: str,
         *,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
@@ -1743,8 +1749,8 @@ class FutOptHistoricalClient:
         self,
         *,
         product: str,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
+        from_date: Optional[_DateParam] = None,
+        to_date: Optional[_DateParam] = None,
         timeframe: Optional[str] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
@@ -1759,7 +1765,7 @@ class FutOptHistoricalClient:
         self,
         product: str,
         *,
-        date: Optional[str] = None,
+        date: Optional[_DateParam] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> dict[str, Any]:
@@ -1770,7 +1776,7 @@ class FutOptHistoricalClient:
         self,
         *,
         symbol: str,
-        date: Optional[str] = None,
+        date: Optional[_DateParam] = None,
         after_hours: Optional[_BoolParam] = None,
         contract_month: Optional[str] = None,
     ) -> dict[str, Any]: ...
@@ -2166,7 +2172,8 @@ class StockWebSocketClient:
     """Stock market WebSocket client.
 
     Access via `ws.stock`. Supports both callback-based and async iterator-based
-    message consumption. Can be used as an async context manager.
+    message consumption. Can be used as a context manager, with
+    `with` or `async with`.
 
     Example (callback mode):
         ```python
@@ -2462,6 +2469,27 @@ class StockWebSocketClient:
         """
         ...
 
+    def unsubscribe_async(
+        self,
+        subscription_id: Mapping[str, Any] | str | None = None,
+        *,
+        ids: list[str] | None = None,
+        channel: str | None = None,
+        symbol: str | None = None,
+        symbols: list[str] | None = None,
+        odd_lot: bool | None = None,
+    ) -> Coroutine[Any, Any, None]:
+        """Unsubscribe from a channel (async)::
+
+            await ws.stock.unsubscribe_async(channel="trades", symbol="2330")
+            await ws.stock.unsubscribe_async({"channel": "trades", "symbol": "2330"})
+            await ws.stock.unsubscribe_async("abc123")
+
+        Accepts the same shapes as :meth:`unsubscribe`, without the 2.x name
+        ``params``. Without an await nothing is sent.
+        """
+        ...
+
     def local_subscriptions(self) -> List[str]:
         """Return the locally cached list of active subscription keys.
 
@@ -2602,6 +2630,23 @@ class StockWebSocketClient:
     @overload
     def messages(self, timeout_ms: Optional[int] = None, *, raw: bool) -> "MessageIterator[Any]": ...
 
+    def __enter__(self) -> "StockWebSocketClient":
+        """Context manager entry - connects as :meth:`connect` does and
+        returns this client. Interrupted by Ctrl+C, it closes the connection,
+        which :meth:`connect` may leave open."""
+        ...
+
+    def __exit__(
+        self,
+        exc_type: Any,
+        exc_val: Any,
+        exc_tb: Any,
+    ) -> None:
+        """Context manager exit - disconnects as :meth:`disconnect` does. An
+        exception raised in the block goes on; should the disconnect fail too,
+        that is only reported, to `sys.unraisablehook`."""
+        ...
+
     async def __aenter__(self) -> "StockWebSocketClient":
         """Async context manager entry - connects to WebSocket server and
         returns this client."""
@@ -2621,7 +2666,8 @@ class FutOptWebSocketClient:
     """FutOpt (futures and options) WebSocket client.
 
     Access via `ws.futopt`. Similar to StockWebSocketClient but for
-    futures and options market data. Can be used as an async context manager.
+    futures and options market data. Can be used as a context manager, with
+    `with` or `async with`.
 
     Example (async iterator mode):
         ```python
@@ -2882,6 +2928,27 @@ class FutOptWebSocketClient:
         """
         ...
 
+    def unsubscribe_async(
+        self,
+        subscription_id: Mapping[str, Any] | str | None = None,
+        *,
+        ids: list[str] | None = None,
+        channel: str | None = None,
+        symbol: str | None = None,
+        symbols: list[str] | None = None,
+        after_hours: bool | None = None,
+    ) -> Coroutine[Any, Any, None]:
+        """Unsubscribe from a channel (async)::
+
+            await ws.futopt.unsubscribe_async(channel="trades", symbol="TXFC4")
+            await ws.futopt.unsubscribe_async({"channel": "trades", "symbol": "TXFC4"})
+            await ws.futopt.unsubscribe_async("abc123")
+
+        Accepts the same shapes as :meth:`unsubscribe`, without the 2.x name
+        ``params``. Without an await nothing is sent.
+        """
+        ...
+
     def local_subscriptions(self) -> List[str]:
         """Return the locally cached list of active subscription keys.
 
@@ -3001,6 +3068,23 @@ class FutOptWebSocketClient:
     def messages(self, timeout_ms: Optional[int] = None, *, raw: Literal[True]) -> "MessageIterator[str]": ...
     @overload
     def messages(self, timeout_ms: Optional[int] = None, *, raw: bool) -> "MessageIterator[Any]": ...
+
+    def __enter__(self) -> "FutOptWebSocketClient":
+        """Context manager entry - connects as :meth:`connect` does and
+        returns this client. Interrupted by Ctrl+C, it closes the connection,
+        which :meth:`connect` may leave open."""
+        ...
+
+    def __exit__(
+        self,
+        exc_type: Any,
+        exc_val: Any,
+        exc_tb: Any,
+    ) -> None:
+        """Context manager exit - disconnects as :meth:`disconnect` does. An
+        exception raised in the block goes on; should the disconnect fail too,
+        that is only reported, to `sys.unraisablehook`."""
+        ...
 
     async def __aenter__(self) -> "FutOptWebSocketClient":
         """Async context manager entry - connects to WebSocket server and

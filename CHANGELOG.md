@@ -131,6 +131,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([what to change](MIGRATION.md#rust-09-to-30-a-clients-stream-ends-when-the-client-is-closed))
   ([#441](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/441)).
 
+### Added
+
+- **Python**: `with ws.stock as client:` (and `ws.futopt`) connects on entry
+  and disconnects on exit, also when the block raises, as `async with` does.
+  `unsubscribe_async()` takes the arguments of `unsubscribe()`, except the 2.x
+  `params=`. REST date
+  parameters take a `datetime.date` as well as a string; a `datetime.datetime`
+  still raises `TypeError`, which now says to pass its `.date()`. The package
+  exports the classes only its type stub had: `StockHistoricalClient`,
+  `StockSnapshotClient`, `StockTechnicalClient`, `StockOwnershipClient`,
+  `StockCorporateActionsClient` and `FutOptHistoricalClient`
+  ([#489](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/489)).
+
 ### Fixed
 
 - **C++**: a null `WebSocketListener` is now refused: every function that

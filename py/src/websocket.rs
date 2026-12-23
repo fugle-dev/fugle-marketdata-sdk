@@ -260,15 +260,15 @@ fn extract_subscribe_dict(
 
 /// Extract a list of subscription IDs from an unsubscribe dict.
 /// Accepts `{"id": "..."}` or `{"ids": [...]}`.
-fn extract_unsubscribe_dict(d: &Bound<'_, PyDict>) -> PyResult<Vec<String>> {
+fn extract_unsubscribe_dict(method: &str, d: &Bound<'_, PyDict>) -> PyResult<Vec<String>> {
     // Without `channel` the dict names server ids and takes nothing else.
     for key in d.keys() {
         let key: String = key.extract().map_err(|_| {
-            pyo3::exceptions::PyTypeError::new_err("unsubscribe(dict): keys must be strings")
+            pyo3::exceptions::PyTypeError::new_err(format!("{method}(dict): keys must be strings"))
         })?;
         if !marketdata_core::websocket::subscribe_keys::ID_KEYS.contains(&key.as_str()) {
             return Err(pyo3::exceptions::PyTypeError::new_err(format!(
-                "unsubscribe(dict): {}",
+                "{method}(dict): {}",
                 marketdata_core::websocket::subscribe_keys::unknown_id_key(&key)
             )));
         }
@@ -278,38 +278,39 @@ fn extract_unsubscribe_dict(d: &Bound<'_, PyDict>) -> PyResult<Vec<String>> {
         (None, Some(list)) => {
             let v: Vec<String> = list.extract()?;
             if v.is_empty() {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "unsubscribe(dict): 'ids' is empty",
-                ));
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "{method}(dict): 'ids' is empty",
+                )));
             }
             Ok(v)
         }
-        (Some(_), Some(_)) => Err(pyo3::exceptions::PyValueError::new_err(
-            "unsubscribe(dict): provide either 'id' or 'ids', not both",
-        )),
-        (None, None) => Err(pyo3::exceptions::PyValueError::new_err(
-            "unsubscribe(dict): missing 'id' or 'ids'",
-        )),
+        (Some(_), Some(_)) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{method}(dict): provide either 'id' or 'ids', not both",
+        ))),
+        (None, None) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{method}(dict): missing 'id' or 'ids'",
+        ))),
     }
 }
 
 /// Resolve `(subscription_id, ids)` kwargs into a non-empty `Vec<String>`.
 fn resolve_unsubscribe_args(
+    method: &str,
     subscription_id: Option<&str>,
     ids: Option<Vec<String>>,
 ) -> PyResult<Vec<String>> {
     match (subscription_id, ids) {
         (Some(id), None) => Ok(vec![id.to_string()]),
         (None, Some(list)) if !list.is_empty() => Ok(list),
-        (None, Some(_)) => Err(pyo3::exceptions::PyValueError::new_err(
-            "unsubscribe(ids=[]) is empty - provide at least one id",
-        )),
-        (Some(_), Some(_)) => Err(pyo3::exceptions::PyValueError::new_err(
-            "unsubscribe() accepts either `subscription_id` or `ids`, not both",
-        )),
-        (None, None) => Err(pyo3::exceptions::PyValueError::new_err(
-            "unsubscribe() requires either `subscription_id` or `ids`",
-        )),
+        (None, Some(_)) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{method}(ids=[]) is empty - provide at least one id",
+        ))),
+        (Some(_), Some(_)) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{method}() accepts either `subscription_id` or `ids`, not both",
+        ))),
+        (None, None) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{method}() requires either `subscription_id` or `ids`",
+        ))),
     }
 }
 
@@ -321,6 +322,33 @@ enum UnsubscribeTarget {
     Channel(String, Vec<String>, bool),
 }
 
+impl UnsubscribeTarget {
+    /// The ids to send for a stock connection; 1005 for an unknown channel.
+    fn stock_ids(self) -> PyResult<Vec<String>> {
+        match self {
+            Self::Ids(ids) => Ok(ids),
+            Self::Channel(channel, symbols, odd_lot) => {
+                let ch = channel.parse::<marketdata_core::Channel>().map_err(errors::to_py_err)?;
+                Ok(marketdata_core::StockSubscription::new(ch, symbols).with_odd_lot(odd_lot).keys())
+            }
+        }
+    }
+
+    /// [`Self::stock_ids`] for futopt.
+    fn futopt_ids(self) -> PyResult<Vec<String>> {
+        match self {
+            Self::Ids(ids) => Ok(ids),
+            Self::Channel(channel, symbols, after_hours) => {
+                let ch =
+                    channel.parse::<marketdata_core::FutOptChannel>().map_err(errors::to_py_err)?;
+                Ok(marketdata_core::FutOptSubscription::new(ch, symbols)
+                    .with_after_hours(after_hours)
+                    .keys())
+            }
+        }
+    }
+}
+
 /// The `unsubscribe()` arguments other than the server id forms.
 struct ChannelArgs<'a> {
     channel: Option<String>,
@@ -329,11 +357,13 @@ struct ChannelArgs<'a> {
     modifier: Option<bool>,
 }
 
-/// Resolve every `unsubscribe()` shape: a server id (positional), `ids=`,
-/// `{"id"}` / `{"ids"}`, a subscribe-shaped dict, or `channel=` with
-/// `symbol=` / `symbols=` and the modifier kwarg. Naming a channel together
-/// with an id is 1005 `INVALID_PARAMETER`.
+/// Resolve every `unsubscribe()` / `unsubscribe_async()` shape: a server id
+/// (positional), `ids=`, `{"id"}` / `{"ids"}`, a subscribe-shaped dict, or
+/// `channel=` with `symbol=` / `symbols=` and the modifier kwarg. Naming a
+/// channel together with an id is 1005 `INVALID_PARAMETER`. `method` names the
+/// caller in the other errors.
 fn resolve_unsubscribe_target(
+    method: &str,
     subscription_id: Option<&Bound<'_, PyAny>>,
     ids: Option<Vec<String>>,
     args: ChannelArgs<'_>,
@@ -350,7 +380,7 @@ fn resolve_unsubscribe_target(
         if subscription_id.is_some() || ids.is_some() {
             return Err(channel_with_id());
         }
-        let symbols = resolve_symbol_args("unsubscribe", args.symbol, args.symbols)?;
+        let symbols = resolve_symbol_args(method, args.symbol, args.symbols)?;
         return Ok(UnsubscribeTarget::Channel(
             channel,
             symbols,
@@ -359,36 +389,36 @@ fn resolve_unsubscribe_target(
     }
     if args.symbol.is_some() || args.symbols.is_some() || args.modifier.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "unsubscribe(): `symbol`, `symbols` and `{}` require `channel`",
+            "{method}(): `symbol`, `symbols` and `{}` require `channel`",
             modifier.kwarg
         )));
     }
 
     let Some(arg) = subscription_id else {
-        return resolve_unsubscribe_args(None, ids).map(UnsubscribeTarget::Ids);
+        return resolve_unsubscribe_args(method, None, ids).map(UnsubscribeTarget::Ids);
     };
     if let Ok(d) = arg.cast::<PyDict>() {
-        let d = &without_none("unsubscribe", d)?;
+        let d = &without_none(method, d)?;
         // The dict is the whole call, as in the 1.x `unsubscribe(params)`.
         if ids.is_some() {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
-                "unsubscribe(): pass either a dict or ids=, not both",
-            ));
+            return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "{method}(): pass either a dict or ids=, not both",
+            )));
         }
         if d.contains("channel")? {
             if d.contains("id")? || d.contains("ids")? {
                 return Err(channel_with_id());
             }
-            let (channel, symbols, flag) = extract_subscribe_dict("unsubscribe", d, modifier)?;
+            let (channel, symbols, flag) = extract_subscribe_dict(method, d, modifier)?;
             return Ok(UnsubscribeTarget::Channel(channel, symbols, flag));
         }
-        extract_unsubscribe_dict(d).map(UnsubscribeTarget::Ids)
+        extract_unsubscribe_dict(method, d).map(UnsubscribeTarget::Ids)
     } else if let Ok(s) = arg.extract::<String>() {
-        resolve_unsubscribe_args(Some(s.as_str()), ids).map(UnsubscribeTarget::Ids)
+        resolve_unsubscribe_args(method, Some(s.as_str()), ids).map(UnsubscribeTarget::Ids)
     } else {
-        Err(pyo3::exceptions::PyTypeError::new_err(
-            "unsubscribe() first argument must be a dict or subscription id string",
-        ))
+        Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "{method}() first argument must be a dict or subscription id string",
+        )))
     }
 }
 
@@ -2149,9 +2179,6 @@ fn take_parked_readers(parked: &ParkedReaders) -> Vec<std::thread::JoinHandle<()
 /// or `disconnect_async()` from another thread, which waits for the remaining
 /// callbacks.
 fn join_parked_reader_threads(py: Python<'_>, parked: &ParkedReaders) {
-    if on_stream_reader() {
-        return;
-    }
     let handles = take_parked_readers(parked);
     if handles.is_empty() {
         return;
@@ -2163,7 +2190,7 @@ fn join_parked_reader_threads(py: Python<'_>, parked: &ParkedReaders) {
     });
 }
 
-/// What a `disconnect()` does with the reader of the connection it closes, or
+/// What a disconnect does with the reader of the connection it closes, or
 /// of a connect it aborts (#143).
 ///
 /// From a callback — which runs on a stream reader — the handle is parked for
@@ -2174,16 +2201,6 @@ fn join_parked_reader_threads(py: Python<'_>, parked: &ParkedReaders) {
 /// once `connect()` raises.
 ///
 /// Returns the handle to join after the close.
-fn park_own_reader_thread(
-    handle: Option<std::thread::JoinHandle<()>>,
-    stop: Option<Arc<AtomicBool>>,
-    parked: &ParkedReaders,
-) -> Option<std::thread::JoinHandle<()>> {
-    park_reader_if_from_callback(on_stream_reader(), handle, stop, parked)
-}
-
-/// [`park_own_reader_thread`] for a `disconnect()` whose caller was, or was
-/// not, on a stream reader.
 fn park_reader_if_from_callback(
     from_callback: bool,
     handle: Option<std::thread::JoinHandle<()>>,
@@ -2575,8 +2592,8 @@ fn resolve_subscribe_args(
     }
 }
 
-/// The connected core client for `subscribe_async()`, cloned out of the lock
-/// so no guard is held across its await.
+/// The connected core client for `subscribe_async()` / `unsubscribe_async()`,
+/// cloned out of the lock so no guard is held across its await.
 fn subscribe_async_client(
     state_arc: &Mutex<Option<WebSocketState>>,
 ) -> PyResult<Arc<marketdata_core::aio::WebSocketClient>> {
@@ -2661,6 +2678,36 @@ pub struct ProductClient {
     credentials: marketdata_core::CredentialsHandle,
     /// What the connections of this process are made of; see [`Session`].
     session: PerProcess<Session>,
+}
+
+/// Why [`ProductClient::open`] raises.
+struct OpenFailed {
+    error: PyErr,
+    /// The connection it made is up all the same.
+    left_open: bool,
+}
+
+impl From<PyErr> for OpenFailed {
+    fn from(error: PyErr) -> Self {
+        Self { error, left_open: false }
+    }
+}
+
+/// What `__exit__` raises, given how the disconnect went. Raising would replace
+/// the block's own exception, so with one a failed disconnect is only reported,
+/// to `sys.unraisablehook`.
+fn exit_result(
+    closed: PyResult<()>,
+    exc_type: &Bound<'_, PyAny>,
+    client: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    match closed {
+        Err(e) if !exc_type.is_none() => {
+            e.write_unraisable(exc_type.py(), Some(client));
+            Ok(())
+        }
+        closed => closed,
+    }
 }
 
 /// What a product client's connections are made of, one for each process
@@ -2899,6 +2946,25 @@ impl ProductClient {
 
     /// `owner` is the Python object holding this client.
     fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
+        self.open(py, owner).map_err(|failed| failed.error)
+    }
+
+    /// `__enter__`: [`Self::connect`], but a connection it leaves open when it
+    /// raises is closed, as `__exit__` will not run.
+    fn enter(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
+        self.open(py, owner).map_err(|failed| {
+            if failed.left_open {
+                // Without waiting for the callbacks: one of them may be what
+                // Ctrl+C interrupted the wait for.
+                if let Err(e) = self.close(py, true) {
+                    e.write_unraisable(py, None);
+                }
+            }
+            failed.error
+        })
+    }
+
+    fn open(&self, py: Python<'_>, owner: Py<PyAny>) -> Result<(), OpenFailed> {
         let session = self.session();
         // Before the admission: it runs on this runtime.
         let mut lease = self.lease_runtime()?;
@@ -3008,13 +3074,14 @@ impl ProductClient {
                 if let Some(lost) = lost_keepalive {
                     lost.release();
                 }
-                // No thread to wait for it: nothing is to hold the latch.
-                started.inspect_err(|_| keepalive.release())?;
-                wait_for_authenticated(py, &await_authenticated).inspect_err(|_| {
-                    // Interrupted (Ctrl+C): the connection is left open, but
-                    // is not to keep the program from exiting.
-                    keepalive.release();
-                })
+                started
+                    .and_then(|()| wait_for_authenticated(py, &await_authenticated))
+                    .map_err(|error| {
+                        // Interrupted (Ctrl+C): the connection is left open, but
+                        // is not to keep the program from exiting.
+                        keepalive.release();
+                        OpenFailed { error, left_open: true }
+                    })
             }
             ConnectOutcome::Failed(e, reader_thread, _claim) => {
                 // Dropping the client closes the stream; the reader first
@@ -3022,15 +3089,21 @@ impl ProductClient {
                 // we raise.
                 drop(ws_client);
                 join_reader_thread(py, reader_thread);
-                Err(errors::to_py_err(e))
+                Err(errors::to_py_err(e).into())
             }
             // The `disconnect()` that aborted this connect waits for the
             // reader, whose stream ended when it closed the client (#441).
-            ConnectOutcome::Aborted(e) => Err(errors::to_py_err(e)),
+            ConnectOutcome::Aborted(e) => Err(errors::to_py_err(e).into()),
         }
     }
 
     fn disconnect(&self, py: Python<'_>) -> PyResult<()> {
+        self.close(py, on_stream_reader())
+    }
+
+    /// `from_callback`: whether to close as from a callback, without waiting
+    /// for the callbacks. Their threads are left to the next `disconnect()`.
+    fn close(&self, py: Python<'_>, from_callback: bool) -> PyResult<()> {
         let session = self.session();
         let (mut target, aborted_reader) = take_close_target(&session.pending, &session.state)?;
         // Only this connection's reader: one a `connect()` installs while
@@ -3040,9 +3113,15 @@ impl ProductClient {
             None => (None, None),
         };
         let held = target.live.as_ref().map(|state| state.held.clone());
-        let own_reader = park_own_reader_thread(own_reader, own_stop, &session.parked_readers);
+        let own_reader =
+            park_reader_if_from_callback(from_callback, own_reader, own_stop, &session.parked_readers);
         let aborted_stop = target.connecting_stop.clone();
-        let aborted_reader = park_own_reader_thread(aborted_reader, aborted_stop, &session.parked_readers);
+        let aborted_reader = park_reader_if_from_callback(
+            from_callback,
+            aborted_reader,
+            aborted_stop,
+            &session.parked_readers,
+        );
 
         if !target.is_empty() {
             // Recorded before the close so `is_closed()` is true the moment
@@ -3100,10 +3179,13 @@ impl ProductClient {
         if let Some(handle) = aborted_reader {
             join_reader_thread(py, handle);
         }
-        join_parked_reader_threads(py, &session.parked_readers);
+        // See `join_parked_reader_threads`.
+        if !from_callback {
+            join_parked_reader_threads(py, &session.parked_readers);
+        }
         // Not left to the keepalive thread, which may not have woken yet. A
         // callback keeps the client until its reader has forwarded the end.
-        if let Some(held) = held.filter(|_| !on_stream_reader()) {
+        if let Some(held) = held.filter(|_| !from_callback) {
             release_client(py, &held);
         }
         // A `disconnect_async()` whose caller stopped waiting may still be
@@ -3111,7 +3193,7 @@ impl ProductClient {
         // for, nor from a runtime thread, which may be running it.
         let closing = session.closing.in_flight();
         if !closing.is_empty()
-            && !on_stream_reader()
+            && !from_callback
             && tokio::runtime::Handle::try_current().is_err()
         {
             py.detach(move || closing.iter().for_each(Latch::wait));
@@ -3571,15 +3653,8 @@ impl StockWebSocketClient {
             either_name("unsubscribe", "subscription_id", subscription_id, "params", params)?;
         let args = ChannelArgs { channel, symbol, symbols, modifier: odd_lot };
         // Checked before the connection, as in `subscribe()`.
-        let target_ids = match resolve_unsubscribe_target(subscription_id, ids, args, ODD_LOT)? {
-            UnsubscribeTarget::Ids(ids) => ids,
-            UnsubscribeTarget::Channel(channel, symbols, flag) => {
-                let ch = channel
-                    .parse::<marketdata_core::Channel>()
-                    .map_err(errors::to_py_err)?;
-                marketdata_core::StockSubscription::new(ch, symbols).with_odd_lot(flag).keys()
-            }
-        };
+        let target_ids =
+            resolve_unsubscribe_target("unsubscribe", subscription_id, ids, args, ODD_LOT)?.stock_ids()?;
 
         self.client
             .block_on_live(py, move |inner| async move { inner.unsubscribe(target_ids).await })
@@ -3808,6 +3883,46 @@ impl StockWebSocketClient {
         })
     }
 
+    /// Unsubscribe from a channel (async version)
+    ///
+    /// Takes what `unsubscribe()` takes, but for the 2.x name `params`: the
+    /// server id or `ids=`, `channel=` with `symbol=` / `symbols=` and
+    /// `odd_lot=`, or a dict of either.
+    ///
+    /// Returns:
+    ///     Coroutine that completes when the request is sent
+    ///
+    /// Example:
+    ///     ```python
+    ///     await ws.stock.unsubscribe_async(channel="trades", symbol="2330")
+    ///     await ws.stock.unsubscribe_async({"channel": "trades", "symbol": "2330"})
+    ///     ```
+    #[pyo3(signature = (subscription_id=None, *, ids=None, channel=None, symbol=None, symbols=None, odd_lot=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn unsubscribe_async<'py>(
+        &self,
+        py: Python<'py>,
+        subscription_id: Option<&Bound<'py, PyAny>>,
+        ids: Option<Vec<String>>,
+        channel: Option<String>,
+        symbol: Option<&str>,
+        symbols: Option<Vec<String>>,
+        odd_lot: Option<bool>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let args = ChannelArgs { channel, symbol, symbols, modifier: odd_lot };
+        let target =
+            resolve_unsubscribe_target("unsubscribe_async", subscription_id, ids, args, ODD_LOT)?;
+        let state_arc = Arc::clone(&self.session().state);
+
+        coroutine(py, "StockWebSocketClient.unsubscribe_async", async move {
+            // Before the connection check; raised on await, as in `subscribe_async()`.
+            let target_ids = target.stock_ids()?;
+            let ws_client = subscribe_async_client(&state_arc)?;
+            ws_client.unsubscribe(target_ids).await.map_err(errors::to_py_err)?;
+            Ok(exit_gate::NONE)
+        })
+    }
+
     /// Measure the round trip to the server (async version of
     /// `measure_latency()`); resolves to milliseconds.
     ///
@@ -3821,6 +3936,38 @@ impl StockWebSocketClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let state = Arc::clone(&self.session().state);
         measure_latency_coroutine(py, "StockWebSocketClient.measure_latency_async", state, timeout_ms)
+    }
+
+    /// Context manager support: enter
+    ///
+    /// Connects as `connect()` does, then gives the client itself to `as`.
+    /// Interrupted by Ctrl+C, it closes the connection.
+    ///
+    /// Example:
+    ///     ```python
+    ///     with ws.stock as client:
+    ///         client.subscribe("trades", "2330")
+    ///         for msg in client.messages():
+    ///             print(msg)
+    ///     ```
+    fn __enter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
+        let owner = slf.clone().into_any().unbind();
+        slf.try_borrow()?.client.enter(slf.py(), owner)?;
+        Ok(slf.clone())
+    }
+
+    /// Context manager support: exit
+    ///
+    /// Disconnects as `disconnect()` does. An exception raised in the block
+    /// goes on.
+    fn __exit__(
+        slf: &Bound<'_, Self>,
+        exc_type: &Bound<'_, PyAny>,
+        _exc_value: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let closed = slf.try_borrow()?.client.disconnect(slf.py());
+        exit_result(closed, exc_type, slf.as_any())
     }
 
     /// Async context manager support: enter
@@ -4111,15 +4258,8 @@ impl FutOptWebSocketClient {
             either_name("unsubscribe", "subscription_id", subscription_id, "params", params)?;
         let args = ChannelArgs { channel, symbol, symbols, modifier: after_hours };
         // Checked before the connection, as in `subscribe()`.
-        let target_ids = match resolve_unsubscribe_target(subscription_id, ids, args, AFTER_HOURS)? {
-            UnsubscribeTarget::Ids(ids) => ids,
-            UnsubscribeTarget::Channel(channel, symbols, flag) => {
-                let ch = channel
-                    .parse::<marketdata_core::FutOptChannel>()
-                    .map_err(errors::to_py_err)?;
-                marketdata_core::FutOptSubscription::new(ch, symbols).with_after_hours(flag).keys()
-            }
-        };
+        let target_ids =
+            resolve_unsubscribe_target("unsubscribe", subscription_id, ids, args, AFTER_HOURS)?.futopt_ids()?;
 
         self.client
             .block_on_live(py, move |inner| async move { inner.unsubscribe(target_ids).await })
@@ -4348,6 +4488,46 @@ impl FutOptWebSocketClient {
         })
     }
 
+    /// Unsubscribe from a channel (async version)
+    ///
+    /// Takes what `unsubscribe()` takes, but for the 2.x name `params`: the
+    /// server id or `ids=`, `channel=` with `symbol=` / `symbols=` and
+    /// `after_hours=`, or a dict of either.
+    ///
+    /// Returns:
+    ///     Coroutine that completes when the request is sent
+    ///
+    /// Example:
+    ///     ```python
+    ///     await ws.futopt.unsubscribe_async(channel="trades", symbol="TXFC4")
+    ///     await ws.futopt.unsubscribe_async({"channel": "trades", "symbol": "TXFC4"})
+    ///     ```
+    #[pyo3(signature = (subscription_id=None, *, ids=None, channel=None, symbol=None, symbols=None, after_hours=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn unsubscribe_async<'py>(
+        &self,
+        py: Python<'py>,
+        subscription_id: Option<&Bound<'py, PyAny>>,
+        ids: Option<Vec<String>>,
+        channel: Option<String>,
+        symbol: Option<&str>,
+        symbols: Option<Vec<String>>,
+        after_hours: Option<bool>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let args = ChannelArgs { channel, symbol, symbols, modifier: after_hours };
+        let target =
+            resolve_unsubscribe_target("unsubscribe_async", subscription_id, ids, args, AFTER_HOURS)?;
+        let state_arc = Arc::clone(&self.session().state);
+
+        coroutine(py, "FutOptWebSocketClient.unsubscribe_async", async move {
+            // Before the connection check; raised on await, as in `subscribe_async()`.
+            let target_ids = target.futopt_ids()?;
+            let ws_client = subscribe_async_client(&state_arc)?;
+            ws_client.unsubscribe(target_ids).await.map_err(errors::to_py_err)?;
+            Ok(exit_gate::NONE)
+        })
+    }
+
     /// Measure the round trip to the server (async version of
     /// `measure_latency()`); resolves to milliseconds.
     ///
@@ -4361,6 +4541,38 @@ impl FutOptWebSocketClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let state = Arc::clone(&self.session().state);
         measure_latency_coroutine(py, "FutOptWebSocketClient.measure_latency_async", state, timeout_ms)
+    }
+
+    /// Context manager support: enter
+    ///
+    /// Connects as `connect()` does, then gives the client itself to `as`.
+    /// Interrupted by Ctrl+C, it closes the connection.
+    ///
+    /// Example:
+    ///     ```python
+    ///     with ws.futopt as client:
+    ///         client.subscribe("trades", "TXFC4")
+    ///         for msg in client.messages():
+    ///             print(msg)
+    ///     ```
+    fn __enter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
+        let owner = slf.clone().into_any().unbind();
+        slf.try_borrow()?.client.enter(slf.py(), owner)?;
+        Ok(slf.clone())
+    }
+
+    /// Context manager support: exit
+    ///
+    /// Disconnects as `disconnect()` does. An exception raised in the block
+    /// goes on.
+    fn __exit__(
+        slf: &Bound<'_, Self>,
+        exc_type: &Bound<'_, PyAny>,
+        _exc_value: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let closed = slf.try_borrow()?.client.disconnect(slf.py());
+        exit_result(closed, exc_type, slf.as_any())
     }
 
     /// Async context manager support: enter
@@ -4408,6 +4620,21 @@ pub fn message_to_dict(py: Python<'_>, msg: &marketdata_core::WebSocketMessage) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_disconnect_does_not_replace_the_exception_of_the_block() {
+        use pyo3::exceptions::{PyRuntimeError, PyValueError};
+
+        Python::attach(|py| {
+            let none = py.None().into_bound(py);
+            let raised = py.get_type::<PyValueError>().into_any();
+            let failed = || Err(PyRuntimeError::new_err("disconnect failed"));
+            assert!(exit_result(failed(), &raised, &none).is_ok());
+            let err = exit_result(failed(), &none, &none).unwrap_err();
+            assert!(err.is_instance_of::<PyRuntimeError>(py));
+            assert!(exit_result(Ok(()), &none, &none).is_ok());
+        });
+    }
 
     #[test]
     fn only_a_closed_connection_has_ended() {

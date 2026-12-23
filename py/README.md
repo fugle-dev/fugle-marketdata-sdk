@@ -177,6 +177,11 @@ time.sleep(10)
 # Disconnect
 stock.disconnect()
 
+# Or let `with` connect and disconnect, also when the block raises
+with ws.stock as stock:
+    stock.subscribe("trades", "2330")
+    time.sleep(10)
+
 # --- Iterator Mode ---
 
 ws2 = WebSocketClient(api_key="your-api-key")
@@ -535,6 +540,19 @@ client.stock.technical.sma("2330", from_date="2026-08-01", to_date="2026-09-10",
 client.stock.technical.sma("2330", from_="2026-08-01", to="2026-09-10", period=5)  # same call
 ```
 
+Date parameters (`from_date`, `to_date`, `start_date`, `end_date`, `date`, and
+their other spellings) take a `"YYYY-MM-DD"` string or a `datetime.date`:
+
+```python
+import datetime
+
+client.stock.historical.candles("2330", from_date=datetime.date(2026, 8, 1))
+```
+
+A `datetime.datetime` (or `pandas.Timestamp`) raises `TypeError`, since its time
+would be dropped and its date depends on its time zone; pass `value.date()`. Type
+checkers do not report it, as it is a subclass of `date`.
+
 Only the path parameter (`symbol`, `market`, `type`) and the query
 parameters the server requires (`movers(market, direction, change)`,
 `actives(market, trade)`, the technical periods — `sma(symbol, period)`,
@@ -605,6 +623,20 @@ client.messages(raw=True)                  # ... yielding each message as the st
 client.ping(state=None)                    # Send a ping frame
 client.measure_latency(timeout_ms=None)    # Round trip to the server, in milliseconds
 ```
+
+`with` connects and disconnects for you:
+
+```python
+with ws.stock as client:                   # connect() on entry, disconnect() on exit
+    client.subscribe("trades", "2330")
+    for msg in client.messages():
+        print(msg)
+```
+
+An exception raised in the block, Ctrl+C included, also disconnects, and then
+goes on. If `connect()` raises, so does the `with` statement, and the block does
+not run; Ctrl+C at that point closes the connection too, which a plain
+`connect()` may leave open. In asyncio code use `async with`, below.
 
 As in 2.x, a connection opened with the blocking `connect()` stays up, and
 keeps the program running, whether or not anything still refers to the client:
@@ -683,6 +715,7 @@ Both clients also have async versions, which do not block the event loop:
 await client.connect_async()
 await client.disconnect_async()
 await client.subscribe_async(channel, symbol)  # odd_lot= (stock) / after_hours= (futopt)
+await client.unsubscribe_async(channel=channel, symbol=symbol)  # same arguments as unsubscribe(), but for params=
 await client.measure_latency_async(timeout_ms=None)
 
 # Each returns a coroutine: without `await` (or a task) it does nothing.
