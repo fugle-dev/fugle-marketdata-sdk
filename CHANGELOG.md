@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now rejects with an `Error` instead of the server's `data` object, also
   when it waits for an automatic reconnect. It has the fields of a REST error
   (`code` 2002, `sourceKind` `'auth'`), and the server's object is in
-  `e.data`. `e.message` is the same text, but `JSON.stringify(e)` and
+  `e.data`. `e.message` is the same text (`Unknown error` if the server
+  sent none), but `JSON.stringify(e)` and
   `Object.keys(e)` give different results. The `unauthenticated` event is
   unchanged ([before and after](MIGRATION.md#12-node-websocket-events-match-1x))
   ([#445](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/445)).
@@ -67,8 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expired, for another host name, or from an issuer that is not trusted. Code
   that checks for 2001 or 3002 to catch it needs to check 2013. The exception
   classes and variants are unchanged, other TLS failures keep their code, and
-  automatic reconnect still retries. `is_retryable()` is now false, so a
-  `RetryPolicy` no longer retries it. Rust reports it as the new
+  automatic reconnect still retries. Rust's `is_retryable()` is
+  now false for it, and Rust reports it as the new
   `MarketDataError::TlsCertificate` (REST) and
   `WebSocketErrorKind::TlsCertificate` (was `ConnectionError` and `Io`)
   ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
@@ -83,6 +84,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   panicking when created
   ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
   ([#459](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/459)).
+- **All languages: a REST request may take 30 seconds in all.** It used to be
+  30 seconds for each phase (connect, send, wait for the response, read the
+  body), so a slow request that kept making progress took longer and
+  succeeded; it now fails with a `TimeoutError` (3001). The limit also covers
+  what had none: looking up the host name, every redirect together, and the
+  automatic resend. If your requests need longer, raise it with the new
+  option: Python `request_timeout_ms`, Node `requestTimeoutMs`, C#
+  `RestClientOptions.RequestTimeoutMs`, Go `WithRequestTimeout`, Java
+  `requestTimeout(Duration)`, C++ `RestClientOptionsRecord::request_timeout_ms`
+  with the new `new_rest_client_with_options`, and Rust
+  `RestClient::with_request_timeout`. Zero, a negative value or less than 1 ms
+  is a configuration error (1004)
+  ([details](MIGRATION.md#rest-timeout-from-300-rc20-or-earlier))
+  ([#444](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/444)).
+- **Rust**: `RetryPolicy` and `RestClient::with_retry` are removed. No other
+  language had them, and they were off by default. `is_retryable()` stays, so
+  you can retry around the request
+  ([example](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed))
+  ([#472](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/472)).
 - **Rust**: a client's stream now ends once the client is closed for good and
   everything queued has been read: after `disconnect()`,
   `shutdown_with_timeout()` or `force_close()`, a close no reconnect follows,
@@ -95,16 +115,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Java**: `FugleRestClient.builder().baseUrl(...)` now takes effect. It was
+  ignored, and the requests went to `https://api.fugle.tw/marketdata`. A
+  program that sets it now really sends its requests, with the credential, to
+  that address, so check the value before upgrading. One that includes the
+  version (`.../v1.0`) makes `build()` throw code 1004; null or empty is the
+  default address, as before
+  ([#325](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/325)).
 - **Python**: WebSocket `on()` no longer raises
   `ModuleNotFoundError: No module named 'inspect'` in a program bundled with
   PyInstaller on Python 3.8
   ([#446](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/446)).
+- **Rust**, macOS: a child process that sent a REST request through a proxy on
+  the thread that forked was killed (`SIGTRAP`) if the parent had sent one
+  through a proxy on that thread before
+  ([#444](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/444)).
 - All languages: a signal that arrives while a REST request waits for the
   response no longer fails it with `ConnectionError` ("Interrupted system
-  call"). The request goes on waiting and is not sent again, and its timeout
-  is unchanged. A TLS handshake or a proxy that sends its answer a few bytes
-  at a time can no longer go on past the timeout for connecting. `ureq` is now
-  3.6 ([#464](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/464)).
+  call"). The request goes on waiting, is not sent again, and ends at its
+  timeout as before. A TLS handshake or a proxy that sends its answer a few
+  bytes at a time can no longer go on past the timeout. `ureq` is now 3.6
+  ([#464](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/464)).
 - All languages: REST can now send a proxy user name or password containing a
   space, a non-ASCII character or any of `# / ? \ " < > ^ { | } [ ]` or a
   backtick, percent-encoded in the proxy URL, as WebSocket already could. It

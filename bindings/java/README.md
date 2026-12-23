@@ -210,7 +210,9 @@ For connecting to servers with a private CA (enterprise deployments) or
 self-signed certs (dev / staging), the underlying UniFFI bindings expose
 TLS-aware factory functions. `FugleRestClient.builder()` will gain
 builder-style support in a future release; for now use the raw
-`tw.com.fugle.marketdata.generated` factories:
+`tw.com.fugle.marketdata.generated` factories. For REST,
+`newRestClientWithOptions` takes the TLS settings together with the base URL
+and the [request timeout](#request-timeout):
 
 ```java
 import tw.com.fugle.marketdata.generated.*;
@@ -222,14 +224,22 @@ import java.nio.file.Paths;
 // issued by this CA and has matching SANs).
 byte[] caPem = Files.readAllBytes(Paths.get("/path/to/ca.crt"));
 TlsConfigRecord tls = new TlsConfigRecord(caPem, false);
-RestClient client = MarketdataUniffi.newRestClientWithApiKeyAndTls(
-    "your-api-key", null /* baseUrl */, tls);
+// The API key, bearer token and SDK token: set exactly one.
+CredentialsRecord credentials = new CredentialsRecord("your-api-key", null, null);
+RestClient client = MarketdataUniffi.newRestClientWithOptions(
+    credentials,
+    new RestClientOptionsRecord(null /* baseUrl */, tls, 60000L /* requestTimeoutMs; null: 30 seconds */));
 
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
 TlsConfigRecord insecure = new TlsConfigRecord(null, true);
-RestClient devClient = MarketdataUniffi.newRestClientWithApiKeyAndTls(
-    "your-api-key", "https://192.0.2.1/marketdata", insecure);
+RestClient devClient = MarketdataUniffi.newRestClientWithOptions(
+    credentials,
+    new RestClientOptionsRecord("https://192.0.2.1/marketdata", insecure, null));
 ```
+
+The `newRestClientWith…AndTls` factories still work, but have no timeout
+parameter: their clients keep the 30 seconds. A negative `requestTimeoutMs`
+here is not an error, unlike on the builder: it becomes a very long timeout.
 
 For WebSocket use `WebSocketClient.newWithFullConfig(...)` — same pattern,
 accepts a `TlsConfigRecord` (or `null`) plus reconnect/health check configs.
@@ -238,6 +248,31 @@ accepts a `TlsConfigRecord` (or `null`) plus reconnect/health check configs.
 `openssl x509 -inform der -in a.cer -out a.pem`. Content the SDK cannot use is an error with code
 1004: a REST factory throws it, a WebSocket client's
 `connect()` fails with it.
+
+## Request timeout
+
+A request may take 30 seconds in all, then it fails with a timeout error (code
+3001). `requestTimeout` changes that ([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)):
+
+```java
+FugleRestClient client = FugleRestClient.builder()
+    .apiKey("your-api-key")
+    .requestTimeout(Duration.ofSeconds(60)) // at least 1 ms, or an error (code 1004)
+    .build();
+```
+
+## Base URL
+
+`baseUrl` replaces the host and path prefix (default
+`https://api.fugle.tw/marketdata`); the SDK appends the version segment. A
+`baseUrl` that includes one (`.../v1.0`) makes `build()` throw code 1004.
+
+```java
+FugleRestClient client = FugleRestClient.builder()
+    .apiKey("your-api-key")
+    .baseUrl("https://api.example.com/marketdata")
+    .build();
+```
 
 ## Proxy
 
@@ -503,6 +538,9 @@ runs there (or on the calling thread, if the call has already completed).
   a thread, though, with no limit on how many: pass your own executor to
   `thenApplyAsync()` for long work.
 - These threads do not keep the JVM running.
+- Two of them, started by the first call that returns a `CompletableFuture`,
+  poll for all calls and never end. In an application server that redeploys
+  your application, they keep its old class loader from being unloaded.
 - `cancel()` only cancels the future you hold: the request or call itself goes
   on. Only `disconnect()` is given up with it.
 

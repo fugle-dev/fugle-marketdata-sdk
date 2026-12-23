@@ -66,6 +66,38 @@ when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
   `Ok`. A `connect()` waiting for authentication returns once the server
   answers or `auth_timeout` elapses, and its socket stays open until then.
 
+### Rust 0.9 to 3.0: `RetryPolicy` is removed
+
+`RetryPolicy` and `RestClient::with_retry` are gone
+([#472](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/472)); no
+other language had them. Without them the client behaves as it did with no
+policy installed. To keep retrying, wrap the request yourself and let
+`MarketDataError::is_retryable()` decide, as `RetryPolicy` did:
+
+```rust
+fn retry<T>(
+    attempts: u32,
+    mut request: impl FnMut() -> Result<T, MarketDataError>,
+) -> Result<T, MarketDataError> {
+    let mut delay = Duration::from_millis(100);
+    for _ in 1..attempts {
+        match request() {
+            Err(e) if e.is_retryable() => std::thread::sleep(delay),
+            done => return done,
+        }
+        delay = (delay * 2).min(Duration::from_secs(2));
+    }
+    request()
+}
+
+// Before: RestClient::new(auth).with_retry(RetryPolicy::conservative())
+let quote = retry(3, || client.stock().intraday().quote().symbol("2330").send())?;
+```
+
+`RetryPolicy::aggressive()` was 5 attempts, starting at 250 ms, at most 10 s
+apart. It also added a random delay to each wait; add one if many clients
+retry at the same time.
+
 ---
 
 ## TLS certificate errors: from 3.0.0-rc.20 or earlier
@@ -82,7 +114,7 @@ when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
 - Code that compares `code` with 2001 or 3002 to catch it needs 2013 as well.
   `except` / `catch` clauses keep working: the exception classes and variants
   are the same.
-- A `RetryPolicy` no longer retries it. Automatic reconnect still does.
+- Rust `is_retryable()` is false for it. Automatic reconnect still retries.
 - Rust: match `MarketDataError::TlsCertificate { .. }` for REST (was
   `ConnectionError`) and `WebSocketErrorKind::TlsCertificate` for WebSocket
   (was `Io`).
@@ -104,6 +136,41 @@ For a root CA the SDK cannot use, a malformed PEM included:
 - Node: `connect()` rejects with 1004 instead of 2010, after an `error` event.
 - Rust: the sync `WebSocketClient` returns `ConfigError` from `connect()`;
   creating it used to panic.
+
+## REST timeout: from 3.0.0-rc.20 or earlier
+
+A REST request may now take 30 seconds in all
+([#444](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/444)). It
+used to be 30 seconds for each phase: connect, send, wait for the response,
+read the body.
+
+- A request that took longer in total and still succeeded, such as a large
+  response over a slow connection, now fails with a `TimeoutError` (3001).
+  Raise the limit, or ask for less at a time.
+- A request can no longer go on past the limit while the host name is looked
+  up, through several redirects, or in the automatic resend.
+
+To allow two minutes:
+
+| Language | |
+|---|---|
+| Python | `RestClient(api_key="...", request_timeout_ms=120000)` |
+| Node | `new RestClient({ apiKey: '...', requestTimeoutMs: 120000 })` |
+| C# | `new RestClientOptions { ApiKey = "...", RequestTimeoutMs = 120000 }` |
+| Go | `marketdata.WithRequestTimeout(2 * time.Minute)` |
+| Java | `.requestTimeout(Duration.ofMinutes(2))` on the builder |
+| C++ | `new_rest_client_with_options({.api_key = "..."}, {.request_timeout_ms = 120000})` |
+| Rust | `RestClient::new(auth).with_request_timeout(Duration::from_secs(120))?` |
+
+With a custom root CA or certificate checks off, Go and Java set the timeout
+with `NewRestClientWithOptions` / `MarketdataUniffi.newRestClientWithOptions`:
+the `…AndTls` functions have no parameter for it and keep the 30 seconds
+([Go](bindings/go/README.md#advanced-custom-tls--self-signed-servers),
+[Java](bindings/java/README.md#advanced-custom-tls--self-signed-servers)).
+
+See [REST Request Timeout](docs/configuration.md#rest-request-timeout).
+
+---
 
 ## Migrating from the legacy `fugle-marketdata` SDKs
 
@@ -211,7 +278,7 @@ Code that passes none of these options gets different behaviour:
 | Health check | off (2.x / 1.x pinged only when enabled) | on: no inbound frame for 35 s closes the connection, then auto-reconnect | `HealthCheckConfig(enabled=False)` / `healthCheck: { enabled: false }` |
 | Unread message queue | none in the client (2.x ran callbacks on the socket's reader thread; 1.x: plain `EventEmitter`). Nothing was dropped there, but a callback that fell behind left the backlog in TCP buffers and on the server, which drops new messages once its per-connection send queue is full, without telling the client | `drop_newest` / `'dropNewest'`: past 4096 unread messages new ones are dropped in the client, counted, and reported with `messages_dropped` / `messagesDropped`. `drop_oldest` / `'dropOldest'` and a max age (`message_max_age_ms` / `messageMaxAgeMs`) bound how far behind you fall instead. Python callbacks drop at 4096; Node `message` listeners and Python's `messages()` iterator hold up to `message_buffer` more on their side first, so they drop at about 8192 ([details](docs/configuration.md#receiving-messages-and-backpressure)) | `message_overflow="unbounded"` / `messageOverflow: 'unbounded'` keeps everything in the client |
 | Auth timeout | Python 5 s (`Exception('authentication timeout')`); Node none (`connect()` could stay pending) | 10 s, then `TimeoutError` / an `Error` with code 3001 | Python `auth_timeout_ms=5000`; Node cannot turn it off, raise `authTimeoutMs` |
-| REST request timeout | none | 30 s for each phase: connect, send, wait for the response, read the body ([§7](#7-rest-has-a-default-request-timeout)) | — |
+| REST request timeout | none | 30 s in all, from the call to the last byte ([§7](#7-rest-has-a-default-request-timeout)) | — |
 | Proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) | Python: used by REST and WebSocket. Node: ignored | used by both, read once per process. Loopback addresses never go through the proxy; `ALL_PROXY` and the operating system's proxy settings are not read; `http://` and `ws://` targets are tunnelled with `CONNECT` too ([Proxy](docs/configuration.md#proxy)) | Node: `NO_PROXY=.fugle.tw` connects directly |
 
 ### Breaking changes you need to adapt
@@ -620,12 +687,12 @@ Other fields that changed meaning:
 #### 7. REST has a default request timeout
 
 The legacy SDKs set **no** timeout (Python's `requests.get`, Node's `fetch`),
-so a stalled connection hangs forever. This SDK, in every language, allows
-30 seconds for each phase of a request — connecting, sending the request,
-waiting for the response, reading the body — timed separately, so a request
-that keeps making progress can take longer in total. If you actually relied
-on the no-timeout behaviour you will see new `TimeoutError` exceptions — the
-fix is to retry at the application layer.
+so a stalled connection hangs forever. This SDK, in every language, allows a
+request 30 seconds in all, from the call to the last byte of the response
+([what it covers](docs/configuration.md#rest-request-timeout)). If you
+actually relied on the no-timeout behaviour you will see new `TimeoutError`
+exceptions: raise the limit with `request_timeout_ms` (Python) or
+`requestTimeoutMs` (Node), or retry at the application layer.
 
 #### 8. Node REST rejects on HTTP errors instead of resolving the error body
 
@@ -797,7 +864,7 @@ and that object as `data` (#445):
 
 | In `connect().catch((e) => ...)` | 1.x | 3.0 |
 |---|---|---|
-| `e.message` | `'Invalid authentication credentials'` | the same text |
+| `e.message` | `'Invalid authentication credentials'` | the same text; `'Unknown error'` if the server sent none |
 | `e.code` | `undefined` | `2002` |
 | `e.sourceKind` | `undefined` | `'auth'` |
 | `e.data` | `undefined` | `{ message: 'Invalid authentication credentials' }`, the server's object |

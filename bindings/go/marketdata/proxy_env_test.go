@@ -134,6 +134,8 @@ func TestProxyEnvChild(t *testing.T) {
 		if err := client.Connect(); err != nil {
 			t.Fatalf("Connect: %v", err)
 		}
+	case "request-timeout":
+		assertRequestTimesOut(t, url)
 	default:
 		t.Skip("run by the ProxyEnv tests")
 	}

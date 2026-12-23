@@ -948,8 +948,9 @@ export interface MarketDataErrorFields {
 export interface MarketDataError extends Error, MarketDataErrorFields {
   /**
    * WebSocket `connect()` rejected with code 2002: the server's `data`, as
-   * passed to `unauthenticated` (`undefined` when it sent none). Not set on
-   * other errors.
+   * passed to `unauthenticated` (`undefined` when it sent none). `message` is
+   * the server's, or `Unknown error` when it sent none. Not set on other
+   * errors.
    */
   data?: WebSocketAuthData;
 }
@@ -2988,8 +2989,9 @@ export declare class StockWebSocketClient {
    *
    * A failure rejects with a `MarketDataError` (`code`, `sourceKind`, … as
    * properties; no `[code]` prefix in the message). If the server rejects
-   * the credentials, its `code` is `2002`, its `message` the server's and
-   * its `data` the server's `data` object (after `unauthenticated` fires).
+   * the credentials, its `code` is `2002`, its `message` the server's
+   * (`Unknown error` if it sent none) and its `data` the server's `data`
+   * object (after `unauthenticated` fires).
    *
    * For 1.x compatibility, when the client has an `error` listener, a
    * connection failure reaching this Promise or a `.then(f)` chain on it
@@ -3358,6 +3360,14 @@ export interface RestClientOptions {
    * Dev/testing only — exposes MITM risk. Defaults to false.
    */
   tlsAcceptInvalidCerts?: boolean
+  /**
+   * How long a request may take in all, in milliseconds (default 30000):
+   * from the call to the last byte of the response, with the host name
+   * lookup, a proxy, redirects and the automatic resend. A request that
+   * takes longer rejects with code 3001. Below 1 the constructor throws
+   * code 1004.
+   */
+  requestTimeoutMs?: number
 }
 
 /**

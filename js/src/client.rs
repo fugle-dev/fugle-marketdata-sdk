@@ -379,6 +379,17 @@ impl RestClient {
             // not to surface later from an unrelated request.
             inner = inner.try_base_url_worded(&url, crate::websocket::BASE_URL_WORDING)?;
         }
+        if let Some(ms) = options.request_timeout_ms {
+            let timeout = crate::options::millis(ms);
+            if timeout == 0 {
+                return Err(marketdata_core::MarketDataError::ConfigError(format!(
+                    "requestTimeoutMs must be at least 1, got {}",
+                    crate::options::number_text(ms)
+                ))
+                .into());
+            }
+            inner = inner.with_request_timeout(std::time::Duration::from_millis(timeout))?;
+        }
 
         Ok(Self { inner })
     }
@@ -2250,6 +2261,7 @@ mod tests {
             base_url: None,
             tls_root_cert_pem: None,
             tls_accept_invalid_certs: None,
+            request_timeout_ms: None,
         }
     }
 
@@ -2270,6 +2282,7 @@ mod tests {
             base_url: None,
             tls_root_cert_pem: None,
             tls_accept_invalid_certs: None,
+            request_timeout_ms: None,
         };
         let client = RestClient::from_options(options).unwrap();
         let _ = client.stock();
@@ -2284,6 +2297,7 @@ mod tests {
             base_url: Some("https://custom.api".to_string()),
             tls_root_cert_pem: None,
             tls_accept_invalid_certs: None,
+            request_timeout_ms: None,
         };
         let client = RestClient::from_options(options).unwrap();
         let _ = client.stock();
@@ -2298,6 +2312,7 @@ mod tests {
             base_url: None,
             tls_root_cert_pem: None,
             tls_accept_invalid_certs: None,
+            request_timeout_ms: None,
         };
         let result = RestClient::from_options(options);
         assert!(result.is_err());
@@ -2319,6 +2334,7 @@ mod tests {
             base_url: None,
             tls_root_cert_pem: None,
             tls_accept_invalid_certs: None,
+            request_timeout_ms: None,
         };
         let result = RestClient::from_options(options);
         assert!(result.is_err());
@@ -2341,6 +2357,7 @@ mod tests {
                 base_url: None,
                 tls_root_cert_pem: None,
                 tls_accept_invalid_certs: None,
+                request_timeout_ms: None,
             };
             match RestClient::from_options(options) {
                 Err(BuildError::Core(err)) => {

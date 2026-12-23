@@ -27,11 +27,13 @@ public class StreamMessage {
      */
     private String channel;
     /**
-     * Symbol, for data events.
+     * Symbol, for `snapshot` and `data` events: the frame's top-level
+     * `symbol`, or `data.symbol` (where the server puts it) without one.
      */
     private String symbol;
     /**
-     * Subscription id, for subscribed events.
+     * Subscription id, the frame's top-level `id`: set on `snapshot` and
+     * `data` events. A `subscribed` event has its ids in `data_json`.
      */
     private String id;
     /**

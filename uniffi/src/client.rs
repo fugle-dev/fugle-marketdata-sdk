@@ -126,6 +126,16 @@ impl RestClient {
                 .try_base_url_worded(url, crate::websocket::BASE_URL_WORDING)?,
         })
     }
+
+    /// Set how long a request may take in all (consumes and returns a new
+    /// instance); 0 is a `ConfigError` (1004).
+    pub(crate) fn with_request_timeout_ms(self, ms: u64) -> Result<Self, MarketDataError> {
+        Ok(Self {
+            inner: self
+                .inner
+                .with_request_timeout(std::time::Duration::from_millis(ms))?,
+        })
+    }
 }
 
 #[uniffi::export]

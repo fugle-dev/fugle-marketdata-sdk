@@ -948,8 +948,9 @@ export interface MarketDataErrorFields {
 export interface MarketDataError extends Error, MarketDataErrorFields {
   /**
    * WebSocket `connect()` rejected with code 2002: the server's `data`, as
-   * passed to `unauthenticated` (`undefined` when it sent none). Not set on
-   * other errors.
+   * passed to `unauthenticated` (`undefined` when it sent none). `message` is
+   * the server's, or `Unknown error` when it sent none. Not set on other
+   * errors.
    */
   data?: WebSocketAuthData;
 }

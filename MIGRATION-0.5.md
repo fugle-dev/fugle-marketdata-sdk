@@ -175,6 +175,9 @@ let policy = RetryPolicy::builder()
     .build();
 ```
 
+> `RetryPolicy` itself is **removed in 3.0**: see
+> [MIGRATION.md](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed).
+
 The existing `RetryPolicy::new(...)`, `conservative()`, `aggressive()`
 constructors remain.
 

@@ -2,6 +2,8 @@ package tw.com.fugle.marketdata;
 
 import tw.com.fugle.marketdata.generated.*;
 
+import java.time.Duration;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -103,6 +105,7 @@ public class FugleRestClient implements AutoCloseable {
         private String bearerToken;
         private String sdkToken;
         private String baseUrl;
+        private Duration requestTimeout;
 
         private Builder() {}
 
@@ -131,9 +134,12 @@ public class FugleRestClient implements AutoCloseable {
         }
 
         /**
-         * Set custom base URL for API endpoint.
+         * Set custom base URL for API endpoint: the host and path prefix,
+         * without a version segment, which the SDK appends.
          *
-         * @param baseUrl Custom base URL (e.g., "https://custom.example.com")
+         * @param baseUrl Custom base URL (e.g., "https://custom.example.com");
+         *     null or empty for the default. One that includes the version
+         *     (".../v1.0") makes {@link #build()} throw code 1004
          * @return This builder for chaining
          */
         public Builder baseUrl(String baseUrl) {
@@ -142,43 +148,58 @@ public class FugleRestClient implements AutoCloseable {
         }
 
         /**
+         * Set how long a request may take in all (default: 30 seconds): from
+         * the call to the last byte of the response, with the host name
+         * lookup, a proxy, redirects and the automatic resend. A request that
+         * takes longer fails with code 3001.
+         *
+         * @param requestTimeout at least one millisecond, otherwise
+         *     {@link #build()} throws code 1004; null for the default
+         * @return This builder for chaining
+         */
+        public Builder requestTimeout(Duration requestTimeout) {
+            this.requestTimeout = requestTimeout;
+            return this;
+        }
+
+        /**
          * Build the FugleRestClient.
          *
          * @throws FugleException with code 1004 if not exactly one non-empty
          *     authentication method is provided (empty or whitespace-only values
-         *     count as not provided), or if client creation fails
+         *     count as not provided), if the base URL includes a version
+         *     segment, if the request timeout is below one millisecond, or if
+         *     client creation fails
          */
         public FugleRestClient build() {
             try {
                 // Core requires exactly one non-blank credential (ConfigError,
-                // code 1004) and reports which one to use.
-                CredentialKind kind = MarketdataUniffi.validateCredentials(apiKey, bearerToken, sdkToken);
-
-                // Create client with appropriate auth method
-                RestClient restClient;
-                switch (kind) {
-                    case API_KEY:
-                        restClient = MarketdataUniffi.newRestClientWithApiKey(apiKey);
-                        break;
-                    case BEARER_TOKEN:
-                        restClient = MarketdataUniffi.newRestClientWithBearerToken(bearerToken);
-                        break;
-                    default:
-                        restClient = MarketdataUniffi.newRestClientWithSdkToken(sdkToken);
-                        break;
-                }
-
-                // TODO: baseUrl cannot be set post-construction via UniFFI
-                // Core RestClient has base_url() builder method that consumes self.
-                // Since UniFFI RestClient wraps Arc, we need a UniFFI-exposed setter.
-                // For now, baseUrl is stored but not applied (matches Python/Node.js phases 12-02, 13-02).
-                if (baseUrl != null) {
-                    // baseUrl stored but not yet applied - requires UniFFI API extension
-                }
+                // code 1004).
+                RestClient restClient = MarketdataUniffi.newRestClientWithOptions(
+                    new CredentialsRecord(apiKey, bearerToken, sdkToken),
+                    new RestClientOptionsRecord(baseUrl, null, requestTimeoutMs()));
 
                 return new FugleRestClient(restClient);
             } catch (MarketDataException e) {
                 throw FugleException.from(e);
+            }
+        }
+
+        /** The timeout as core takes it, checked here to report the one given. */
+        private Long requestTimeoutMs() throws MarketDataException {
+            if (requestTimeout == null) {
+                return null;
+            }
+            if (requestTimeout.compareTo(Duration.ofMillis(1)) < 0) {
+                String message = "requestTimeout must be at least 1 ms (got " + requestTimeout + ")";
+                throw new MarketDataException.ConfigException(message, new ErrorInfo(
+                        1004, ErrorSourceKind.CLIENT, "Configuration error: " + message,
+                        null, null, null, Collections.emptyMap()));
+            }
+            try {
+                return requestTimeout.toMillis();
+            } catch (ArithmeticException tooLong) {
+                return Long.MAX_VALUE;
             }
         }
     }

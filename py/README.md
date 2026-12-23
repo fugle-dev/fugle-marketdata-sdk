@@ -110,7 +110,8 @@ child. Use the `spawn` start method for that.
 
 Fork before the parent starts connecting or sending a request, or after that has
 finished: a child forked in the middle may still hang in the operating system's
-host name lookup.
+host name lookup, or crash on macOS. Completing one request before the first
+fork avoids it, as long as no other thread is sending one at the time.
 
 Both `RestClient` and `WebSocketClient` load the system root certificates when
 they are constructed, so set `SSL_CERT_FILE`, if you use it, before that.
@@ -494,7 +495,7 @@ client.futopt.historical.daily(product, date=...)               # one day, a row
 #### Client
 
 ```python
-RestClient(api_key=...)                      # or bearer_token= / sdk_token=, plus base_url=
+RestClient(api_key=...)                      # or bearer_token= / sdk_token=, plus base_url=, request_timeout_ms=
 RestClient.with_bearer_token(token)          # same as RestClient(bearer_token=token)
 RestClient.with_sdk_token(sdk_token)         # same as RestClient(sdk_token=sdk_token)
 client.base_url                              # https://api.fugle.tw/marketdata/v1.0
@@ -513,6 +514,10 @@ client = RestClient(api_key="your-api-key", base_url="https://api.example.com/ma
 client.base_url        # https://api.example.com/marketdata/v1.0
 client.stock.base_url  # https://api.example.com/marketdata/v1.0/stock
 ```
+
+A request may take 30 seconds in all, then it raises `TimeoutError` (code
+3001). `request_timeout_ms` changes that, for example `request_timeout_ms=60000`
+([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)).
 
 #### Query parameters
 

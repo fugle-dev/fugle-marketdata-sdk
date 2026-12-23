@@ -30,7 +30,13 @@ pub(crate) fn transport_error(url: &str, error: ureq::Error) -> MarketDataError 
         ureq::Error::Io(io) => matches!(io.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock),
         _ => false,
     };
-    let message = format!("{url}: {error}");
+    let message = match &error {
+        // ureq's "timeout: global" says little. Every request has one limit.
+        ureq::Error::Timeout(ureq::Timeout::Global) => format!("{url}: request timeout exceeded"),
+        // Sooner than that: each address of a host gets a share of the time.
+        ureq::Error::Timeout(ureq::Timeout::Connect) => format!("{url}: connecting timed out"),
+        _ => format!("{url}: {error}"),
+    };
     if is_timeout {
         MarketDataError::TimeoutError { operation: message }
     } else if matches!(&error, ureq::Error::Io(io) if is_certificate_error(io)) {

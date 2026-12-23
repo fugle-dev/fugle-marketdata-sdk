@@ -13,21 +13,22 @@ type Option func(*clientConfig) error
 // listener is handled: comparing structs panics on an uncomparable dynamic
 // type.
 type clientConfig struct {
-	apiKey          string
-	bearerToken     string
-	sdkToken        string
-	baseUrl         string
-	endpoint        WebSocketEndpoint
-	reconnect       *ReconnectConfig
-	noReconnect     bool
-	healthCheck     *HealthCheckConfig
-	noHealthCheck   bool
-	messageOverflow *MessageOverflow
-	messageBuffer   *uint32
-	authTimeoutMs   *uint64
-	messageMaxAgeMs *uint64
-	listener        WebSocketListener
-	channelBuffer   *int
+	apiKey           string
+	bearerToken      string
+	sdkToken         string
+	baseUrl          string
+	endpoint         WebSocketEndpoint
+	reconnect        *ReconnectConfig
+	noReconnect      bool
+	healthCheck      *HealthCheckConfig
+	noHealthCheck    bool
+	messageOverflow  *MessageOverflow
+	messageBuffer    *uint32
+	authTimeoutMs    *uint64
+	messageMaxAgeMs  *uint64
+	listener         WebSocketListener
+	channelBuffer    *int
+	requestTimeoutMs *uint64
 }
 
 // configError builds the ConfigError (code 1004) every invalid option
@@ -97,6 +98,23 @@ func WithSdkToken(token string) Option {
 func WithBaseUrl(url string) Option {
 	return func(cfg *clientConfig) error {
 		cfg.baseUrl = url
+		return nil
+	}
+}
+
+// WithRequestTimeout sets how long a REST request may take in all (default:
+// 30s): from the call to the last byte of the response, with the host name
+// lookup, a proxy, redirects and the automatic resend. A request that takes
+// longer fails with a timeout error (code 3001). Must be at least one
+// millisecond (core takes it in milliseconds), otherwise a ConfigError (code
+// 1004). REST only: NewFugleWebSocketClient returns a ConfigError for it.
+func WithRequestTimeout(d time.Duration) Option {
+	return func(cfg *clientConfig) error {
+		if d < time.Millisecond {
+			return configError("request timeout must be at least one millisecond")
+		}
+		ms := uint64(d / time.Millisecond)
+		cfg.requestTimeoutMs = &ms
 		return nil
 	}
 }

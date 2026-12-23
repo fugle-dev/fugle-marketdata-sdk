@@ -2,7 +2,7 @@
 //!
 //! These pin down what callers observe for each kind of HTTP outcome, so the
 //! underlying HTTP client can change without silently changing error variants,
-//! retry behaviour, headers or proxy handling.
+//! resend behaviour, headers or proxy handling.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::errors::MarketDataError;
-use crate::rest::{Auth, RestClient, RetryPolicy};
+use crate::rest::{Auth, RestClient};
 use crate::tls::TlsConfig;
 
 const QUOTE: &str = r#"{"date":"2026-01-30","type":"EQUITY","exchange":"TWSE","market":"TSE","symbol":"2330","name":"台積電"}"#;
@@ -312,7 +312,7 @@ fn connection_lost_in_the_body_is_connection_error() {
         let err = quote(&client(&base)).unwrap_err();
         assert!(matches!(err, MarketDataError::ConnectionError { .. }), "got {err:?}");
         assert!(err.to_string().contains("/stock/intraday/quote/2330"), "{err}");
-        assert_eq!(*count.lock().unwrap(), 1, "not resent without a retry policy");
+        assert_eq!(*count.lock().unwrap(), 1, "resent");
     }
 }
 
@@ -320,25 +320,13 @@ fn connection_lost_in_the_body_is_connection_error() {
 fn body_that_stops_arriving_times_out() {
     for full in [raw("200 OK", QUOTE), gzip_raw(QUOTE)] {
         let (base, _) = cut_server(cut_body(full), Duration::from_secs(5));
-        let c = RestClient::with_tls_and_timeout(
-            Auth::ApiKey("k".into()),
-            TlsConfig::default(),
-            Duration::from_millis(200),
-        )
+        let c = RestClient::new(Auth::ApiKey("k".into()))
+        .with_request_timeout(Duration::from_millis(200))
         .unwrap()
         .base_url(&base);
         let err = quote(&c).unwrap_err();
         assert!(matches!(err, MarketDataError::TimeoutError { .. }), "got {err:?}");
     }
-}
-
-#[test]
-fn retry_policy_resends_after_connection_lost_in_the_body() {
-    let (base, count) = cut_server(cut_body(gzip_raw(QUOTE)), Duration::ZERO);
-    let policy = RetryPolicy::new(2, Duration::from_millis(1), Duration::from_millis(2));
-    let q = quote(&client(&base).with_retry(policy)).expect("second attempt should succeed");
-    assert_eq!(q["symbol"], "2330");
-    assert_eq!(*count.lock().unwrap(), 2);
 }
 
 #[test]
@@ -367,7 +355,8 @@ fn connection_refused_is_connection_error() {
 #[test]
 fn unanswered_request_times_out() {
     let srv = server(vec![None]);
-    let c = RestClient::with_tls_and_timeout(Auth::ApiKey("k".into()), TlsConfig::default(), Duration::from_millis(300))
+    let c = RestClient::new(Auth::ApiKey("k".into()))
+        .with_request_timeout(Duration::from_millis(300))
         .unwrap()
         .base_url(&srv.base);
     let started = Instant::now();
@@ -379,28 +368,9 @@ fn unanswered_request_times_out() {
 }
 
 #[test]
-fn retry_policy_resends_after_server_error() {
-    let srv = server(vec![Some(raw("503 Service Unavailable", "busy")), Some(raw("200 OK", QUOTE))]);
-    let policy = RetryPolicy::new(3, Duration::from_millis(1), Duration::from_millis(5));
-    let c = client(&srv.base).with_retry(policy);
-    let q = quote(&c).expect("second attempt should succeed");
-    assert_eq!(q["symbol"], "2330");
-    assert_eq!(srv.heads.lock().unwrap().len(), 2);
-}
-
-#[test]
 fn connection_closed_before_response_is_resent_once() {
     let srv = server(vec![hang_up(), Some(raw("200 OK", QUOTE))]);
     let q = quote(&client(&srv.base)).expect("resend should succeed");
-    assert_eq!(q["symbol"], "2330");
-    assert_eq!(srv.heads.lock().unwrap().len(), 2);
-}
-
-#[test]
-fn resend_after_early_close_does_not_count_toward_retry_policy() {
-    let srv = server(vec![hang_up(), Some(raw("200 OK", QUOTE))]);
-    let policy = RetryPolicy::new(1, Duration::from_millis(1), Duration::from_millis(5));
-    let q = quote(&client(&srv.base).with_retry(policy)).expect("resend should succeed");
     assert_eq!(q["symbol"], "2330");
     assert_eq!(srv.heads.lock().unwrap().len(), 2);
 }
@@ -416,7 +386,7 @@ fn connection_closed_again_after_resend_is_connection_error() {
 }
 
 #[test]
-fn server_error_is_not_resent_without_retry_policy() {
+fn server_error_is_not_resent() {
     let srv = server(vec![Some(raw("503 Service Unavailable", "busy")), Some(raw("200 OK", QUOTE))]);
     assert!(matches!(quote(&client(&srv.base)), Err(MarketDataError::ApiError { status: 503, .. })));
     assert_eq!(srv.heads.lock().unwrap().len(), 1);
@@ -630,12 +600,9 @@ fn an_unreachable_or_silent_proxy_fails() {
     assert_no_secret(&shown(&error));
 
     let proxy = TestProxy::start(Mode::Silent);
-    let c = RestClient::with_tls_and_timeout(
-        Auth::ApiKey("k".into()),
-        TlsConfig::default(),
-        Duration::from_millis(500),
-    )
-    .unwrap()
+    let c = RestClient::new(Auth::ApiKey("k".into()))
+        .with_request_timeout(Duration::from_millis(500))
+        .unwrap()
     .base_url("https://proxied.test/marketdata")
     .proxy_config(ProxyConfig::Vars { http: None, https: Some(proxy.url(USERINFO)), no_proxy: None });
     let error = quote(&c).expect_err("no answer");
@@ -782,12 +749,9 @@ fn a_stalled_redirect_body_times_out() {
             held.push(stream);
         }
     });
-    let c = RestClient::with_tls_and_timeout(
-        Auth::ApiKey("k".into()),
-        crate::tls::TlsConfig::default(),
-        Duration::from_millis(300),
-    )
-    .unwrap()
+    let c = RestClient::new(Auth::ApiKey("k".into()))
+        .with_request_timeout(Duration::from_millis(300))
+        .unwrap()
     .base_url(&base);
     let started = Instant::now();
     assert!(matches!(quote(&c), Err(MarketDataError::TimeoutError { .. })));
@@ -797,6 +761,11 @@ fn a_stalled_redirect_body_times_out() {
 /// A server that keeps its connections open. It answers `/ok` with a quote and
 /// anything else with `response`; the number of connections it was made.
 fn keep_alive_server(response: &'static [u8]) -> (String, Arc<Mutex<usize>>) {
+    slow_keep_alive_server(response, Duration::ZERO)
+}
+
+/// The same, taking `pause` for every answer.
+fn slow_keep_alive_server(response: &'static [u8], pause: Duration) -> (String, Arc<Mutex<usize>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/marketdata", listener.local_addr().unwrap());
     let connections = Arc::new(Mutex::new(0));
@@ -811,6 +780,7 @@ fn keep_alive_server(response: &'static [u8]) -> (String, Arc<Mutex<usize>>) {
                     if head.ends_with(b"\r\n\r\n") {
                         let quote = raw("200 OK", QUOTE);
                         let answer = if head.starts_with(b"GET /ok ") { &quote } else { response };
+                        thread::sleep(pause);
                         if stream.write_all(answer).is_err() {
                             return;
                         }
@@ -824,9 +794,7 @@ fn keep_alive_server(response: &'static [u8]) -> (String, Arc<Mutex<usize>>) {
 }
 
 fn client_with_timeout(base: &str, timeout: Duration) -> RestClient {
-    RestClient::with_tls_and_timeout(Auth::ApiKey("k".into()), TlsConfig::default(), timeout)
-        .unwrap()
-        .base_url(base)
+    client(base).with_request_timeout(timeout).unwrap()
 }
 
 /// Without a length a redirect has no body, though the connection stays open:
@@ -837,7 +805,10 @@ fn a_redirect_without_a_length_is_followed_at_once() {
         (&b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\n"[..], false),
         // What follows the header must not answer the next request.
         (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]", false),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: identity\r\n\r\n", false),
+        (b"HTTP/1.0 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: chunked\r\n\r\n", false),
         (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 3\r\n\r\nabc", true),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: gzip, Chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", true),
         (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", true),
     ] {
         let shown = String::from_utf8_lossy(response);
@@ -855,6 +826,22 @@ fn a_redirect_without_a_length_is_followed_at_once() {
     }
 }
 
+/// The time of every hop counts toward the one limit (#444).
+#[test]
+fn redirects_without_a_length_share_the_request_timeout() {
+    let pause = Duration::from_millis(300);
+    // To itself, so that only the timeout ends it before the tenth hop.
+    let (base, connections) =
+        slow_keep_alive_server(b"HTTP/1.1 302 Found\r\nLocation: /again\r\n\r\n", pause);
+    assert_times_out_after(Duration::from_millis(1000), "redirects", client(&base));
+    let hops = *connections.lock().unwrap();
+    assert!((2..=4).contains(&hops), "{hops} hops");
+
+    let (base, _) = slow_keep_alive_server(b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\n", pause);
+    let answer = quote(&client_with_timeout(&base, Duration::from_secs(5))).expect("within the limit");
+    assert_eq!(answer["symbol"], "2330");
+}
+
 /// The same for one that is reported as an error: its body is empty.
 #[test]
 fn an_unfollowed_redirect_without_a_length_has_an_empty_body() {
@@ -862,6 +849,7 @@ fn an_unfollowed_redirect_without_a_length_has_an_empty_body() {
         (300, &b"HTTP/1.1 300 Choices\r\n\r\n"[..], ""),
         (302, b"HTTP/1.1 302 Found\r\n\r\n", ""),
         (304, b"HTTP/1.1 304 Not Modified\r\n\r\n", ""),
+        (302, b"HTTP/1.1 302 Found\r\nTransfer-Encoding: identity\r\n\r\n", ""),
         (302, b"HTTP/1.1 302 Found\r\nContent-Length: 3\r\n\r\nabc", "abc"),
     ] {
         let (base, _) = keep_alive_server(response);
@@ -1255,11 +1243,8 @@ mod signals {
     #[test]
     fn signals_do_not_extend_the_timeout() {
         let (base, requests) = pausing_server(None, raw("200 OK", QUOTE), Pause::Forever);
-        let c = RestClient::with_tls_and_timeout(
-            Auth::ApiKey("k".into()),
-            TlsConfig::default(),
-            Duration::from_millis(500),
-        )
+        let c = RestClient::new(Auth::ApiKey("k".into()))
+        .with_request_timeout(Duration::from_millis(500))
         .unwrap()
         .base_url(&base);
         let started = Instant::now();
@@ -1329,4 +1314,179 @@ mod signals {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The request timeout covers the whole request (#444).
+
+/// A server that runs `script` on each connection, given how many came before.
+fn scripted(script: fn(usize, TcpStream)) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/marketdata", listener.local_addr().unwrap());
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&connections);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let index = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            thread::spawn(move || script(index, stream));
+        }
+    });
+    (base, connections)
+}
+
+/// `bytes`, one every 100 ms.
+fn drip(mut stream: TcpStream, bytes: &[u8]) {
+    for byte in bytes {
+        if stream.write_all(&[*byte]).is_err() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A request that has 600 ms fails with a `TimeoutError` after about that.
+fn assert_times_out(case: &str, c: RestClient) {
+    assert_times_out_after(Duration::from_millis(600), case, c);
+}
+
+fn assert_times_out_after(timeout: Duration, case: &str, c: RestClient) {
+    let c = c.with_request_timeout(timeout).unwrap();
+    let started = Instant::now();
+    let error = quote(&c).expect_err(case);
+    let elapsed = started.elapsed();
+    assert!(matches!(error, MarketDataError::TimeoutError { .. }), "{case}: {error:?}");
+    let late = timeout + Duration::from_millis(900);
+    assert!((timeout..late).contains(&elapsed), "{case}: {elapsed:?}");
+}
+
+#[test]
+fn the_timeout_covers_a_response_that_trickles_in() {
+    let (base, _) = scripted(|_, mut stream| {
+        let _ = stream.read(&mut [0; 4096]);
+        drip(stream, &raw("200 OK", QUOTE));
+    });
+    assert_times_out("header", client(&base));
+
+    let (base, _) = scripted(|_, mut stream| {
+        let _ = stream.read(&mut [0; 4096]);
+        thread::sleep(Duration::from_millis(400));
+        let response = raw("200 OK", QUOTE);
+        let body = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let _ = stream.write_all(&response[..body]);
+        drip(stream, &response[body..]);
+    });
+    assert_times_out("late header, then body", client(&base));
+}
+
+#[test]
+fn the_timeout_covers_every_redirect() {
+    let (base, connections) = scripted(|_, mut stream| {
+        while matches!(stream.read(&mut [0; 4096]), Ok(n) if n > 0) {
+            thread::sleep(Duration::from_millis(250));
+            let _ = stream.write_all(&redirect(302, "/again"));
+        }
+    });
+    assert_times_out("redirects", client(&base));
+    assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 1, "hops share a connection");
+}
+
+#[test]
+fn the_timeout_covers_the_resend() {
+    let (base, connections) = scripted(|index, mut stream| {
+        let _ = stream.read(&mut [0; 4096]);
+        thread::sleep(if index == 0 { Duration::from_millis(1100) } else { Duration::from_secs(4) });
+    });
+    // The resend with a time of its own would end after 2.6 seconds.
+    assert_times_out_after(Duration::from_millis(1500), "resend", client(&base));
+    assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 2, "resent once");
+}
+
+#[test]
+fn the_timeout_covers_the_proxy_and_the_tls_handshake() {
+    let (silent, _) = scripted(|_, _stream| thread::sleep(Duration::from_secs(3)));
+    assert_times_out("handshake", client(&silent.replace("http:", "https:")));
+
+    let (slow, _) = scripted(|_, mut stream| {
+        let _ = stream.read(&mut [0; 4096]);
+        drip(stream, b"HTTP/1.1 200 Connection established\r\n\r\n");
+    });
+    let proxy_url = slow.trim_end_matches("/marketdata").to_string();
+    for scheme in ["http", "https"] {
+        let c = proxied(&format!("{scheme}://proxied.test/marketdata"), proxy_url.clone(), None);
+        assert_times_out(&format!("{scheme} through a slow proxy"), c);
+    }
+}
+
+/// Read one request, which may come in several writes.
+fn read_head(stream: &mut TcpStream) {
+    let (mut head, mut byte) = (Vec::new(), [0]);
+    while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+        head.push(byte[0]);
+    }
+}
+
+/// A new timeout also applies to a proxy the client has used before.
+#[test]
+fn a_new_timeout_applies_to_a_proxy_already_used() {
+    // The tunnel ends at the proxy, which answers the first connection only.
+    let (proxy, _) = scripted(|index, mut stream| {
+        read_head(&mut stream);
+        if index == 0 {
+            let _ = stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+            read_head(&mut stream);
+            let _ = stream.write_all(&raw("200 OK", QUOTE));
+        } else {
+            thread::sleep(Duration::from_secs(3));
+        }
+    });
+    let proxy_url = proxy.trim_end_matches("/marketdata").to_string();
+    let c = proxied("http://proxied.test/marketdata", proxy_url, None);
+    quote(&c).expect("through the proxy");
+    assert_times_out_after(Duration::from_millis(500), "a used proxy", c.clone());
+}
+
+/// The status is known, so it is the error; only the body is missing.
+#[test]
+fn an_http_error_whose_body_stalls_is_reported_at_the_timeout() {
+    let (base, _) = scripted(|_, mut stream| {
+        let _ = stream.read(&mut [0; 4096]);
+        let _ = stream.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 100\r\n\r\nabc");
+        thread::sleep(Duration::from_secs(3));
+    });
+    let c = client(&base).with_request_timeout(Duration::from_millis(600)).unwrap();
+    let started = Instant::now();
+    let error = quote(&c).unwrap_err();
+    assert!(matches!(error, MarketDataError::ApiError { status: 503, .. }), "{error:?}");
+    assert_eq!(error.info().body, None);
+    assert!(started.elapsed() < Duration::from_millis(1800), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_timeout_below_one_millisecond_is_a_config_error() {
+    for timeout in [Duration::ZERO, Duration::from_micros(999)] {
+        let error = client("http://127.0.0.1:1").with_request_timeout(timeout).err().unwrap();
+        assert!(matches!(error, MarketDataError::ConfigError(_)), "{error:?}");
+        assert_eq!(error.to_error_code(), 1004);
+    }
+    assert!(client("http://127.0.0.1:1").with_request_timeout(Duration::from_millis(1)).is_ok());
+}
+
+#[test]
+fn the_longest_timeout_is_accepted() {
+    let srv = server(vec![Some(redirect(302, "/moved")), Some(raw("200 OK", QUOTE))]);
+    let c = client(&srv.base).with_request_timeout(Duration::MAX).unwrap();
+    quote(&c).expect("answered");
+}
+
+/// The timeout can be set before or after the other settings, and a clone
+/// made earlier keeps its own.
+#[test]
+fn setting_the_timeout_keeps_the_other_settings() {
+    let pki = pki();
+    let base = https_server(pki.server_config);
+    let tls = TlsConfig { root_cert_pem: Some(pki.ca_pem.into_bytes()), ..Default::default() };
+    let first = https_client(tls, &base);
+    let second = first.clone().with_request_timeout(Duration::from_secs(5)).unwrap();
+    quote(&second).expect("same root CA and base URL");
+    quote(&first).expect("unchanged");
 }

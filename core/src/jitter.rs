@@ -1,4 +1,4 @@
-//! Backoff jitter shared by REST retry and WebSocket reconnection.
+//! Backoff jitter for WebSocket reconnection.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};

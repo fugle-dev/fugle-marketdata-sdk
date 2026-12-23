@@ -17,10 +17,22 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="no os.fork")
 
 @pytest.mark.timeout(120, method="thread")
 @pytest.mark.parametrize(
-    "scenario", ["distinct_symbols", "busy_parent", "child_drops_client", "interrupted_call"]
+    "scenario, host",
+    [
+        ("distinct_symbols", "127.0.0.1"),
+        ("busy_parent", "127.0.0.1"),
+        ("child_drops_client", "127.0.0.1"),
+        ("interrupted_call", "127.0.0.1"),
+        # A name is looked up on a thread of the SDK's, an address is not
+        # (#444). Not `busy_parent`: it forks during the first lookup of the
+        # process, which macOS's `getaddrinfo` does not survive in the child.
+        ("distinct_symbols", "localhost"),
+        ("child_drops_client", "localhost"),
+        ("interrupted_call", "localhost"),
+    ],
 )
-def test_fork(scenario):
+def test_fork(scenario, host):
     done = subprocess.run(
-        [sys.executable, SCRIPT, scenario], capture_output=True, text=True, timeout=90
+        [sys.executable, SCRIPT, scenario, host], capture_output=True, text=True, timeout=90
     )
     assert done.returncode == 0 and done.stdout.strip() == "ok", done.stderr

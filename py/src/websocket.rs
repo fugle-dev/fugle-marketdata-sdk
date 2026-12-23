@@ -1785,7 +1785,7 @@ fn wait_for_authenticated(py: Python<'_>, delivered: &Latch) -> PyResult<()> {
 /// Started before `connect()`: core queues `Connected` and the
 /// `Authenticated` / `Unauthenticated` outcome while `connect()` runs, and a
 /// rejected connect still has to reach `unauthenticated`. The thread exits
-/// once the core client is dropped and the stream closes.
+/// once the stream ends: the client is closed for good, or dropped (#441).
 ///
 /// A message is delivered only between an `Authenticated` this thread
 /// forwarded and the next `Disconnected`, so frames of a rejected
@@ -2077,9 +2077,8 @@ fn forward_event(
 /// Wait for the stream reader with the GIL released, so every event core
 /// queued before the stream closed has reached its callback (#54).
 ///
-/// Call only after the core client is dropped, or the thread never ends. The
-/// stream closes once the last `Arc` of the client goes, so this also waits
-/// for calls still in flight on the same client from other threads.
+/// Call only once the client is closed for good or dropped: until then the
+/// stream does not end (#441), and neither does the thread.
 fn join_reader_thread(py: Python<'_>, handle: std::thread::JoinHandle<()>) {
     py.detach(move || {
         let _ = handle.join();
@@ -3026,7 +3025,7 @@ impl ProductClient {
                 Err(errors::to_py_err(e))
             }
             // The `disconnect()` that aborted this connect waits for the
-            // reader once this client is dropped.
+            // reader, whose stream ended when it closed the client (#441).
             ConnectOutcome::Aborted(e) => Err(errors::to_py_err(e)),
         }
     }

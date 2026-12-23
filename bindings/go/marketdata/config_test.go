@@ -175,6 +175,10 @@ func TestRestClientNoAuth(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 	assertCredentialsRejected(t, err)
+	// As it is, without "failed to create client: " around it.
+	if _, ok := err.(*MarketDataError); !ok {
+		t.Errorf("expected a *MarketDataError, got %T: %v", err, err)
+	}
 }
 
 // Test 9: RestClient with multiple auth methods (should fail validation)
@@ -269,6 +273,7 @@ func TestOptionFunctions(t *testing.T) {
 		{"WithMessageOverflow", WithMessageOverflow(MessageOverflowUnbounded)},
 		{"WithMessageBuffer", WithMessageBuffer(8192)},
 		{"WithAuthTimeout", WithAuthTimeout(15 * time.Second)},
+		{"WithRequestTimeout", WithRequestTimeout(60 * time.Second)},
 	}
 
 	for _, tt := range tests {

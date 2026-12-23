@@ -764,7 +764,8 @@ fn auth_promise<'env>(
             if let AuthOutcome::Authenticated(_) = outcome {
                 if let Some(joined) = reconnect {
                     // The client is released before waiting on the reader:
-                    // its stream closes only once the client is dropped.
+                    // its stream ends once the client is closed for good, or
+                    // dropped (#441).
                     let waited = match joined.client.upgrade() {
                         Some(client) => client.wait_connected().await,
                         None => Err(marketdata_core::MarketDataError::ClientClosed),
@@ -795,7 +796,8 @@ fn auth_promise<'env>(
 /// (#445): an `Error` with the unified fields, code 2002, and the server's
 /// `data` as `data` (`undefined` when it sent none, as the argument of
 /// `unauthenticated`). The message is the server's as is, without core's
-/// `Authentication error: ` prefix: 1.x code reads it as `e.message`.
+/// `Authentication error: ` prefix: 1.x code reads it as `e.message`. It is
+/// `Unknown error` when the server sent none.
 fn credentials_rejected(env: &Env, message: String, data: serde_json::Value) -> napi::Result<napi::Error> {
     let info = ErrorInfo::new(error_code::AUTH, ErrorKind::Auth, message);
     let raw = crate::errors::error_value(env.raw(), &info)?;
@@ -1012,6 +1014,12 @@ pub struct RestClientOptions {
     /// Disable ALL TLS verification (chain + hostname + expiry).
     /// Dev/testing only — exposes MITM risk. Defaults to false.
     pub tls_accept_invalid_certs: Option<bool>,
+    /// How long a request may take in all, in milliseconds (default 30000):
+    /// from the call to the last byte of the response, with the host name
+    /// lookup, a proxy, redirects and the automatic resend. A request that
+    /// takes longer rejects with code 3001. Below 1 the constructor throws
+    /// code 1004.
+    pub request_timeout_ms: Option<f64>,
 }
 
 /// WebSocket client options
@@ -2563,8 +2571,9 @@ impl StockWebSocketClient {
     ///
     /// A failure rejects with a `MarketDataError` (`code`, `sourceKind`, … as
     /// properties; no `[code]` prefix in the message). If the server rejects
-    /// the credentials, its `code` is `2002`, its `message` the server's and
-    /// its `data` the server's `data` object (after `unauthenticated` fires).
+    /// the credentials, its `code` is `2002`, its `message` the server's
+    /// (`Unknown error` if it sent none) and its `data` the server's `data`
+    /// object (after `unauthenticated` fires).
     ///
     /// For 1.x compatibility, when the client has an `error` listener, a
     /// connection failure reaching this Promise or a `.then(f)` chain on it
@@ -3918,8 +3927,8 @@ fn spawn_stream_reader(
                 Some(&ending),
             );
         }
-        // The stream closes once the worker has dropped the core client, so
-        // every event is queued by now: a `connect()` that nothing settled
+        // The stream ends once the client is closed for good or dropped (#441),
+        // so every event is queued by now: a `connect()` that nothing settled
         // settles after them (#230).
         sink.after_queued(move || settle(&auth, fallback));
     });

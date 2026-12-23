@@ -10,7 +10,7 @@ use marketdata_core::websocket::{
     ConnectionConfig, ConnectionEvent, ConnectionState, ReconnectionConfig, StreamItem,
     StreamReceiver, WebSocketClient,
 };
-use marketdata_core::{Auth, AuthRequest, ErrorKind, MarketDataError, RestClient, RetryPolicy, WebSocketErrorKind};
+use marketdata_core::{Auth, AuthRequest, ErrorKind, MarketDataError, RestClient, WebSocketErrorKind};
 use proxy_server::{Mode, TestProxy};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::ServerConfig;
@@ -291,8 +291,6 @@ fn quote(url: &str, tls: TlsConfig, proxy: ProxyConfig) -> MarketDataError {
         .unwrap()
         .base_url(url)
         .proxy_config(proxy)
-        // Only a retryable error is sent again.
-        .with_retry(RetryPolicy::new(3, Duration::from_millis(1), Duration::from_millis(5)))
         .stock()
         .intraday()
         .quote()

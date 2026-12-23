@@ -107,6 +107,7 @@ struct MoversParams;
 struct OddLotParams;
 struct OwnershipParams;
 struct ReconnectConfigRecord;
+struct RestClientOptionsRecord;
 struct SnapshotParams;
 struct StockCandlesParams;
 struct StockHistoricalCandlesParams;
@@ -123,25 +124,6 @@ enum class ErrorSourceKind;
 struct MarketDataError;
 enum class MessageOverflowRecord;
 enum class WebSocketEndpoint;
-
-
-/**
- * Who closed the connection, in a [`DisconnectInfo`] (#293).
- */
-enum class DisconnectIntent: int32_t {
-    /**
-     * Your `disconnect()`.
-     */
-    kClient = 1,
-    /**
-     * The server's Close frame, whatever its code.
-     */
-    kServer = 2,
-    /**
-     * Transport error, EOF without a Close frame, or heartbeat timeout.
-     */
-    kNetwork = 3
-};
 
 
 /**
@@ -183,6 +165,51 @@ enum class ErrorSourceKind: int32_t {
 
 
 /**
+ * Who closed the connection, in a [`DisconnectInfo`] (#293).
+ */
+enum class DisconnectIntent: int32_t {
+    /**
+     * Your `disconnect()`.
+     */
+    kClient = 1,
+    /**
+     * The server's Close frame, whatever its code.
+     */
+    kServer = 2,
+    /**
+     * Transport error, EOF without a Close frame, or heartbeat timeout.
+     */
+    kNetwork = 3
+};
+
+
+/**
+ * Optional TLS customization exposed to foreign languages.
+ *
+ * When all fields are default the SDK uses the OS trust store
+ * (loaded by `rustls-native-certs`). Provide `root_cert_pem` to pin
+ * an additional CA, or set `accept_invalid_certs` to disable all
+ * verification (dev/testing only — exposes MITM risk).
+ */
+struct TlsConfigRecord {
+    /**
+     * PEM-encoded additional root CA bytes. Appended to the OS trust
+     * store; chains signed by either this CA or any OS-trusted root
+     * are accepted. Bytes without a valid PEM certificate (a DER file,
+     * say) are a configuration error (code 1004): a REST client's
+     * constructor returns it, a WebSocket client's `connect()` does.
+     */
+    std::optional<std::vector<uint8_t>> root_cert_pem;
+    /**
+     * Disable ALL TLS verification (chain + hostname + expiry).
+     * Equivalent to `curl -k` / `wscat --no-check`. Do not use in
+     * production.
+     */
+    bool accept_invalid_certs = false;
+};
+
+
+/**
  * What the client does with an inbound message while its queue already
  * holds `buffer` unread messages.
  */
@@ -205,40 +232,27 @@ enum class MessageOverflowRecord: int32_t {
 
 
 /**
- * The cross-language view of an error: the fields every binding exposes
- * under the same names. Mirrors `marketdata_core::ErrorInfo`.
+ * Options of a REST client for [`new_rest_client_with_options`]. Leaving one
+ * unset keeps its default.
  */
-struct ErrorInfo {
+struct RestClientOptionsRecord {
     /**
-     * Numeric code from `marketdata_core::error_code`, stable across
-     * languages and releases.
+     * Custom base URL: the host and path prefix, without a version segment
      */
-    int32_t code = 0;
+    std::optional<std::string> base_url = std::nullopt;
     /**
-     * Category of the failure.
+     * TLS customization
      */
-    ErrorSourceKind source_kind = {};
+    std::optional<TlsConfigRecord> tls = std::nullopt;
     /**
-     * Human-readable message.
+     * How long a request may take in all, in milliseconds (default: 30000):
+     * from the call to the last byte of the response, with the host name
+     * lookup, a proxy, redirects and the automatic resend. A request that
+     * takes longer fails with a `TimeoutError` (code 3001). 0 is a
+     * `ConfigError` (code 1004). The value is unsigned: a negative number,
+     * which C++ and Java let you pass, becomes a very long timeout.
      */
-    std::string message;
-    /**
-     * HTTP status, when the error came from an HTTP response (REST, or the
-     * WebSocket upgrade).
-     */
-    std::optional<uint16_t> status;
-    /**
-     * Raw HTTP response body (REST only).
-     */
-    std::optional<std::string> body;
-    /**
-     * Server-assigned request id (`x-request-id`), when present.
-     */
-    std::optional<std::string> request_id;
-    /**
-     * HTTP response headers (REST only; empty otherwise).
-     */
-    std::unordered_map<std::string, std::string> headers;
+    std::optional<uint64_t> request_timeout_ms = std::nullopt;
 };
 
 
@@ -292,6 +306,44 @@ struct MessageQueueConfigRecord {
      * when it is unset.
      */
     uint64_t max_age_ms = 0U;
+};
+
+
+/**
+ * The cross-language view of an error: the fields every binding exposes
+ * under the same names. Mirrors `marketdata_core::ErrorInfo`.
+ */
+struct ErrorInfo {
+    /**
+     * Numeric code from `marketdata_core::error_code`, stable across
+     * languages and releases.
+     */
+    int32_t code = 0;
+    /**
+     * Category of the failure.
+     */
+    ErrorSourceKind source_kind = {};
+    /**
+     * Human-readable message.
+     */
+    std::string message;
+    /**
+     * HTTP status, when the error came from an HTTP response (REST, or the
+     * WebSocket upgrade).
+     */
+    std::optional<uint16_t> status;
+    /**
+     * Raw HTTP response body (REST only).
+     */
+    std::optional<std::string> body;
+    /**
+     * Server-assigned request id (`x-request-id`), when present.
+     */
+    std::optional<std::string> request_id;
+    /**
+     * HTTP response headers (REST only; empty otherwise).
+     */
+    std::unordered_map<std::string, std::string> headers;
 };
 
 namespace uniffi {
@@ -2144,11 +2196,13 @@ struct StreamMessage {
      */
     std::optional<std::string> channel;
     /**
-     * Symbol, for data events.
+     * Symbol, for `snapshot` and `data` events: the frame's top-level
+     * `symbol`, or `data.symbol` (where the server puts it) without one.
      */
     std::optional<std::string> symbol;
     /**
-     * Subscription id, for subscribed events.
+     * Subscription id, the frame's top-level `id`: set on `snapshot` and
+     * `data` events. A `subscribed` event has its ids in `data_json`.
      */
     std::optional<std::string> id;
     /**
@@ -2230,32 +2284,6 @@ struct TechnicalParams {
      * `D`, `W`, `M`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
      */
     std::optional<std::string> timeframe = std::nullopt;
-};
-
-
-/**
- * Optional TLS customization exposed to foreign languages.
- *
- * When all fields are default the SDK uses the OS trust store
- * (loaded by `rustls-native-certs`). Provide `root_cert_pem` to pin
- * an additional CA, or set `accept_invalid_certs` to disable all
- * verification (dev/testing only — exposes MITM risk).
- */
-struct TlsConfigRecord {
-    /**
-     * PEM-encoded additional root CA bytes. Appended to the OS trust
-     * store; chains signed by either this CA or any OS-trusted root
-     * are accepted. Bytes without a valid PEM certificate (a DER file,
-     * say) are a configuration error (code 1004): a REST client's
-     * constructor returns it, a WebSocket client's `connect()` does.
-     */
-    std::optional<std::vector<uint8_t>> root_cert_pem;
-    /**
-     * Disable ALL TLS verification (chain + hostname + expiry).
-     * Equivalent to `curl -k` / `wscat --no-check`. Do not use in
-     * production.
-     */
-    bool accept_invalid_certs = false;
 };
 
 
@@ -2676,6 +2704,14 @@ struct FfiConverterTypeReconnectConfigRecord {
     static uint64_t allocation_size(const ReconnectConfigRecord &);
 };
 
+struct FfiConverterTypeRestClientOptionsRecord {
+    static RestClientOptionsRecord lift(RustBuffer);
+    static RustBuffer lower(const RestClientOptionsRecord &);
+    static RestClientOptionsRecord read(RustStream &);
+    static void write(RustStream &, const RestClientOptionsRecord &);
+    static uint64_t allocation_size(const RestClientOptionsRecord &);
+};
+
 struct FfiConverterTypeSnapshotParams {
     static SnapshotParams lift(RustBuffer);
     static RustBuffer lower(const SnapshotParams &);
@@ -3076,6 +3112,13 @@ std::shared_ptr<RestClient> new_rest_client_with_bearer_token(const std::string 
  */
 std::shared_ptr<RestClient> new_rest_client_with_bearer_token_and_tls(const std::string &bearer_token, std::optional<std::string> base_url, const TlsConfigRecord &tls);
 /**
+ * Create a REST client with any of the three credentials and with options.
+ *
+ * Exactly one credential must be non-empty; otherwise, or if an option is
+ * not accepted, this returns a `ConfigError` (code 1004).
+ */
+std::shared_ptr<RestClient> new_rest_client_with_options(const CredentialsRecord &credentials, const RestClientOptionsRecord &options);
+/**
  * Create a REST client with SDK token authentication
  *
  * # Arguments
@@ -3130,9 +3173,9 @@ std::shared_ptr<WebSocketClient> new_websocket_client_with_endpoint(const std::s
  * Check a set of credentials the way every client constructor does.
  *
  * A value that is empty or only whitespace counts as not provided; exactly
- * one of the three must remain. Wrappers that accept all three options call
- * this and pass the value of the returned kind to the matching constructor,
- * so the rule and the error (a `ConfigError`, code 1004) come from the core.
+ * one of the three must remain. Wrappers call this to report the core's error
+ * (a `ConfigError`, code 1004) before they create a client;
+ * [`new_rest_client_with_options`] applies the same rule.
  */
 CredentialKind validate_credentials(std::optional<std::string> api_key, std::optional<std::string> bearer_token, std::optional<std::string> sdk_token);
 } // namespace marketdata_uniffi

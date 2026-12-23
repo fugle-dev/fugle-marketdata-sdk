@@ -74,12 +74,16 @@ impl JsVal {
     }
 }
 
-/// JS spelling of a number: `NaN`, `Infinity`, `-1`, `1.5`.
-fn number_text(n: f64) -> String {
+/// JS spelling of a number: `NaN`, `Infinity`, `-1`, `1.5`, `5e-324`.
+pub(crate) fn number_text(n: f64) -> String {
     if n.is_nan() {
         "NaN".into()
     } else if n.is_infinite() {
         if n > 0.0 { "Infinity".into() } else { "-Infinity".into() }
+    } else if n != 0.0 && n.abs() < 1e-6 {
+        format!("{n:e}")
+    } else if n.abs() >= 1e21 {
+        format!("{n:e}").replace('e', "e+")
     } else {
         format!("{n}")
     }
@@ -163,6 +167,8 @@ pub(crate) const WEBSOCKET_CLIENT_FIELDS: &[Field] = &[
     field("messageBuffer", Kind::U32),
     field("authTimeoutMs", Kind::Millis),
     field("messageMaxAgeMs", Kind::Millis),
+    // REST only: accepted and not read, as the keys below the other way round.
+    field("requestTimeoutMs", Kind::Ignored),
 ];
 
 /// `setCredentials(credentials)` on either client.
@@ -182,6 +188,7 @@ pub(crate) const REST_CLIENT_FIELDS: &[Field] = &[
     field("baseUrl", Kind::Str),
     field("tlsRootCertPem", Kind::Bytes),
     field("tlsAcceptInvalidCerts", Kind::Bool),
+    field("requestTimeoutMs", Kind::Millis),
     field("version", Kind::Ignored),
     field("reconnect", Kind::Ignored),
     field("healthCheck", Kind::Ignored),
@@ -870,7 +877,7 @@ mod tests {
         assert_eq!(
             err(check_options("RestClient options", &unknown, REST_CLIENT_FIELDS)),
             "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, \
-             tlsRootCertPem, tlsAcceptInvalidCerts)"
+             tlsRootCertPem, tlsAcceptInvalidCerts, requestTimeoutMs)"
         );
     }
 

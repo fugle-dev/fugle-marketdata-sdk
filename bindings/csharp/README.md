@@ -389,6 +389,21 @@ A malformed certificate in `TlsRootCertPem` is a `MarketDataException` with code
 `openssl x509 -inform der -in a.cer -out a.pem`. The event-style client takes both options through
 `FugleWebsocketClientFactory.Create(WebSocketClientOptions)`.
 
+## Request timeout
+
+A request may take 30 seconds in all, then it fails with a timeout error (code
+3001). `RequestTimeoutMs` changes that ([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)):
+
+```csharp
+using FugleMarketData;
+
+using var client = new RestClient(new RestClientOptions
+{
+    ApiKey = "your-api-key",
+    RequestTimeoutMs = 60000,  // null = default (30000); 0 is an error (code 1004)
+});
+```
+
 ## Proxy
 
 REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,

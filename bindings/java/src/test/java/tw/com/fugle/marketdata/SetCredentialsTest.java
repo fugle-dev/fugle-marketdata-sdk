@@ -3,7 +3,6 @@ package tw.com.fugle.marketdata;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
-import tw.com.fugle.marketdata.generated.CredentialsRecord;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.OutputStream;
@@ -156,19 +155,14 @@ public class SetCredentialsTest {
             }
         });
         server.start();
-        // FugleRestClient.Builder does not apply baseUrl yet, so the request
-        // goes through the generated client the wrapper delegates to.
-        try (tw.com.fugle.marketdata.generated.RestClient client =
-                     tw.com.fugle.marketdata.generated.MarketdataUniffi.newRestClientWithApiKeyAndTls(
-                             OLD,
-                             "http://127.0.0.1:" + server.getAddress().getPort(),
-                             new tw.com.fugle.marketdata.generated.TlsConfigRecord(null, false))) {
-            try (tw.com.fugle.marketdata.generated.StockClient stock = client.stock();
-                 tw.com.fugle.marketdata.generated.StockIntradayClient intraday = stock.intraday()) {
-                // Taken before the credential changes, and still sends the new one.
-                client.setCredentials(new CredentialsRecord(null, null, NEW));
-                intraday.quoteSync("2330", null);
-            }
+        try (FugleRestClient client = FugleRestClient.builder()
+                .apiKey(OLD)
+                .baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
+                .build()) {
+            // Taken before the credential changes, and still sends the new one.
+            FugleRestClient.StockIntradayClientWrapper intraday = client.stock().intraday();
+            client.setCredentials(Credentials.sdkToken(NEW));
+            intraday.getQuote("2330");
 
             assertEquals(1, headers.size());
             assertEquals(NEW, headers.get(0).getFirst("X-SDK-TOKEN"));

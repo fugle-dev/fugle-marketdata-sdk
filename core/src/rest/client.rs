@@ -2,12 +2,13 @@
 
 use super::auth::Auth;
 use super::fork_safe::{PerProcess, Swap};
-use super::retry::{self, RetryPolicy};
+use super::resolver::DeadlineResolver;
 use crate::errors::{HttpErrorContext, MarketDataError};
 use crate::proxy::{ProxyConfig, ProxyEndpoint};
 use super::error::{body_error, dropped_before_response, status_error, transport_error};
 use crate::tls::{build_ureq_tls_config, TlsConfig};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Idle connections kept per host.
 ///
@@ -19,8 +20,12 @@ use std::sync::Arc;
 /// 20 ms on a reused one.
 const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 16;
 
-/// Network timeout applied to each phase of a request.
-const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a request may take in all, unless `with_request_timeout` says so.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Longer timeouts count as this one (about 136 years), as adding
+/// `Duration::MAX` to the current time overflows.
+const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(u32::MAX as u64);
 
 /// Redirects followed before a request fails, as ureq does by default.
 const MAX_REDIRECTS: u32 = 10;
@@ -46,6 +51,12 @@ const MAX_REDIRECTS: u32 = 10;
 /// same host over `https` when the original was `http` on the default ports;
 /// once a redirect leaves those, it is not sent again.
 ///
+/// # Timeout
+///
+/// A request may take 30 seconds in all, from the call to the last byte of
+/// the response; [`with_request_timeout`](Self::with_request_timeout) changes
+/// that.
+///
 /// # Connection Pooling
 ///
 /// The underlying HTTP agent:
@@ -55,9 +66,9 @@ const MAX_REDIRECTS: u32 = 10;
 ///
 /// A GET whose connection the server closes before a full response header
 /// arrives — typically a pooled connection that timed out on the server side
-/// — is sent once more automatically. This happens with or without a
-/// [`RetryPolicy`] and does not count toward its `max_attempts`; if the
-/// second send fails too, that error is returned.
+/// — is sent once more automatically; if the second send fails too, that
+/// error is returned. Nothing else is retried: decide with
+/// [`MarketDataError::is_retryable`].
 pub struct RestClient {
     /// The connection pool, shared by clones and built anew by a forked
     /// child (#414).
@@ -71,10 +82,6 @@ pub struct RestClient {
     /// forever (#414).
     auth_header: Arc<Swap<AuthHeader>>,
     base_url: String,
-    /// Optional retry policy. `None` (default) means each request is
-    /// attempted once and its error propagates to the caller, apart from
-    /// the resend in `send_get` after an early connection close.
-    retry_policy: Option<RetryPolicy>,
     /// Rejection message from [`RestClient::base_url`], held until the first
     /// request so the builder chain stays infallible.
     ///
@@ -88,14 +95,14 @@ pub struct RestClient {
     /// belongs to the agent, not to each request, so that ureq keeps the TLS
     /// configuration, and with it TLS session resumption.
     proxied: Arc<[PerProcess<ureq::Agent>; 2]>,
-    /// The network timeout the agents are built with.
-    timeout: std::time::Duration,
+    /// How long one request may take, resend and redirects included.
+    timeout: Duration,
 }
 
 /// The settings shared by the direct and the proxied agents.
 fn agent_config(
     tls: ureq::tls::TlsConfig,
-    timeout: std::time::Duration,
+    timeout: Duration,
     proxy: Option<ureq::Proxy>,
 ) -> ureq::config::Config {
     ureq::Agent::config_builder()
@@ -110,12 +117,13 @@ fn agent_config(
         // the error message.
         .http_status_as_error(false)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
-        .timeout_connect(Some(timeout))
-        .timeout_send_request(Some(timeout))
-        .timeout_send_body(Some(timeout))
-        .timeout_recv_response(Some(timeout))
-        .timeout_recv_body(Some(timeout))
+        .timeout_global(Some(timeout))
         .build()
+}
+
+fn new_agent(config: ureq::config::Config) -> ureq::Agent {
+    let connector = ureq::unversioned::transport::DefaultConnector::default();
+    ureq::Agent::with_parts(config, connector, DeadlineResolver::default())
 }
 
 /// Have `ureq` build what it keeps in a `LazyLock` for every later request,
@@ -150,8 +158,8 @@ enum Failure {
     Refused(MarketDataError),
 }
 
-/// Whether this is a 3xx response that says nothing of a body: neither
-/// `Content-Length` nor `Transfer-Encoding`. ureq reads such a body until the
+/// Whether this is a 3xx response that does not say where a body would end:
+/// it has no `Content-Length` and is not chunked. ureq reads such a body until the
 /// server closes the connection, so with a server that keeps it open the
 /// request would wait out its timeout for a body that is not there (#464).
 ///
@@ -159,9 +167,17 @@ enum Failure {
 /// the response, so it looks the same as a missing one, and losing the text of
 /// such an error is better than waiting for nothing.
 fn redirect_without_body(response: &ureq::http::Response<ureq::Body>) -> bool {
+    let chunked = response.version() != ureq::http::Version::HTTP_10
+        && response
+            .headers()
+            .get_all(ureq::http::header::TRANSFER_ENCODING)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|coding| coding.trim().eq_ignore_ascii_case("chunked"));
     response.status().is_redirection()
         && !response.headers().contains_key(ureq::http::header::CONTENT_LENGTH)
-        && !response.headers().contains_key(ureq::http::header::TRANSFER_ENCODING)
+        && !chunked
 }
 
 /// Where `response` to a request for `current` redirects to, if the SDK
@@ -269,30 +285,57 @@ impl RestClient {
     /// Returns [`MarketDataError`] on transport, deserialization, validation,
     /// or non-2xx API failures.
     pub fn with_tls(auth: Auth, tls: TlsConfig) -> Result<Self, MarketDataError> {
-        Self::with_tls_and_timeout(auth, tls, REQUEST_TIMEOUT)
-    }
-
-    /// `with_tls` with a custom network timeout. Crate-internal so tests can
-    /// exercise the timeout path without waiting the full default.
-    pub(crate) fn with_tls_and_timeout(
-        auth: Auth,
-        tls: TlsConfig,
-        timeout: std::time::Duration,
-    ) -> Result<Self, MarketDataError> {
-        let config = agent_config(build_ureq_tls_config(&tls)?, timeout, None);
+        let config = agent_config(build_ureq_tls_config(&tls)?, REQUEST_TIMEOUT, None);
         #[cfg(unix)]
         initialize_ureq_statics();
 
         Ok(Self {
-            agent: Arc::new(PerProcess::new(config.into())),
+            agent: Arc::new(PerProcess::new(new_agent(config))),
             auth_header: Arc::new(Swap::new(auth_header(&auth))),
             base_url: crate::urls::REST_BASE.to_string(),
-            retry_policy: None,
             config_error: None,
             proxy: ProxyConfig::default(),
             proxied: empty_pools(),
-            timeout,
+            timeout: REQUEST_TIMEOUT,
         })
+    }
+
+    /// Set how long a request may take in all (default 30 seconds).
+    ///
+    /// The time runs from the call to the last byte of the response. It
+    /// covers looking up the host name, connecting, a proxy, the TLS
+    /// handshake, redirects and the automatic resend. A request that takes
+    /// longer fails with [`MarketDataError::TimeoutError`]; if only the body of
+    /// an HTTP error is late, with that error, without its body.
+    ///
+    /// Call it while building the client: the returned client has its own
+    /// connections, and clones made before keep theirs and their timeout.
+    ///
+    /// # Example
+    /// ```
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{Auth, RestClient};
+    /// use std::time::Duration;
+    ///
+    /// let client = RestClient::new(Auth::ApiKey("my-key".into()))
+    ///     .with_request_timeout(Duration::from_secs(60))?;
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MarketDataError::ConfigError`] for less than 1 millisecond.
+    pub fn with_request_timeout(mut self, timeout: Duration) -> Result<Self, MarketDataError> {
+        if timeout < Duration::from_millis(1) {
+            return Err(MarketDataError::ConfigError(format!(
+                "request_timeout must be at least 1 ms (got {timeout:?})"
+            )));
+        }
+        self.timeout = timeout.min(MAX_REQUEST_TIMEOUT);
+        let tls = self.direct_agent().config().tls_config().clone();
+        self.agent = Arc::new(PerProcess::new(new_agent(agent_config(tls, self.timeout, None))));
+        self.proxied = empty_pools();
+        Ok(self)
     }
 
     /// Replace the credential that later requests send — on this client and
@@ -311,32 +354,6 @@ impl RestClient {
         Ok(())
     }
 
-    /// Enable transparent retry of failed requests.
-    ///
-    /// By default the client does not retry failed requests — observability
-    /// use cases need real failures visible. With a [`RetryPolicy`] installed,
-    /// errors for which [`MarketDataError::is_retryable`] returns `true`
-    /// (HTTP 429, HTTP 5xx, transport timeouts and connection errors)
-    /// are retried with exponential backoff plus jitter, up to
-    /// `max_attempts` total attempts. Other errors propagate immediately.
-    ///
-    /// Independent of any policy, a request whose connection the server
-    /// closes before a full response header arrives is resent once inside
-    /// each attempt (see [`RestClient`]); that resend is not an attempt.
-    ///
-    /// # Example
-    /// ```
-    /// # extern crate marketdata_core as fugle_marketdata;
-    /// use fugle_marketdata::{Auth, RestClient, RetryPolicy};
-    ///
-    /// let client = RestClient::new(Auth::SdkToken("t".into()))
-    ///     .with_retry(RetryPolicy::conservative());
-    /// ```
-    pub fn with_retry(mut self, policy: RetryPolicy) -> Self {
-        self.retry_policy = Some(policy);
-        self
-    }
-
     /// Replace where the proxy settings come from. For tests; clients read
     /// the environment.
     #[doc(hidden)]
@@ -348,13 +365,13 @@ impl RestClient {
     }
 
     /// Send an authenticated GET and return the whole (already decompressed)
-    /// response body, applying any installed [`RetryPolicy`].
+    /// response body.
     ///
-    /// Every endpoint builder routes its request through here, so retry,
+    /// Every endpoint builder routes its request through here, so
     /// status handling and error mapping stay in one place. Error statuses
     /// (4xx/5xx) are returned as `Err` with the response body as message.
     /// The body is read here so that a connection lost or timed out halfway
-    /// through it is a transport error like any other, and is retried (#400).
+    /// through it is a transport error like any other (#400).
     pub(crate) fn get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // `base_url` is an infallible builder setter, so a rejected prefix is
         // parked until here — the first point on the path that can report it.
@@ -364,23 +381,16 @@ impl RestClient {
             return Err(MarketDataError::ConfigError(message.clone()));
         }
 
-        match self.retry_policy {
-            Some(policy) => retry::run(&policy, || self.send_get(url)),
-            None => self.send_get(url),
-        }
-    }
-
-    /// One GET attempt: a fresh request per call, so retries resend it.
-    fn send_get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
+        // One deadline for everything below, the resend and redirects included.
+        let deadline = Instant::now() + self.timeout;
         // Read once per send, so a resend carries the header of its first try.
         let (name, value) = self.auth_header.load().map_err(MarketDataError::ConfigError)?;
         // A pooled connection the server has just closed fails before a full
         // response header arrives. GET is idempotent, so send it once more
-        // on its own, whether or not a retry policy is installed and without
-        // counting against it. See `dropped_before_response` for the scope.
-        let outcome = match self.follow(url, name, &value) {
+        // on its own. See `dropped_before_response` for the scope.
+        let outcome = match self.follow(url, name, &value, deadline, true) {
             Err(Failure::Transport(e, _)) if dropped_before_response(&e) => {
-                self.follow(url, name, &value)
+                self.follow(url, name, &value, deadline, false)
             }
             outcome => outcome,
         };
@@ -426,11 +436,14 @@ impl RestClient {
 
     /// Send a GET for `url` and follow its redirects. Every hop is routed on
     /// its own: through a proxy, or direct for `NO_PROXY` and loopback.
+    /// `first` says that nothing has been sent for this request yet.
     fn follow(
         &self,
         url: &str,
         name: &str,
         value: &ureq::http::HeaderValue,
+        deadline: Instant,
+        first: bool,
     ) -> Result<Routed, Failure> {
         // Parsed only once a redirect has to be judged.
         let mut original = None;
@@ -443,6 +456,18 @@ impl RestClient {
             let mut request = agent.get(target);
             if with_credential {
                 request = request.header(name, value);
+            }
+            // The first send has the whole time, which the agent is set to:
+            // ureq keeps the TLS settings it builds, and with them the
+            // sessions to resume, only for a request without settings of its
+            // own. Later ones get what is left.
+            if !first || redirects > 0 {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    let timeout = ureq::Error::Timeout(ureq::Timeout::Global);
+                    return Err(Failure::Transport(timeout, proxy));
+                }
+                request = request.config().timeout_global(Some(left)).build();
             }
             let mut response = match request.call() {
                 Ok(response) => response,
@@ -482,15 +507,18 @@ impl RestClient {
         }
     }
 
+    /// This process's agent for requests that go through no proxy.
+    fn direct_agent(&self) -> &ureq::Agent {
+        self.agent.get(|inherited| new_agent(inherited.config().clone()))
+    }
+
     /// The agent for a request to `url`, and the proxy it goes through, if
     /// any. A URL this cannot take apart is left to ureq to report.
     fn route(
         &self,
         url: &str,
     ) -> Result<(&ureq::Agent, Option<Arc<ProxyEndpoint>>), MarketDataError> {
-        let direct = self
-            .agent
-            .get(|inherited| ureq::Agent::new_with_config(inherited.config().clone()));
+        let direct = self.direct_agent();
         if self.proxy.is_unset() {
             return Ok((direct, None));
         }
@@ -512,7 +540,7 @@ impl RestClient {
                     Some(ureq_proxy(&endpoint)?),
                 ),
             };
-            Ok::<_, MarketDataError>(ureq::Agent::new_with_config(config))
+            Ok::<_, MarketDataError>(new_agent(config))
         })?;
         Ok((proxied, Some(endpoint)))
     }
@@ -650,7 +678,7 @@ impl RestClient {
     ///
     /// Each `path` element is one URL path segment and each query key and
     /// value is percent-encoded, so a spread symbol such as `TXFC4/TXFD4`
-    /// stays a single segment. Auth, retry and status handling are the same
+    /// stays a single segment. Auth and status handling are the same
     /// as for the typed builders.
     ///
     /// # Example
@@ -755,7 +783,6 @@ impl Clone for RestClient {
             agent: Arc::clone(&self.agent),
             auth_header: Arc::clone(&self.auth_header),
             base_url: self.base_url.clone(),
-            retry_policy: self.retry_policy,
             config_error: self.config_error.clone(),
             proxy: self.proxy.clone(),
             proxied: Arc::clone(&self.proxied),
@@ -1171,6 +1198,14 @@ mod tests {
     fn test_rest_client_creation() {
         let client = RestClient::new(Auth::SdkToken("test-token".to_string()));
         assert_eq!(client.get_base_url(), "https://api.fugle.tw/marketdata/v1.0");
+    }
+
+    #[test]
+    fn the_request_timeout_is_30_seconds_unless_set() {
+        let client = RestClient::new(Auth::SdkToken("t".to_string()));
+        assert_eq!(client.timeout, Duration::from_secs(30));
+        let client = client.with_request_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(client.timeout, Duration::from_secs(1));
     }
 
     #[test]

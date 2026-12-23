@@ -81,9 +81,9 @@ pub enum CredentialKind {
 /// Check a set of credentials the way every client constructor does.
 ///
 /// A value that is empty or only whitespace counts as not provided; exactly
-/// one of the three must remain. Wrappers that accept all three options call
-/// this and pass the value of the returned kind to the matching constructor,
-/// so the rule and the error (a `ConfigError`, code 1004) come from the core.
+/// one of the three must remain. Wrappers call this to report the core's error
+/// (a `ConfigError`, code 1004) before they create a client;
+/// [`new_rest_client_with_options`] applies the same rule.
 #[uniffi::export]
 pub fn validate_credentials(
     api_key: Option<String>,
@@ -192,9 +192,77 @@ pub fn new_rest_client_with_sdk_token_and_tls(
     build_rest_client_with_tls(Auth::SdkToken(sdk_token), base_url, tls)
 }
 
+/// Options of a REST client for [`new_rest_client_with_options`]. Leaving one
+/// unset keeps its default.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct RestClientOptionsRecord {
+    /// Custom base URL: the host and path prefix, without a version segment
+    #[uniffi(default = None)]
+    pub base_url: Option<String>,
+    /// TLS customization
+    #[uniffi(default = None)]
+    pub tls: Option<TlsConfigRecord>,
+    /// How long a request may take in all, in milliseconds (default: 30000):
+    /// from the call to the last byte of the response, with the host name
+    /// lookup, a proxy, redirects and the automatic resend. A request that
+    /// takes longer fails with a `TimeoutError` (code 3001). 0 is a
+    /// `ConfigError` (code 1004). The value is unsigned: a negative number,
+    /// which C++ and Java let you pass, becomes a very long timeout.
+    #[uniffi(default = None)]
+    pub request_timeout_ms: Option<u64>,
+}
+
+/// Create a REST client with any of the three credentials and with options.
+///
+/// Exactly one credential must be non-empty; otherwise, or if an option is
+/// not accepted, this returns a `ConfigError` (code 1004).
+#[uniffi::export]
+pub fn new_rest_client_with_options(
+    credentials: websocket::CredentialsRecord,
+    options: RestClientOptionsRecord,
+) -> Result<Arc<RestClient>, MarketDataError> {
+    let tls = options.tls.unwrap_or_default().to_core();
+    let mut client = RestClient::with_tls(credentials.into_auth()?, tls)?;
+    if let Some(url) = options.base_url {
+        client = client.with_base_url(&url)?;
+    }
+    if let Some(ms) = options.request_timeout_ms {
+        client = client.with_request_timeout_ms(ms)?;
+    }
+    Ok(Arc::new(client))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_options(
+        options: RestClientOptionsRecord,
+    ) -> Result<Arc<RestClient>, MarketDataError> {
+        let credentials = websocket::CredentialsRecord {
+            api_key: Some("k".into()),
+            bearer_token: None,
+            sdk_token: None,
+        };
+        new_rest_client_with_options(credentials, options)
+    }
+
+    #[test]
+    fn rest_options_are_validated() {
+        assert!(with_options(RestClientOptionsRecord::default()).is_ok());
+        let timeout = |ms| RestClientOptionsRecord { request_timeout_ms: Some(ms), ..Default::default() };
+        assert_config_error(with_options(timeout(0)));
+        assert!(with_options(timeout(1)).is_ok());
+        assert!(with_options(timeout(u64::MAX)).is_ok());
+        assert_config_error(with_options(RestClientOptionsRecord {
+            base_url: Some("https://example.com/v1.0".into()),
+            ..Default::default()
+        }));
+        assert_config_error(new_rest_client_with_options(
+            websocket::CredentialsRecord { api_key: None, bearer_token: None, sdk_token: None },
+            RestClientOptionsRecord::default(),
+        ));
+    }
 
     fn assert_config_error<T>(result: Result<T, MarketDataError>) {
         match result {

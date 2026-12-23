@@ -256,8 +256,9 @@ impl UnsubscribeRequest {
 /// WebSocket message wrapper (incoming messages)
 ///
 /// Built from a frame with [`parse`](Self::parse). The `data` payload is not
-/// parsed up front: `parse` only records where it sits inside [`raw`](Self::raw),
-/// and [`data`](Self::data) builds the `Value` the first time it is called.
+/// parsed up front: `parse` records where it sits inside [`raw`](Self::raw) and
+/// reads only its `symbol`, for a `snapshot` or `data` frame with none at the top
+/// level; [`data`](Self::data) builds the `Value` the first time it is called.
 /// Market-data frames go straight to the caller as `raw`, so the hot path never
 /// builds (or drops) a `Value` tree it does not use (#236).
 ///
@@ -280,7 +281,8 @@ pub struct WebSocketMessage {
     /// `None` when the frame has neither, for example when `data` is an array.
     pub symbol: Option<String>,
 
-    /// Subscription ID (for subscribed events)
+    /// Subscription ID, the frame's top-level `id`: set on `snapshot` and
+    /// `data` events. A `subscribed` event has its ids in `data`.
     pub id: Option<String>,
 
     /// Server error code (for error events), e.g. `1000` for rejected
@@ -373,7 +375,8 @@ impl<D> Fields<D> {
 /// The string `symbol` of a JSON object, `None` for any other JSON.
 ///
 /// Runs on every market-data frame, so it stops at `symbol` instead of
-/// reading the rest, which can be hundreds of candles.
+/// reading the rest, which can be hundreds of candles. Of several `symbol`
+/// keys it takes the first, where `Deserialize` takes the last.
 fn symbol_in(data: &str) -> Option<String> {
     #[derive(Deserialize)]
     #[serde(field_identifier, rename_all = "lowercase")]

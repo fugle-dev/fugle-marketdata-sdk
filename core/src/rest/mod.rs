@@ -13,7 +13,7 @@ mod error;
 // For the Python binding (`PerProcess`), not part of the public API.
 #[doc(hidden)]
 pub mod fork_safe;
-mod retry;
+mod resolver;
 mod symbol_path;
 
 pub(crate) use symbol_path::encode_symbol;
@@ -87,7 +87,6 @@ pub use client::{
     StockClient,
 };
 pub use futopt::{FutOptClient, FutOptIntradayClient};
-pub use retry::RetryPolicy;
 pub use stock::snapshot::SnapshotClient;
 
 #[cfg(test)]

@@ -176,13 +176,14 @@ describe('RestClient', () => {
   test('an unknown key is a TypeError', () => {
     expectTypeError(
       () => rest({ foo: 1 }),
-      "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, tlsRootCertPem, tlsAcceptInvalidCerts)",
+      "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, tlsRootCertPem, tlsAcceptInvalidCerts, requestTimeoutMs)",
     );
   });
 
   test('values of its own fields are checked', () => {
     expectTypeError(() => rest({ baseUrl: 1 }), 'RestClient options: baseUrl must be a string, got number 1');
     expectTypeError(() => rest({ tlsAcceptInvalidCerts: 1 }), 'RestClient options: tlsAcceptInvalidCerts must be a boolean, got number 1');
+    expectTypeError(() => rest({ requestTimeoutMs: '1000' }), 'RestClient options: requestTimeoutMs must be a number of milliseconds, got string');
   });
 
   // 1.x took one options object for both clients and documented that REST
@@ -199,6 +200,10 @@ describe('RestClient', () => {
       messageMaxAgeMs: 250,
     };
     expect(() => new RestClient(shared)).not.toThrow();
+  });
+
+  test('the REST-only key is accepted and not read by WebSocketClient', () => {
+    expect(() => ws({ requestTimeoutMs: 'not checked here' })).not.toThrow();
   });
 });
 
@@ -226,7 +231,7 @@ describe('edge cases of the check', () => {
     const base = Object.assign(Object.create(null), { foo: 1 });
     expectTypeError(
       () => new RestClient(Object.assign(Object.create(base), { apiKey: 'k' })),
-      "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, tlsRootCertPem, tlsAcceptInvalidCerts)",
+      "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, tlsRootCertPem, tlsAcceptInvalidCerts, requestTimeoutMs)",
     );
   });
 
@@ -263,7 +268,7 @@ describe('edge cases of the check', () => {
     expect(() => new RestClient(new Proxy({ apiKey: 'k' }, {}))).not.toThrow();
     expectTypeError(
       () => new RestClient(new Proxy({ apiKey: 'k', foo: 1 }, {})),
-      "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, tlsRootCertPem, tlsAcceptInvalidCerts)",
+      "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, tlsRootCertPem, tlsAcceptInvalidCerts, requestTimeoutMs)",
     );
   });
 });

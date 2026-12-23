@@ -1065,9 +1065,9 @@ one of these back is not covered by the promise.
 `fugle-marketdata` also pins the core crate with `=`, so a manifest that names
 `fugle-marketdata-core` as well must ask for the same version.
 
-`RetryPolicy::builder()`, `ReconnectionConfig::builder()` and
-`SubscribeRequest::builder()` are gone. Use the constructor or `Default`, then
-assign fields:
+`ReconnectionConfig::builder()` and `SubscribeRequest::builder()` are gone. Use
+the constructor or `Default`, then assign fields. `RetryPolicy` itself is
+removed ([retry around the request](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed)):
 
 ```rust,ignore
 // Before
@@ -1076,7 +1076,6 @@ let reconnect = ReconnectionConfig::builder().max_attempts(10).build();
 // After
 let mut reconnect = ReconnectionConfig::default();
 reconnect.max_attempts = 10;
-let retry = RetryPolicy::new(5, initial, max);
 let request = SubscribeRequest::new(Channel::Trades, "2330");
 ```
 

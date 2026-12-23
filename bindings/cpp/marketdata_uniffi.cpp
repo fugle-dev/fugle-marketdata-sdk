@@ -27,6 +27,9 @@ void ensure_initialized() {
     if (uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_bearer_token_and_tls() != 21309) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
+    if (uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options() != 19636) {
+        throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
+    }
     if (uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token() != 14209) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
@@ -42,7 +45,7 @@ void ensure_initialized() {
     if (uniffi_marketdata_uniffi_checksum_func_new_websocket_client_with_endpoint() != 15148) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
-    if (uniffi_marketdata_uniffi_checksum_func_validate_credentials() != 23718) {
+    if (uniffi_marketdata_uniffi_checksum_func_validate_credentials() != 24694) {
         throw std::runtime_error("UniFFI API checksum mismatch: try cleaning and rebuilding your project");
     }
     if (uniffi_marketdata_uniffi_checksum_method_futoptclient_historical() != 18194) {
@@ -1759,6 +1762,7 @@ void *WebSocketListenerImpl::_uniffi_internal_clone_pointer() const {
 
 
 
+
 namespace uniffi {
 
 
@@ -2892,6 +2896,48 @@ uint64_t FfiConverterTypeReconnectConfigRecord::allocation_size(const ReconnectC
         FfiConverterUInt32::allocation_size(val.max_attempts) +
         FfiConverterUInt64::allocation_size(val.initial_delay_ms) +
         FfiConverterUInt64::allocation_size(val.max_delay_ms);
+    
+}
+
+
+RestClientOptionsRecord FfiConverterTypeRestClientOptionsRecord::lift(RustBuffer buf) {
+    auto stream = RustStream(&buf);
+    auto ret = FfiConverterTypeRestClientOptionsRecord::read(stream);
+
+    rustbuffer_free(buf);
+
+    return std::move(ret);
+}
+
+RustBuffer FfiConverterTypeRestClientOptionsRecord::lower(const RestClientOptionsRecord &val) {
+    auto buf = rustbuffer_alloc(allocation_size(val));
+    auto stream = RustStream(&buf);
+
+    FfiConverterTypeRestClientOptionsRecord::write(stream, val);
+
+    return std::move(buf);
+}
+
+RestClientOptionsRecord FfiConverterTypeRestClientOptionsRecord::read(RustStream &stream) {
+    return {
+        FfiConverterOptionalString::read(stream),
+        FfiConverterOptionalTypeTlsConfigRecord::read(stream),
+        FfiConverterOptionalUInt64::read(stream)
+    };
+}
+
+void FfiConverterTypeRestClientOptionsRecord::write(RustStream &stream, const RestClientOptionsRecord &val) {
+    FfiConverterOptionalString::write(stream, val.base_url);
+    FfiConverterOptionalTypeTlsConfigRecord::write(stream, val.tls);
+    FfiConverterOptionalUInt64::write(stream, val.request_timeout_ms);
+}
+
+uint64_t FfiConverterTypeRestClientOptionsRecord::allocation_size(const RestClientOptionsRecord &val) {
+    
+    return 
+        FfiConverterOptionalString::allocation_size(val.base_url) +
+        FfiConverterOptionalTypeTlsConfigRecord::allocation_size(val.tls) +
+        FfiConverterOptionalUInt64::allocation_size(val.request_timeout_ms);
     
 }
 
@@ -5633,6 +5679,15 @@ std::shared_ptr<RestClient> new_rest_client_with_bearer_token_and_tls(const std:
     auto ret = uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_func_new_rest_client_with_bearer_token_and_tls,
         uniffi::FfiConverterMarketDataError::lift, uniffi::FfiConverterString::lower(bearer_token), uniffi::FfiConverterOptionalString::lower(base_url), uniffi::FfiConverterTypeTlsConfigRecord::lower(tls));
+
+    return uniffi::FfiConverterRestClient::lift(ret);
+}
+
+
+std::shared_ptr<RestClient> new_rest_client_with_options(const CredentialsRecord &credentials, const RestClientOptionsRecord &options) {
+    auto ret = uniffi::rust_call(
+        uniffi_marketdata_uniffi_fn_func_new_rest_client_with_options,
+        uniffi::FfiConverterMarketDataError::lift, uniffi::FfiConverterTypeCredentialsRecord::lower(credentials), uniffi::FfiConverterTypeRestClientOptionsRecord::lower(options));
 
     return uniffi::FfiConverterRestClient::lift(ret);
 }

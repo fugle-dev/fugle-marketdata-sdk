@@ -45,12 +45,15 @@ impl RestClient {
     ///
     /// Optional:
     ///   - base_url: Custom base URL for API endpoint
+    ///   - request_timeout_ms: how long a request may take in all, in
+    ///     milliseconds (default 30000)
     ///
     /// Returns:
     ///     A new RestClient instance
     ///
     /// Raises:
-    ///     MarketDataError: code 1004 if zero or multiple auth methods provided
+    ///     ConfigError: code 1004 if zero or multiple auth methods provided,
+    ///         or if request_timeout_ms is not greater than 0
     ///
     /// Example:
     ///     ```python
@@ -64,7 +67,7 @@ impl RestClient {
     ///     client = RestClient(api_key="key", base_url="https://custom.api")
     ///     ```
     #[new]
-    #[pyo3(signature = (*, api_key=None, bearer_token=None, sdk_token=None, base_url=None, tls_ca_file=None, tls_root_cert_pem=None, tls_accept_invalid_certs=false))]
+    #[pyo3(signature = (*, api_key=None, bearer_token=None, sdk_token=None, base_url=None, tls_ca_file=None, tls_root_cert_pem=None, tls_accept_invalid_certs=false, request_timeout_ms=None))]
     pub fn new(
         py: Python<'_>,
         api_key: Option<String>,
@@ -74,6 +77,7 @@ impl RestClient {
         tls_ca_file: Option<String>,
         tls_root_cert_pem: Option<Vec<u8>>,
         tls_accept_invalid_certs: bool,
+        request_timeout_ms: Option<i64>,
     ) -> PyResult<Self> {
         // Core requires exactly one non-blank credential (ConfigError, 1004).
         let auth = marketdata_core::Auth::from_credentials(api_key, bearer_token, sdk_token)
@@ -98,6 +102,16 @@ impl RestClient {
             inner = inner.try_base_url_worded(&url, wording).map_err(|e| {
                 pyo3::exceptions::PyTypeError::new_err(format!("{e}"))
             })?;
+        }
+        if let Some(ms) = request_timeout_ms {
+            let timeout = u64::try_from(ms).ok().filter(|ms| *ms > 0).ok_or_else(|| {
+                errors::to_py_err(marketdata_core::MarketDataError::ConfigError(format!(
+                    "request_timeout_ms must be greater than 0, got {ms}"
+                )))
+            })?;
+            inner = inner
+                .with_request_timeout(std::time::Duration::from_millis(timeout))
+                .map_err(errors::to_py_err)?;
         }
 
         Ok(Self { inner })
@@ -3240,6 +3254,7 @@ mod tests {
                 None,  // tls_ca_file
                 None,  // tls_root_cert_pem
                 false, // tls_accept_invalid_certs
+                None,  // request_timeout_ms
             ).unwrap();
         });
     }
@@ -3259,7 +3274,7 @@ mod tests {
     #[test]
     fn test_rest_client_no_auth_fails() {
         Python::attach(|py| {
-            let result = RestClient::new(py, None, None, None, None, None, None, false);
+            let result = RestClient::new(py, None, None, None, None, None, None, false, None);
             assert!(result.is_err());
         });
     }
@@ -3276,6 +3291,7 @@ mod tests {
                 None,  // tls_ca_file
                 None,  // tls_root_cert_pem
                 false, // tls_accept_invalid_certs
+                None,  // request_timeout_ms
             );
             assert!(result.is_err());
         });

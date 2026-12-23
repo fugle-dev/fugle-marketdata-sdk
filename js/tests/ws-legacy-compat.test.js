@@ -173,6 +173,23 @@ describe.each(['stock', 'futopt'])('%s legacy-compatible WebSocket API (#23)', (
     expect(rejection.data).toBeUndefined();
   });
 
+  test.each([['a string', 'nope'], ['an array', ['nope']], ['null', null]])(
+    'rejected credentials whose data is %s: no server message (#444)',
+    // null counts as no data.
+    async (_label, authError) => {
+      const expected = authError ?? undefined;
+      await setup({}, { failAuth: 1, authError });
+      const calls = recordEvents(ws);
+
+      const rejection = await ws.connect().catch((e) => e);
+
+      expect(calls).toContainEqual(['unauthenticated', [expected]]);
+      expect(isError(rejection)).toBe(true);
+      expect(rejection).toMatchObject({ code: 2002, message: 'Unknown error' });
+      expect(rejection.data).toEqual(expected);
+    },
+  );
+
   test('error listener receives an Error with a numeric code and no [code] prefix; connect() rejects with the same fields', async () => {
     await setup();
     const { port } = wss.address();

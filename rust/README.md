@@ -499,36 +499,60 @@ let _ = urls::WS_BASE_ROOT;    // wss://api.fugle.tw/marketdata
 let _ = urls::API_VERSION;     // v1.0
 ```
 
-### REST retry
+### REST timeout
+
+A request may take 30 seconds in all, from the call to the last byte of the
+response, redirects and a proxy included. Then it fails with
+`MarketDataError::TimeoutError`. To change it:
 
 ```rust,no_run
-use fugle_marketdata::{Auth, RestClient, RetryPolicy};
-
-let client = RestClient::new(Auth::SdkToken("t".into()))
-    .with_retry(RetryPolicy::conservative());  // 3 attempts, 100 ms initial, 2 s ceiling
-
-// or build your own
+use fugle_marketdata::{Auth, RestClient};
 use std::time::Duration;
+
 let client = RestClient::new(Auth::SdkToken("t".into()))
-    .with_retry(RetryPolicy::new(5, Duration::from_millis(250), Duration::from_secs(10)));
+    .with_request_timeout(Duration::from_secs(60))?;
 # drop(client);
+# Ok::<(), fugle_marketdata::MarketDataError>(())
 ```
 
-Off by default — observability use cases need real failures visible.
-Retries only errors classified by `MarketDataError::is_retryable()`
-(HTTP 429, HTTP 5xx, transport timeouts, connection errors). Exhausted
-retries return the last error verbatim.
+### REST retry
 
-A connection that times out or is lost while the response body is being read
-is retried too.
+The client reports every failure and does not retry it. To retry, ask
+`MarketDataError::is_retryable()`, which is true for HTTP 429, HTTP 5xx,
+timeouts and connection errors:
 
-Separately from `RetryPolicy`, a GET whose connection the server closes
+```rust,no_run
+use fugle_marketdata::{Auth, MarketDataError, RestClient};
+use std::{thread, time::Duration};
+
+/// Up to `attempts` tries, waiting 100 ms, 200 ms, 400 ms, ... in between.
+fn retry<T>(
+    attempts: u32,
+    mut request: impl FnMut() -> Result<T, MarketDataError>,
+) -> Result<T, MarketDataError> {
+    let mut delay = Duration::from_millis(100);
+    for _ in 1..attempts {
+        match request() {
+            Err(e) if e.is_retryable() => thread::sleep(delay),
+            done => return done,
+        }
+        delay = (delay * 2).min(Duration::from_secs(2));
+    }
+    request()
+}
+
+let client = RestClient::new(Auth::SdkToken("t".into()));
+let quote = retry(3, || client.stock().intraday().quote().symbol("2330").send())?;
+# drop(quote);
+# Ok::<(), MarketDataError>(())
+```
+
+There is one exception: a GET whose connection the server closes
 before a full response header arrives — typically a pooled keep-alive
 connection that hit the server's idle timeout — is sent once more
-automatically. This applies with or without a policy and does not count
-toward `max_attempts`. Nothing else is resent unless you install a policy.
-See the [error reference](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/errors.md) for the I/O errors that count as
-such a close, including the macOS `EINVAL` case.
+automatically. See the
+[error reference](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/errors.md)
+for the I/O errors that count as such a close.
 
 ### Graceful shutdown
 
