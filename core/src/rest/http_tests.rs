@@ -643,31 +643,35 @@ fn an_unreachable_or_silent_proxy_fails() {
     assert_no_secret(&shown(&error));
 }
 
-#[test]
-fn every_character_a_uri_can_hold_is_sent_as_is() {
+/// A proxy that takes only `user:password`, asked with both percent-encoded.
+fn check_proxy_credentials(user: &str, password: &str) {
     use base64::Engine as _;
     let srv = server(vec![Some(raw("200 OK", QUOTE))]);
     let (base, _) = renamed(&srv.base);
-    let password = "a!$%&'()*+,-.:;=@_~z";
-    let encoded: String = password.bytes().map(|b| format!("%{b:02X}")).collect();
-    let expected = base64::engine::general_purpose::STANDARD.encode(format!("u:s:{password}"));
-    let expected = format!("Basic {expected}");
-    let proxy = TestProxy::start(Mode::Require(expected));
-    quote(&proxied(&base, proxy.url(&format!("u%3As:{encoded}")), None)).expect("exact credentials");
+    let encode = |s: &str| s.bytes().map(|b| format!("%{b:02X}")).collect::<String>();
+    let expected =
+        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+    let proxy = TestProxy::start(Mode::Require(format!("Basic {expected}")));
+    let userinfo = format!("{}:{}", encode(user), encode(password));
+    quote(&proxied(&base, proxy.url(&userinfo), None))
+        .unwrap_or_else(|e| panic!("{user} {password}: {e}"));
 }
 
 #[test]
-fn credentials_a_uri_cannot_hold_are_a_config_error() {
-    for escape in ["%23", "%2F", "%3F", "%20", "%22", "%3C", "%5C", "%7B", "%5B", "%60", "%C3%A9"] {
-        let c = proxied(
-            "https://proxied.test/marketdata",
-            format!("http://proxyuser:sekret{escape}@127.0.0.1:1"),
-            None,
-        );
-        let error = quote(&c).expect_err(escape);
-        assert!(matches!(error, MarketDataError::ConfigError(_)), "{escape}: {error:?}");
-        assert_no_secret(&shown(&error));
-    }
+fn proxy_credentials_are_sent_exactly() {
+    check_proxy_credentials("u:s", "a!$%&'()*+,-.:;=@_~z");
+    // Decoded once: what looks like an escape is part of the password.
+    check_proxy_credentials("us%41er", "p%41%2Fw%");
+    check_proxy_credentials("DOMAIN\\user", "# / ? \" < > ^ { | } ` [ ]");
+    check_proxy_credentials("使用者", "é密碼");
+}
+
+#[test]
+fn proxy_credentials_that_are_not_utf8_are_a_config_error() {
+    let url = "http://proxyuser:sekret%FF@127.0.0.1:1".to_string();
+    let error = quote(&proxied("https://proxied.test/marketdata", url, None)).unwrap_err();
+    assert!(matches!(error, MarketDataError::ConfigError(_)), "{error:?}");
+    assert_no_secret(&shown(&error));
 }
 
 #[test]

@@ -201,23 +201,19 @@ fn auth_header(auth: &Auth) -> AuthHeader {
     }
 }
 
-/// `endpoint` as ureq takes it. ureq accepts credentials only inside a URI
-/// and sends them as written there, so ones a URI cannot hold are refused.
+/// `endpoint` as ureq takes it: ureq accepts credentials only inside a URI,
+/// and decodes them once.
 fn ureq_proxy(endpoint: &ProxyEndpoint) -> Result<ureq::Proxy, MarketDataError> {
-    /// The bytes `http::Uri` keeps in a user name or password.
-    fn in_uri(byte: u8) -> bool {
-        byte.is_ascii_alphanumeric() || b"!$%&'()*+,-.:;=@_~".contains(&byte)
-    }
     let userinfo = match endpoint.auth() {
         None => String::new(),
-        Some((user, password)) if user.iter().chain(password).all(|&b| in_uri(b)) => {
-            let text = |bytes| String::from_utf8_lossy(bytes);
-            format!("{}:{}@", text(user), text(password))
+        // ureq holds them as strings.
+        Some((user, password)) if [user, password].iter().all(|b| std::str::from_utf8(b).is_ok()) => {
+            let encode = |bytes| percent_encoding::percent_encode(bytes, percent_encoding::NON_ALPHANUMERIC);
+            format!("{}:{}@", encode(user), encode(password))
         }
         Some(_) => {
             return Err(MarketDataError::ConfigError(format!(
-                "the REST client cannot send the user name or password of proxy {}: \
-                 they contain a space, a non-ASCII character or one of # / ? \\ \" < > ^ {{ | }} ` [ ]",
+                "the REST client cannot send the user name or password of proxy {}: they are not UTF-8",
                 endpoint.display()
             )))
         }
