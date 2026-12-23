@@ -633,6 +633,20 @@ mod tests {
         }
     }
 
+    /// An unescaped `@` in the query is no reason to show what follows.
+    #[test]
+    fn test_debug_redacts_a_query_with_an_at_sign() {
+        for url in [
+            "wss://h/s?email=a@b.c&token=sekret",
+            "wss://h/s?token=abc@def&apikey=sekret",
+            "wss://h/s?token=abc@sekret",
+        ] {
+            let config = ConnectionConfig::new(url, AuthRequest::with_api_key("k"));
+            let rendered = format!("{config:?}");
+            assert!(!rendered.contains("sekret"), "{rendered}");
+        }
+    }
+
     #[test]
     fn test_debug_redacts_the_query_of_an_unparseable_url() {
         let auth = AuthRequest::with_api_key("k");

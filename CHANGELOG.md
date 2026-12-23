@@ -235,7 +235,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `http://user:password@host`: they show `http://***@host`. This covers REST
   requests that fail and the error for a URL with a version segment (code
   1004). Values of query parameters such as `token` and `apikey` are hidden
-  too. The methods that return the URL still return it whole
+  too. An unescaped `@` in the path or query hides more of the URL, such as
+  the host. The methods that return the URL still return it whole
   ([#494](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/494)).
 - **C++: `what()`, record defaults and the macOS library**
   ([#442](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/442)).

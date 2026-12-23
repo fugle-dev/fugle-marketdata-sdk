@@ -1515,6 +1515,10 @@ fn errors_do_not_show_the_base_url_userinfo() {
     let rest = format!("http://***@127.0.0.1:{closed}/marketdata/v1.0/stock/intraday/quote/2330: ");
     assert!(text.contains(&rest), "{text}");
 
+    let query = format!("http://127.0.0.1:{closed}/md?mail=a@b.c&token=sekret");
+    let refused = quote(&client(&query)).expect_err("nothing listens");
+    assert_no_secret(&shown(&refused));
+
     let silent = server(vec![None]);
     let late = quote(&client(&with_userinfo(&silent.base))).expect_err("no answer");
     assert!(matches!(late, MarketDataError::TimeoutError { .. }), "{late:?}");

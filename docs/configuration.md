@@ -1032,6 +1032,9 @@ URL that names an address. To turn the proxy off for this SDK alone, use
   on the way to an `http://` proxy.
 - A debug-level `log` logger in a Rust application shows the first character
   of the proxy user name in the output of the HTTP library.
+- The SDK hides a user name and password in `base_url` in its own messages, but
+  the logs of the libraries it uses may show them, and the query, once a Rust
+  application turns on their debug or trace logs.
 
 See [errors.md](errors.md#proxy-errors) for how failures are reported.
 

@@ -105,12 +105,17 @@ const SENSITIVE_QUERY_KEYS: &[&str] = &[
 
 /// `url` as shown in messages and `Debug` output: `***` in place of the user
 /// name and password, and of the value of each [`SENSITIVE_QUERY_KEYS`]
-/// parameter. The rest is unchanged.
+/// parameter in the query or fragment.
 ///
-/// Works on the text, so a URL that does not parse is redacted too. A password
-/// with an unescaped `/`, `?` or `#` looks like the end of the host, so
-/// everything up to the last `@` is taken for credentials; a URL with an `@`
-/// in its path or query loses its host this way.
+/// Works on the text, so a URL that does not parse is redacted too. Where a
+/// character that should have been escaped makes the text ambiguous, it hides
+/// too much rather than too little:
+///
+/// - Everything up to the last `@` is taken for a user name and password, as a
+///   password may contain `/`, `?` or `#`. An `@` in the path hides the host.
+/// - With a `?` or `#` before that `@`, what follows it may be the rest of a
+///   value, so it is hidden as well, up to the next `&`.
+/// - A sensitive value goes on to the next `&` that starts a `name=value`.
 ///
 /// Hidden from the docs like [`BaseUrlWording`]: it serves the bindings.
 #[doc(hidden)]
@@ -119,29 +124,39 @@ pub fn redact(url: &str) -> String {
     let is_scheme = |s: &str| {
         !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
     };
-    let (mut shown, rest) = match url.rsplit_once('@') {
-        None => (String::new(), url),
-        Some((before, rest)) => match before.split_once("://") {
-            Some((scheme, _)) if is_scheme(scheme) => (format!("{scheme}://***@"), rest),
-            _ => ("***@".to_string(), rest),
-        },
+    let (mut shown, rest, mut in_value) = match url.rsplit_once('@') {
+        None => (String::new(), url, false),
+        Some((before, rest)) => {
+            let scheme = before.split_once("://").map(|(scheme, _)| scheme).filter(|s| is_scheme(s));
+            let shown = scheme.map_or("***@".to_string(), |scheme| format!("{scheme}://***@"));
+            (shown, rest, before.contains(['?', '#']))
+        }
     };
-    let (rest, fragment) = rest.find('#').map_or((rest, ""), |at| rest.split_at(at));
-    let Some((path, query)) = rest.split_once('?') else {
-        return shown + rest + fragment;
-    };
-    shown.push_str(path);
-    for (index, pair) in query.split('&').enumerate() {
-        shown.push(if index == 0 { '?' } else { '&' });
-        match pair.split_once('=') {
-            Some((key, _)) if is_sensitive(key) => {
-                shown.push_str(key);
-                shown.push_str("=***");
+    for (index, pair) in rest.split('&').enumerate() {
+        if index > 0 {
+            shown.push('&');
+            let name = pair.split(['?', '#', ';']).next().unwrap_or(pair);
+            in_value = in_value && !name.contains('=');
+        }
+        if in_value {
+            shown.push_str("***");
+            continue;
+        }
+        // The first piece also holds the host and path, the last one the
+        // fragment, so a name may start after any of these.
+        for piece in pair.split_inclusive(['?', '#', ';']) {
+            match piece.split_once('=') {
+                Some((key, _)) if is_sensitive(key) => {
+                    shown.push_str(key);
+                    shown.push_str("=***");
+                    in_value = true;
+                    break;
+                }
+                _ => shown.push_str(piece),
             }
-            _ => shown.push_str(pair),
         }
     }
-    shown + fragment
+    shown
 }
 
 fn is_sensitive(key: &str) -> bool {
@@ -337,8 +352,14 @@ mod tests {
             // Not valid, or not what was meant.
             ("http://u:p@x@h", "http://***@h"),
             ("http://u:p/x@h/a", "http://***@h/a"),
-            ("http://u:p?x@h/a", "http://***@h/a"),
-            ("http://u:p#x@h/a", "http://***@h/a"),
+            // The `@` may be in the query: what follows it may be a value.
+            ("http://u:p?x@h/a", "http://***@***"),
+            ("http://u:p#x@h/a", "http://***@***"),
+            ("http://u:p?token=x@h/a", "http://***@***"),
+            ("wss://h/s?email=a@b.c&token=t&v=1", "wss://***@***&token=***&v=1"),
+            ("wss://h/s?token=abc@def&apikey=t", "wss://***@***&apikey=***"),
+            ("wss://h/s?token=abc@def", "wss://***@***"),
+            ("wss://h/s#token=abc@def&key=t", "wss://***@***&key=***"),
             ("http://u:p@h:99999/a", "http://***@h:99999/a"),
             ("http:/u:p@h", "***@h"),
             ("//u:p@h/a", "***@h/a"),
@@ -346,10 +367,47 @@ mod tests {
             ("u:p://x@h", "***@h"),
             // The query.
             ("ws://h/?ToKen=a&v=1&sdkToken=b", "ws://h/?ToKen=***&v=1&sdkToken=***"),
-            ("ws://h:x/?api%5Fkey=a%20b#f", "ws://h:x/?api%5Fkey=***#f"),
+            ("ws://h:x/?api%5Fkey=a%20b#f", "ws://h:x/?api%5Fkey=***"),
+            ("ws://h/?v=1#access_token=t&x=1", "ws://h/?v=1#access_token=***&x=1"),
+            ("ws://h/?v=1;token=t&x=1#f", "ws://h/?v=1;token=***&x=1#f"),
+            // A value may go on after a character that should be escaped.
+            ("ws://h/?token=a?b#c&d&v=1", "ws://h/?token=***&***&v=1"),
             ("ws://h/?token&monkey=1&=2", "ws://h/?token&monkey=1&=2"),
         ] {
             assert_eq!(redact(url), shown, "{url}");
+        }
+    }
+
+    /// `SEKRET` stands in the user name, the password or a sensitive value,
+    /// next to each character that delimits a part of a URL.
+    #[test]
+    fn redact_never_shows_a_secret() {
+        let userinfos = [
+            "", "SEKRET@", "u:SEKRET@", "SEKRET:p@", "u:a@SEKRET@", "u:a?SEKRET@", "u:a#SEKRET@",
+            "u:a&SEKRET@", "u:a/SEKRET@", "u:SEKRET?token=SEKRET@", "u:SEKRET#a&key=SEKRET@",
+        ];
+        let paths = ["", "/a", "/a@b", "/a&b"];
+        let queries = [
+            "", "?v=1", "?v=a@b", "?token=SEKRET", "?token=a@SEKRET", "?token=SEKRET@b&v=1",
+            "?token=a?SEKRET", "?token=a&SEKRET", "?token=a#SEKRET", "?v=a@b&token=SEKRET",
+            "?v=1&ApiKey=SEKRET&w=a@b", "?v=1?token=SEKRET", "?token=a@b&key=SEKRET",
+        ];
+        let fragments = [
+            "", "#f", "#a@b", "#token=SEKRET", "#a?token=SEKRET", "#a&key=SEKRET", "#a@b&token=SEKRET",
+            "#token=a@SEKRET",
+        ];
+        for scheme in ["wss://", "", "//", "wss:/"] {
+            for userinfo in userinfos {
+                for path in paths {
+                    for query in queries {
+                        for fragment in fragments {
+                            let url = format!("{scheme}{userinfo}h:1{path}{query}{fragment}");
+                            let shown = redact(&url);
+                            assert!(!shown.contains("SEKRET"), "{url} -> {shown}");
+                        }
+                    }
+                }
+            }
         }
     }
 
