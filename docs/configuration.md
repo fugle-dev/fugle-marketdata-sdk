@@ -940,10 +940,8 @@ URL that names an address. To turn the proxy off for this SDK alone, use
   proxy that allows `CONNECT` to port 443 only refuses those; the Fugle
   endpoints use 443.
 - TLS certificates are checked against the API host, not the proxy.
-- REST cannot send a user name or password containing a space, a non-ASCII
-  character or any of `# / ? \ " < > ^ { | } [ ]` or a backtick, even
-  percent-encoded: it is a `ConfigError`. WebSocket has no such limit. So a
-  `DOMAIN\user` name works for WebSocket only.
+- REST cannot send a user name or password that is not UTF-8 once
+  percent-decoded: it is a `ConfigError`. WebSocket has no such limit.
 - REST accepts only a `200` answer to `CONNECT`, WebSocket any `2xx`.
 - The proxy sees its own user name and password and the API host name. Over
   `https://` and `wss://` it sees nothing else; over `http://` and `ws://` it

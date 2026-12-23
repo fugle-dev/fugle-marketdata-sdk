@@ -88,6 +88,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ModuleNotFoundError: No module named 'inspect'` in a program bundled with
   PyInstaller on Python 3.8
   ([#446](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/446)).
+- All languages: a signal that arrives while a REST request waits for the
+  response no longer fails it with `ConnectionError` ("Interrupted system
+  call"). The request goes on waiting and is not sent again, and its timeout
+  is unchanged. A TLS handshake or a proxy that sends its answer a few bytes
+  at a time can no longer go on past the timeout for connecting. `ureq` is now
+  3.6 ([#464](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/464)).
+- All languages: REST can now send a proxy user name or password containing a
+  space, a non-ASCII character or any of `# / ? \ " < > ^ { | } [ ]` or a
+  backtick, percent-encoded in the proxy URL, as WebSocket already could. It
+  used to be a `ConfigError`
+  ([#464](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/464)).
 - C#, Go, C++, Java and Rust: the `symbol` of a `snapshot` or `data` message
   is no longer always empty. It is now read from `data.symbol`, where the
   server puts it; a top-level `symbol` still wins. In Rust, serializing such a

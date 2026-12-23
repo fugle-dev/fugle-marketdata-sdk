@@ -150,6 +150,20 @@ enum Failure {
     Refused(MarketDataError),
 }
 
+/// Whether this is a 3xx response that says nothing of a body: neither
+/// `Content-Length` nor `Transfer-Encoding`. ureq reads such a body until the
+/// server closes the connection, so with a server that keeps it open the
+/// request would wait out its timeout for a body that is not there (#464).
+///
+/// A gzip body with a length counts as none too. ureq takes that length off
+/// the response, so it looks the same as a missing one, and losing the text of
+/// such an error is better than waiting for nothing.
+fn redirect_without_body(response: &ureq::http::Response<ureq::Body>) -> bool {
+    response.status().is_redirection()
+        && !response.headers().contains_key(ureq::http::header::CONTENT_LENGTH)
+        && !response.headers().contains_key(ureq::http::header::TRANSFER_ENCODING)
+}
+
 /// Where `response` to a request for `current` redirects to, if the SDK
 /// follows it. Any user name or password in the `Location` is dropped.
 fn redirect_target(current: &url::Url, response: &ureq::http::Response<ureq::Body>) -> Option<url::Url> {
@@ -201,23 +215,19 @@ fn auth_header(auth: &Auth) -> AuthHeader {
     }
 }
 
-/// `endpoint` as ureq takes it. ureq accepts credentials only inside a URI
-/// and sends them as written there, so ones a URI cannot hold are refused.
+/// `endpoint` as ureq takes it: ureq accepts credentials only inside a URI,
+/// and decodes them once.
 fn ureq_proxy(endpoint: &ProxyEndpoint) -> Result<ureq::Proxy, MarketDataError> {
-    /// The bytes `http::Uri` keeps in a user name or password.
-    fn in_uri(byte: u8) -> bool {
-        byte.is_ascii_alphanumeric() || b"!$%&'()*+,-.:;=@_~".contains(&byte)
-    }
     let userinfo = match endpoint.auth() {
         None => String::new(),
-        Some((user, password)) if user.iter().chain(password).all(|&b| in_uri(b)) => {
-            let text = |bytes| String::from_utf8_lossy(bytes);
-            format!("{}:{}@", text(user), text(password))
+        // ureq holds them as strings.
+        Some((user, password)) if [user, password].iter().all(|b| std::str::from_utf8(b).is_ok()) => {
+            let encode = |bytes| percent_encoding::percent_encode(bytes, percent_encoding::NON_ALPHANUMERIC);
+            format!("{}:{}@", encode(user), encode(password))
         }
         Some(_) => {
             return Err(MarketDataError::ConfigError(format!(
-                "the REST client cannot send the user name or password of proxy {}: \
-                 they contain a space, a non-ASCII character or one of # / ? \\ \" < > ^ {{ | }} ` [ ]",
+                "the REST client cannot send the user name or password of proxy {}: they are not UTF-8",
                 endpoint.display()
             )))
         }
@@ -397,7 +407,11 @@ impl RestClient {
                     (name.as_str().to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned())
                 })
                 .collect();
-            let body = response.body_mut().read_to_string().ok();
+            let body = if redirect_without_body(&response) {
+                Some(String::new())
+            } else {
+                response.body_mut().read_to_string().ok()
+            };
             return Err(status_error(HttpErrorContext::new(status, body, headers)));
         }
         // No body size limit, matching the SDK's behaviour before ureq 3,
@@ -449,9 +463,13 @@ impl RestClient {
             redirects += 1;
             // Read so that the connection can be used again. A body that
             // stalls fails the request, or every hop could wait as long.
-            let body = response.body_mut().with_config().limit(64 * 1024).read_to_vec();
-            if let Err(e @ ureq::Error::Timeout(_)) = body {
-                return Err(Failure::Transport(e, proxy));
+            // Without a body the response is dropped, which closes the
+            // connection: whatever the server sends on it answers nothing.
+            if !redirect_without_body(&response) {
+                let body = response.body_mut().with_config().limit(64 * 1024).read_to_vec();
+                if let Err(e @ ureq::Error::Timeout(_)) = body {
+                    return Err(Failure::Transport(e, proxy));
+                }
             }
             let original = original.get_or_insert_with(|| from.clone());
             with_credential = with_credential && may_send_credential(original, &from, &next);

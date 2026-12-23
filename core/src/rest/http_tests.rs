@@ -643,31 +643,35 @@ fn an_unreachable_or_silent_proxy_fails() {
     assert_no_secret(&shown(&error));
 }
 
-#[test]
-fn every_character_a_uri_can_hold_is_sent_as_is() {
+/// A proxy that takes only `user:password`, asked with both percent-encoded.
+fn check_proxy_credentials(user: &str, password: &str) {
     use base64::Engine as _;
     let srv = server(vec![Some(raw("200 OK", QUOTE))]);
     let (base, _) = renamed(&srv.base);
-    let password = "a!$%&'()*+,-.:;=@_~z";
-    let encoded: String = password.bytes().map(|b| format!("%{b:02X}")).collect();
-    let expected = base64::engine::general_purpose::STANDARD.encode(format!("u:s:{password}"));
-    let expected = format!("Basic {expected}");
-    let proxy = TestProxy::start(Mode::Require(expected));
-    quote(&proxied(&base, proxy.url(&format!("u%3As:{encoded}")), None)).expect("exact credentials");
+    let encode = |s: &str| s.bytes().map(|b| format!("%{b:02X}")).collect::<String>();
+    let expected =
+        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+    let proxy = TestProxy::start(Mode::Require(format!("Basic {expected}")));
+    let userinfo = format!("{}:{}", encode(user), encode(password));
+    quote(&proxied(&base, proxy.url(&userinfo), None))
+        .unwrap_or_else(|e| panic!("{user} {password}: {e}"));
 }
 
 #[test]
-fn credentials_a_uri_cannot_hold_are_a_config_error() {
-    for escape in ["%23", "%2F", "%3F", "%20", "%22", "%3C", "%5C", "%7B", "%5B", "%60", "%C3%A9"] {
-        let c = proxied(
-            "https://proxied.test/marketdata",
-            format!("http://proxyuser:sekret{escape}@127.0.0.1:1"),
-            None,
-        );
-        let error = quote(&c).expect_err(escape);
-        assert!(matches!(error, MarketDataError::ConfigError(_)), "{escape}: {error:?}");
-        assert_no_secret(&shown(&error));
-    }
+fn proxy_credentials_are_sent_exactly() {
+    check_proxy_credentials("u:s", "a!$%&'()*+,-.:;=@_~z");
+    // Decoded once: what looks like an escape is part of the password.
+    check_proxy_credentials("us%41er", "p%41%2Fw%");
+    check_proxy_credentials("DOMAIN\\user", "# / ? \" < > ^ { | } ` [ ]");
+    check_proxy_credentials("使用者", "é密碼");
+}
+
+#[test]
+fn proxy_credentials_that_are_not_utf8_are_a_config_error() {
+    let url = "http://proxyuser:sekret%FF@127.0.0.1:1".to_string();
+    let error = quote(&proxied("https://proxied.test/marketdata", url, None)).unwrap_err();
+    assert!(matches!(error, MarketDataError::ConfigError(_)), "{error:?}");
+    assert_no_secret(&shown(&error));
 }
 
 #[test]
@@ -788,6 +792,92 @@ fn a_stalled_redirect_body_times_out() {
     let started = Instant::now();
     assert!(matches!(quote(&c), Err(MarketDataError::TimeoutError { .. })));
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+/// A server that keeps its connections open. It answers `/ok` with a quote and
+/// anything else with `response`; the number of connections it was made.
+fn keep_alive_server(response: &'static [u8]) -> (String, Arc<Mutex<usize>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/marketdata", listener.local_addr().unwrap());
+    let connections = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&connections);
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            *count.lock().unwrap() += 1;
+            thread::spawn(move || {
+                let (mut head, mut byte) = (Vec::new(), [0]);
+                while matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        let quote = raw("200 OK", QUOTE);
+                        let answer = if head.starts_with(b"GET /ok ") { &quote } else { response };
+                        if stream.write_all(answer).is_err() {
+                            return;
+                        }
+                        head.clear();
+                    }
+                }
+            });
+        }
+    });
+    (base, connections)
+}
+
+fn client_with_timeout(base: &str, timeout: Duration) -> RestClient {
+    RestClient::with_tls_and_timeout(Auth::ApiKey("k".into()), TlsConfig::default(), timeout)
+        .unwrap()
+        .base_url(base)
+}
+
+/// Without a length a redirect has no body, though the connection stays open:
+/// ureq 3.6 would wait for the server to close it (#464).
+#[test]
+fn a_redirect_without_a_length_is_followed_at_once() {
+    for (response, reused) in [
+        (&b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\n"[..], false),
+        // What follows the header must not answer the next request.
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]", false),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 3\r\n\r\nabc", true),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", true),
+    ] {
+        let shown = String::from_utf8_lossy(response);
+        let (base, connections) = keep_alive_server(response);
+        let c = client_with_timeout(&base, Duration::from_secs(3));
+        let started = Instant::now();
+        for _ in 0..3 {
+            let answer = quote(&c).unwrap_or_else(|e| panic!("{shown}: {e:?}"));
+            assert_eq!(answer["symbol"], "2330", "{shown}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(2), "{shown}: {:?}", started.elapsed());
+        // The connection of a redirect without a length is not used again;
+        // the one that gave the answer is.
+        assert_eq!(*connections.lock().unwrap(), if reused { 1 } else { 4 }, "{shown}");
+    }
+}
+
+/// The same for one that is reported as an error: its body is empty.
+#[test]
+fn an_unfollowed_redirect_without_a_length_has_an_empty_body() {
+    for (status, response, body) in [
+        (300, &b"HTTP/1.1 300 Choices\r\n\r\n"[..], ""),
+        (302, b"HTTP/1.1 302 Found\r\n\r\n", ""),
+        (304, b"HTTP/1.1 304 Not Modified\r\n\r\n", ""),
+        (302, b"HTTP/1.1 302 Found\r\nContent-Length: 3\r\n\r\nabc", "abc"),
+    ] {
+        let (base, _) = keep_alive_server(response);
+        let started = Instant::now();
+        let error = quote(&client_with_timeout(&base, Duration::from_secs(3))).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(2), "{status}: {:?}", started.elapsed());
+        assert!(matches!(error, MarketDataError::ApiError { status: got, .. } if got == status), "{error:?}");
+        assert_eq!(error.info().body.as_deref(), Some(body), "{status}");
+    }
+
+    // ureq hides the length of a gzip body, so it cannot be told from none.
+    let mut gzip = gzip_raw("moved");
+    gzip.splice(..b"HTTP/1.1 200 OK".len(), *b"HTTP/1.1 302 Found");
+    let srv = server(vec![Some(gzip)]);
+    let error = quote(&client(&srv.base)).unwrap_err();
+    assert_eq!(error.info().body.as_deref(), Some(""));
 }
 
 #[test]
@@ -1034,4 +1124,209 @@ fn https_through_the_proxy_resumes_the_tls_session() {
     let kinds = kinds.lock().unwrap();
     assert_eq!(proxy.lines().len(), 3);
     assert_eq!(kinds[1..], [Some(rustls::HandshakeKind::Resumed); 2], "{kinds:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Signals (#464).
+
+#[cfg(unix)]
+mod signals {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Pause {
+        BeforeHeader,
+        InBody,
+        Forever,
+    }
+
+    trait Stream: Read + Write {}
+    impl<T: Read + Write> Stream for T {}
+
+    /// A server that pauses at one point of its response, and how many
+    /// requests it was sent.
+    fn pausing_server(
+        tls: Option<Arc<rustls::ServerConfig>>,
+        response: Vec<u8>,
+        pause: Pause,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let scheme = if tls.is_some() { "https" } else { "http" };
+        let base = format!("{scheme}://{}/marketdata", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&requests);
+        let body = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        thread::spawn(move || {
+            for tcp in listener.incoming().flatten() {
+                let (tls, response, count) = (tls.clone(), response.clone(), Arc::clone(&count));
+                thread::spawn(move || {
+                    let mut stream: Box<dyn Stream> = match tls {
+                        Some(config) => {
+                            let conn = rustls::ServerConnection::new(config).unwrap();
+                            Box::new(rustls::StreamOwned::new(conn, tcp))
+                        }
+                        None => Box::new(tcp),
+                    };
+                    if !matches!(stream.read(&mut [0; 4096]), Ok(n) if n > 0) {
+                        return;
+                    }
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let sent = match pause {
+                        Pause::BeforeHeader => 0,
+                        Pause::InBody => body + 5,
+                        Pause::Forever => {
+                            thread::sleep(Duration::from_secs(5));
+                            return;
+                        }
+                    };
+                    let _ = stream.write_all(&response[..sent]).and_then(|()| stream.flush());
+                    thread::sleep(Duration::from_millis(600));
+                    let _ = stream.write_all(&response[sent..]).and_then(|()| stream.flush());
+                });
+            }
+        });
+        (base, requests)
+    }
+
+    /// Make a request on a thread that a handled signal interrupts every
+    /// 50 ms, once it has had 200 ms to send the request.
+    fn interrupted(c: RestClient) -> Result<serde_json::Value, MarketDataError> {
+        extern "C" fn ignore(_: libc::c_int) {}
+        // SAFETY: the handler does nothing, and nothing else here uses SIGUSR1.
+        // No SA_RESTART, so that macOS interrupts the read as Linux does.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = ignore as *const () as usize;
+            assert_eq!(libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut()), 0);
+        }
+        let (send_id, id) = std::sync::mpsc::channel();
+        let (send_result, result) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let caller = thread::spawn(move || {
+            // SAFETY: no preconditions.
+            send_id.send(unsafe { libc::pthread_self() } as usize).unwrap();
+            send_result.send(quote(&c)).unwrap();
+            // Alive until no more signals are sent to it.
+            let _ = released.recv();
+        });
+        let id = id.recv().unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let outcome = loop {
+            // SAFETY: the thread is alive, as it waits for `release`.
+            unsafe { libc::pthread_kill(id as libc::pthread_t, libc::SIGUSR1) };
+            match result.recv_timeout(Duration::from_millis(50)) {
+                Ok(outcome) => break outcome,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(e) => panic!("{e}"),
+            }
+        };
+        drop(release);
+        caller.join().unwrap();
+        outcome
+    }
+
+    fn check(pause: Pause) {
+        for https in [false, true] {
+            for response in [raw("200 OK", QUOTE), gzip_raw(QUOTE)] {
+                let pki = pki();
+                let (base, requests) =
+                    pausing_server(https.then_some(pki.server_config), response, pause);
+                let tls =
+                    TlsConfig { root_cert_pem: Some(pki.ca_pem.into_bytes()), ..Default::default() };
+                let q = interrupted(https_client(tls, &base))
+                    .unwrap_or_else(|e| panic!("https={https} {pause:?}: {e:?}"));
+                assert_eq!(q["symbol"], "2330");
+                assert_eq!(requests.load(Ordering::SeqCst), 1, "https={https}: sent once");
+            }
+        }
+    }
+
+    #[test]
+    fn a_signal_while_waiting_for_the_header_does_not_fail_the_request() {
+        check(Pause::BeforeHeader);
+    }
+
+    #[test]
+    fn a_signal_while_reading_the_body_does_not_fail_the_request() {
+        check(Pause::InBody);
+    }
+
+    #[test]
+    fn signals_do_not_extend_the_timeout() {
+        let (base, requests) = pausing_server(None, raw("200 OK", QUOTE), Pause::Forever);
+        let c = RestClient::with_tls_and_timeout(
+            Auth::ApiKey("k".into()),
+            TlsConfig::default(),
+            Duration::from_millis(500),
+        )
+        .unwrap()
+        .base_url(&base);
+        let started = Instant::now();
+        let error = interrupted(c).unwrap_err();
+        assert!(matches!(error, MarketDataError::TimeoutError { .. }), "{error:?}");
+        assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// A server that reads what it is sent and answers with `drip`, one byte
+    /// every 100 ms, then nothing.
+    fn dripping_server(drip: &'static [u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                thread::spawn(move || {
+                    let _ = stream.read(&mut [0; 4096]);
+                    for byte in drip {
+                        if stream.write_all(&[*byte]).is_err() {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    thread::sleep(Duration::from_secs(5));
+                });
+            }
+        });
+        address
+    }
+
+    fn check_times_out(what: &str, c: RestClient) {
+        let started = Instant::now();
+        let error = interrupted(c).unwrap_err();
+        assert!(matches!(error, MarketDataError::TimeoutError { .. }), "{what}: {error:?}");
+        assert!(started.elapsed() < Duration::from_millis(2500), "{what}: {:?}", started.elapsed());
+    }
+
+    /// The start of a TLS record of 16 KB, which never gets complete.
+    const TLS_DRIP: &[u8] = &{
+        let mut record = [0; 50];
+        record[0] = 0x16;
+        record[1] = 3;
+        record[2] = 3;
+        record[3] = 0x40;
+        record
+    };
+
+    #[test]
+    fn a_tls_handshake_without_an_answer_times_out() {
+        for (what, drip) in [("silent", &[][..]), ("slow", TLS_DRIP)] {
+            let base = format!("https://{}/marketdata", dripping_server(drip));
+            check_times_out(what, client_with_timeout(&base, Duration::from_millis(500)));
+        }
+    }
+
+    #[test]
+    fn a_proxy_without_an_answer_times_out() {
+        const HEAD: &[u8] = b"HTTP/1.1 200 Connection established\r\nX-Slow: yes\r\n";
+        for (what, drip) in [("silent", &[][..]), ("slow", HEAD)] {
+            for base in ["http://proxied.test/marketdata", "https://proxied.test/marketdata"] {
+                let url = Some(format!("http://{}", dripping_server(drip)));
+                let c = client_with_timeout(base, Duration::from_millis(500)).proxy_config(
+                    ProxyConfig::Vars { http: url.clone(), https: url, no_proxy: None },
+                );
+                check_times_out(&format!("{what} {base}"), c);
+            }
+        }
+    }
 }
