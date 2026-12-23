@@ -104,6 +104,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listener method now waits for no connection's listener, so two of them can
   no longer wait on each other forever.
   ([#411](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/411))
+- C#, Go and Java: after `disconnect()` aborts a `connect()` that is still
+  connecting or authenticating, the client can connect again at once. It often
+  failed with `Already connected` (2011) until the aborted `connect()` had
+  returned
+  ([#474](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/474)).
 - Go: calling a client after `Close()` or `Destroy()`, or while another
   goroutine closes it, no longer panics. Methods returning an error return
   `ClientClosed` (2010). On a closed `StreamingClient`, `IsConnected()` is
