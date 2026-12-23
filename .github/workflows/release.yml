@@ -229,6 +229,8 @@ jobs:
             arch: aarch64
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download musllinux wheel
         uses: actions/download-artifact@v4
         with:
@@ -253,6 +255,20 @@ jobs:
                   raise SystemExit(f"no HTTP response (TLS or connection failure?): {e!r}")
           print(f"OK: musllinux wheel imports and completes a TLS request (HTTP {status})")
           PY
+          '
+
+      # Only musl and macOS show a child forked in the parent's first TLS
+      # handshake hanging (#424); CI runs the Python tests on glibc (#429).
+      # Only the tests are mounted: from py/ the import would find the source
+      # package instead of the wheel. Without openssl the test skips itself,
+      # hence `apk add`.
+      - name: Fork during the first TLS connection on python:3.12-alpine
+        run: |
+          docker run --rm -v "$PWD/wheels:/wheels:ro" -v "$PWD/py/tests:/src/tests:ro" -w /src python:3.12-alpine sh -euc '
+            apk add --no-cache openssl
+            pip install --no-cache-dir --root-user-action=ignore /wheels/*musllinux_1_2*.whl \
+              pytest pytest-asyncio pytest-timeout
+            python -m pytest -q -p no:cacheprovider tests/test_fork_first_connection.py
           '
 
   smoke-musl-nodejs:

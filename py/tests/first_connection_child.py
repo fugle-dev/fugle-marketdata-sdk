@@ -3,7 +3,8 @@
 ``first_connection_child.py serve CERT KEY`` is a TLS server for both clients.
 ``first_connection_child.py ws|rest DELAY_S PORT CA|insecure`` starts the
 process's first connection or request on a thread, forks that long after, and
-has the child make its own. Prints ``ok`` and exits 0 if the child exited 0.
+has the child make its own. Prints ``ok`` and exits 0 if the child exited 0 and
+the parent's own connection or request went through.
 """
 import os
 import signal
@@ -20,6 +21,8 @@ from ws_loopback import _Server  # noqa: E402
 
 # A forked child that is stuck is killed after this long.
 CHILD_TIMEOUT_S = 8
+# How long the parent's own use may take once the child is gone.
+PARENT_TIMEOUT_S = 5
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -86,13 +89,16 @@ def client(mode, delay, port, ca):
             while len(messages) < 2:
                 time.sleep(0.005)
 
-    def parent_use():
-        if mode == "rest":
-            use()
-        else:
-            stock.connect()
+    failures = []
 
-    threading.Thread(target=parent_use, daemon=True).start()
+    def parent_use():
+        try:
+            use()
+        except BaseException as e:  # noqa: BLE001 - reported below
+            failures.append(e)
+
+    parent = threading.Thread(target=parent_use, daemon=True)
+    parent.start()
     # Not ``sleep``, which is too coarse for the shortest delays.
     started = time.perf_counter()
     while time.perf_counter() - started < delay:
@@ -110,9 +116,20 @@ def client(mode, delay, port, ca):
         finally:
             os._exit(status)
     status = os.waitpid(pid, 0)[1]
-    # A signal number (9, 14) or the exit code shifted by 8.
-    print("ok" if not status else f"child wait status {status}", flush=True)
-    os._exit(0 if not status else 1)
+    parent.join(PARENT_TIMEOUT_S)
+    if status:
+        # A signal number (9, 14) or the exit code shifted by 8.
+        result = f"child wait status {status}"
+    elif parent.is_alive():
+        result = "the parent's own use did not finish"
+    elif failures:
+        result = f"the parent's own use failed: {failures[0]!r}"
+    elif mode == "ws" and not stock.is_connected():
+        result = "the parent's connection was lost"
+    else:
+        result = "ok"
+    print(result, flush=True)
+    os._exit(0 if result == "ok" else 1)
 
 
 if __name__ == "__main__":
