@@ -29,6 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Async` methods report it through the future
   ([#506](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/506)).
 
+### Documentation
+
+- **Java**: fixed the examples that did not compile in the README,
+  `docs/configuration.md`, `uniffi/README.md` and `MIGRATION.md`: missing
+  imports, a variable declared twice, unreachable code. The full REST example
+  used a class that does not exist and called `lastPrice()` on a
+  `String`, and `MIGRATION.md` set reconnect options on the REST builder, which
+  has none; they belong to `FugleWebSocketClient.builder()`. The README's method
+  list named `tryPoll()` and `getSubscriptions()`, which are `poll()` and
+  `querySubscriptions()`. `./gradlew javadoc` no longer fails
+  ([#505](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/505)).
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the

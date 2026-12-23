@@ -33,6 +33,8 @@ java -Djna.library.path=../../target/release YourApp
 ### REST API
 
 ```java
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import tw.com.fugle.marketdata.FugleRestClient;
 import tw.com.fugle.marketdata.generated.*;
 
@@ -42,7 +44,8 @@ FugleRestClient client = FugleRestClient.builder()
     .build();
 
 // Methods return the server's JSON body as a String. Decode it with
-// whichever JSON library you already use — Jackson shown here.
+// whichever JSON library you already use — Jackson shown here (its readTree()
+// throws a checked exception).
 ObjectMapper mapper = new ObjectMapper();
 
 // Get stock quote
@@ -149,8 +152,9 @@ ws.subscribe("trades", List.of("2330", "2317")).join();
 // Stock endpoint only: intraday odd-lot subscription
 ws.subscribe("trades", List.of("2330"), new SubscribeOptions(null, true)).join();
 
-// Poll messages (blocking with timeout)
-while (true) {
+// Poll messages for 30 seconds (each poll blocks for up to 1 second)
+long end = System.currentTimeMillis() + 30_000;
+while (System.currentTimeMillis() < end) {
     StreamMessage msg = ws.poll(1, TimeUnit.SECONDS);
     if (msg != null) {
         if (msg.event().equals("data")) {
@@ -182,17 +186,17 @@ Three authentication methods are supported:
 import tw.com.fugle.marketdata.FugleRestClient;
 
 // 1. API Key (most common)
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withApiKey = FugleRestClient.builder()
     .apiKey("your-api-key")
     .build();
 
 // 2. Bearer Token
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withBearerToken = FugleRestClient.builder()
     .bearerToken("your-bearer-token")
     .build();
 
 // 3. SDK Token
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withSdkToken = FugleRestClient.builder()
     .sdkToken("your-sdk-token")
     .build();
 ```
@@ -279,6 +283,9 @@ A request may take 30 seconds in all, then it fails with a timeout error (code
 3001). `requestTimeout` changes that ([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)):
 
 ```java
+import java.time.Duration;
+import tw.com.fugle.marketdata.FugleRestClient;
+
 FugleRestClient client = FugleRestClient.builder()
     .apiKey("your-api-key")
     .requestTimeout(Duration.ofSeconds(60)) // at least 1 ms, or an error (code 1004)
@@ -292,6 +299,8 @@ FugleRestClient client = FugleRestClient.builder()
 `baseUrl` that includes one (`.../v1.0`) makes `build()` throw code 1004.
 
 ```java
+import tw.com.fugle.marketdata.FugleRestClient;
+
 FugleRestClient client = FugleRestClient.builder()
     .apiKey("your-api-key")
     .baseUrl("https://api.example.com/marketdata")
@@ -553,11 +562,12 @@ CompletableFuture<Void> unsubscribe(String channel, String symbol, boolean after
 CompletableFuture<Void> unsubscribe(String channel, List<String> symbols)                         // Unsubscribe multiple symbols
 CompletableFuture<Void> unsubscribe(String channel, List<String> symbols, SubscribeOptions opts)  // Same opts as subscribe
 CompletableFuture<Void> unsubscribe(List<String> ids)                                             // Unsubscribe by server ids (empty: 1005)
-List<Subscription> getSubscriptions()                              // List subscriptions
+CompletableFuture<Void> querySubscriptions()                                                      // Ask the server for the subscriptions; the answer is a message
 
 // Message polling (pull mode)
 StreamMessage poll(long timeout, TimeUnit unit)  // Blocking poll with timeout
-StreamMessage tryPoll()                          // Non-blocking poll (may return null)
+StreamMessage poll()                             // Non-blocking poll (may return null)
+StreamMessage take()                             // Blocks until a message arrives
 
 // Error handling
 boolean hasErrors()                           // Check if errors exist
@@ -690,11 +700,15 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 ```java
 package tw.com.fugle.marketdata.examples;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import tw.com.fugle.marketdata.FugleRestClient;
 import tw.com.fugle.marketdata.FugleException;
 import tw.com.fugle.marketdata.generated.*;
 
 public class RestExample {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     public static void main(String[] args) {
         String apiKey = System.getenv("FUGLE_API_KEY");
         if (apiKey == null || apiKey.isEmpty()) {
@@ -719,18 +733,22 @@ public class RestExample {
             String candles = client.stock().intraday().getCandles("2330",
                 new StockCandlesParams("5", null, null));
             System.out.printf("Candles: %d entries%n",
-                new ObjectMapper().readTree(candles).get("data").size());
+                MAPPER.readTree(candles).get("data").size());
+
+            String stats = client.stock().historical().getStats("2330");
+            System.out.printf("52-week high: %s%n",
+                MAPPER.readTree(stats).get("week52High"));
 
             // FutOpt data
             System.out.println("\n=== FutOpt Market Data ===");
-            ProductsResponse products = client.futopt().intraday().getProducts("F");
+            String products = client.futopt().intraday().getProducts("F");
             System.out.printf("Futures products: %d%n",
-                new ObjectMapper().readTree(products).get("data").size());
+                MAPPER.readTree(products).get("data").size());
 
             // Async example
             System.out.println("\n=== Async Example ===");
             client.stock().intraday().getQuoteAsync("2317")
-                .thenAccept(q -> System.out.printf("Async quote: %.2f%n", q.lastPrice()))
+                .thenAccept(q -> System.out.printf("Async quote: %s%n", q))  // raw JSON
                 .exceptionally(e -> {
                     System.err.println("Async error: " + e.getMessage());
                     return null;
@@ -740,6 +758,8 @@ public class RestExample {
         } catch (FugleException e) {
             System.err.println("Error: " + e.getMessage());
             e.printStackTrace();
+        } catch (JsonProcessingException e) {
+            System.err.println("Unexpected response: " + e.getMessage());
         }
     }
 }

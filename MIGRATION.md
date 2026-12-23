@@ -1637,6 +1637,7 @@ npx jscodeshift -t migration/migrate-javascript.js src/ --dry
 ```java
 import tw.com.fugle.marketdata.*;
 
+// The v0.2.x constructor; later versions do not have it
 RestClient client = new RestClient("your-api-key");
 ```
 
@@ -1647,7 +1648,12 @@ import tw.com.fugle.marketdata.*;
 
 FugleRestClient client = FugleRestClient.builder()
     .apiKey("your-api-key")
-    .reconnectOptions(new ReconnectOptions.Builder()
+    .build();
+
+// Reconnect options are for the WebSocket client
+FugleWebSocketClient ws = FugleWebSocketClient.builder()
+    .apiKey("your-api-key")
+    .reconnect(ReconnectOptions.builder()
         .maxAttempts(10)
         .initialDelayMs(2000L)
         .build())
@@ -1658,7 +1664,7 @@ FugleRestClient client = FugleRestClient.builder()
 
 1. Replace `new RestClient(...)` with `FugleRestClient.builder()...build()`
 2. Use `.apiKey()`, `.bearerToken()`, or `.sdkToken()` methods
-3. (Optional) Add `.reconnectOptions()` and `.healthCheckOptions()`
+3. (Optional) Add `.reconnect()` and `.healthCheck()` to `FugleWebSocketClient.builder()`
 
 ---
 
