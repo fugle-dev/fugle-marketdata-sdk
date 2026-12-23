@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fill in `what()` and the missing field defaults of the generated C++ (#442).
+"""Fix up the generated C++: exceptions, listener calls, field defaults (#442, #490).
 
     python3 scripts/patch-cpp-bindings.py [DIR]   # DIR defaults to bindings/cpp
 
@@ -17,6 +17,18 @@ uniffi-bindgen-cpp v0.9.0+v0.29.4:
 - gives a record field a default only when the Rust side declares one, so
   `ReconnectConfigRecord r;` leaves the other scalar fields uninitialized.
   Each now gets its zero value; enums get the value in ENUM_DEFAULTS.
+- gives each variant of MarketDataError its own `info`, so a handler that
+  catches the base class cannot read it. The field moves to the base class:
+  `e.info` works for both, and survives a catch by value.
+- takes a null listener, and dereferences it when the first event arrives.
+  Every function with a listener parameter now throws ConfigError (1004)
+  first, before any argument is converted: a converted argument is owned by
+  the call into Rust, and would leak if that call were not made.
+- catches only `std::exception` around a listener method. Anything else
+  reached Rust, which aborts the process. It is now reported the same way.
+  glibc ends a cancelled thread, or one that calls pthread_exit(), with a
+  `abi::__forced_unwind` that must not be swallowed, so that one is rethrown.
+  libc++ has no type for it; built with libc++ on Linux, it is caught too.
 
 The C ABI, the Rust side and the checksums are unchanged.
 
@@ -73,6 +85,7 @@ ENUM = re.compile(r"^enum class (\w+): int32_t \{\n(.*?)^\};$", re.M | re.S)
 FIELD = re.compile(r"    (\S.*?) (\w+)( = [^;]+)?;")
 EXCEPTION = re.compile(r"^struct (\w+): std::runtime_error \{$", re.M)
 VARIANT = re.compile(rf"^struct (\w+): {ERROR} \{{$", re.M)
+STRUCT_VARIANT = re.compile(rf"^struct (\w+): {ERROR} \{{\n(.*?)^\}};$", re.M | re.S)
 READ = re.compile(
     r"^(        market_data_error::(\w+) var;\n"
     r"(?:        var\.\w+ = \w+::read\(stream\);\n)*"
@@ -80,7 +93,66 @@ READ = re.compile(
     r"(?=        return std::make_shared<market_data_error::\2>\(var\);\n)",
     re.M,
 )
-SET_WHAT = f"        var.{ERROR}::operator=({ERROR}(var.info.message));\n"
+# Assigns only the std::runtime_error part: `info` is in the base class too.
+SET_WHAT = "        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);\n"
+
+INFO = "    ErrorInfo info;\n"
+BASE_FRIEND = f"struct {ERROR}: std::runtime_error {{\n    friend uniffi::FfiConverter{ERROR};\n"
+BASE_INFO = """
+    /**
+     * Code, category, message and HTTP details of the error. All zero in an
+     * exception the SDK did not throw.
+     */
+""" + INFO
+
+INCLUDE = '#include "marketdata_uniffi.hpp"\n\nnamespace marketdata_uniffi {\nnamespace uniffi {\n'
+# <exception> defines __GLIBCXX__; only libstdc++ declares the forced unwind.
+PRELUDE = """#include "marketdata_uniffi.hpp"
+
+#include <exception>
+#if defined(__GLIBCXX__)
+#include <cxxabi.h>
+#endif
+
+namespace marketdata_uniffi {
+namespace {
+void require_listener(const std::shared_ptr<WebSocketListener> &listener) {
+    if (listener) {
+        return;
+    }
+    market_data_error::ConfigError error("Configuration error: listener must not be null");
+    error.msg = "listener must not be null";
+    error.info.code = 1004;
+    error.info.source_kind = ErrorSourceKind::kClient;
+    error.info.message = error.what();
+    throw error;
+}
+} // namespace
+
+namespace uniffi {
+"""
+LISTENER_FUNCTION = re.compile(r"^std::shared_ptr<WebSocketClient> .*<WebSocketListener> &listener\b.*\) \{\n", re.M)
+# With any parameter name. The converter's own code has no `uniffi::` there.
+LISTENER_LOWERED = "uniffi::FfiConverterWebSocketListener::lower("
+REQUIRE_LISTENER = "    require_listener(listener);\n"
+
+# The end of rust_call_trait_interface and rust_call_trait_interface_with_error.
+CATCH = """    } catch (std::exception &e) {
+        status->code = 2;
+        status->error_buf = FfiConverterString::lower(e.what());
+    }
+"""
+CATCH_ALL = CATCH.removesuffix("    }\n") + """#if defined(__GLIBCXX__)
+    } catch (abi::__forced_unwind &) {
+        throw;
+#endif
+    } catch (...) {
+        status->code = 2;
+        status->error_buf = FfiConverterString::lower("exception not derived from std::exception");
+    }
+"""
+CATCHES = 2
+ANY_CATCH = re.compile(r"\bcatch \((?:[^)]*\bstd::exception\b|\.\.\.)")
 
 
 def patch_record(
@@ -125,15 +197,26 @@ def patch_record(
     return "\n".join(lines), count
 
 
+def move_info(text: str, errors: list[str]) -> str:
+    """Moves `info` from the variants of MarketDataError to the class itself."""
+    if text.count(BASE_FRIEND) != 1 or BASE_INFO in text:
+        errors.append(f"{ERROR}: expected its struct to start with a friend and to have no `info` (already patched?)")
+        return text
+    for match in reversed([m for m in STRUCT_VARIANT.finditer(text)]):
+        if match[2].count(INFO) != 1:
+            errors.append(f"{match[1]}: expected 1 `{INFO.strip()}`, found {match[2].count(INFO)}")
+        text = text[: match.start(2)] + match[2].replace(INFO, "") + text[match.end(2) :]
+    return text.replace(BASE_FRIEND, BASE_FRIEND + BASE_INFO)
+
+
 def patch_header(text: str) -> tuple[str, int, list[str]]:
     """Returns (patched text, number of defaults added, errors)."""
     errors: list[str] = []
     records = set(CONVERTER.findall(text))
     enums = {m[1]: m[2] for m in ENUM.finditer(text)}
-    structs = [m for m in STRUCT.finditer(text) if m[1] in records]
     if not records:
         errors.append("expected records with a `struct FfiConverterTypeX {`, found none")
-    declared = Counter(m[1] for m in structs)
+    declared = Counter(m[1] for m in STRUCT.finditer(text))
     for name in sorted(records):
         if declared[name] != 1:
             errors.append(f"record {name}: expected 1 `struct {name} {{`, found {declared[name]}")
@@ -145,10 +228,12 @@ def patch_header(text: str) -> tuple[str, int, list[str]]:
     if "std::variant<" in text:
         errors.append("found a `std::variant<`: the fields of an enum with data are not patched")
 
+    text = move_info(text, errors)
+
     used: set[tuple[str, str]] = set()
     total = 0
     # From the end, so offsets stay valid.
-    for match in reversed(structs):
+    for match in reversed([m for m in STRUCT.finditer(text) if m[1] in records]):
         body, count = patch_record(match[1], match[2], records, enums, used, errors)
         text = text[: match.start(2)] + body + text[match.end(2) :]
         total += count
@@ -169,7 +254,22 @@ def patch_source(text: str, variants: list[str]) -> tuple[str, int, list[str]]:
             f"expected to read each of {', '.join(sorted(variants))} once, "
             f"found {', '.join(sorted(found.elements())) or 'none'}: patched {count} (already patched?)"
         )
-    return text, count, errors
+    return patch_calls(text, errors), count, errors
+
+
+def patch_calls(text: str, errors: list[str]) -> str:
+    """Refuses a null listener, and catches everything a listener throws."""
+    if text.count(INCLUDE) != 1:
+        errors.append("expected the source to open its namespaces right after including its header (already patched?)")
+    text = text.replace(INCLUDE, PRELUDE)
+    lowered = text.count(LISTENER_LOWERED)
+    text, functions = LISTENER_FUNCTION.subn(lambda m: m[0] + REQUIRE_LISTENER, text)
+    if not functions or functions != lowered:
+        errors.append(f"expected each function to pass on its listener once, found {functions} functions and {lowered} uses")
+    catches = text.count(CATCH)
+    if catches != CATCHES or len(ANY_CATCH.findall(text)) != CATCHES:
+        errors.append(f"expected {CATCHES} `catch (std::exception &e)` that report to Rust and no other, found {catches}")
+    return text.replace(CATCH, CATCH_ALL)
 
 
 def write_atomically(path: Path, text: str) -> None:
@@ -205,7 +305,7 @@ def main(argv: list[str]) -> int:
         return 1
     write_atomically(hpp, new_header)
     write_atomically(cpp, new_source)
-    print(f"patch-cpp-bindings: added {defaults} field defaults and set what() of {exceptions} exceptions in {directory}")
+    print(f"patch-cpp-bindings: added {defaults} field defaults and patched {exceptions} exceptions in {directory}")
     return 0
 
 

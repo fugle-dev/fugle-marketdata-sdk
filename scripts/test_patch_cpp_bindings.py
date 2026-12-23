@@ -71,6 +71,9 @@ QUEUE = """struct MessageQueueConfigRecord {
 RECORDS = [ERROR_INFO, DISCONNECT_INFO, QUEUE]
 
 REST = """struct MarketDataError: std::runtime_error {
+    friend uniffi::FfiConverterMarketDataError;
+
+    MarketDataError() : std::runtime_error("") {}
 };
 namespace market_data_error {
 struct AuthError: MarketDataError {
@@ -98,7 +101,35 @@ struct FfiConverterTypeMessageQueueConfigRecord {
 }
 """
 
-SOURCE = """    switch (v) {
+SOURCE = """#include <string>
+
+#include "marketdata_uniffi.hpp"
+
+namespace marketdata_uniffi {
+namespace uniffi {
+void rust_call_trait_interface() {
+    try {
+        make_call();
+    } catch (std::exception &e) {
+        status->code = 2;
+        status->error_buf = FfiConverterString::lower(e.what());
+    }
+}
+void rust_call_trait_interface_with_error() {
+    try {
+        make_call();
+    } catch (std::exception &e) {
+        status->code = 2;
+        status->error_buf = FfiConverterString::lower(e.what());
+    }
+}
+std::shared_ptr<WebSocketClient> WebSocketClient::init(const std::shared_ptr<WebSocketListener> &listener) {
+    return lift(uniffi::FfiConverterWebSocketListener::lower(listener));
+}
+std::shared_ptr<WebSocketClient> new_websocket_client(const std::string &key, const std::shared_ptr<WebSocketListener> &listener, bool x) {
+    return lift(uniffi::FfiConverterWebSocketListener::lower(listener));
+}
+    switch (v) {
     case 1:
     {
         market_data_error::AuthError var;
@@ -154,18 +185,34 @@ class PatchTest(unittest.TestCase):
             .replace("bool will_reconnect;", "bool will_reconnect = false;")
             .replace("overflow;", "overflow = MessageOverflowRecord::kDropNewest;")
             .replace("uint32_t buffer;", "uint32_t buffer = 0U;")
+            .replace(pcb.INFO, "")
+            .replace(pcb.BASE_FRIEND, pcb.BASE_FRIEND + pcb.BASE_INFO)
         )
         self.assertEqual(self.hpp.read_text(encoding="utf-8"), expected)
-        self.assertIn("added 6 field defaults and set what() of 2 exceptions", out)
+        self.assertIn("added 6 field defaults and patched 2 exceptions", out)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted([pcb.HPP_FILE, pcb.CPP_FILE]))
 
     def test_sets_what_after_info_is_read(self) -> None:
         code, out = self.run_script(header())
         self.assertEqual(code, 0, out)
         read_info = "        var.info = FfiConverterTypeErrorInfo::read(stream);\n"
-        self.assertEqual(
-            self.cpp.read_text(encoding="utf-8"), SOURCE.replace(read_info, read_info + pcb.SET_WHAT)
+        self.assertEqual(self.cpp.read_text(encoding="utf-8").count(read_info + pcb.SET_WHAT), 2)
+
+    def test_patches_the_source_and_nothing_else(self) -> None:
+        code, out = self.run_script(header())
+        self.assertEqual(code, 0, out)
+        read_info = "        var.info = FfiConverterTypeErrorInfo::read(stream);\n"
+        body = "    return lift(uniffi::FfiConverterWebSocketListener::lower(listener));\n"
+        expected = (
+            SOURCE.replace(read_info, read_info + pcb.SET_WHAT)
+            .replace(pcb.INCLUDE, pcb.PRELUDE)
+            .replace(body, pcb.REQUIRE_LISTENER + body)
+            .replace(pcb.CATCH, pcb.CATCH_ALL)
         )
+        self.assertEqual(self.cpp.read_text(encoding="utf-8"), expected)
+        self.assertEqual(expected.count("catch (...)"), 2)
+        # A forced unwind is let through before everything else is caught.
+        self.assertLess(pcb.CATCH_ALL.index("__forced_unwind"), pcb.CATCH_ALL.index("catch (...)"))
 
     def test_declaration_order_does_not_matter(self) -> None:
         self.assertEqual(self.run_script(header())[0], 0)
@@ -221,6 +268,35 @@ class PatchTest(unittest.TestCase):
         ):
             with self.subTest(new):
                 self.assert_refused("expected to read each of", header(), SOURCE.replace(old, new))
+
+    def test_changed_error_classes_are_refused(self) -> None:
+        for old, new, message in (
+            ("    friend uniffi::FfiConverterMarketDataError;\n", "", "MarketDataError: expected its struct"),
+            ("    std::string msg;\n    ErrorInfo info;", "    std::string msg;\n    ErrorInfo details;", "AuthError: expected 1"),
+        ):
+            with self.subTest(new):
+                self.assert_refused(message, header().replace(old, new))
+
+    def test_changed_calls_are_refused(self) -> None:
+        for old, new, message in (
+            ("catch (std::exception &e)", "catch (const std::exception &e)", "expected 2 `catch"),
+            ("void rust_call_trait_interface() {", "void f() try {\n} catch (std::exception &) {\n}\nvoid g() {", "expected 2 `catch"),
+            ("WebSocketClient::init(const std::shared_ptr<WebSocketListener> &listener)", "WebSocketClient::init(Listener listener)", "found 1 functions and 2 uses"),
+            ("::lower(listener)", "::convert(listener)", "found 2 functions and 0 uses"),
+            ("&listener", "&handler", "found 0 functions"),
+            # One function only: it must not go without the check.
+            (
+                "init(const std::shared_ptr<WebSocketListener> &listener) {\n    return lift(uniffi::FfiConverterWebSocketListener::lower(listener)",
+                "init(const std::shared_ptr<WebSocketListener> &handler) {\n    return lift(uniffi::FfiConverterWebSocketListener::lower(handler)",
+                "found 1 functions and 2 uses",
+            ),
+            ("    switch (v)", "    try {\n    } catch (const std::exception &e) {\n    }\n    switch (v)", "expected 2 `catch"),
+            ("    switch (v)", "    try {\n    } catch (...) {\n    }\n    switch (v)", "expected 2 `catch"),
+            ("namespace marketdata_uniffi {\n", "namespace marketdata_uniffi {\nusing x = int;\n", "open its namespaces"),
+        ):
+            with self.subTest(new):
+                self.assertIn(old, SOURCE)
+                self.assert_refused(message, header(), SOURCE.replace(old, new))
 
     def test_new_exception_is_refused_until_read(self) -> None:
         source = header().replace("} // namespace market", "struct Extra: MarketDataError {\n};\n} // namespace market")

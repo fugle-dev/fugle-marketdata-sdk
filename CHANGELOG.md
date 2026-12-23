@@ -115,6 +115,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **C++**: a null `WebSocketListener` is now refused: every function that
+  creates a WebSocket client **throws a `ConfigError` (code 1004) at once**
+  when it is passed `nullptr`. The client used to be created, and the process
+  crashed when the first event arrived
+  ([#490](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/490)).
+- **C++**: a listener method that throws something not derived from
+  `std::exception`, such as `throw 42;`, no longer aborts the process. It is
+  reported to `on_error` with code 3004, like any other exception
+  ([#490](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/490)).
+- **C++**: `info` can be read from a caught `MarketDataError`, not only from
+  its subclasses. Existing `catch` clauses and `e.info` compile unchanged. There
+  is now a [README](bindings/cpp/README.md) with REST and WebSocket examples
+  ([#490](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/490)).
 - **Java**: `FugleRestClient.builder().baseUrl(...)` now takes effect. It was
   ignored, and the requests went to `https://api.fugle.tw/marketdata`. A
   program that sets it now really sends its requests, with the credential, to

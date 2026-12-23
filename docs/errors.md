@@ -94,8 +94,8 @@ Where the fields live:
   `ErrorInfo` record, `getStatus()` an `Integer`. The listener's `onError`
   receives an `ErrorInfo`; pull mode's error queue still holds the message
   string.
-- **C++** — each exception variant has an `info` member
-  (`marketdata_uniffi::ErrorInfo`), and `what()` is `info.message`;
+- **C++** — `MarketDataError` and so every exception variant has an `info`
+  member (`marketdata_uniffi::ErrorInfo`), and `what()` is `info.message`;
   `on_error` receives a `const ErrorInfo&`.
 
 ## `source_kind` values
@@ -216,7 +216,7 @@ delivered. It is not silent either:
 | Python | `error` callback: `WebSocketError` with `e.event` (e.g. `"message"`), `e.count` | `e.__cause__` | `sys.unraisablehook` |
 | C# | `OnError(ErrorInfo)` | type, message, method and count in `message` | `Console.Error` |
 | Java | `onError(ErrorInfo)` | type, message, method and count in `getMessage()` | `java.util.logging` |
-| C++ | `on_error(ErrorInfo)` | `what()`, method and count in `message` | stderr |
+| C++ | `on_error(ErrorInfo)` | `what()`, method and count in `message`; for a type not derived from `std::exception`, a fixed text instead of `what()` | stderr |
 
 Go delivers events on channels, so there is no callback to fail.
 
@@ -287,6 +287,16 @@ try {
     client.stock().intraday().getQuote("2330");
 } catch (FugleException e) {
     System.out.println(e.getCode() + " " + e.getSourceKind() + " " + e.getStatus() + " " + e.getBody());
+}
+```
+
+**C++**
+
+```cpp
+try {
+    client->stock()->intraday()->quote_sync("2330", std::nullopt);
+} catch (const marketdata_uniffi::MarketDataError &e) {
+    std::cerr << e.info.code << ' ' << e.what() << ' ' << e.info.body.value_or("") << '\n';
 }
 ```
 
