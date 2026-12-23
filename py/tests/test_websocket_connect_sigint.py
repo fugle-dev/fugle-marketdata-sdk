@@ -322,42 +322,69 @@ def test_ctrl_c_as_the_connect_succeeds(server, debug_env, site, how):
 def test_ctrl_c_at_any_moment_leaves_no_connection(server, how):
     """Either the call returned, connected, or it raised and nothing is left."""
     script = CLIENT + textwrap.dedent("""
-        import random
+        import random, statistics
         random.seed(498)
         signal.signal(signal.SIGALRM, signal.default_int_handler)
+        def connect():
+            started = time.monotonic()
+            ws.connect() if how == "connect" else ws.__enter__()
+            return time.monotonic() - started
+        def timed():
+            took = connect()
+            ws.disconnect()
+            return took
+        # The signals are spread over twice the time a connect takes, as last
+        # measured: the first is slower, and so is a busy machine.
+        took = [timed() for _ in range(10)]
         interrupted = left_open = 0
-        started = time.monotonic()
-        ws.connect()
-        took = time.monotonic() - started
-        ws.disconnect()
-        for _ in range(200):
-            returned = False
+        deadline = time.monotonic() + 30
+        while interrupted < 30 and time.monotonic() < deadline:
+            returned = None
             try:
-                signal.setitimer(signal.ITIMER_REAL, random.uniform(0.00001, took * 2))
-                if how == "with":
-                    ws.__enter__()
-                else:
-                    ws.connect()
-                returned = True
-                time.sleep(1)
+                spread = 2 * statistics.median(took[-10:])
+                signal.setitimer(signal.ITIMER_REAL, random.uniform(0.00001, spread))
+                returned = connect()
+                time.sleep(10)  # until the signal
             except KeyboardInterrupt:
                 pass
-            if returned:
-                assert ws.is_connected()
-            else:
+            if returned is None:
                 interrupted += 1
                 left_open += ws.is_connected()
+            else:
+                assert ws.is_connected()
+                took.append(returned)
             ws.disconnect()
         # One that comes between the return of the call and the next line
-        # looks the same from here. That takes about a microsecond, of the
-        # millisecond or so that the signals are spread over.
-        check("ok" if interrupted and left_open <= 4 else (interrupted, left_open))
+        # looks the same from here. That takes about a microsecond.
+        check("ok" if interrupted and left_open <= 3 else (interrupted, left_open))
     """)
     with Child(script, server.url, how=how, key="good") as child:
         assert child.line() == "ok"
         wait_closed(server)
         child.go_on()
         child.finish()
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_the_keepalive_thread_is_not_started_on_the_main_thread(server, product):
+    """A handler that raises within ``Thread.start()`` can leave a lock of
+    ``threading`` held, and the program then never ends. Handlers run on the
+    main thread only."""
+    script = CLIENT + textwrap.dedent("""
+        started_on_main = []
+        start = threading.Thread.start
+        def recorded(self):
+            if "keepalive" in self.name:
+                on_main = threading.get_ident() == threading.main_thread().ident
+                started_on_main.append(on_main)
+            start(self)
+        threading.Thread.start = recorded
+        ws.connect()
+        ws.disconnect()
+        say(started_on_main)
+    """)
+    with Child(script, server.url, product, key="good") as child:
+        assert child.finish() == ["[False]"]
 
 
 @pytest.mark.parametrize("how", HOWS)
@@ -552,4 +579,56 @@ def test_handler_that_forks(server, raises):
     assert lines == [
         f"child {'Raised' if raises else 'ConnectionError'} True",
         "parent TimeoutError 0",
+    ]
+
+
+@pytest.mark.parametrize("raises", [False, True], ids=["returns", "raises"])
+@pytest.mark.parametrize("stage", ["auth", "callback"])
+def test_handler_that_forks_and_connects_in_the_child(server, stage, raises):
+    """The child's own connection stays, whatever its interrupted call raises:
+    while the server checks the credentials, and while the ``authenticated``
+    callback runs."""
+    script = CLIENT + textwrap.dedent("""
+        client = make(auth_timeout_ms=3000)
+        ws = getattr(client, product)
+        parent = os.getpid()
+        forked = []
+        release = threading.Event()
+        def authenticated(*_):
+            if os.getpid() == parent:
+                say("in the callback")
+                release.wait(20)
+        ws.on("authenticated", authenticated)
+        class Raised(Exception):
+            pass
+        def handler(*_):
+            forked.append(os.fork())
+            if forked[0]:
+                release.set()
+                return
+            signal.alarm(10)
+            client.set_credentials(api_key="good")
+            ws.connect()
+            if RAISES:
+                raise Raised
+        signal.signal(signal.SIGINT, handler)
+        outcome = attempt(ws)
+        if not forked[0]:
+            say("child", outcome.split()[0], ws.is_connected())
+            ws.disconnect()
+            os._exit(0)
+        status = os.waitpid(forked[0], 0)[1]
+        say("parent", outcome.split()[0], status, ws.is_connected())
+        ws.disconnect()
+    """).replace("RAISES", str(raises))
+    key = SILENT_API_KEY if stage == "auth" else "good"
+    with Child(script, server.url, key=key) as child:
+        if stage == "callback":
+            assert child.line() == "in the callback"
+        wait_until(lambda: server.auth_data, "auth")
+        child.interrupt()
+        lines = child.finish()
+    assert lines == [
+        f"child {'Raised' if raises else 'ConnectionError'} True",
+        "parent TimeoutError 0 False" if stage == "auth" else "parent returned 0 True",
     ]

@@ -1848,9 +1848,17 @@ const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 /// signal of its own, since the reader goes on once the running callback
 /// returns. A `connect()` from a callback does not wait for itself: the
 /// reader waited for is the new connection's.
-fn wait_for_authenticated(py: Python<'_>, delivered: &Latch) -> PyResult<()> {
+///
+/// `pid`: the process that connected. A child that a signal handler forked
+/// does not have the reader, and gets an error.
+fn wait_for_authenticated(py: Python<'_>, delivered: &Latch, pid: u32) -> PyResult<()> {
     while !py.detach(|| delivered.wait_timeout(SIGNAL_INTERVAL)) {
         py.check_signals()?;
+        if std::process::id() != pid {
+            return Err(errors::to_py_err(marketdata_core::MarketDataError::connection_error(
+                CONNECT.forked,
+            )));
+        }
     }
     Ok(())
 }
@@ -2982,7 +2990,14 @@ impl ProductClient {
     ///
     /// Without waiting for the callbacks: one of them may be what the handler
     /// interrupted the wait for.
-    fn close_interrupted(&self, py: Python<'_>) {
+    ///
+    /// `pid`: the process that called `connect()`. A child that the handler
+    /// forked has nothing of that connect, and what it may have connected
+    /// itself is not to be closed.
+    fn close_interrupted(&self, py: Python<'_>, pid: u32) {
+        if std::process::id() != pid {
+            return;
+        }
         if let Err(e) = self.close(py, true) {
             e.write_unraisable(py, None);
         }
@@ -3000,11 +3015,7 @@ impl ProductClient {
         // The caller's lease keeps another reference to the runtime, so the
         // worker does not shut it down.
         interruptible::run(py, &CONNECT, move || runtime.block_on(fut)).map_err(|interrupted| {
-            // A child that a handler forked has nothing of this connect; what
-            // it may have connected itself is not to be closed.
-            if std::process::id() == pid {
-                self.close_interrupted(py);
-            }
+            self.close_interrupted(py, pid);
             if let Some(worker) = interrupted.worker {
                 // The close ended what it was waiting for.
                 let _ = py.detach(|| worker.join());
@@ -3018,13 +3029,15 @@ impl ProductClient {
     ///
     /// Raising what a signal handler raised, it leaves no connection (#498).
     fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
+        let pid = std::process::id();
         self.open(py, owner)?;
         // Last of all: a signal that came since the last look would otherwise
         // be raised just after this returned, connected.
-        py.check_signals().inspect_err(|_| self.close_interrupted(py))
+        py.check_signals().inspect_err(|_| self.close_interrupted(py, pid))
     }
 
     fn open(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
+        let pid = std::process::id();
         let session = self.session();
         // Before the admission: it runs on this runtime.
         let mut lease = OwnProcess::new(self.lease_runtime()?);
@@ -3136,10 +3149,10 @@ impl ProductClient {
                     lost.release();
                 }
                 started
-                    .and_then(|()| wait_for_authenticated(py, &await_authenticated))
+                    .and_then(|()| wait_for_authenticated(py, &await_authenticated, pid))
                     .inspect_err(|_| {
                         keepalive.release();
-                        self.close_interrupted(py);
+                        self.close_interrupted(py, pid);
                     })
             }
             ConnectOutcome::Failed(e, reader_thread, _claim) => {

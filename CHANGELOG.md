@@ -161,11 +161,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered or the attempt had timed out, and that `TimeoutError` came first;
   after a plain `connect()` the connection could stay open. A connection whose
   automatic reconnect the call was waiting for is closed too. The same client
-  can connect again at once. Once an attempt has failed by itself, the call
-  still waits for your `error` or `unauthenticated` callback to return. A signal
-  handler that raises something else ends
-  the call the same way; one that does not raise now runs during the wait
-  instead of after it. Not yet verified on Windows
+  can connect again at once. If the connection was already up and the server does
+  not answer the close, it takes up to 5 seconds. Once an attempt has failed by
+  itself, the call still waits for your `error` or `unauthenticated` callback to
+  return. A signal handler that raises something else ends the call the same
+  way; one that does not raise now runs during the wait instead of after it. Not
+  yet verified on Windows
   ([#498](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/498)).
 - **Node.js**: the `stack` of an error rejected by a REST method, `connect()`
   or `measureLatency()` now says where the call was made; it was the message
