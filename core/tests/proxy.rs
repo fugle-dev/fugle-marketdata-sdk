@@ -501,9 +501,16 @@ mod async_client {
     fn cancelling_connect_closes_the_proxy_connection() {
         let (proxy, config) = silent();
         runtime().block_on(async {
-            let client = WebSocketClient::new(config);
-            let cancelled = tokio::time::timeout(Duration::from_millis(300), client.connect()).await;
-            assert!(cancelled.is_err(), "{cancelled:?}");
+            let client = Arc::new(WebSocketClient::new(config));
+            let connecting = {
+                let client = Arc::clone(&client);
+                tokio::spawn(async move { client.connect().await })
+            };
+            // Not after a fixed time: loading the system's certificates may
+            // take longer, and there is no connection to close before that.
+            wait_for_connects(&proxy, 1);
+            connecting.abort();
+            assert!(connecting.await.unwrap_err().is_cancelled());
             proxy.abandoned.recv_timeout(Duration::from_secs(3)).expect("socket closed");
         });
     }

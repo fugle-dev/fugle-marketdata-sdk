@@ -1493,7 +1493,7 @@ type PendingSlot = Arc<Mutex<Option<PendingConnect>>>;
 
 /// Clears the pending entry of a `connect_async()` cancelled before it
 /// settles, so its client and stream reader do not outlive it. Created after
-/// the connect claim, so it drops while the claim still keeps other connects
+/// the connect claim and dropped before it, while the claim still keeps others
 /// out: the entry, if any, is this connect's.
 struct ClearPendingOnDrop(PendingSlot);
 
@@ -1963,7 +1963,8 @@ fn inject_test_panic(site: Option<&str>, here: &str) {
 fn inject_test_panic(_site: Option<&str>, _here: &str) {}
 
 /// Sleep if the test asked for it at `here`, to widen a race window
-/// (`ws_slow_settle`: core has connected, the connection is not stored yet).
+/// (`ws_slow_settle`: core has connected, the connection is not stored yet;
+/// `ws_slow_release`: stored, and the callbacks have been let run).
 #[cfg(debug_assertions)]
 fn inject_test_delay(site: Option<&str>, here: &str) {
     if site == Some(here) {
@@ -1974,6 +1975,19 @@ fn inject_test_delay(site: Option<&str>, here: &str) {
 #[cfg(not(debug_assertions))]
 #[inline(always)]
 fn inject_test_delay(_site: Option<&str>, _here: &str) {}
+
+/// [`inject_test_delay`] without blocking the runtime, which a `disconnect()`
+/// in a callback needs meanwhile.
+#[cfg(debug_assertions)]
+async fn inject_test_delay_async(site: Option<&str>, here: &str) {
+    if site == Some(here) {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[inline(always)]
+async fn inject_test_delay_async(_site: Option<&str>, _here: &str) {}
 
 /// Map one core connection event onto the Python callback it stands for.
 fn forward_event(
@@ -2219,7 +2233,7 @@ impl AsyncConnect {
             lease: _lease,
             idle,
         } = self;
-        let Some(_claim) = admitted(admit(&connect_gate, || read_stored(&state)).await)? else {
+        let Some(claim) = admitted(admit(&connect_gate, || read_stored(&state)).await)? else {
             return Ok(());
         };
         let capacity = handoff_capacity(&config);
@@ -2263,7 +2277,7 @@ impl AsyncConnect {
             reader_thread,
             stop: Arc::clone(&stop),
         });
-        let _cancelled = ClearPendingOnDrop(Arc::clone(&pending));
+        let clear_pending = ClearPendingOnDrop(Arc::clone(&pending));
         let stop_on_drop = Arc::clone(&stop);
 
         // Connect without holding GIL
@@ -2290,8 +2304,19 @@ impl AsyncConnect {
                 }),
             },
         )?;
+        // First: later it could clear the entry of a `connect()` admitted below.
+        drop(clear_pending);
+        // Stored: the callbacks may connect again, so before they run (#452).
+        let _claim = match &outcome {
+            ConnectOutcome::Installed(_) => {
+                drop(claim);
+                None
+            }
+            _ => Some(claim),
+        };
         // Stored or given up; before the join below (#405).
         drop(release_authenticated);
+        inject_test_delay_async(test_panic.as_deref(), "ws_slow_release").await;
         match outcome {
             ConnectOutcome::Installed(lost_keepalive) => {
                 // No keepalive of its own to wait for (#383).
@@ -2909,9 +2934,10 @@ impl ProductClient {
 
         // Connect with the GIL released: the handshake and auth ack may come
         // from a server that needs this interpreter to run (#39).
+        let delay = test_panic.clone();
         let (ws_client, result) = py.detach(move || {
             let result = runtime.block_on(ws_client.connect());
-            inject_test_delay(test_panic.as_deref(), "ws_slow_settle");
+            inject_test_delay(delay.as_deref(), "ws_slow_settle");
             (ws_client, result)
         });
 
@@ -2932,8 +2958,17 @@ impl ProductClient {
                 close_on_drop: None,
             },
         )?;
+        // Stored: the callbacks may connect again, so before they run (#452).
+        let _claim = match &outcome {
+            ConnectOutcome::Installed(_) => {
+                drop(claim);
+                None
+            }
+            _ => Some(claim),
+        };
         // Stored or given up; before the join below (#405).
         drop(release_authenticated);
+        py.detach(|| inject_test_delay(test_panic.as_deref(), "ws_slow_release"));
         match outcome {
             ConnectOutcome::Installed(lost_keepalive) => {
                 // The lost connection's keepalive goes only once this one's
@@ -2945,8 +2980,6 @@ impl ProductClient {
                 }
                 // No thread to wait for it: nothing is to hold the latch.
                 started.inspect_err(|_| keepalive.release())?;
-                // Stored: the callbacks may connect again.
-                drop(claim);
                 wait_for_authenticated(py, &await_authenticated).inspect_err(|_| {
                     // Interrupted (Ctrl+C): the connection is left open, but
                     // is not to keep the program from exiting.
