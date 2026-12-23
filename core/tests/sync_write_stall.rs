@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use marketdata_core::websocket::channels::StockSubscription;
+use marketdata_core::websocket::ReconnectionConfig;
 use marketdata_core::{AuthRequest, Channel, ConnectionConfig, MarketDataError, WebSocketClient};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::Message;
@@ -289,4 +290,126 @@ fn a_slow_server_loses_nothing_queued() {
     let sent = flood.sent.load(Ordering::SeqCst);
     let received = server.first.lock().unwrap().len();
     assert!(received >= sent, "{received} of {sent} arrived ({ended:?})");
+}
+
+/// Each of two closers at once returns, whichever gets to the supervisor
+/// first, and the blocked callers are released.
+#[test]
+fn two_closers_at_once_both_return() {
+    type Close = fn(&WebSocketClient) -> Result<(), MarketDataError>;
+    let disconnect: Close = |client| client.disconnect();
+    let brief: Close = |client| client.shutdown_with_timeout(Duration::from_millis(100));
+    let reconnect: Close = |client| client.reconnect();
+    let force_close: Close = |client| client.force_close();
+    let pairs = [
+        ("disconnect + disconnect", disconnect, disconnect),
+        ("brief disconnect + disconnect", brief, disconnect),
+        ("disconnect + reconnect", disconnect, reconnect),
+        ("reconnect + disconnect", reconnect, disconnect),
+        ("disconnect + force_close", disconnect, force_close),
+    ];
+    let running: Vec<_> = pairs
+        .into_iter()
+        .map(|(what, first, second)| {
+            thread::spawn(move || {
+                let (_server, client, flood) = stalled();
+                let (done, finished) = mpsc::channel();
+                for call in [first, second] {
+                    let (client, done) = (Arc::clone(&client), done.clone());
+                    thread::spawn(move || {
+                        let _ = done.send(call(&client));
+                    });
+                    thread::sleep(Duration::from_millis(500));
+                }
+                for _ in 0..2 {
+                    // A `reconnect()` overtaken by the close fails; either
+                    // way it returns.
+                    let _ = finished
+                        .recv_timeout(Duration::from_secs(12))
+                        .unwrap_or_else(|_| panic!("{what}: a call did not return"));
+                }
+                // Blocked callers have an error, or were let in by the
+                // connection `reconnect()` closed.
+                flood.stop.store(true, Ordering::SeqCst);
+                flood.results(Duration::from_secs(12));
+                assert!(client.is_closed(), "{what}: {:?}", client.state());
+            })
+        })
+        .collect();
+    for pair in running {
+        pair.join().expect("closers returned");
+    }
+}
+
+/// A connected client whose automatic reconnect has sent its auth frame to a
+/// server that does not answer it. The receiver fires once that connection
+/// ends; the ones after it are answered.
+fn awaiting_auth() -> (WebSocketClient, mpsc::Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("ws://{}", listener.local_addr().expect("addr"));
+    let (asked_tx, asked) = mpsc::channel::<()>();
+    let (ended_tx, ended) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        for (index, tcp) in listener.incoming().enumerate() {
+            let (asked, ended) = (asked_tx.clone(), ended_tx.clone());
+            thread::spawn(move || {
+                let Ok(mut ws) = tungstenite::accept(tcp.expect("accept")) else { return };
+                let _ = ws.read(); // auth
+                if index == 1 {
+                    let _ = asked.send(());
+                } else {
+                    let _ = ws.send(Message::Text(r#"{"event":"authenticated"}"#.into()));
+                }
+                // The first connection is lost at once.
+                if index > 0 {
+                    while ws.read().is_ok() {}
+                }
+                if index == 1 {
+                    let _ = ended.send(());
+                }
+            });
+        }
+    });
+    let config = ConnectionConfig::builder(url, AuthRequest::with_api_key("test-key"))
+        .auth_timeout(Duration::from_secs(60))
+        .build();
+    let delay = Duration::from_millis(100);
+    let reconnection = ReconnectionConfig::new(5, delay, delay).expect("valid");
+    let client = WebSocketClient::with_reconnection_config(config, reconnection);
+    client.connect().expect("connect");
+    asked.recv_timeout(WAIT).expect("the reconnect's auth");
+    (client, ended)
+}
+
+#[test]
+fn reconnect_does_not_wait_out_an_unanswered_auth() {
+    let (client, ended) = awaiting_auth();
+
+    let (client, result) = within(Duration::from_secs(8), "reconnect()", move || {
+        let result = client.reconnect();
+        (client, result)
+    });
+
+    result.expect("reconnect");
+    assert!(client.is_connected());
+    ended.recv_timeout(Duration::from_secs(2)).expect("the unanswered connection ended");
+}
+
+#[test]
+fn closing_during_an_unanswered_auth_ends_the_connection() {
+    let (client, ended) = awaiting_auth();
+    let events = client.stream_receiver();
+
+    client.force_close().expect("force_close");
+
+    ended.recv_timeout(Duration::from_secs(2)).expect("the connection ended");
+    let mut last = None;
+    while let Ok(Some(item)) = events.receive_timeout(Duration::from_millis(500)) {
+        last = Some(format!("{item:?}"));
+    }
+    assert!(last.as_deref().is_some_and(|item| item.contains("Disconnected")), "{last:?}");
+
+    let (client, ended) = awaiting_auth();
+    within(Duration::from_secs(8), "drop", move || drop(client));
+    ended.recv_timeout(Duration::from_secs(2)).expect("the connection ended");
 }

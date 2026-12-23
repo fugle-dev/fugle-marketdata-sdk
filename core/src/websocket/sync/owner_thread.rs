@@ -29,7 +29,7 @@ use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, RwLock, PoisonError};
+use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock, PoisonError};
 use std::time::{Duration, Instant};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
@@ -61,8 +61,8 @@ pub(crate) const WRITE_QUEUE_CAPACITY: usize = 64;
 /// returns even if the peer never replies.
 const CLOSE_ACK_DEADLINE: Duration = Duration::from_secs(2);
 
-/// Longest a supervisor told to stop may go without writing a frame before
-/// its socket is shut down under it (#426).
+/// Longest a supervisor told to stop may go without finishing the write of a
+/// frame before its socket is shut down under it (#426).
 const WRITE_STALL_LIMIT: Duration = Duration::from_secs(5);
 
 pub(crate) type SyncWs = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -147,6 +147,9 @@ pub(crate) struct OwnerShared {
     /// When a queued frame was last written: whether a supervisor that was
     /// told to stop is still getting through them.
     pub last_write: Mutex<Instant>,
+    /// Whether the supervisor thread is running, for every caller that stops
+    /// it to wait on; see [`running`](Self::running).
+    pub supervisor: (Mutex<bool>, Condvar),
     /// Drop counter for the inbound message queue (drop-newest backpressure).
     /// Exposed via `WebSocketClient::messages_dropped_total`. Mirrors to
     /// `metrics_compat::COUNTER_MESSAGES_DROPPED` when the `metrics` feature
@@ -167,6 +170,9 @@ pub(crate) struct OwnerShared {
     /// Test hook: a `reconnect()` about to leave the state `Connected`.
     #[cfg(test)]
     pub leaving_connected: TestPause,
+    /// Test hook: a `connect()` authenticated, its supervisor not started.
+    #[cfg(test)]
+    pub before_supervisor: TestPause,
 }
 
 impl OwnerShared {
@@ -192,10 +198,32 @@ impl OwnerShared {
         *self.last_write.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
     }
 
+    /// Mark the supervisor as running until the guard is dropped, by the
+    /// thread as it ends, unwinding included.
+    pub(crate) fn running(self: &Arc<Self>) -> Running {
+        *self.supervisor.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        Running(Arc::clone(self))
+    }
+
+    pub(crate) fn supervisor_running(&self) -> bool {
+        *self.supervisor.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait up to `limit` for the supervisor to end; `true` if it has, or
+    /// none was started.
+    pub(crate) fn wait_ended(&self, limit: Duration) -> bool {
+        let (running, ended) = &self.supervisor;
+        let running = running.lock().unwrap_or_else(PoisonError::into_inner);
+        let (running, _) = ended
+            .wait_timeout_while(running, limit, |running| *running)
+            .unwrap_or_else(PoisonError::into_inner);
+        !*running
+    }
+
     /// Wait for a supervisor told to stop at `stopped_at`, shutting its
-    /// socket down once [`WRITE_STALL_LIMIT`] passes without a frame written.
-    /// A peer that is reading, however slowly, keeps its frames.
-    pub(crate) fn wait_unless_stalled(&self, exit: &mpsc::Receiver<()>, stopped_at: Instant) {
+    /// socket down once [`WRITE_STALL_LIMIT`] passes without a whole frame
+    /// written. A peer that takes each frame within that keeps all of them.
+    pub(crate) fn wait_unless_stalled(&self, stopped_at: Instant) {
         loop {
             let last_write = *self.last_write.lock().unwrap_or_else(PoisonError::into_inner);
             let mut wait = (last_write.max(stopped_at) + WRITE_STALL_LIMIT)
@@ -204,20 +232,36 @@ impl OwnerShared {
                 self.shutdown_socket();
                 wait = READ_POLL_INTERVAL;
             }
-            if exit.recv_timeout(wait) != Err(mpsc::RecvTimeoutError::Timeout) {
+            if self.wait_ended(wait) {
                 return;
             }
         }
     }
 
     /// Wait up to `limit` for a supervisor told to stop, then shut its
-    /// socket down until it ends, whatever it still had to write.
-    pub(crate) fn wait_at_most(&self, exit: &mpsc::Receiver<()>, limit: Duration) {
+    /// socket down until it ends, whatever it still had to write. A client
+    /// being closed meanwhile keeps to the close's own rule,
+    /// [`wait_unless_stalled`](Self::wait_unless_stalled).
+    pub(crate) fn wait_at_most(&self, limit: Duration) {
         let mut wait = limit;
-        while exit.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
+        while !self.wait_ended(wait) {
+            if self.closing.load(Ordering::SeqCst) {
+                return self.wait_unless_stalled(Instant::now());
+            }
             self.shutdown_socket();
             wait = READ_POLL_INTERVAL;
         }
+    }
+}
+
+/// See [`OwnerShared::running`].
+pub(crate) struct Running(Arc<OwnerShared>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let (running, ended) = &self.0.supervisor;
+        *running.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        ended.notify_all();
     }
 }
 
@@ -247,13 +291,24 @@ fn backoff(shared: &OwnerShared, delay: Duration) {
     }
 }
 
-/// Keeps [`OwnerShared::socket`] filled while an owner loop runs. Emptied
-/// with the loop, as the second handle would keep the connection open.
+/// Keeps [`OwnerShared::socket`] filled while a connection authenticates or
+/// its owner loop runs. Emptied afterwards, as the second handle would keep
+/// the connection open.
 struct RegisteredSocket<'a>(&'a OwnerShared);
 
 impl<'a> RegisteredSocket<'a> {
     fn new(ws: &mut SyncWs, shared: &'a OwnerShared) -> Self {
-        let socket = tcp_stream(ws).and_then(|tcp| tcp.try_clone().ok());
+        let socket = tcp_stream(ws).and_then(|tcp| match tcp.try_clone() {
+            Ok(socket) => Some(socket),
+            Err(_e) => {
+                warn!(
+                    target: "fugle_marketdata::ws",
+                    error = %_e,
+                    "socket not cloned: a stalled write cannot be interrupted"
+                );
+                None
+            }
+        });
         *shared.socket.lock().unwrap_or_else(PoisonError::into_inner) = socket;
         Self(shared)
     }
@@ -957,6 +1012,10 @@ fn reconnect_and_authenticate(
         &shared.should_stop,
     )
     .map_err(failed)?;
+    // For a caller stopping the client while the server does not answer.
+    // Before `stopping()` is read: whoever sets it and finds no socket to
+    // shut down is seen there. The owner loop registers it again.
+    let _socket = RegisteredSocket::new(&mut ws, shared);
     if stopping() {
         return Err(MarketDataError::ClientClosed);
     }
@@ -1401,11 +1460,13 @@ mod tests {
             abort: AtomicBool::new(false),
             socket: Mutex::new(None),
             last_write: Mutex::new(Instant::now()),
+            supervisor: Default::default(),
             messages_dropped: counter(),
             events_dropped: counter(),
             supervisor_stopped: TestPause::default(),
             leaving_connected: TestPause::default(),
             replay_hold: TestPause::default(),
+            before_supervisor: TestPause::default(),
         }
     }
 

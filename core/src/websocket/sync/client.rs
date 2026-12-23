@@ -43,10 +43,6 @@ pub struct WebSocketClient {
     stream_receiver: Mutex<Option<Arc<StreamReceiver>>>,
     /// Supervisor thread JoinHandle (Some once connected, None after disconnect).
     supervisor_handle: Mutex<Option<thread::JoinHandle<()>>>,
-    /// Receiver woken when the supervisor thread exits. Lets
-    /// `shutdown_with_timeout` bound its wait without relying on
-    /// `JoinHandle::join` (which has no timeout in std).
-    supervisor_exit_rx: Mutex<Option<mpsc::Receiver<()>>>,
     /// Held for the duration of each `connect()` and `reconnect()`, so a
     /// concurrent one is refused rather than opening a second connection
     /// (#119).
@@ -116,6 +112,7 @@ impl WebSocketClient {
             abort: AtomicBool::new(false),
             socket: Mutex::new(None),
             last_write: Mutex::new(Instant::now()),
+            supervisor: Default::default(),
             messages_dropped,
             events_dropped,
             #[cfg(test)]
@@ -124,6 +121,8 @@ impl WebSocketClient {
             supervisor_stopped: Default::default(),
             #[cfg(test)]
             leaving_connected: Default::default(),
+            #[cfg(test)]
+            before_supervisor: Default::default(),
         });
 
         Self {
@@ -131,7 +130,6 @@ impl WebSocketClient {
             stream_rx_slot: Mutex::new(Some(stream_rx)),
             stream_receiver: Mutex::new(None),
             supervisor_handle: Mutex::new(None),
-            supervisor_exit_rx: Mutex::new(None),
             connect_gate: ConnectGate::default(),
         }
     }
@@ -255,7 +253,10 @@ impl WebSocketClient {
         let Some(_claim) = claim.or_else(|| self.connect_gate.try_claim()) else {
             return Err(MarketDataError::AlreadyConnected);
         };
-        if self.supervisor_handle.lock().expect("supervisor handle lock poisoned").is_some() {
+        // A `disconnect()` takes the handle before the thread has ended.
+        if self.supervisor_handle.lock().expect("supervisor handle lock poisoned").is_some()
+            || self.shared.supervisor_running()
+        {
             return Err(MarketDataError::AlreadyConnected);
         }
 
@@ -323,25 +324,27 @@ impl WebSocketClient {
         // After `Authenticated`, as on a reconnect (#174).
         let replayed = report_resubscribe_failures(&self.shared.stream, failures);
 
-        // Spawn supervisor thread + an exit-signal one-shot. The signal
-        // lets `shutdown_with_timeout` bound its wait without using
-        // `JoinHandle::join`, which has no std-level timeout API.
+        #[cfg(test)]
+        self.shared.before_supervisor.reached();
+        // `shutdown_with_timeout` bounds its wait on `running`, as
+        // `JoinHandle::join` has no timeout.
         let shared = Arc::clone(&self.shared);
-        let (exit_tx, exit_rx) = mpsc::channel::<()>();
+        let running = self.shared.running();
         let handle = thread::Builder::new()
             .name("fugle-ws-supervisor".to_string())
             .spawn(move || {
+                let _running = running;
                 run_supervisor(ws, write_rx, shared);
-                let _ = exit_tx.send(());
             })
             .map_err(|e| MarketDataError::ConnectionError {
                 msg: format!("Failed to spawn supervisor thread: {e}"),
             })?;
         *self.supervisor_handle.lock().expect("supervisor handle lock poisoned") = Some(handle);
-        *self
-            .supervisor_exit_rx
-            .lock()
-            .expect("supervisor_exit_rx lock poisoned") = Some(exit_rx);
+        // A `disconnect()` that looked for a supervisor before this one was
+        // marked running did not wait for it (#426).
+        if self.shared.closing.load(Ordering::SeqCst) {
+            self.watch_supervisor(Instant::now());
+        }
 
         Ok(replayed)
     }
@@ -390,9 +393,12 @@ impl WebSocketClient {
     /// background.
     ///
     /// A supervisor left running goes on writing what was queued for as long
-    /// as the server takes it. After 5 seconds without a frame written, its
-    /// socket is shut down, and a `subscribe()`, `unsubscribe()` or `send()`
+    /// as the server takes it. After 5 seconds without a whole frame written,
+    /// its socket is shut down, and a `subscribe()`, `unsubscribe()` or `send()`
     /// still waiting for a place in the queue returns an error.
+    ///
+    /// A call made while another is stopping the client waits for the same
+    /// supervisor, up to its own `timeout_dur`.
     ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
@@ -417,24 +423,14 @@ impl WebSocketClient {
             .lock()
             .expect("write_tx_slot lock poisoned") = None;
 
-        // Bounded wait for supervisor exit signal.
-        let exit_rx = self
-            .supervisor_exit_rx
-            .lock()
-            .expect("supervisor_exit_rx lock poisoned")
-            .take();
-        let signaled = match &exit_rx {
-            Some(rx) => rx.recv_timeout(timeout_dur).is_ok(),
-            None => true, // never connected, nothing to wait for
-        };
+        // Taken before the wait and the lock released, so that a second
+        // caller is not stuck behind this one: it gets no handle and waits,
+        // up to its own timeout, for the same supervisor to end.
+        let handle = self.take_supervisor();
+        let ended = self.shared.wait_ended(timeout_dur);
 
-        if let Some(handle) = self
-            .supervisor_handle
-            .lock()
-            .expect("supervisor handle lock poisoned")
-            .take()
-        {
-            if signaled {
+        if let Some(handle) = handle {
+            if ended {
                 // Thread already exited (or about to); join completes
                 // fast.
                 let _ = handle.join();
@@ -444,17 +440,11 @@ impl WebSocketClient {
                 // was queued, but blocking the caller longer would defeat
                 // the timeout contract.
                 drop(handle);
-                // It never gets there if the server is not reading (#426).
-                if let Some(exit_rx) = exit_rx {
-                    let shared = Arc::clone(&self.shared);
-                    let watching = thread::Builder::new()
-                        .name("fugle-ws-shutdown".to_string())
-                        .spawn(move || shared.wait_unless_stalled(&exit_rx, stopped_at));
-                    if watching.is_err() {
-                        self.shared.shutdown_socket();
-                    }
-                }
             }
+        }
+        // It never gets there if the server is not reading (#426).
+        if !ended {
+            self.watch_supervisor(stopped_at);
         }
 
         self.shared
@@ -489,12 +479,7 @@ impl WebSocketClient {
         // After the flags, so the owner loop reports nothing of its own.
         self.shared.shutdown_socket();
         // Drop the join handle without joining — supervisor will exit on its own.
-        let _ = self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take();
-        let _ = self
-            .supervisor_exit_rx
-            .lock()
-            .expect("supervisor_exit_rx lock poisoned")
-            .take();
+        drop(self.take_supervisor());
 
         self.shared
             .stream
@@ -780,12 +765,10 @@ impl WebSocketClient {
             }
             *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
         }
-        let exit_rx =
-            self.supervisor_exit_rx.lock().expect("supervisor_exit_rx lock poisoned").take();
-        let handle = self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take();
-        if let Some(exit_rx) = exit_rx {
-            self.shared.wait_at_most(&exit_rx, DEFAULT_SHUTDOWN_TIMEOUT);
-        }
+        let handle = self.take_supervisor();
+        // Also with a `disconnect()` holding the handle: no new connection
+        // while the old supervisor runs.
+        self.shared.wait_at_most(DEFAULT_SHUTDOWN_TIMEOUT);
         if let Some(handle) = handle {
             let _ = handle.join();
         }
@@ -894,6 +877,23 @@ impl WebSocketClient {
         send_on(sender_clone, json)
     }
 
+    /// The supervisor's handle, the lock released on return.
+    fn take_supervisor(&self) -> Option<thread::JoinHandle<()>> {
+        self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take()
+    }
+
+    /// Leave a thread to shut the socket down if the supervisor, told to stop
+    /// at `stopped_at`, stops getting frames out.
+    fn watch_supervisor(&self, stopped_at: Instant) {
+        let shared = Arc::clone(&self.shared);
+        let watching = thread::Builder::new()
+            .name("fugle-ws-shutdown".to_string())
+            .spawn(move || shared.wait_unless_stalled(stopped_at));
+        if watching.is_err() {
+            self.shared.shutdown_socket();
+        }
+    }
+
     fn set_state(&self, new_state: ConnectionState) {
         let mut st = self.shared.state.write().expect("state lock poisoned");
         *st = new_state;
@@ -909,12 +909,8 @@ impl Drop for WebSocketClient {
         self.shared.closing.store(true, Ordering::SeqCst);
         self.shared.should_stop.store(true, Ordering::SeqCst);
         *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = None;
-        let exit_rx =
-            self.supervisor_exit_rx.lock().expect("supervisor_exit_rx lock poisoned").take();
-        if let Some(handle) = self.supervisor_handle.lock().expect("supervisor handle lock poisoned").take() {
-            if let Some(exit_rx) = exit_rx {
-                self.shared.wait_unless_stalled(&exit_rx, stopped_at);
-            }
+        if let Some(handle) = self.take_supervisor() {
+            self.shared.wait_unless_stalled(stopped_at);
             let _ = handle.join();
         }
     }

@@ -1,8 +1,9 @@
 name: CI
 
 # Runs on every pull request and on main. Linux only to keep it fast (Java
-# also on macOS); the other platforms are covered by the release builds and
-# by the post-release install matrix in verify-release.yml.
+# also on macOS, the sync client's stalled writes also on Windows); the other
+# platforms are covered by the release builds and by the post-release install
+# matrix in verify-release.yml.
 on:
   pull_request:
   push:
@@ -77,6 +78,24 @@ jobs:
       # the unpublished core version from the local package.
       - name: cargo publish --dry-run
         run: cargo publish --dry-run --locked -p fugle-marketdata-core -p fugle-marketdata
+
+  # Ending a write blocked on a server that stopped reading differs by
+  # platform: on Windows `shutdown` does not wake it (#426).
+  rust-windows:
+    name: Rust sync WebSocket (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-rust-windows
+
+      - name: Test stalled writes and the sync client
+        run: |
+          cargo test --locked -p fugle-marketdata-core --all-features --test sync_write_stall
+          cargo test --locked -p fugle-marketdata-core --all-features --lib websocket::sync
 
   # A check only helps if it runs when it should. Four times one did not:
   # a `paths` filter, jest's `testMatch` and the `cargo test -p` list each

@@ -483,3 +483,33 @@ fn concurrent_subscribes_across_reconnects_are_each_sent_once() {
     }
     client.force_close().expect("force_close");
 }
+
+/// A `disconnect()` made before the supervisor exists does not wait for it;
+/// the `connect()` that starts it then has it watched, so that a server that
+/// is not reading does not keep it (#426).
+#[test]
+fn a_supervisor_started_after_disconnect_is_not_left_stuck() {
+    let server = Server::start();
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let client = Arc::new(WebSocketClient::new(config));
+    // Two replay frames: the server reads the first and no further.
+    let padding = "x".repeat(8 * 1024 * 1024);
+    for channel in [Channel::Trades, Channel::Books] {
+        let sub = StockSubscription::new(channel, format!("s-{padding}"));
+        client.subscribe(sub).expect("subscribe");
+    }
+    let (resume_read, held) = mpsc::channel();
+    *server.read_hold.lock().unwrap() = Some(held);
+    let (reached, resume) = client.shared.before_supervisor.arm();
+    let connecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.connect())
+    };
+    reached.recv_timeout(WAIT).expect("authenticated");
+    client.disconnect().expect("disconnect");
+    resume.send(()).expect("resume");
+    let _ = connecting.join().expect("thread");
+
+    assert!(client.shared.wait_ended(WAIT), "the supervisor is still writing");
+    drop(resume_read);
+}
