@@ -295,7 +295,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: uniffi-cpp-headers
-          path: bindings/cpp/
+          # Not the README and examples: release.yml copies every file of the
+          # artifact into the tarball's include/.
+          path: |
+            bindings/cpp/*.hpp
+            bindings/cpp/*.cpp
+          if-no-files-found: error
           retention-days: 5
 
   # Go static-library matrix — powers the standalone Go module published to

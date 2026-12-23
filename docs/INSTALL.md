@@ -206,7 +206,8 @@ my_app.exe
 
 The C++ API is **sync-only**: the `cpp` UniFFI feature strips async methods
 because `uniffi-bindgen-cpp` does not support them. See
-`benchmarks/ws/cpp/bench.cpp` for a WebSocket example.
+[bindings/cpp/README.md](../bindings/cpp/README.md) for how to use it, with
+complete REST and WebSocket examples.
 
 ---
 

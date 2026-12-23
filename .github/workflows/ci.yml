@@ -364,7 +364,8 @@ jobs:
       # tests below load.
       - name: Generated C++ bindings are up to date
         run: |
-          rm -rf bindings/cpp
+          # Only the generated files: the README and examples are written by hand.
+          rm -f bindings/cpp/*.hpp bindings/cpp/*.cpp
           scripts/gen-cpp-bindings.sh "$RUNNER_TEMP/cpp/libmarketdata_uniffi.so" bindings/cpp
           # The generator orders some declarations in marketdata_uniffi.hpp
           # differently between runs; the script ignores that order only.
@@ -392,6 +393,17 @@ jobs:
             -o "$RUNNER_TEMP/cpp/record-defaults"
           "$RUNNER_TEMP/cpp/record-defaults"
 
+      # What the README points users at. Compiled and linked only: they connect
+      # to the real API.
+      - name: C++ examples compile
+        run: |
+          for example in bindings/cpp/examples/*.cpp; do
+            c++ -std=c++20 -O2 -Ibindings/cpp \
+              "$example" bindings/cpp/marketdata_uniffi.cpp \
+              -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi \
+              -o "$RUNNER_TEMP/cpp/$(basename "$example" .cpp)"
+          done
+
       # C++ has no wrapper, so the REST options record is what users fill in
       # (#444).
       - name: C++ REST request timeout
@@ -401,6 +413,15 @@ jobs:
             -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi -Wl,-rpath,"$RUNNER_TEMP/cpp" \
             -o "$RUNNER_TEMP/cpp/rest-timeout"
           "$RUNNER_TEMP/cpp/rest-timeout"
+
+      # A null or throwing listener, and `info` of the base class (#490).
+      - name: C++ listener and error handling
+        run: |
+          c++ -std=c++20 -O2 -Ibindings/cpp \
+            tests/cpp/listener_errors.cpp bindings/cpp/marketdata_uniffi.cpp \
+            -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi -Wl,-rpath,"$RUNNER_TEMP/cpp" \
+            -o "$RUNNER_TEMP/cpp/listener-errors"
+          "$RUNNER_TEMP/cpp/listener-errors"
 
       # Same for the Go and C# benchmarks: they implement the listener
       # interfaces directly. Built only; they need a mock server to run.

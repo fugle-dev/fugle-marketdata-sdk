@@ -3,7 +3,26 @@
 
 #include "marketdata_uniffi.hpp"
 
+#include <exception>
+#if defined(__GLIBCXX__)
+#include <cxxabi.h>
+#endif
+
 namespace marketdata_uniffi {
+namespace {
+void require_listener(const std::shared_ptr<WebSocketListener> &listener) {
+    if (listener) {
+        return;
+    }
+    market_data_error::ConfigError error("Configuration error: listener must not be null");
+    error.msg = "listener must not be null";
+    error.info.code = 1004;
+    error.info.source_kind = ErrorSourceKind::kClient;
+    error.info.message = error.what();
+    throw error;
+}
+} // namespace
+
 namespace uniffi {
 template <class> inline constexpr bool always_false_v = false;
 
@@ -340,6 +359,13 @@ void rust_call_trait_interface(RustCallStatus* status, F make_call, W write_valu
     } catch (std::exception &e) {
         status->code = 2;
         status->error_buf = FfiConverterString::lower(e.what());
+#if defined(__GLIBCXX__)
+    } catch (abi::__forced_unwind &) {
+        throw;
+#endif
+    } catch (...) {
+        status->code = 2;
+        status->error_buf = FfiConverterString::lower("exception not derived from std::exception");
     }
 }
 
@@ -363,6 +389,13 @@ void rust_call_trait_interface_with_error(RustCallStatus* status, F make_call, W
     } catch (std::exception &e) {
         status->code = 2;
         status->error_buf = FfiConverterString::lower(e.what());
+#if defined(__GLIBCXX__)
+    } catch (abi::__forced_unwind &) {
+        throw;
+#endif
+    } catch (...) {
+        status->code = 2;
+        status->error_buf = FfiConverterString::lower("exception not derived from std::exception");
     }
 }
 
@@ -1288,6 +1321,7 @@ WebSocketClient::WebSocketClient(const WebSocketClient &other) : instance(nullpt
 
 
 std::shared_ptr<WebSocketClient> WebSocketClient::init(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener) {
+    require_listener(listener);
     return std::shared_ptr<WebSocketClient>(
         new WebSocketClient(uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_constructor_websocketclient_new,
@@ -1296,36 +1330,42 @@ std::shared_ptr<WebSocketClient> WebSocketClient::init(const std::string &api_ke
 }
 
 std::shared_ptr<WebSocketClient> WebSocketClient::new_with_config(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint, std::optional<ReconnectConfigRecord> reconnect_config, std::optional<HealthCheckConfigRecord> health_check_config) {
+    require_listener(listener);
     return std::shared_ptr<WebSocketClient>(new WebSocketClient(uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_constructor_websocketclient_new_with_config,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint), uniffi::FfiConverterOptionalTypeReconnectConfigRecord::lower(reconnect_config), uniffi::FfiConverterOptionalTypeHealthCheckConfigRecord::lower(health_check_config))));
 }
 
 std::shared_ptr<WebSocketClient> WebSocketClient::new_with_credentials(const CredentialsRecord &credentials, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint, std::optional<std::string> base_url, std::optional<ReconnectConfigRecord> reconnect_config, std::optional<HealthCheckConfigRecord> health_check_config, std::optional<TlsConfigRecord> tls, std::optional<StreamingVersionRecord> version, std::optional<MessageQueueConfigRecord> message_queue, std::optional<ConnectionConfigRecord> connection) {
+    require_listener(listener);
     return std::shared_ptr<WebSocketClient>(new WebSocketClient(uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_constructor_websocketclient_new_with_credentials,
         uniffi::FfiConverterMarketDataError::lift, uniffi::FfiConverterTypeCredentialsRecord::lower(credentials), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint), uniffi::FfiConverterOptionalString::lower(base_url), uniffi::FfiConverterOptionalTypeReconnectConfigRecord::lower(reconnect_config), uniffi::FfiConverterOptionalTypeHealthCheckConfigRecord::lower(health_check_config), uniffi::FfiConverterOptionalTypeTlsConfigRecord::lower(tls), uniffi::FfiConverterOptionalTypeStreamingVersionRecord::lower(version), uniffi::FfiConverterOptionalTypeMessageQueueConfigRecord::lower(message_queue), uniffi::FfiConverterOptionalTypeConnectionConfigRecord::lower(connection))));
 }
 
 std::shared_ptr<WebSocketClient> WebSocketClient::new_with_endpoint(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint) {
+    require_listener(listener);
     return std::shared_ptr<WebSocketClient>(new WebSocketClient(uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_constructor_websocketclient_new_with_endpoint,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint))));
 }
 
 std::shared_ptr<WebSocketClient> WebSocketClient::new_with_full_config(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint, std::optional<std::string> base_url, std::optional<ReconnectConfigRecord> reconnect_config, std::optional<HealthCheckConfigRecord> health_check_config, std::optional<TlsConfigRecord> tls, std::optional<StreamingVersionRecord> version) {
+    require_listener(listener);
     return std::shared_ptr<WebSocketClient>(new WebSocketClient(uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_constructor_websocketclient_new_with_full_config,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint), uniffi::FfiConverterOptionalString::lower(base_url), uniffi::FfiConverterOptionalTypeReconnectConfigRecord::lower(reconnect_config), uniffi::FfiConverterOptionalTypeHealthCheckConfigRecord::lower(health_check_config), uniffi::FfiConverterOptionalTypeTlsConfigRecord::lower(tls), uniffi::FfiConverterOptionalTypeStreamingVersionRecord::lower(version))));
 }
 
 std::shared_ptr<WebSocketClient> WebSocketClient::new_with_options(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint, std::optional<std::string> base_url, std::optional<ReconnectConfigRecord> reconnect_config, std::optional<HealthCheckConfigRecord> health_check_config, std::optional<TlsConfigRecord> tls, std::optional<StreamingVersionRecord> version, std::optional<MessageQueueConfigRecord> message_queue, std::optional<ConnectionConfigRecord> connection) {
+    require_listener(listener);
     return std::shared_ptr<WebSocketClient>(new WebSocketClient(uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_constructor_websocketclient_new_with_options,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint), uniffi::FfiConverterOptionalString::lower(base_url), uniffi::FfiConverterOptionalTypeReconnectConfigRecord::lower(reconnect_config), uniffi::FfiConverterOptionalTypeHealthCheckConfigRecord::lower(health_check_config), uniffi::FfiConverterOptionalTypeTlsConfigRecord::lower(tls), uniffi::FfiConverterOptionalTypeStreamingVersionRecord::lower(version), uniffi::FfiConverterOptionalTypeMessageQueueConfigRecord::lower(message_queue), uniffi::FfiConverterOptionalTypeConnectionConfigRecord::lower(connection))));
 }
 
 std::shared_ptr<WebSocketClient> WebSocketClient::new_with_url(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint, const std::string &base_url, std::optional<ReconnectConfigRecord> reconnect_config, std::optional<HealthCheckConfigRecord> health_check_config) {
+    require_listener(listener);
     return std::shared_ptr<WebSocketClient>(new WebSocketClient(uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_constructor_websocketclient_new_with_url,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint), uniffi::FfiConverterString::lower(base_url), uniffi::FfiConverterOptionalTypeReconnectConfigRecord::lower(reconnect_config), uniffi::FfiConverterOptionalTypeHealthCheckConfigRecord::lower(health_check_config))));
@@ -3620,7 +3660,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ConnectionError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::ConnectionError>(var);
     }
     case 2:
@@ -3628,7 +3668,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::AuthError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::AuthError>(var);
     }
     case 3:
@@ -3636,7 +3676,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::RateLimitError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::RateLimitError>(var);
     }
     case 4:
@@ -3644,7 +3684,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::InvalidSymbol var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::InvalidSymbol>(var);
     }
     case 5:
@@ -3652,7 +3692,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ParseError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::ParseError>(var);
     }
     case 6:
@@ -3660,7 +3700,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::TimeoutError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::TimeoutError>(var);
     }
     case 7:
@@ -3668,14 +3708,14 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::WebSocketError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::WebSocketError>(var);
     }
     case 8:
     {
         market_data_error::ClientClosed var;
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::ClientClosed>(var);
     }
     case 9:
@@ -3683,7 +3723,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ConfigError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::ConfigError>(var);
     }
     case 10:
@@ -3691,7 +3731,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ApiError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::ApiError>(var);
     }
     case 11:
@@ -3699,7 +3739,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::Other var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
-        var.MarketDataError::operator=(MarketDataError(var.info.message));
+        static_cast<std::runtime_error &>(var) = std::runtime_error(var.info.message);
         return std::make_shared<market_data_error::Other>(var);
     }
     default:
@@ -5712,6 +5752,7 @@ std::shared_ptr<RestClient> new_rest_client_with_sdk_token_and_tls(const std::st
 
 
 std::shared_ptr<WebSocketClient> new_websocket_client(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener) {
+    require_listener(listener);
     auto ret = uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_func_new_websocket_client,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener));
@@ -5721,6 +5762,7 @@ std::shared_ptr<WebSocketClient> new_websocket_client(const std::string &api_key
 
 
 std::shared_ptr<WebSocketClient> new_websocket_client_with_config(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint, std::optional<ReconnectConfigRecord> reconnect_config, std::optional<HealthCheckConfigRecord> health_check_config) {
+    require_listener(listener);
     auto ret = uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_func_new_websocket_client_with_config,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint), uniffi::FfiConverterOptionalTypeReconnectConfigRecord::lower(reconnect_config), uniffi::FfiConverterOptionalTypeHealthCheckConfigRecord::lower(health_check_config));
@@ -5730,6 +5772,7 @@ std::shared_ptr<WebSocketClient> new_websocket_client_with_config(const std::str
 
 
 std::shared_ptr<WebSocketClient> new_websocket_client_with_endpoint(const std::string &api_key, const std::shared_ptr<WebSocketListener> &listener, const WebSocketEndpoint &endpoint) {
+    require_listener(listener);
     auto ret = uniffi::rust_call(
         uniffi_marketdata_uniffi_fn_func_new_websocket_client_with_endpoint,
         nullptr, uniffi::FfiConverterString::lower(api_key), uniffi::FfiConverterWebSocketListener::lower(listener), uniffi::FfiConverterWebSocketEndpoint::lower(endpoint));

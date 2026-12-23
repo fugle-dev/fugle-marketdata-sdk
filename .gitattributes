@@ -4,4 +4,5 @@
 bindings/csharp/** linguist-generated=true
 bindings/go/** linguist-generated=true
 bindings/java/src/main/java/tw/com/fugle/marketdata/generated/** linguist-generated=true
-bindings/cpp/** linguist-generated=true
+bindings/cpp/*.cpp linguist-generated=true
+bindings/cpp/*.hpp linguist-generated=true

@@ -127,63 +127,6 @@ enum class WebSocketEndpoint;
 
 
 /**
- * Coarse-grained classification of the source of a [`MarketDataError`].
- *
- * Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
- * so a future variant this crate doesn't know about yet maps to `Client`
- * (see the `From` impl below) rather than failing to compile.
- */
-enum class ErrorSourceKind: int32_t {
-    /**
-     * Transport-level transient failure: connection reset, timeout,
-     * heartbeat gap, server outage (5xx). Generally safe to retry with
-     * backoff.
-     */
-    kNetwork = 1,
-    /**
-     * Protocol-level violation or unclassified WebSocket failure. Indicates
-     * an SDK / version mismatch or a server-side bug; retry is unlikely to
-     * help.
-     */
-    kProtocol = 2,
-    /**
-     * Authentication / authorization failure: bad credentials, 401/403,
-     * expired token, TLS cert failure. Human intervention required.
-     */
-    kAuth = 3,
-    /**
-     * Server is rejecting requests because the caller is exceeding its
-     * rate budget (HTTP 429).
-     */
-    kRateLimit = 4,
-    /**
-     * Caller-side problem: invalid input, configuration error, client
-     * already closed, serialization failure, non-auth/non-throttle 4xx.
-     */
-    kClient = 5
-};
-
-
-/**
- * Who closed the connection, in a [`DisconnectInfo`] (#293).
- */
-enum class DisconnectIntent: int32_t {
-    /**
-     * Your `disconnect()`.
-     */
-    kClient = 1,
-    /**
-     * The server's Close frame, whatever its code.
-     */
-    kServer = 2,
-    /**
-     * Transport error, EOF without a Close frame, or heartbeat timeout.
-     */
-    kNetwork = 3
-};
-
-
-/**
  * Optional TLS customization exposed to foreign languages.
  *
  * When all fields are default the SDK uses the OS trust store
@@ -232,80 +175,59 @@ enum class MessageOverflowRecord: int32_t {
 
 
 /**
- * Options of a REST client for [`new_rest_client_with_options`]. Leaving one
- * unset keeps its default.
+ * Who closed the connection, in a [`DisconnectInfo`] (#293).
  */
-struct RestClientOptionsRecord {
+enum class DisconnectIntent: int32_t {
     /**
-     * Custom base URL: the host and path prefix, without a version segment
+     * Your `disconnect()`.
      */
-    std::optional<std::string> base_url = std::nullopt;
+    kClient = 1,
     /**
-     * TLS customization
+     * The server's Close frame, whatever its code.
      */
-    std::optional<TlsConfigRecord> tls = std::nullopt;
+    kServer = 2,
     /**
-     * How long a request may take in all, in milliseconds (default: 30000):
-     * from the call to the last byte of the response, with the host name
-     * lookup, a proxy, redirects and the automatic resend. A request that
-     * takes longer fails with a `TimeoutError` (code 3001). 0 is a
-     * `ConfigError` (code 1004). The value is unsigned: a negative number,
-     * which C++ and Java let you pass, becomes a very long timeout.
+     * Transport error, EOF without a Close frame, or heartbeat timeout.
      */
-    std::optional<uint64_t> request_timeout_ms = std::nullopt;
+    kNetwork = 3
 };
 
 
 /**
- * The last disconnect of a client: who closed the connection and whether a
- * reconnect follows. Read it with `WebSocketClient::last_disconnect()`
- * (#293).
- */
-struct DisconnectInfo {
-    /**
-     * WebSocket close code, or none when the connection ended without one
-     * (transport error, EOF, heartbeat timeout, or a server Close frame
-     * without a code).
-     */
-    std::optional<uint16_t> code;
-    /**
-     * Close reason (may be empty).
-     */
-    std::string reason;
-    /**
-     * Who closed the connection.
-     */
-    DisconnectIntent intent = {};
-    /**
-     * The `will_reconnect` of the matching `on_disconnected`: true if a
-     * reconnect follows (unless `disconnect()` is called first), false if
-     * this connection is over.
-     */
-    bool will_reconnect = false;
-};
-
-
-/**
- * Message queue configuration record for FFI
+ * Coarse-grained classification of the source of a [`MarketDataError`].
  *
- * `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
+ * Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
+ * so a future variant this crate doesn't know about yet maps to `Client`
+ * (see the `From` impl below) rather than failing to compile.
  */
-struct MessageQueueConfigRecord {
+enum class ErrorSourceKind: int32_t {
     /**
-     * What happens while `buffer` messages are unread
+     * Transport-level transient failure: connection reset, timeout,
+     * heartbeat gap, server outage (5xx). Generally safe to retry with
+     * backoff.
      */
-    MessageOverflowRecord overflow = MessageOverflowRecord::kDropNewest;
+    kNetwork = 1,
     /**
-     * Unread messages held (default 4096; 0 means default)
+     * Protocol-level violation or unclassified WebSocket failure. Indicates
+     * an SDK / version mismatch or a server-side bug; retry is unlikely to
+     * help.
      */
-    uint32_t buffer = 0U;
+    kProtocol = 2,
     /**
-     * Unread messages that have waited longer than this many milliseconds
-     * are dropped when the next message arrives, whatever `overflow` is
-     * (0: no limit). Bindings validate their own setting and pass 0 only
-     * when it is unset.
+     * Authentication / authorization failure: bad credentials, 401/403,
+     * expired token, TLS cert failure. Human intervention required.
      */
-    uint64_t max_age_ms = 0U;
+    kAuth = 3,
+    /**
+     * Server is rejecting requests because the caller is exceeding its
+     * rate budget (HTTP 429).
+     */
+    kRateLimit = 4,
+    /**
+     * Caller-side problem: invalid input, configuration error, client
+     * already closed, serialization failure, non-auth/non-throttle 4xx.
+     */
+    kClient = 5
 };
 
 
@@ -346,6 +268,84 @@ struct ErrorInfo {
     std::unordered_map<std::string, std::string> headers;
 };
 
+
+/**
+ * Options of a REST client for [`new_rest_client_with_options`]. Leaving one
+ * unset keeps its default.
+ */
+struct RestClientOptionsRecord {
+    /**
+     * Custom base URL: the host and path prefix, without a version segment
+     */
+    std::optional<std::string> base_url = std::nullopt;
+    /**
+     * TLS customization
+     */
+    std::optional<TlsConfigRecord> tls = std::nullopt;
+    /**
+     * How long a request may take in all, in milliseconds (default: 30000):
+     * from the call to the last byte of the response, with the host name
+     * lookup, a proxy, redirects and the automatic resend. A request that
+     * takes longer fails with a `TimeoutError` (code 3001). 0 is a
+     * `ConfigError` (code 1004). The value is unsigned: a negative number,
+     * which C++ and Java let you pass, becomes a very long timeout.
+     */
+    std::optional<uint64_t> request_timeout_ms = std::nullopt;
+};
+
+
+/**
+ * Message queue configuration record for FFI
+ *
+ * `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
+ */
+struct MessageQueueConfigRecord {
+    /**
+     * What happens while `buffer` messages are unread
+     */
+    MessageOverflowRecord overflow = MessageOverflowRecord::kDropNewest;
+    /**
+     * Unread messages held (default 4096; 0 means default)
+     */
+    uint32_t buffer = 0U;
+    /**
+     * Unread messages that have waited longer than this many milliseconds
+     * are dropped when the next message arrives, whatever `overflow` is
+     * (0: no limit). Bindings validate their own setting and pass 0 only
+     * when it is unset.
+     */
+    uint64_t max_age_ms = 0U;
+};
+
+
+/**
+ * The last disconnect of a client: who closed the connection and whether a
+ * reconnect follows. Read it with `WebSocketClient::last_disconnect()`
+ * (#293).
+ */
+struct DisconnectInfo {
+    /**
+     * WebSocket close code, or none when the connection ended without one
+     * (transport error, EOF, heartbeat timeout, or a server Close frame
+     * without a code).
+     */
+    std::optional<uint16_t> code;
+    /**
+     * Close reason (may be empty).
+     */
+    std::string reason;
+    /**
+     * Who closed the connection.
+     */
+    DisconnectIntent intent = {};
+    /**
+     * The `will_reconnect` of the matching `on_disconnected`: true if a
+     * reconnect follows (unless `disconnect()` is called first), false if
+     * this connection is over.
+     */
+    bool will_reconnect = false;
+};
+
 namespace uniffi {
 struct FfiConverterMarketDataError;
 } // namespace uniffi
@@ -361,6 +361,12 @@ struct FfiConverterMarketDataError;
  */
 struct MarketDataError: std::runtime_error {
     friend uniffi::FfiConverterMarketDataError;
+
+    /**
+     * Code, category, message and HTTP details of the error. All zero in an
+     * exception the SDK did not throw.
+     */
+    ErrorInfo info;
 
     MarketDataError() : std::runtime_error("") {}
     MarketDataError(const std::string &what_arg) : std::runtime_error(what_arg) {}
@@ -383,7 +389,6 @@ namespace market_data_error {
 
 struct ConnectionError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     ConnectionError() : MarketDataError("") {}
     ConnectionError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -400,7 +405,6 @@ protected:
 
 struct AuthError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     AuthError() : MarketDataError("") {}
     AuthError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -417,7 +421,6 @@ protected:
 
 struct RateLimitError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     RateLimitError() : MarketDataError("") {}
     RateLimitError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -434,7 +437,6 @@ protected:
 
 struct InvalidSymbol: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     InvalidSymbol() : MarketDataError("") {}
     InvalidSymbol(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -451,7 +453,6 @@ protected:
 
 struct ParseError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     ParseError() : MarketDataError("") {}
     ParseError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -468,7 +469,6 @@ protected:
 
 struct TimeoutError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     TimeoutError() : MarketDataError("") {}
     TimeoutError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -485,7 +485,6 @@ protected:
 
 struct WebSocketError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     WebSocketError() : MarketDataError("") {}
     WebSocketError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -501,7 +500,6 @@ protected:
 };
 
 struct ClientClosed: MarketDataError {
-    ErrorInfo info;
 
     ClientClosed() : MarketDataError("") {}
     ClientClosed(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -518,7 +516,6 @@ protected:
 
 struct ConfigError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     ConfigError() : MarketDataError("") {}
     ConfigError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -535,7 +532,6 @@ protected:
 
 struct ApiError: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     ApiError() : MarketDataError("") {}
     ApiError(const std::string &what_arg) : MarketDataError(what_arg) {}
@@ -552,7 +548,6 @@ protected:
 
 struct Other: MarketDataError {
     std::string msg;
-    ErrorInfo info;
 
     Other() : MarketDataError("") {}
     Other(const std::string &what_arg) : MarketDataError(what_arg) {}

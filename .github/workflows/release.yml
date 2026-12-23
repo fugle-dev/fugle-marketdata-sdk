@@ -494,6 +494,8 @@ jobs:
             cat > "$stage/README.md" <<EOF
           # fugle-marketdata-cpp ${VERSION} / ${rid}
 
+          Usage and examples: https://github.com/fugle-dev/fugle-marketdata-sdk/blob/v${VERSION}/bindings/cpp/README.md
+
           See docs/INSTALL.md#c-1 for full setup. TL;DR:
 
           EOF
