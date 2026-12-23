@@ -4535,6 +4535,9 @@ mod tests {
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(client.connect_impl()).expect("connect");
+        // The first connection's `on_connected` may come after the connect
+        // returns, and is not the one to disconnect (#479).
+        wait_for_blocking(&listener, "authenticated(None)");
         listener.hold_connect_on_disconnect.store(true, Ordering::SeqCst);
         listener.connect_on_disconnect.store(true, Ordering::SeqCst);
         listener.disconnect_on_connected.store(true, Ordering::SeqCst);
@@ -4558,6 +4561,9 @@ mod tests {
         let _ = listener.client.set(Arc::downgrade(&client));
 
         client.connect_sync().expect("connect_sync");
+        // The first connection's `on_connected` may come after the connect
+        // returns, and is not the one to disconnect (#479).
+        wait_for_blocking(&listener, "authenticated(None)");
         listener.hold_connect_on_disconnect.store(true, Ordering::SeqCst);
         listener.connect_sync_on_disconnect.store(true, Ordering::SeqCst);
         listener.disconnect_sync_on_connected.store(true, Ordering::SeqCst);
