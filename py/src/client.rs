@@ -5,7 +5,7 @@
 
 use crate::exit_gate::{attach_or_err, coroutine};
 use crate::interruptible::{request, send_blocking};
-use crate::kwargs::BoolParam;
+use crate::kwargs::{BoolParam, DateParam};
 use pyo3::prelude::*;
 
 use crate::errors;
@@ -314,9 +314,9 @@ impl StockOwnershipClient {
     ///
     /// Args:
     ///     symbol: ETF symbol (e.g. "0050") — required
-    ///     from_date: Start of the date range (YYYY-MM-DD). The official SDK's
+    ///     from_date: Start of the date range (YYYY-MM-DD, or a datetime.date). The official SDK's
     ///         `from_=` / `**{"from": ...}` spellings are accepted too.
-    ///     to_date: End of the date range (YYYY-MM-DD). `to=` is accepted too.
+    ///     to_date: End of the date range (YYYY-MM-DD, or a datetime.date). `to=` is accepted too.
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
@@ -331,8 +331,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
@@ -346,8 +346,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
@@ -359,9 +359,9 @@ impl StockOwnershipClient {
     ///
     /// Args:
     ///     symbol: Stock symbol (e.g. "2330") — required
-    ///     from_date: Start of the date range (YYYY-MM-DD). The official SDK's
+    ///     from_date: Start of the date range (YYYY-MM-DD, or a datetime.date). The official SDK's
     ///         `from_=` / `**{"from": ...}` spellings are accepted too.
-    ///     to_date: End of the date range (YYYY-MM-DD). `to=` is accepted too.
+    ///     to_date: End of the date range (YYYY-MM-DD, or a datetime.date). `to=` is accepted too.
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
@@ -376,8 +376,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
@@ -391,8 +391,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
@@ -404,9 +404,9 @@ impl StockOwnershipClient {
     ///
     /// Args:
     ///     symbol: Stock symbol (e.g. "2330") — required
-    ///     from_date: Start of the date range (YYYY-MM-DD). The official SDK's
+    ///     from_date: Start of the date range (YYYY-MM-DD, or a datetime.date). The official SDK's
     ///         `from_=` / `**{"from": ...}` spellings are accepted too.
-    ///     to_date: End of the date range (YYYY-MM-DD). `to=` is accepted too.
+    ///     to_date: End of the date range (YYYY-MM-DD, or a datetime.date). `to=` is accepted too.
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
@@ -421,8 +421,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
@@ -436,8 +436,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
@@ -449,9 +449,9 @@ impl StockOwnershipClient {
     ///
     /// Args:
     ///     symbol: Stock symbol (e.g. "2330") — required
-    ///     from_date: Start of the date range (YYYY-MM-DD). The official SDK's
+    ///     from_date: Start of the date range (YYYY-MM-DD, or a datetime.date). The official SDK's
     ///         `from_=` / `**{"from": ...}` spellings are accepted too.
-    ///     to_date: End of the date range (YYYY-MM-DD). `to=` is accepted too.
+    ///     to_date: End of the date range (YYYY-MM-DD, or a datetime.date). `to=` is accepted too.
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
@@ -466,8 +466,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
@@ -481,8 +481,8 @@ impl StockOwnershipClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
@@ -509,14 +509,14 @@ impl OwnershipQuery {
     fn resolve(
         method: &'static str,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         sort: Option<String>,
         extra: &Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Self> {
         let mut kw = crate::kwargs::Kwargs::parse(method, extra)?;
-        let from = kw.take_string("from", from_date)?;
-        let to = kw.take_string("to", to_date)?;
+        let from = kw.take_date("from", from_date)?;
+        let to = kw.take_date("to", to_date)?;
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         Ok(Self { symbol, from, to, sort })
@@ -1092,8 +1092,8 @@ impl StockHistoricalClient {
     ///
     /// Args:
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
-    ///     from_date: Start date (YYYY-MM-DD)
-    ///     to_date: End date (YYYY-MM-DD)
+    ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
+    ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", "10", "15", "30", "60")
     ///     fields: Optional field selection
     ///     sort: Sort order ("asc" or "desc")
@@ -1116,16 +1116,16 @@ impl StockHistoricalClient {
         &self,
         py: Python<'py>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         fields: Option<String>,
         sort: Option<String>,
         adjusted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.historical.candles", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let fields = kw.take_string("fields", fields)?;
         let sort = kw.take_string("sort", sort)?;
@@ -1173,16 +1173,16 @@ impl StockHistoricalClient {
         &self,
         py: Python<'_>,
         symbol: String,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         fields: Option<String>,
         sort: Option<String>,
         adjusted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.historical.candles", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let fields = kw.take_string("fields", fields)?;
         let sort = kw.take_string("sort", sort)?;
@@ -1567,8 +1567,8 @@ impl StockTechnicalClient {
     /// Args:
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
     ///     period: Moving average period
-    ///     from_date: Start date (YYYY-MM-DD)
-    ///     to_date: End date (YYYY-MM-DD)
+    ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
+    ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
@@ -1579,14 +1579,14 @@ impl StockTechnicalClient {
         py: Python<'py>,
         symbol: String,
         period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.sma", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let period = kw.take("period", period)?;
         kw.finish()?;
@@ -1625,8 +1625,8 @@ impl StockTechnicalClient {
     /// Args:
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
     ///     period: RSI period (default 14)
-    ///     from_date: Start date (YYYY-MM-DD)
-    ///     to_date: End date (YYYY-MM-DD)
+    ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
+    ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
@@ -1637,14 +1637,14 @@ impl StockTechnicalClient {
         py: Python<'py>,
         symbol: String,
         period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.rsi", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let period = kw.take("period", period)?;
         kw.finish()?;
@@ -1685,8 +1685,8 @@ impl StockTechnicalClient {
     ///     r_period: RSV period (e.g., 9)
     ///     k_period: K smoothing period (e.g., 3)
     ///     d_period: D smoothing period (e.g., 3)
-    ///     from_date: Start date (YYYY-MM-DD)
-    ///     to_date: End date (YYYY-MM-DD)
+    ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
+    ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
@@ -1699,14 +1699,14 @@ impl StockTechnicalClient {
         r_period: Option<u32>,
         k_period: Option<u32>,
         d_period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.kdj", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let r_period = kw.take("r_period", r_period)?;
         let k_period = kw.take("k_period", k_period)?;
@@ -1755,8 +1755,8 @@ impl StockTechnicalClient {
     ///     fast: Fast EMA period (default 12)
     ///     slow: Slow EMA period (default 26)
     ///     signal: Signal line period (default 9)
-    ///     from_date: Start date (YYYY-MM-DD)
-    ///     to_date: End date (YYYY-MM-DD)
+    ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
+    ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
@@ -1769,14 +1769,14 @@ impl StockTechnicalClient {
         fast: Option<u32>,
         slow: Option<u32>,
         signal: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.macd", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let fast = kw.take("fast", fast)?;
         let slow = kw.take("slow", slow)?;
@@ -1823,8 +1823,8 @@ impl StockTechnicalClient {
     /// Args:
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
     ///     period: Moving average period (default 20)
-    ///     from_date: Start date (YYYY-MM-DD)
-    ///     to_date: End date (YYYY-MM-DD)
+    ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
+    ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
@@ -1835,14 +1835,14 @@ impl StockTechnicalClient {
         py: Python<'py>,
         symbol: String,
         period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.bb", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let period = kw.take("period", period)?;
         kw.finish()?;
@@ -1883,14 +1883,14 @@ impl StockTechnicalClient {
         py: Python<'_>,
         symbol: String,
         period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.sma", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let period = kw.take("period", period)?;
         kw.finish()?;
@@ -1914,14 +1914,14 @@ impl StockTechnicalClient {
         py: Python<'_>,
         symbol: String,
         period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.rsi", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let period = kw.take("period", period)?;
         kw.finish()?;
@@ -1947,14 +1947,14 @@ impl StockTechnicalClient {
         r_period: Option<u32>,
         k_period: Option<u32>,
         d_period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.kdj", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let r_period = kw.take("r_period", r_period)?;
         let k_period = kw.take("k_period", k_period)?;
@@ -1984,14 +1984,14 @@ impl StockTechnicalClient {
         fast: Option<u32>,
         slow: Option<u32>,
         signal: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.macd", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let fast = kw.take("fast", fast)?;
         let slow = kw.take("slow", slow)?;
@@ -2019,14 +2019,14 @@ impl StockTechnicalClient {
         py: Python<'_>,
         symbol: String,
         period: Option<u32>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.technical.bb", &_extra)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let period = kw.take("period", period)?;
         kw.finish()?;
@@ -2057,8 +2057,8 @@ impl StockCorporateActionsClient {
     /// Get capital changes (stock splits, rights issues, etc.)
     ///
     /// Args:
-    ///     start_date: Start date for range query (YYYY-MM-DD)
-    ///     end_date: End date for range query (YYYY-MM-DD)
+    ///     start_date: Start date for range query (YYYY-MM-DD, or a datetime.date)
+    ///     end_date: End date for range query (YYYY-MM-DD, or a datetime.date)
     ///
     /// Returns:
     ///     Coroutine[Any, Any, dict]: Capital changes data
@@ -2074,12 +2074,12 @@ impl StockCorporateActionsClient {
     pub fn capital_changes_async<'py>(
         &self,
         py: Python<'py>,
-        start_date: Option<String>,
-        end_date: Option<String>,sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.capital_changes", &_extra)?;
-        let start_date = kw.take_string("start_date", start_date)?;
-        let end_date = kw.take_string("end_date", end_date)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let client = self.inner.clone();
@@ -2112,8 +2112,8 @@ impl StockCorporateActionsClient {
     /// Get dividend announcements
     ///
     /// Args:
-    ///     start_date: Start date for range query (YYYY-MM-DD)
-    ///     end_date: End date for range query (YYYY-MM-DD)
+    ///     start_date: Start date for range query (YYYY-MM-DD, or a datetime.date)
+    ///     end_date: End date for range query (YYYY-MM-DD, or a datetime.date)
     ///     sort: Sort order, "asc" or "desc"
     ///
     /// Returns:
@@ -2131,12 +2131,12 @@ impl StockCorporateActionsClient {
     pub fn dividends_async<'py>(
         &self,
         py: Python<'py>,
-        start_date: Option<String>,
-        end_date: Option<String>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.dividends", &_extra)?;
-        let start_date = kw.take_string("start_date", start_date)?;
-        let end_date = kw.take_string("end_date", end_date)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
@@ -2173,8 +2173,8 @@ impl StockCorporateActionsClient {
     /// Get IPO listing applicants
     ///
     /// Args:
-    ///     start_date: Start date for range query (YYYY-MM-DD)
-    ///     end_date: End date for range query (YYYY-MM-DD)
+    ///     start_date: Start date for range query (YYYY-MM-DD, or a datetime.date)
+    ///     end_date: End date for range query (YYYY-MM-DD, or a datetime.date)
     ///     exchange: Exchange filter, "TWSE" or "TPEx"
     ///     sort: Sort order, "asc" or "desc"
     ///
@@ -2190,12 +2190,12 @@ impl StockCorporateActionsClient {
     pub fn listing_applicants_async<'py>(
         &self,
         py: Python<'py>,
-        start_date: Option<String>,
-        end_date: Option<String>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.listing_applicants", &_extra)?;
-        let start_date = kw.take_string("start_date", start_date)?;
-        let end_date = kw.take_string("end_date", end_date)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
@@ -2234,12 +2234,12 @@ impl StockCorporateActionsClient {
     pub fn capital_changes(
         &self,
         py: Python<'_>,
-        start_date: Option<String>,
-        end_date: Option<String>,sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.capital_changes", &_extra)?;
-        let start_date = kw.take_string("start_date", start_date)?;
-        let end_date = kw.take_string("end_date", end_date)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let inner = self.inner.clone();
@@ -2262,12 +2262,12 @@ impl StockCorporateActionsClient {
     pub fn dividends(
         &self,
         py: Python<'_>,
-        start_date: Option<String>,
-        end_date: Option<String>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.dividends", &_extra)?;
-        let start_date = kw.take_string("start_date", start_date)?;
-        let end_date = kw.take_string("end_date", end_date)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
@@ -2294,12 +2294,12 @@ impl StockCorporateActionsClient {
     pub fn listing_applicants(
         &self,
         py: Python<'_>,
-        start_date: Option<String>,
-        end_date: Option<String>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.listing_applicants", &_extra)?;
-        let start_date = kw.take_string("start_date", start_date)?;
-        let end_date = kw.take_string("end_date", end_date)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
         let exchange = kw.take_string("exchange", exchange)?;
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
@@ -2990,8 +2990,8 @@ impl FutOptHistoricalClient {
     /// Args:
     ///     symbol: Product code (e.g., "TXF"); a contract code such as "TXFJ6" returns 400.
     ///         2.x's `product=` keyword is accepted in its place
-    ///     from_date: Start date (YYYY-MM-DD)
-    ///     to_date: End date (YYYY-MM-DD)
+    ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
+    ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", "10", "15", "30", "60")
     ///     after_hours: Query the after-hours session (default: False)
     ///     contract_month: "YYYYMM", or a continuous contract: "1!" (server default), "2!", "3!"
@@ -3017,8 +3017,8 @@ impl FutOptHistoricalClient {
         &self,
         py: Python<'py>,
         symbol: Option<String>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         after_hours: Option<BoolParam>,
         contract_month: Option<String>,
@@ -3030,8 +3030,8 @@ impl FutOptHistoricalClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.candles", &_extra)?;
         let symbol = kw.take_path(symbol)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         let contract_month = kw.take_string("contract_month", contract_month)?;
@@ -3063,8 +3063,8 @@ impl FutOptHistoricalClient {
         &self,
         py: Python<'_>,
         symbol: Option<String>,
-        from_date: Option<String>,
-        to_date: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
         timeframe: Option<String>,
         after_hours: Option<BoolParam>,
         contract_month: Option<String>,
@@ -3076,8 +3076,8 @@ impl FutOptHistoricalClient {
     ) -> PyResult<Py<pyo3::types::PyDict>> {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.candles", &_extra)?;
         let symbol = kw.take_path(symbol)?;
-        let from_date = kw.take_string("from", from_date)?;
-        let to_date = kw.take_string("to", to_date)?;
+        let from_date = kw.take_date("from", from_date)?;
+        let to_date = kw.take_date("to", to_date)?;
         let timeframe = kw.take_string("timeframe", timeframe)?;
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         let contract_month = kw.take_string("contract_month", contract_month)?;
@@ -3096,7 +3096,7 @@ impl FutOptHistoricalClient {
     /// Args:
     ///     product: Product code (e.g., "TXF", "TXO"); a contract code such as "TXFJ6"
     ///         returns 400. `symbol=` is accepted in its place
-    ///     date: Trading date (YYYY-MM-DD); the server defaults to today
+    ///     date: Trading date (YYYY-MM-DD, or a datetime.date); the server defaults to today
     ///     after_hours: Query the after-hours session (default: False)
     ///     contract_month: One month only: "YYYYMM", "YYYYMMWn" / "YYYYMMFn", a futures
     ///         spread "YYYYMM/YYYYMM", or (futures only) "1!" / "2!" / "3!"; unset
@@ -3117,7 +3117,7 @@ impl FutOptHistoricalClient {
         &self,
         py: Python<'py>,
         product: Option<String>,
-        date: Option<String>,
+        date: Option<DateParam>,
         after_hours: Option<BoolParam>,
         contract_month: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
@@ -3126,7 +3126,7 @@ impl FutOptHistoricalClient {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.daily", &_extra)?;
         let query = FutOptDailyQuery {
             product: kw.take_path(product)?,
-            date: kw.take_string("date", date)?,
+            date: kw.take_date("date", date)?,
             after_hours: kw.take_flag("after_hours", after_hours)?,
             contract_month: kw.take_string("contract_month", contract_month)?,
         };
@@ -3150,7 +3150,7 @@ impl FutOptHistoricalClient {
         &self,
         py: Python<'_>,
         product: Option<String>,
-        date: Option<String>,
+        date: Option<DateParam>,
         after_hours: Option<BoolParam>,
         contract_month: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
@@ -3159,7 +3159,7 @@ impl FutOptHistoricalClient {
         let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.daily", &_extra)?;
         let query = FutOptDailyQuery {
             product: kw.take_path(product)?,
-            date: kw.take_string("date", date)?,
+            date: kw.take_date("date", date)?,
             after_hours: kw.take_flag("after_hours", after_hours)?,
             contract_month: kw.take_string("contract_month", contract_month)?,
         };

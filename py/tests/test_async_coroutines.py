@@ -52,6 +52,7 @@ WS_CALLS = {
     "connect_async": (),
     "disconnect_async": (),
     "subscribe_async": ("trades", "2330"),
+    "unsubscribe_async": ("id",),
     "measure_latency_async": (),
 }
 
