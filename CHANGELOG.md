@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listener method now waits for no connection's listener, so two of them can
   no longer wait on each other forever.
   ([#411](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/411))
+- Rust (sync `WebSocketClient`): a server that stops reading no longer hangs
+  the client. `reconnect()` gives the old connection 5 seconds, then drops it
+  and opens the new one. A `subscribe()`, `unsubscribe()` or `send()` waiting
+  on a full outbound queue returns after `force_close()` at once, and after
+  `disconnect()` once 5 seconds pass without a whole frame written. Dropping
+  such a client returns too, as do two of these calls made at once.
+  `reconnect()`, `disconnect()` and dropping the client also no longer wait out
+  the delay before the next automatic reconnect, nor more than 5 seconds for
+  its unanswered authentication
+  ([#426](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/426)).
 
 ## [3.0.0] - Unreleased
 

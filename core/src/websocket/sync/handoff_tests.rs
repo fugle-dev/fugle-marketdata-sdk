@@ -280,6 +280,39 @@ fn calls_between_reconnect_s_two_connections_are_recorded() {
     client.force_close().expect("force_close");
 }
 
+/// `reconnect()` does not sit out the delay before the next automatic
+/// reconnect, and neither does dropping the client (#426).
+#[test]
+fn reconnect_and_drop_do_not_wait_for_the_backoff() {
+    for drop_it in [false, true] {
+        let server = Server::start();
+        let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+        let delay = Duration::from_secs(60);
+        let reconnection = ReconnectionConfig::new(5, delay, delay).expect("valid");
+        let client = WebSocketClient::with_reconnection_config(config, reconnection);
+        client.connect().expect("connect");
+        server.drop_connection(0);
+        wait_for(&client, |item| {
+            matches!(item, StreamItem::Event(ConnectionEvent::Reconnecting { .. }))
+        });
+
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            if drop_it {
+                drop(client);
+                let _ = done.send(None);
+            } else {
+                let result = client.reconnect();
+                let _ = done.send(Some((result, client.is_connected())));
+            }
+        });
+        if let Some((result, up)) = finished.recv_timeout(WAIT).expect("returned during the backoff") {
+            result.expect("reconnect");
+            assert!(up);
+        }
+    }
+}
+
 /// `connect()` and a second `reconnect()` are refused as code 2011, not as
 /// closed, and leave the first `reconnect()` alone.
 #[test]
@@ -449,4 +482,34 @@ fn concurrent_subscribes_across_reconnects_are_each_sent_once() {
         worker.join().expect("no subscribe failed");
     }
     client.force_close().expect("force_close");
+}
+
+/// A `disconnect()` made before the supervisor exists does not wait for it;
+/// the `connect()` that starts it then has it watched, so that a server that
+/// is not reading does not keep it (#426).
+#[test]
+fn a_supervisor_started_after_disconnect_is_not_left_stuck() {
+    let server = Server::start();
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let client = Arc::new(WebSocketClient::new(config));
+    // Two replay frames: the server reads the first and no further.
+    let padding = "x".repeat(8 * 1024 * 1024);
+    for channel in [Channel::Trades, Channel::Books] {
+        let sub = StockSubscription::new(channel, format!("s-{padding}"));
+        client.subscribe(sub).expect("subscribe");
+    }
+    let (resume_read, held) = mpsc::channel();
+    *server.read_hold.lock().unwrap() = Some(held);
+    let (reached, resume) = client.shared.before_supervisor.arm();
+    let connecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.connect())
+    };
+    reached.recv_timeout(WAIT).expect("authenticated");
+    client.disconnect().expect("disconnect");
+    resume.send(()).expect("resume");
+    let _ = connecting.join().expect("thread");
+
+    assert!(client.shared.wait_ended(WAIT), "the supervisor is still writing");
+    drop(resume_read);
 }
