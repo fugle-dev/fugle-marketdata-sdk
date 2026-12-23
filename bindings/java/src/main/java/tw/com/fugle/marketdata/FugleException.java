@@ -169,8 +169,7 @@ public class FugleException extends RuntimeException {
         if (e instanceof MarketDataException.AuthException) {
             return new AuthException(e.getMessage(), info, e);
         } else if (e instanceof MarketDataException.RateLimitException) {
-            MarketDataException.RateLimitException rle = (MarketDataException.RateLimitException) e;
-            return new RateLimitException(rle.msg(), info, e);
+            return new RateLimitException(e.getMessage(), info, e);
         } else if (e instanceof MarketDataException.ApiException ||
                    e instanceof MarketDataException.ConnectionException ||
                    e instanceof MarketDataException.InvalidSymbol ||

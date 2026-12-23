@@ -77,9 +77,29 @@ METHODS = (
 )
 
 
+
+
+def variant_error(name: str, msg: bool = True) -> str:
+    fields = '\t\t"Msg=",\n\t\terr.Msg,\n\t\t", ",\n' if msg else ""
+    return (
+        f"func (err MarketDataError{name}) Error() string {{\n"
+        f'\treturn fmt.Sprint("{name}",\n\t\t": ",\n\n{fields}\t\t"Info=",\n\t\terr.Info,\n\t)\n}}\n\n'
+    )
+
+
+ERRORS = (
+    "func (err MarketDataError) Error() string {\n"
+    '\treturn fmt.Sprintf("MarketDataError: %s", err.err.Error())\n}\n\n'
+    'var ErrMarketDataErrorApiError = fmt.Errorf("MarketDataErrorApiError")\n'
+    'var ErrMarketDataErrorClientClosed = fmt.Errorf("MarketDataErrorClientClosed")\n\n'
+    + variant_error("ApiError")
+    + variant_error("ClientClosed", msg=False)
+)
+
+
 def go_source(calls: int) -> str:
     call = "\treturn C.uniffi_fn_new_%d(FfiConverterWebSocketListenerINSTANCE.Lower(listener), _uniffiStatus)\n"
-    return "package marketdata_uniffi\n\n" + "".join(call % i for i in range(calls)) + "\n" + LOWER_DEF + METHODS
+    return "package marketdata_uniffi\n\n" + "".join(call % i for i in range(calls)) + "\n" + LOWER_DEF + ERRORS + METHODS
 
 
 def h_source(sites: int) -> str:
@@ -206,6 +226,47 @@ class PatchTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("expected method `WebSocketClient.IsClosed`, found none", err)
             self.assertEqual(self.read(), (go, h))
+
+    def test_error_returns_the_message(self) -> None:
+        self.write(go_source(1), h_source(1))
+        code, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        go, _ = self.read()
+        for method_ in (
+            "func (err MarketDataError) Error() string {\n"
+            '\tif err.err == nil {\n\t\treturn "MarketDataError"\n\t}\n\treturn err.err.Error()\n}\n',
+            "func (err MarketDataErrorApiError) Error() string {\n"
+            '\treturn errorText("ApiError", err.Info, err.Msg)\n}\n',
+            "func (err MarketDataErrorClientClosed) Error() string {\n"
+            '\treturn errorText("ClientClosed", err.Info, "")\n}\n',
+        ):
+            self.assertIn(method_, go)
+        self.assertNotIn("Info=", go)
+
+    def test_unknown_error_text_fails_and_writes_nothing(self) -> None:
+        go, h = go_source(1), h_source(1)
+        api = variant_error("ApiError")
+        cases = {
+            "a new field": (go.replace(api, api.replace("err.Info,\n", "err.Info,\n\t\terr.Id,\n")), "found ClientClosed"),
+            "prints another name": (go.replace(api, api.replace('"ApiError"', '"Api"')), "found ClientClosed"),
+            "a variant without Error()": (go.replace(api, ""), "found ClientClosed"),
+            "a variant without a sentinel": (go + variant_error("New"), "found ApiError, ClientClosed, New"),
+            "a sentinel and Error() of an unknown shape": (
+                go.replace("var ErrMarketDataErrorApiError =", "var ErrMarketDataErrorApiError error =").replace(
+                    api, api.replace("func (err ", "func (e ")
+                ),
+                'expected no `"Info="` after patching, found 1',
+            ),
+            "no variants": (go.replace(ERRORS, ""), "for each of the variants, found none"),
+            "the outer Error() changed": (go.replace("MarketDataError: %s", "%s"), "expected 1 `return fmt.Sprintf"),
+        }
+        for name, (source, message) in cases.items():
+            with self.subTest(name):
+                self.write(source, h)
+                code, err = self.run_main()
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+                self.assertEqual(self.read(), (source, h))
 
     def test_write_failure_replaces_nothing(self) -> None:
         go, h = go_source(2), h_source(2)

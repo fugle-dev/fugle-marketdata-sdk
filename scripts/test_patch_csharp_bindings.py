@@ -88,6 +88,17 @@ public class MarketDataException : UniffiException
             this.@msg = @msg;
         }
     }
+
+    public class ClientClosed : MarketDataException
+    {
+        public ErrorInfo @info;
+
+        public ClientClosed(ErrorInfo @info)
+            : base("@info" + "=" + @info)
+        {
+            this.@info = @info;
+        }
+    }
 }
 
 public class Client
@@ -311,6 +322,40 @@ class PatchTest(unittest.TestCase):
     def test_missing_exception_constraint_is_refused(self) -> None:
         source = FILE.replace("where E : UniffiException", "where E : Base")
         self.assert_refused(source, "expected at least 1 `where E : UniffiException`, found 0")
+
+    def test_sets_the_message_of_every_exception(self) -> None:
+        patched = self.patch(FILE)
+        for constructor in (
+            "public ApiException(string @msg, ErrorInfo @info)\n"
+            '            : base(MarketDataExceptionExtensions.MessageText("ApiException", @info, @msg))\n',
+            "public ClientClosed(ErrorInfo @info)\n"
+            '            : base(MarketDataExceptionExtensions.MessageText("ClientClosed", @info, null))\n',
+        ):
+            self.assertIn(constructor, patched)
+        self.assertNotIn('"@info"', patched)
+
+    def test_changed_exception_constructor_is_refused(self) -> None:
+        message = "expected each of ApiException, ClientClosed to pass its fields to the base constructor, found "
+        fields = '"@msg" + "=" + @msg + ", " + "@info" + "=" + @info'
+        cases = {
+            "other text": (FILE.replace(fields, "@msg"), "ClientClosed (already patched?)"),
+            "a new field": (FILE.replace(fields, fields + ' + "@id" + "=" + @id'), "ClientClosed (already patched?)"),
+            "msg not in the text": (FILE.replace(fields, '"@info" + "=" + @info'), "ClientClosed (already patched?)"),
+            "other parameters": (FILE.replace("ClientClosed(ErrorInfo @info)", "ClientClosed(int @info)"), "ApiException (already"),
+        }
+        for name, (source, found) in cases.items():
+            with self.subTest(name):
+                self.assert_refused(source, message + found)
+
+    def test_exception_of_an_unknown_shape_is_refused(self) -> None:
+        # Neither its declaration nor its constructor is recognised.
+        source = FILE.replace("public class ClientClosed", "public sealed class ClientClosed").replace(
+            "public ClientClosed(ErrorInfo @info)", "public ClientClosed(in ErrorInfo @info)"
+        )
+        self.assert_refused(source, 'expected no `"@info" + "="` after patching, found 1')
+
+    def test_no_exceptions_is_refused(self) -> None:
+        self.assert_refused(RECORD + ASYNC, "expected each of the exceptions to pass")
 
     def test_renames_records_only(self) -> None:
         patched = self.patch_members(RECORD + OTHER + ASYNC)

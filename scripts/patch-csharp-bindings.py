@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Give the generated C# records PascalCase properties (#435), make its awaits
-`ConfigureAwait(false)` (#438), and hide everything but the types users need,
-which go to the `FugleMarketData` namespace (#443).
+`ConfigureAwait(false)` (#438), hide everything but the types users need,
+which go to the `FugleMarketData` namespace (#443), and make `Message` of the
+exceptions readable (#492).
 
     python3 scripts/patch-csharp-bindings.py [DIR]   # DIR defaults to bindings/csharp/MarketdataUniffi
 
@@ -39,6 +40,13 @@ type internal. `MarketDataException` then cannot derive from `UniffiException`
 (CS0060), so it derives from `System.Exception`. A type added in Rust stays
 internal until it is listed here.
 
+Why: exception messages
+-----------------------
+uniffi-bindgen-cs passes every field to the base constructor, so `Message` is
+`@msg=..., @info=ErrorInfo { ... }`. This script passes what
+`MarketDataExceptionExtensions.MessageText` returns instead: `ErrorInfo.Message`,
+as in the other languages.
+
 When to delete
 --------------
 uniffi-bindgen-cs v0.11.0+v0.31.0 and later generate these names. That needs
@@ -47,7 +55,8 @@ uniffi-bindgen-cpp supports at most +v0.29.4. Delete the record part when
 the generator is upgraded. The await part stays until the generator writes
 `ConfigureAwait(false)` itself; the script then fails, since it refuses an
 `await` that already has it. The namespace part stays: the generator has no
-setting for it.
+setting for it. So does the exception part, for as long as the generator writes
+the fields into `Message`.
 
 Every replacement is counted. If the generator's output changes shape, or
 the file is already patched, the script prints what it expected and found and
@@ -104,6 +113,16 @@ PUBLIC_TYPES = (
 EXCEPTION = "MarketDataException"
 RAW_BASE = "UniffiException"
 TYPE_END = re.compile(r"^(?:\) \{ )?\}\n", re.M)
+
+VARIANT = re.compile(rf"^    public class (\w+) : {EXCEPTION}$", re.M)
+# A variant's constructor, up to the call of the base one. ClientClosed has no `msg`.
+VARIANT_BASE = re.compile(
+    r"""^(?P<head>        public (?P<name>\w+)\((?P<msg>string @msg, )?ErrorInfo @info\)
+            : base\()(?(msg)"@msg" \+ "=" \+ @msg \+ ", " \+ )"@info" \+ "=" \+ @info\)$""",
+    re.M,
+)
+# Left behind by a variant of a shape neither of the two reads.
+FIELDS_TEXT = '"@info" + "="'
 
 # Names a record member cannot take.
 RESERVED = {"Clone", "Deconstruct", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString"}
@@ -268,6 +287,26 @@ def patch_awaits(text: str) -> tuple[str, int, list[str]]:
     return text, len(ends), []
 
 
+def patch_messages(text: str) -> tuple[str, int, list[str]]:
+    """Returns (patched text, number of exceptions, errors)."""
+    variants = VARIANT.findall(text)
+    found = [match["name"] for match in VARIANT_BASE.finditer(text)]
+    if not variants or found != variants:
+        return text, 0, [
+            f"expected each of {', '.join(variants) or 'the exceptions'} to pass its fields to the base constructor, "
+            f"found {', '.join(found) or 'none'} (already patched?)"
+        ]
+
+    def replace(match: re.Match[str]) -> str:
+        msg = "@msg" if match["msg"] else "null"
+        return f'{match["head"]}MarketDataExceptionExtensions.MessageText("{match["name"]}", @info, {msg}))'
+
+    patched = VARIANT_BASE.sub(replace, text)
+    if left := patched.count(FIELDS_TEXT):
+        return text, 0, [f"expected no `{FIELDS_TEXT}` after patching, found {left}"]
+    return patched, len(found), []
+
+
 def patch_namespaces(text: str) -> tuple[str, int, list[str]]:
     """Returns (patched text, number of types made internal, errors)."""
     errors: list[str] = []
@@ -345,8 +384,9 @@ def main(argv: list[str]) -> int:
         source = f.read()
     text, records, errors = patch_text(source)
     text, awaits, await_errors = patch_awaits(text)
+    text, messages, message_errors = patch_messages(text)
     text, hidden, namespace_errors = patch_namespaces(text)
-    errors += await_errors + namespace_errors
+    errors += await_errors + message_errors + namespace_errors
     if errors:
         print(f"patch-csharp-bindings: {path} left unchanged:", file=sys.stderr)
         for e in errors:
@@ -355,7 +395,7 @@ def main(argv: list[str]) -> int:
     write_atomically(path, text)
     print(
         f"patch-csharp-bindings: renamed the properties of {records} records, configured {awaits} awaits, "
-        f"moved {len(PUBLIC_TYPES)} types to {NAMESPACE} and hid {hidden} in {path}"
+        f"set the message of {messages} exceptions, moved {len(PUBLIC_TYPES)} types to {NAMESPACE} and hid {hidden} in {path}"
     )
     return 0
 

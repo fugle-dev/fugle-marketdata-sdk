@@ -53,5 +53,21 @@ namespace FugleMarketData
                         nameof(ex));
             }
         }
+
+        /// <summary>
+        /// <see cref="Exception.Message"/> of a generated exception:
+        /// <see cref="ErrorInfo.Message"/>, or without one the exception's
+        /// own <c>msg</c>, or its name (#492). Called by the constructors, see
+        /// scripts/patch-csharp-bindings.py.
+        /// </summary>
+        internal static string MessageText(string name, ErrorInfo? info, string? msg)
+        {
+            var message = info?.Message;
+            if (!string.IsNullOrEmpty(message))
+            {
+                return message!;
+            }
+            return string.IsNullOrEmpty(msg) ? name : msg!;
+        }
     }
 }

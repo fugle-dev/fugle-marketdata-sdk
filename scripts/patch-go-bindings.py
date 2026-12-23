@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Patch the Go bindings: listener handle as an integer (#340), no panic after release (#440).
+"""Patch the Go bindings: listener handle as an integer (#340), no panic after
+release (#440), readable error texts (#492).
 
     python3 scripts/patch-go-bindings.py [DIR]   # DIR defaults to bindings/go/marketdata
 
@@ -41,13 +42,22 @@ Only "already released" changes: other panics are kept, and so is
 `incrementPointer` in the converters' `Lower`, which passes an object as an
 argument.
 
+Why: error texts
+----------------
+A generated error's `Error()` prints every field, and the optional ones are
+pointers: `MarketDataError: ApiError: Msg=..., Info={2003 4 ... 0x14000...}`.
+This script makes it return what `errorText` (bindings/go/marketdata/errors.go)
+does: `ErrorInfo.Message`, as in the other languages. `MarketDataError` itself
+returns the text of the variant it holds. `Is` and `Unwrap` are not changed.
+
 When to delete
 --------------
 uniffi-bindgen-go fixed the listener handle upstream in v0.6.0+v0.30.0
 (`Lower` returns `C.uint64_t`). That release needs uniffi 0.30+, and the
 workspace pins uniffi `=0.29.4` because uniffi-bindgen-cpp supports at most
 +v0.29.4. Drop that part when uniffi is upgraded to 0.30 or later; keep the
-Destroy() part for as long as generated methods panic on a destroyed object.
+Destroy() part for as long as generated methods panic on a destroyed object,
+and the error texts for as long as the generator prints the fields.
 
 Every replacement is counted. If the generator's output changes shape, a
 method returns a type the script has no released value for, or the files are
@@ -82,6 +92,27 @@ GO_EDITS = [
         "pointer := C.uintptr_t(c.handleMap.insert(value))",
     ),
 ]
+
+# Error() of the type that holds a variant. Its zero value holds none.
+OUTER_ERROR_OLD = '\treturn fmt.Sprintf("MarketDataError: %s", err.err.Error())\n'
+OUTER_ERROR_NEW = """\
+	if err.err == nil {
+		return "MarketDataError"
+	}
+	return err.err.Error()
+"""
+# One sentinel per variant, and the only shape a variant's Error() may have.
+# ClientClosed has no Msg.
+VARIANT = re.compile(r"^var ErrMarketDataError(\w+) = ", re.M)
+VARIANT_ERROR = re.compile(
+    r"^(?P<head>func \(err MarketDataError(?P<name>\w+)\) Error\(\) string \{\n)"
+    r'\treturn fmt\.Sprint\("(?P=name)",\n\t\t": ",\n\n'
+    r'(?P<msg>\t\t"Msg=",\n\t\terr\.Msg,\n\t\t", ",\n)?'
+    r'\t\t"Info=",\n\t\terr\.Info,\n\t\)\n\}$',
+    re.M,
+)
+# Left behind by a variant of a shape neither of the two reads.
+FIELDS_TEXT = '"Info="'
 
 LEFTOVER = "unsafe.Pointer(uintptr(c.handleMap.insert"
 
@@ -170,6 +201,30 @@ def patch_released(go: str) -> tuple[str, list[str]]:
     return METHOD.sub(replace, go), errors
 
 
+def patch_error_texts(go: str) -> tuple[str, list[str]]:
+    """Make Error() return the message instead of every field."""
+    errors: list[str] = []
+    outer = go.count(OUTER_ERROR_OLD)
+    if outer != 1:
+        errors.append(f"{GO_FILE}: expected 1 `{OUTER_ERROR_OLD.strip()}`, found {outer}")
+    variants = VARIANT.findall(go)
+    found = [m["name"] for m in VARIANT_ERROR.finditer(go)]
+    if not variants or found != variants:
+        errors.append(
+            f"{GO_FILE}: expected an `Error()` that prints the fields for each of "
+            f"{', '.join(variants) or 'the variants'}, found {', '.join(found) or 'none'}"
+        )
+
+    def replace(m: re.Match[str]) -> str:
+        msg = "err.Msg" if m["msg"] else '""'
+        return f'{m["head"]}\treturn errorText("{m["name"]}", err.Info, {msg})\n}}'
+
+    go = VARIANT_ERROR.sub(replace, go.replace(OUTER_ERROR_OLD, OUTER_ERROR_NEW))
+    if left := go.count(FIELDS_TEXT):
+        errors.append(f"{GO_FILE}: expected no `{FIELDS_TEXT}` after patching, found {left}")
+    return go, errors
+
+
 def patch(directory: Path) -> list[str]:
     """Patch the two files in `directory`. Returns the errors; empty on success.
 
@@ -195,6 +250,8 @@ def patch(directory: Path) -> list[str]:
 
     go, released_errors = patch_released(go)
     errors += released_errors
+    go, text_errors = patch_error_texts(go)
+    errors += text_errors
 
     if errors:
         return errors
@@ -249,7 +306,7 @@ def main(argv: list[str]) -> int:
         for e in errors:
             print(f"  {e}", file=sys.stderr)
         return 1
-    print(f"patch-go-bindings: patched WebSocketListener handle and released-object calls in {directory}")
+    print(f"patch-go-bindings: patched WebSocketListener handle, released-object calls and error texts in {directory}")
     return 0
 
 

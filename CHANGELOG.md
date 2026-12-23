@@ -51,6 +51,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `TlsConfigRecord` | New options `TlsRootCertPem` and `TlsAcceptInvalidCerts` on `RestClientOptions` and `WebSocketClientOptions` |
   | `UniffiException`, `PanicException` and the generator's other exceptions | Not public; `MarketDataException` now derives from `System.Exception` |
 
+- **C#, Go, Java**: the text of an error is now its message alone, as in the
+  other languages, not a dump of every field: `Message` of a
+  `MarketDataException` in C#, `Error()` (and so `%v` and `%s`) in Go, and
+  `getMessage()` of a `FugleException` in Java. All are the same as
+  `ErrorInfo.Message`:
+
+  | | Before | Now |
+  |---|---|---|
+  | C# | `@msg=HTTP 404: …, @info=ErrorInfo { Code = 2003, … }` | `API error (status 404): …` |
+  | Go | `MarketDataError: ApiError: Msg=HTTP 404: …, Info={2003 …}` | `API error (status 404): …` |
+  | Java | `msg=HTTP 404: …, info=tw.com.fugle.…ErrorInfo@1b2c3d` | `API error (status 404): …` |
+
+  Java's `RateLimitException` had only `HTTP 429: …`, and now has
+  `API error (status 429): …`. Code that searches the text for a code or a
+  status should read `GetInfo()`, `ErrorInfoOf(err)` or `getInfo()`, which are
+  unchanged, like the exception types, `errors.Is` and `errors.As`
+  ([fields](docs/errors.md#field-names-per-language))
+  ([#492](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/492)).
 - **C#, Java**: `WebSocketClient.Dispose()` and `FugleWebSocketClient.close()`,
   and so `using` and try-with-resources, now disconnect. The connection used to
   stay open, and the listener went on receiving with nothing left to close it.

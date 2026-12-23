@@ -291,7 +291,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public ConnectionException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("ConnectionException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -307,7 +307,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public AuthException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("AuthException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -323,7 +323,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public RateLimitException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("RateLimitException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -339,7 +339,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public InvalidSymbol(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("InvalidSymbol", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -355,7 +355,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public ParseException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("ParseException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -371,7 +371,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public TimeoutException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("TimeoutException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -387,7 +387,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public WebSocketException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("WebSocketException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -402,7 +402,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public ClientClosed(ErrorInfo @info)
-            : base("@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("ClientClosed", @info, null))
         {
             this.@info = @info;
         }
@@ -416,7 +416,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public ConfigException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("ConfigException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -432,7 +432,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public ApiException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("ApiException", @info, @msg))
         {
             this.@msg = @msg;
 
@@ -448,7 +448,7 @@ public class MarketDataException : System.Exception
 
         // Constructor
         public Other(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+            : base(MarketDataExceptionExtensions.MessageText("Other", @info, @msg))
         {
             this.@msg = @msg;
 

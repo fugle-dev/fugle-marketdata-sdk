@@ -19,7 +19,8 @@ namespace FugleMarketData
 
         /// <summary>Wrap an error info.</summary>
         public MarketDataStreamException(ErrorInfo info)
-            : base((info ?? throw new ArgumentNullException(nameof(info))).Message)
+            : base(MarketDataExceptionExtensions.MessageText(
+                nameof(MarketDataStreamException), info ?? throw new ArgumentNullException(nameof(info)), null))
         {
             Info = info;
         }

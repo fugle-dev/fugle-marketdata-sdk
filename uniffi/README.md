@@ -56,14 +56,16 @@ make gen-cpp gen-java
 
 Always generate Go through `make gen-go`: it runs `scripts/patch-go-bindings.py`
 on the generator's output and renames its package to `marketdata`, and calling
-`uniffi-bindgen-go` directly leaves out both (#340, #417).
+`uniffi-bindgen-go` directly leaves out both (#340, #417). The script also sets
+the text of `Error()` (#492).
 Likewise generate C# through `make gen-csharp`, which runs
-`scripts/patch-csharp-bindings.py` to make record properties PascalCase (#435) and add
-`ConfigureAwait(false)` to every `await` (#438).
+`scripts/patch-csharp-bindings.py` to make record properties PascalCase (#435), add
+`ConfigureAwait(false)` to every `await` (#438) and set the exceptions'
+`Message` (#492).
 Generate C++ through `make gen-cpp`, which runs `scripts/patch-cpp-bindings.py`
 to set `what()` and the missing field defaults (#442), and Java through
 `make gen-java`, which runs `scripts/patch-java-bindings.py` so async calls hold
-no thread while they wait (#468).
+no thread while they wait (#468) and `getMessage()` is the message alone (#492).
 
 ## Adding UniFFI Functions
 

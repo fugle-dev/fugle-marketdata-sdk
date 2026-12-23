@@ -16,6 +16,13 @@ public class MarketDataException extends Exception {
       super(message); 
     }
 
+    private static String messageText(String name, ErrorInfo info, String msg) {
+      if (info != null && info.message() != null && !info.message().isEmpty()) {
+        return info.message();
+      }
+      return msg != null && !msg.isEmpty() ? msg : name;
+    }
+
     
     public static class ConnectionException extends MarketDataException {
       
@@ -23,18 +30,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public ConnectionException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("ConnectionException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -56,18 +52,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public AuthException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("AuthException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -89,18 +74,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public RateLimitException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("RateLimitException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -122,18 +96,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public InvalidSymbol(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("InvalidSymbol", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -155,18 +118,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public ParseException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("ParseException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -188,18 +140,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public TimeoutException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("TimeoutException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -221,18 +162,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public WebSocketException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("WebSocketException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -252,12 +182,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public ClientClosed(ErrorInfo info) {
-        super(new StringBuilder()
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("ClientClosed", info, null));
         this.info = info;
         }
 
@@ -275,18 +200,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public ConfigException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("ConfigException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -308,18 +222,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public ApiException(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("ApiException", info, msg));
         this.msg = msg;
         this.info = info;
         }
@@ -341,18 +244,7 @@ public class MarketDataException extends Exception {
       
       ErrorInfo info;
       public Other(String msg, ErrorInfo info) {
-        super(new StringBuilder()
-        .append("msg=")
-        .append(msg)
-        
-        .append(", ")
-        
-        
-        .append("info=")
-        .append(info)
-        
-        
-        .toString());
+        super(messageText("Other", info, msg));
         this.msg = msg;
         this.info = info;
         }

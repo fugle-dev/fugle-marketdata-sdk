@@ -7942,7 +7942,10 @@ func (err *MarketDataError) AsError() error {
 }
 
 func (err MarketDataError) Error() string {
-	return fmt.Sprintf("MarketDataError: %s", err.err.Error())
+	if err.err == nil {
+		return "MarketDataError"
+	}
+	return err.err.Error()
 }
 
 func (err MarketDataError) Unwrap() error {
@@ -7983,15 +7986,7 @@ func (e MarketDataErrorConnectionError) destroy() {
 }
 
 func (err MarketDataErrorConnectionError) Error() string {
-	return fmt.Sprint("ConnectionError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("ConnectionError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorConnectionError) Is(target error) bool {
@@ -8018,15 +8013,7 @@ func (e MarketDataErrorAuthError) destroy() {
 }
 
 func (err MarketDataErrorAuthError) Error() string {
-	return fmt.Sprint("AuthError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("AuthError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorAuthError) Is(target error) bool {
@@ -8053,15 +8040,7 @@ func (e MarketDataErrorRateLimitError) destroy() {
 }
 
 func (err MarketDataErrorRateLimitError) Error() string {
-	return fmt.Sprint("RateLimitError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("RateLimitError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorRateLimitError) Is(target error) bool {
@@ -8088,15 +8067,7 @@ func (e MarketDataErrorInvalidSymbol) destroy() {
 }
 
 func (err MarketDataErrorInvalidSymbol) Error() string {
-	return fmt.Sprint("InvalidSymbol",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("InvalidSymbol", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorInvalidSymbol) Is(target error) bool {
@@ -8123,15 +8094,7 @@ func (e MarketDataErrorParseError) destroy() {
 }
 
 func (err MarketDataErrorParseError) Error() string {
-	return fmt.Sprint("ParseError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("ParseError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorParseError) Is(target error) bool {
@@ -8158,15 +8121,7 @@ func (e MarketDataErrorTimeoutError) destroy() {
 }
 
 func (err MarketDataErrorTimeoutError) Error() string {
-	return fmt.Sprint("TimeoutError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("TimeoutError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorTimeoutError) Is(target error) bool {
@@ -8193,15 +8148,7 @@ func (e MarketDataErrorWebSocketError) destroy() {
 }
 
 func (err MarketDataErrorWebSocketError) Error() string {
-	return fmt.Sprint("WebSocketError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("WebSocketError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorWebSocketError) Is(target error) bool {
@@ -8224,12 +8171,7 @@ func (e MarketDataErrorClientClosed) destroy() {
 }
 
 func (err MarketDataErrorClientClosed) Error() string {
-	return fmt.Sprint("ClientClosed",
-		": ",
-
-		"Info=",
-		err.Info,
-	)
+	return errorText("ClientClosed", err.Info, "")
 }
 
 func (self MarketDataErrorClientClosed) Is(target error) bool {
@@ -8256,15 +8198,7 @@ func (e MarketDataErrorConfigError) destroy() {
 }
 
 func (err MarketDataErrorConfigError) Error() string {
-	return fmt.Sprint("ConfigError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("ConfigError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorConfigError) Is(target error) bool {
@@ -8291,15 +8225,7 @@ func (e MarketDataErrorApiError) destroy() {
 }
 
 func (err MarketDataErrorApiError) Error() string {
-	return fmt.Sprint("ApiError",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("ApiError", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorApiError) Is(target error) bool {
@@ -8326,15 +8252,7 @@ func (e MarketDataErrorOther) destroy() {
 }
 
 func (err MarketDataErrorOther) Error() string {
-	return fmt.Sprint("Other",
-		": ",
-
-		"Msg=",
-		err.Msg,
-		", ",
-		"Info=",
-		err.Info,
-	)
+	return errorText("Other", err.Info, err.Msg)
 }
 
 func (self MarketDataErrorOther) Is(target error) bool {
