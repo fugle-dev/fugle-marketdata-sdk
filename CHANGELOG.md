@@ -29,6 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Async` methods report it through the future
   ([#506](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/506)).
 
+### Fixed
+
+- **Python**: when a signal handler forks during a blocking WebSocket
+  `connect()` and returns, that call now always raises `ConnectionError` in the
+  child process, which can then connect itself or exit. If the connection had
+  just been made or had just failed, it used to return as if connected, with a
+  thread that kept the child from exiting, or to raise `PanicException`. The
+  parent process is unaffected
+  ([#510](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/510)).
+
 ### Documentation
 
 - **Java**: fixed the examples that did not compile in the README,

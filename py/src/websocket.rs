@@ -1439,8 +1439,12 @@ impl KeepaliveWaiter {
 /// `Thread.start()` can leave a lock of `threading` held, on which the new
 /// thread then waits forever, and the program with it (#498). Handlers run on
 /// the main thread only.
+///
+/// `pid`: the process that connected. One that a signal handler forked gets an
+/// error and no thread, which would wait for good.
 fn start_keepalive(
     py: Python<'_>,
+    pid: u32,
     signal: &Latch,
     name: &'static str,
     client: Arc<HeldClient>,
@@ -1461,7 +1465,9 @@ fn start_keepalive(
             .call_method0("start")?;
         Ok(())
     };
-    let started = if interruptible::on_main_thread(py)? {
+    let on_main_thread = interruptible::on_main_thread(py)?;
+    still_in(pid)?;
+    let started = if on_main_thread {
         let start = start.clone();
         py.detach(move || {
             let starter = std::thread::Builder::new()
@@ -1507,6 +1513,19 @@ const CONNECT: interruptible::Work = interruptible::Work {
     forked: "a signal handler forked during connect(); this child process has to connect itself",
 };
 
+/// Fail in a child process that a signal handler forked during the `connect()`
+/// of process `pid`. It has none of the threads that connect, so it is to wait
+/// for none, start none, and touch no lock or socket of the parent (#510).
+///
+/// Call it after whatever may run a handler, which on the main thread is any
+/// Python code, before going on.
+fn still_in(pid: u32) -> PyResult<()> {
+    if std::process::id() == pid {
+        return Ok(());
+    }
+    Err(errors::to_py_err(marketdata_core::MarketDataError::connection_error(CONNECT.forked)))
+}
+
 /// What a blocking `connect()` holds while signal handlers may run. In a child
 /// process that one of them forked it is leaked: it stands for threads, locks
 /// and sockets of the parent (#424).
@@ -1518,6 +1537,13 @@ struct OwnProcess<T> {
 impl<T> OwnProcess<T> {
     fn new(value: T) -> Self {
         Self { value: ManuallyDrop::new(value), pid: std::process::id() }
+    }
+
+    /// The value, or `None` in a forked child, where it is leaked.
+    fn into_own(self) -> Option<T> {
+        let mut this = ManuallyDrop::new(self);
+        // SAFETY: taken only here; `this` is not dropped nor used afterwards.
+        (std::process::id() == this.pid).then(|| unsafe { ManuallyDrop::take(&mut this.value) })
     }
 }
 
@@ -1854,11 +1880,7 @@ const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 fn wait_for_authenticated(py: Python<'_>, delivered: &Latch, pid: u32) -> PyResult<()> {
     while !py.detach(|| delivered.wait_timeout(SIGNAL_INTERVAL)) {
         py.check_signals()?;
-        if std::process::id() != pid {
-            return Err(errors::to_py_err(marketdata_core::MarketDataError::connection_error(
-                CONNECT.forked,
-            )));
-        }
+        still_in(pid)?;
     }
     Ok(())
 }
@@ -3006,22 +3028,38 @@ impl ProductClient {
     /// Run `fut`, a part of a blocking `connect()`, on `runtime` with the GIL
     /// released. If a signal handler raises meanwhile, everything is closed
     /// before this returns: `fut` has ended, its result dropped (#498).
-    fn connect_step<F>(&self, py: Python<'_>, runtime: SharedRuntime, fut: F) -> PyResult<F::Output>
+    ///
+    /// `pid`: the process that called `connect()`. One that a signal handler
+    /// forked gets an error, whatever the result.
+    fn connect_step<F>(
+        &self,
+        py: Python<'_>,
+        pid: u32,
+        runtime: SharedRuntime,
+        fut: F,
+    ) -> PyResult<F::Output>
     where
         F: std::future::Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        let pid = std::process::id();
         // The caller's lease keeps another reference to the runtime, so the
         // worker does not shut it down.
-        interruptible::run(py, &CONNECT, move || runtime.block_on(fut)).map_err(|interrupted| {
+        let work = OwnProcess::new((runtime, fut));
+        let work = move || {
+            // Forked before the work began: the runtime's threads are not here.
+            let (runtime, fut) = work.into_own()?;
+            Some(runtime.block_on(fut))
+        };
+        let result = interruptible::run(py, &CONNECT, work).map_err(|interrupted| {
             self.close_interrupted(py, pid);
             if let Some(worker) = interrupted.worker {
                 // The close ended what it was waiting for.
                 let _ = py.detach(|| worker.join());
             }
             interrupted.error
-        })
+        })?;
+        still_in(pid)?;
+        Ok(result.expect("only a forked child has none"))
     }
 
     /// The blocking `connect()`, and `__enter__`. `owner` is the Python object
@@ -3030,20 +3068,21 @@ impl ProductClient {
     /// Raising what a signal handler raised, it leaves no connection (#498).
     fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
         let pid = std::process::id();
-        self.open(py, owner)?;
+        self.open(py, pid, owner)?;
         // Last of all: a signal that came since the last look would otherwise
         // be raised just after this returned, connected.
-        py.check_signals().inspect_err(|_| self.close_interrupted(py, pid))
+        py.check_signals().inspect_err(|_| self.close_interrupted(py, pid))?;
+        still_in(pid)
     }
 
-    fn open(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
-        let pid = std::process::id();
+    /// `pid`: this process, as `connect()` was called.
+    fn open(&self, py: Python<'_>, pid: u32, owner: Py<PyAny>) -> PyResult<()> {
         let session = self.session();
         // Before the admission: it runs on this runtime.
         let mut lease = OwnProcess::new(self.lease_runtime()?);
         let runtime = lease.value.current().map_err(runtime_err)?;
         let (gate, state) = (session.connect_gate.clone(), Arc::clone(&session.state));
-        let admission = self.connect_step(py, runtime, async move {
+        let admission = self.connect_step(py, pid, runtime, async move {
             admit(&gate, || read_stored(&state)).await
         })?;
         let Some(claim) = admitted(admission)? else {
@@ -3113,7 +3152,7 @@ impl ProductClient {
         // Connect with the GIL released: the handshake and auth ack may come
         // from a server that needs this interpreter to run (#39).
         let (connecting, delay) = (Arc::clone(&ws_client), test_panic.clone());
-        let result = self.connect_step(py, runtime, async move {
+        let result = self.connect_step(py, pid, runtime, async move {
             let result = connecting.connect().await;
             inject_test_delay(delay.as_deref(), "ws_slow_settle");
             result
@@ -3144,14 +3183,21 @@ impl ProductClient {
                 // The lost connection's keepalive goes only once this one's
                 // thread has started, so the program never stands without
                 // one (#383).
-                let started = start_keepalive(py, &keepalive, self.product.keepalive_name, held);
+                let started = start_keepalive(py, pid, &keepalive, self.product.keepalive_name, held);
+                // Before the latches: a thread of the parent may have held
+                // their locks as it forked.
+                if std::process::id() != pid {
+                    return started.and_then(|()| still_in(pid));
+                }
                 if let Some(lost) = lost_keepalive {
                     lost.release();
                 }
                 started
                     .and_then(|()| wait_for_authenticated(py, &await_authenticated, pid))
                     .inspect_err(|_| {
-                        keepalive.release();
+                        if std::process::id() == pid {
+                            keepalive.release();
+                        }
                         self.close_interrupted(py, pid);
                     })
             }
@@ -3163,12 +3209,14 @@ impl ProductClient {
                 join_reader_thread(py, reader_thread);
                 // What a signal handler raises goes before the error.
                 py.check_signals()?;
+                still_in(pid)?;
                 Err(errors::to_py_err(e))
             }
             // The `disconnect()` that aborted this connect waits for the
             // reader, whose stream ended when it closed the client (#441).
             ConnectOutcome::Aborted(e) => {
                 py.check_signals()?;
+                still_in(pid)?;
                 Err(errors::to_py_err(e))
             }
         }

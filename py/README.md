@@ -656,6 +656,10 @@ call goes on. A handler that wants to connect the same client again has to call
 `disconnect()` first: the interrupted `connect()` is still in progress, so
 another one raises `WebSocketError` with code 2011.
 
+A handler that forks and returns leaves the parent's `connect()` alone. In the
+child, that call raises `ConnectionError`: to stream there, call `connect()`
+again.
+
 As for REST, only a call on the main thread is interrupted, and this is tested
 on macOS and Linux, not yet on Windows. From Python 3.11 on, the first Ctrl+C
 does not interrupt a blocking `connect()` called under `asyncio.run()`, as
