@@ -357,6 +357,28 @@ async fn connecting_during_a_close_is_aborted() {
     }
 }
 
+/// The connection stays the close's to end: it goes on waiting for the server
+/// to answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn reconnecting_during_a_close_does_not_cut_it_short() {
+    let limit = Duration::from_secs(1);
+    let (client, _) = connected().await;
+    let at = Instant::now();
+    let closing = {
+        let client = Arc::clone(&client);
+        tokio::spawn(async move {
+            shutdown(1000).run(&client).await.expect("close");
+            at.elapsed()
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let result = client.reconnect().await;
+    assert!(matches!(result, Err(MarketDataError::ConnectionAborted)), "{result:?}");
+    let took = closing.await.expect("close");
+    assert!(took >= limit, "the close took {took:?}");
+    assert_closed(&client).await;
+}
+
 /// The connection is lost while its writer is stuck, and the client waits to
 /// reconnect: nothing is left to close gracefully.
 #[tokio::test(flavor = "multi_thread")]

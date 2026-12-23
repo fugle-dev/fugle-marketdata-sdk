@@ -560,13 +560,13 @@ async fn disconnect_closes_the_socket_of_a_server_that_does_not_answer() {
             tokio::time::timeout(Duration::from_millis(300), client.disconnect())
                 .await
                 .expect_err("still waiting for the server");
-            // Whatever is left is closed with the client.
-            drop(client);
         } else {
             client.shutdown_with_timeout(Duration::from_millis(300)).await.expect("shutdown");
         }
 
+        // With the client still there.
         until("the client's socket is still open", || !socket_open(socket));
+        drop(client);
     }
 }
 

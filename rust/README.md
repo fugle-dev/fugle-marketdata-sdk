@@ -561,6 +561,12 @@ all of them, and `force_close()` does so at once. Drop the future of a close
 you gave up on, for example one that lost a `select!`: polled and then set
 aside, it may hold up every later close, `force_close()` included.
 
+This relies on the runtime the client connected on running its tasks. If that
+runtime is blocked, for example by synchronous work on its only thread, a close
+may take up to a second longer and return before the socket is closed; if a
+write is stuck as well, it returns only once the runtime runs again, and so does
+`force_close()`.
+
 ### Tracing
 
 Opt in via the `tracing` feature. Hot-path `debug!` for received frames,

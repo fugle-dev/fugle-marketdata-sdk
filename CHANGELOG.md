@@ -189,15 +189,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and closes the socket; frames not yet written are lost. A `subscribe()` or
   other call still waiting for room in the outbound queue fails with
   `ConnectionError` (2001). Node.js and C++ `disconnect_sync()` have the fix
-  too, except while such a call is waiting on a full queue: there
-  `disconnect()` still waits for that call. Java's does so when such calls
-  occupy every thread of `ForkJoinPool.commonPool()`, about one per CPU core.
+  too, except that `disconnect_sync()` still waits for such a call while the
+  queue is full (for Node.js, see the next entry). Java's does so when such
+  calls occupy every thread of `ForkJoinPool.commonPool()`, about one per CPU
+  core.
   In Rust, a close with a shorter timeout, or a `force_close()`, made during
   another close now ends both; it used to wait for the first one. When the
   server reads but does not answer the Close frame, `disconnect()` now waits
   for its whole timeout, as documented, instead of half of it: 5 seconds
   instead of 2.5
   ([#458](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/458)).
+- **Node.js**: `disconnect()` closes the connection within 5 seconds also when
+  the server has stopped reading and earlier calls such as `subscribe()` are
+  waiting for room in the outbound queue. It used to wait for them, so the
+  connection stayed open with no `disconnect` event, and a `connect()` made
+  after it did not settle. Calls still waiting 100 ms after `disconnect()` are
+  not sent; a `measureLatency()` among them rejects
+  ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
+- Rust (async `aio::WebSocketClient`): giving up on a `disconnect()` or
+  `shutdown_with_timeout()` that waits for the server to answer its Close
+  frame, for example with `tokio::time::timeout()`, closes the socket. It used
+  to stay open for as long as the client existed or until another close
+  ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
 
 ## [3.0.0] - Unreleased
 

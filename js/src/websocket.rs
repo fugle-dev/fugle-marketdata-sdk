@@ -72,7 +72,7 @@ use std::cell::RefCell;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU8, Ordering}};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Keeps the Node event loop alive while a connection is open (#30).
 ///
@@ -1400,9 +1400,118 @@ fn connect_aborted() -> Failure {
     Failure::Coded(marketdata_core::MarketDataError::ConnectionAborted.info())
 }
 
+/// How long after `disconnect()` a command made before it may still wait for
+/// room in core's outbound queue. Ample for a server that reads, so a burst
+/// of commands is sent before the close; one that has stopped reading never
+/// makes room (#465).
+const CLOSE_GRACE: Duration = Duration::from_millis(100);
+
+/// The worker's end of the notice that `disconnect()` was called, and when.
+/// It reaches a worker waiting on a command, which `WsCommand::Disconnect`,
+/// queued behind it, does not (#465). The other end being dropped counts as
+/// well: the client was garbage collected.
+struct CloseRequest {
+    called: tokio::sync::watch::Receiver<Option<Instant>>,
+    at: Option<Instant>,
+}
+
+fn close_request() -> (tokio::sync::watch::Sender<Option<Instant>>, CloseRequest) {
+    let (tx, called) = tokio::sync::watch::channel(None);
+    (tx, CloseRequest { called, at: None })
+}
+
+impl CloseRequest {
+    /// Wait for the notice; when it was given.
+    async fn requested(&mut self) -> Instant {
+        if let Some(at) = self.at {
+            return at;
+        }
+        let called = self.called.wait_for(Option::is_some).await.ok().and_then(|at| *at);
+        *self.at.insert(called.unwrap_or_else(Instant::now))
+    }
+
+    /// Wait until [`CLOSE_GRACE`] after the notice.
+    async fn grace_over(&mut self) {
+        let at = self.requested().await;
+        tokio::time::sleep_until((at + CLOSE_GRACE).into()).await;
+    }
+}
+
+/// Run `command`, the next one in order. `false` once the connection is
+/// closed: by `Disconnect`, or because the command was still waiting for the
+/// server [`CLOSE_GRACE`] after `disconnect()`; the ones behind it are then
+/// not sent either.
+///
+/// Failures are not reported: the calls returned when they queued it.
+fn run_command(
+    rt: &tokio::runtime::Runtime,
+    client: &Arc<marketdata_core::aio::WebSocketClient>,
+    close: &mut CloseRequest,
+    command: WsCommand,
+) -> bool {
+    let send = async {
+        match command {
+            WsCommand::Subscribe(sub) => {
+                let _ = sub.send(client).await;
+            }
+            WsCommand::Unsubscribe { ids } => {
+                let _ = client.unsubscribe(ids).await;
+            }
+            WsCommand::Ping { data } => {
+                let _ = client.send(marketdata_core::WebSocketRequest::new("ping", data)).await;
+            }
+            WsCommand::QuerySubscriptions => {
+                let _ = client.send(marketdata_core::WebSocketRequest::subscriptions()).await;
+            }
+            WsCommand::MeasureLatency { timeout, reply } => {
+                // Spawned: waiting for the pong must not hold up the commands
+                // behind it.
+                let client = Arc::clone(client);
+                tokio::spawn(async move {
+                    let _ = reply.send(client.measure_latency(timeout).await);
+                });
+            }
+            WsCommand::Disconnect => return false,
+        }
+        true
+    };
+    let open = rt.block_on(async {
+        tokio::select! {
+            // A command that need not wait is sent, however late.
+            biased;
+            open = send => open,
+            () = close.grace_over() => false,
+        }
+    });
+    if !open {
+        close_connection(rt, client, close);
+    }
+    open
+}
+
+/// Close the connection within core's usual timeout, counted from the
+/// `disconnect()` call.
+///
+/// Core's shutdown emits `Disconnected` on its stream and the stream reader
+/// forwards it; firing here too duplicates the callback (#22).
+fn close_connection(
+    rt: &tokio::runtime::Runtime,
+    client: &marketdata_core::aio::WebSocketClient,
+    close: &mut CloseRequest,
+) {
+    let _ = rt.block_on(async {
+        let waited = close.requested().await.elapsed();
+        client
+            .shutdown_with_timeout(marketdata_core::aio::DEFAULT_SHUTDOWN_TIMEOUT.saturating_sub(waited))
+            .await
+    });
+}
+
 /// The worker thread that owns a client's connection (#44).
 struct Worker {
     tx: std::sync::mpsc::Sender<WsCommand>,
+    /// See [`CloseRequest`].
+    close: tokio::sync::watch::Sender<Option<Instant>>,
     handle: thread::JoinHandle<()>,
     /// Set once the connection is on its way out for good: `disconnect()` was
     /// called, authentication failed, or core stopped with no reconnect left.
@@ -1542,6 +1651,12 @@ fn request_disconnect(env: &Env, slot: &WorkerSlot) -> napi::Result<()> {
         .map_err(|e| runtime_error(env, format!("Lock error: {}", e)))?;
     if let Some(worker) = guard.as_ref() {
         worker.ending.store(true, Ordering::SeqCst);
+        // A repeated call does not extend the first one's timeout.
+        worker.close.send_if_modified(|at| {
+            let first = at.is_none();
+            at.get_or_insert_with(Instant::now);
+            first
+        });
         let _ = worker.tx.send(WsCommand::Disconnect);
     }
     Ok(())
@@ -2469,6 +2584,7 @@ impl StockWebSocketClient {
             self.message_queue.in_flight_limit(),
         )?;
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WsCommand>();
+        let (close_tx, mut close) = close_request();
         let ending = Arc::new(AtomicBool::new(false));
         let decision: AuthDecision = Arc::new(AtomicU8::new(AUTH_PENDING));
         let panic_reported = Arc::new(AtomicBool::new(false));
@@ -2637,39 +2753,15 @@ impl StockWebSocketClient {
 
                         // Wait briefly for a command, then re-check the flags.
                         match cmd_rx.recv_timeout(Duration::from_millis(50)) {
-                            Ok(WsCommand::Subscribe(sub)) => {
-                                let _ = rt.block_on(sub.send(&client));
-                            }
-                            Ok(WsCommand::Unsubscribe { ids }) => {
-                                let _ = rt.block_on(client.unsubscribe(ids));
-                            }
-                            Ok(WsCommand::Ping { data }) => {
-                                let request = marketdata_core::WebSocketRequest::new("ping", data);
-                                let _ = rt.block_on(client.send(request));
-                            }
-                            Ok(WsCommand::QuerySubscriptions) => {
-                                let request = marketdata_core::WebSocketRequest::subscriptions();
-                                let _ = rt.block_on(client.send(request));
-                            }
-                            Ok(WsCommand::MeasureLatency { timeout, reply }) => {
-                                // Spawned: waiting for the pong must not hold
-                                // up the commands behind it.
-                                let client = Arc::clone(&client);
-                                rt.spawn(async move {
-                                    let _ = reply.send(client.measure_latency(timeout).await);
-                                });
-                            }
-                            Ok(WsCommand::Disconnect) => {
-                                let _ = rt.block_on(client.disconnect());
-                                // Core's disconnect() emits `Disconnected` on its
-                                // stream and the stream reader forwards it;
-                                // firing here too duplicates the callback (#22).
-                                break;
+                            Ok(command) => {
+                                if !run_command(&rt, &client, &mut close, command) {
+                                    break;
+                                }
                             }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                            // The client is gone.
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                // Command channel closed, cleanup
-                                let _ = rt.block_on(client.disconnect());
+                                close_connection(&rt, &client, &mut close);
                                 break;
                             }
                         }
@@ -2698,6 +2790,7 @@ impl StockWebSocketClient {
 
         *slot = Some(Worker {
             tx: cmd_tx,
+            close: close_tx,
             handle,
             ending,
             decision: worker_decision,
@@ -2802,6 +2895,11 @@ impl StockWebSocketClient {
     }
 
     /// Disconnect from the WebSocket server
+    ///
+    /// Returns at once; the `disconnect` event follows once the connection is
+    /// closed. An established connection is closed within 5 seconds, also
+    /// when the server has stopped reading. Commands made just before may not
+    /// be sent; those still waiting for the server 100 ms later are not.
     #[napi]
     pub fn disconnect(&self, env: Env) -> napi::Result<()> {
         request_disconnect(&env, &self.worker)
@@ -3126,6 +3224,7 @@ impl FutOptWebSocketClient {
             self.message_queue.in_flight_limit(),
         )?;
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WsCommand>();
+        let (close_tx, mut close) = close_request();
         let ending = Arc::new(AtomicBool::new(false));
         let decision: AuthDecision = Arc::new(AtomicU8::new(AUTH_PENDING));
         let panic_reported = Arc::new(AtomicBool::new(false));
@@ -3290,39 +3389,15 @@ impl FutOptWebSocketClient {
 
                         // Wait briefly for a command, then re-check the flags.
                         match cmd_rx.recv_timeout(Duration::from_millis(50)) {
-                            Ok(WsCommand::Subscribe(sub)) => {
-                                let _ = rt.block_on(sub.send(&client));
-                            }
-                            Ok(WsCommand::Unsubscribe { ids }) => {
-                                let _ = rt.block_on(client.unsubscribe(ids));
-                            }
-                            Ok(WsCommand::Ping { data }) => {
-                                let request = marketdata_core::WebSocketRequest::new("ping", data);
-                                let _ = rt.block_on(client.send(request));
-                            }
-                            Ok(WsCommand::QuerySubscriptions) => {
-                                let request = marketdata_core::WebSocketRequest::subscriptions();
-                                let _ = rt.block_on(client.send(request));
-                            }
-                            Ok(WsCommand::MeasureLatency { timeout, reply }) => {
-                                // Spawned: waiting for the pong must not hold
-                                // up the commands behind it.
-                                let client = Arc::clone(&client);
-                                rt.spawn(async move {
-                                    let _ = reply.send(client.measure_latency(timeout).await);
-                                });
-                            }
-                            Ok(WsCommand::Disconnect) => {
-                                let _ = rt.block_on(client.disconnect());
-                                // Core's disconnect() emits `Disconnected` on its
-                                // stream and the stream reader forwards it;
-                                // firing here too duplicates the callback (#22).
-                                break;
+                            Ok(command) => {
+                                if !run_command(&rt, &client, &mut close, command) {
+                                    break;
+                                }
                             }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                            // The client is gone.
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                // Command channel closed, cleanup
-                                let _ = rt.block_on(client.disconnect());
+                                close_connection(&rt, &client, &mut close);
                                 break;
                             }
                         }
@@ -3351,6 +3426,7 @@ impl FutOptWebSocketClient {
 
         *slot = Some(Worker {
             tx: cmd_tx,
+            close: close_tx,
             handle,
             ending,
             decision: worker_decision,
@@ -3452,6 +3528,11 @@ impl FutOptWebSocketClient {
     }
 
     /// Disconnect from the WebSocket server
+    ///
+    /// Returns at once; the `disconnect` event follows once the connection is
+    /// closed. An established connection is closed within 5 seconds, also
+    /// when the server has stopped reading. Commands made just before may not
+    /// be sent; those still waiting for the server 100 ms later are not.
     #[napi]
     pub fn disconnect(&self, env: Env) -> napi::Result<()> {
         request_disconnect(&env, &self.worker)
