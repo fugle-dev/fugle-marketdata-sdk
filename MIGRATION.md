@@ -110,7 +110,7 @@ to rewrite call sites:
 | WebSocket `unsubscribe({ id })` / `unsubscribe({ ids: [...] })` | ✅ |
 | WebSocket `on('authenticated', cb)` / `on('unauthenticated', cb)` | ✅ restored, each with its legacy argument: the server's `data` object (Node, as 1.x); the whole frame as a dict, `{"event": "authenticated", "data": {...}}` / `{"event": "error", "code": 1000, "data": {...}}` (Python, as 2.x) |
 | Node WebSocket listener arguments: `connect()`, `disconnect({ code, reason })` (3.0 adds `intent` and `willReconnect`) | ✅ plain arguments/objects, no JSON strings to parse — see [§12](#12-node-websocket-events-match-1x) |
-| Node `connect()` resolves with the server's `data`; rejected credentials fire `unauthenticated(data)` and reject with that `data` | ✅ |
+| Node `connect()` resolves with the server's `data`; rejected credentials fire `unauthenticated(data)` and reject | ⚠️ `e.message` is the same text, but the rejection is an `Error` with `code` 2002, no longer the `data` object — see [§12](#12-node-websocket-events-match-1x) |
 | WebSocket `ping({ state })` (Node) / `ping(state?)` | ✅ Node sends the object as the frame's `data`; a string still works. Python takes a `str` only: 2.x sent any JSON value, 3.0 raises `TypeError` for a dict or number |
 | Node `client.stock.baseUrl` / `client.futopt.baseUrl` | ✅ the request prefix with the product segment, e.g. `https://api.fugle.tw/marketdata/v1.0/stock`, as in 1.x; `client.baseUrl` (new) is the prefix without it |
 | Python `ws.stock` / `ws.futopt` read again for each call (`ws.stock.on(...)`, `ws.stock.connect()`, `ws.stock.subscribe(...)`) | ✅ each property returns the same client every time, as 2.x's factory did (see [§19](#19-the-legacy-clients-plumbing-is-gone-get_client-request-options)) |
@@ -340,7 +340,7 @@ connection of its own: it waits for that reconnect and resolves once the
 connection is back and the stored subscriptions have been re-sent. It fails
 if the reconnect does not come back: code 2010 when `disconnect()` is
 called, code 3005 when the attempts run out, and, when the credentials are
-rejected, the server's `data` object (Node) or `AuthError` (Python). The
+rejected, code 2002 (`AuthError` in Python). The
 `subscribe()` calls that follow repeat subscriptions the SDK has already
 re-sent, which is harmless: the SDK and the server both keep one entry per
 channel and symbol, so nothing is delivered twice and no extra subscription
@@ -634,8 +634,8 @@ reject with 2011: it waits for the reconnect and resolves with its
 1.x `disconnect` handler that calls `connect()` keeps working with the
 default settings. It rejects if the reconnect does not come back — code
 2010 when `disconnect()` is called or the connection ends without
-reconnecting, 3005 when the attempts run out, the server's `data` object
-when the credentials are rejected — so add a `.catch`: without one, an
+reconnecting, 3005 when the attempts run out, 2002 when the credentials
+are rejected — so add a `.catch`: without one, an
 unhandled rejection ends the process unless the client has an `error`
 listener and the rejection is not rejected credentials (§12). With auto-reconnect off
 (`reconnect: { enabled: false }`), the handler opens a new connection, as in
@@ -652,17 +652,37 @@ ws.stock.on('disconnect', () => {
 
 #### 12. Node WebSocket events match 1.x
 
-Listener arguments and `connect()` settlement follow `@fugle/marketdata` 1.x,
-so 1.x listeners work unchanged:
+Listener arguments follow `@fugle/marketdata` 1.x, so 1.x listeners work
+unchanged, and `connect()` settles as in 1.x except for what it rejects with:
 
 | Event / call | Arguments |
 |---|---|
 | `connect` | none — fires when the socket opens, before authentication |
 | `authenticated` | the server's `data` object |
 | `unauthenticated` | the server's `data` object (fires after `connect`) |
-| `connect()` | resolves with the `authenticated` `data` (when it waits on an automatic reconnect, that reconnect's `data`, §11); rejects with the `unauthenticated` `data` object |
+| `connect()` | resolves with the `authenticated` `data` (when it waits on an automatic reconnect, that reconnect's `data`, §11); rejects with an `Error`; for rejected credentials its `code` is 2002 and its `data` is the `unauthenticated` `data` (see below) |
 | `disconnect` | `{ code, reason, intent, willReconnect }` (`code` is `null` when the connection ended without one; `intent` and `willReconnect` are new in 3.0, see §5 — 1.x listeners that destructure `{ code, reason }` are unaffected) |
 | `ping(params)` | `params` sent as the frame's `data` |
+
+When the credentials are rejected, 1.x rejected with the server's `data`
+object itself. This SDK rejects with an `Error` that has the fields of a REST
+error ([§8](#8-node-rest-rejects-on-http-errors-instead-of-resolving-the-error-body))
+and that object as `data` (#445):
+
+| In `connect().catch((e) => ...)` | 1.x | 3.0 |
+|---|---|---|
+| `e.message` | `'Invalid authentication credentials'` | the same text |
+| `e.code` | `undefined` | `2002` |
+| `e.sourceKind` | `undefined` | `'auth'` |
+| `e.data` | `undefined` | `{ message: 'Invalid authentication credentials' }`, the server's object |
+| any other field `x` the server sent | `e.x` | `e.data.x` |
+| `e instanceof Error` | `false` | `true` |
+| `JSON.stringify(e)` | `{"message":"..."}` | the error fields and `data`; `message` only inside `data` |
+| `Object.keys(e)` | `['message']` | `code`, `sourceKind`, `status`, `body`, `requestId`, `headers`, `data` |
+
+Code that reads `e.message` keeps working; code that serializes the rejection
+or passes it on as the server's object should use `e.data`. The
+`unauthenticated` listener still receives the object itself.
 
 The server's `authenticated` frame reaches `message` after the
 `authenticated` event, where 1.x delivered it to `message` first; as in 1.x,
@@ -722,9 +742,8 @@ Three differences remain from 1.x's `error` event:
 - **The `error` argument is an `Error` with a numeric `code`.** Its `message`
   is the plain description, without a `[code]` prefix — read the code from
   `err.code` (3005 for "Reconnection failed after N attempts"). 1.x passed
-  the socket's native error. A `connect()` that fails for a reason other than
-  rejected credentials rejects with an `Error` carrying the same fields
-  (`err.code`, no `[code]` prefix).
+  the socket's native error. A `connect()` that fails rejects with an `Error`
+  carrying the same fields (`err.code`, no `[code]` prefix).
 - **No `error` listener means errors are ignored.** 1.x's EventEmitter threw
   an unhandled `'error'` event and could crash the process; this SDK never
   does.
@@ -756,7 +775,7 @@ ws.stock.on('error', (err) => console.error(err.code, err.message));
 try {
   const data = await ws.stock.connect();
 } catch (e) {
-  // rejected credentials: e is the server's data, e.g. { message: '...' }
+  // rejected credentials: e.code is 2002, e.data the server's { message: '...' }
 }
 ```
 

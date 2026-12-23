@@ -9,7 +9,7 @@
 //! - Core connection events are delivered to listeners through the connection's
 //!   [`EventSink`], with the argument shapes of `@fugle/marketdata` 1.x (#23)
 
-use napi::bindgen_prelude::{Function, FunctionRef, JsValuesTupleIntoVec, Object, PromiseRaw, This, ToNapiValue, Unknown};
+use napi::bindgen_prelude::{Function, FunctionRef, JsObjectValue, JsValuesTupleIntoVec, Object, PromiseRaw, This, ToNapiValue, Unknown};
 use marketdata_core::{error_code, ErrorInfo, ErrorKind};
 use napi::JsValue;
 use napi::Env;
@@ -551,8 +551,9 @@ fn clear_exception(env: sys::napi_env) {
 enum AuthOutcome {
     /// Authenticated: resolve with the server's `data`.
     Authenticated(serde_json::Value),
-    /// Credentials rejected: reject with the server's `data` object itself.
-    Rejected(serde_json::Value),
+    /// Credentials rejected: reject with an `Error` (2002) whose message is
+    /// the server's, and whose `data` is the server's `data` (#445).
+    Rejected { message: String, data: serde_json::Value },
     /// Any other failure: reject with an `Error`.
     Failed(Failure),
 }
@@ -746,7 +747,7 @@ async fn connection_end(slot: &AuthSlot) -> AuthOutcome {
 /// it (2010), or the reconnected connection ends before it is installed or
 /// before the wait starts: then the Promise settles as the stream reader
 /// settles that end (#273), as it would have without the authentication —
-/// `ReconnectFailed` (3005), the server's `data` for rejected credentials,
+/// `ReconnectFailed` (3005), `AuthError` (2002) for rejected credentials,
 /// or `ConnectionAborted` (2010) when no reconnect follows.
 fn auth_promise<'env>(
     env: &'env Env,
@@ -783,14 +784,24 @@ fn auth_promise<'env>(
             AuthOutcome::Authenticated(data) => {
                 Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), json_to_napi(env.raw(), data)?) })
             }
-            AuthOutcome::Rejected(data) => {
-                let data = unsafe { Unknown::from_raw_unchecked(env.raw(), json_to_napi(env.raw(), data)?) };
-                Err(napi::Error::from(data))
-            }
+            AuthOutcome::Rejected { message, data } => Err(credentials_rejected(env, message, data)?),
             AuthOutcome::Failed(Failure::Coded(info)) => Err(crate::errors::js_error(env, &info)),
             AuthOutcome::Failed(Failure::Plain(message)) => Err(runtime_error(env, message)),
         },
     )
+}
+
+/// What `connect()` rejects with when the server rejects the credentials
+/// (#445): an `Error` with the unified fields, code 2002, and the server's
+/// `data` as `data` (`undefined` when it sent none, as the argument of
+/// `unauthenticated`). The message is the server's as is, without core's
+/// `Authentication error: ` prefix: 1.x code reads it as `e.message`.
+fn credentials_rejected(env: &Env, message: String, data: serde_json::Value) -> napi::Result<napi::Error> {
+    let info = ErrorInfo::new(error_code::AUTH, ErrorKind::Auth, message);
+    let raw = crate::errors::error_value(env.raw(), &info)?;
+    let data = unsafe { Unknown::from_raw_unchecked(env.raw(), json_to_napi(env.raw(), data)?) };
+    Object::from_raw(env.raw(), raw).set_named_property("data", data)?;
+    Ok(napi::Error::from(unsafe { Unknown::from_raw_unchecked(env.raw(), raw) }))
 }
 
 fn loop_keep_alive(env: &Env) -> napi::Result<KeepAlive> {
@@ -2400,10 +2411,10 @@ impl StockWebSocketClient {
     /// });
     /// ```
     ///
-    /// If the server rejects the credentials, the Promise rejects with the
-    /// server's `data` object itself (after `unauthenticated` fires); any other
-    /// failure rejects with a `MarketDataError` (`code`, `sourceKind`, … as
-    /// properties; no `[code]` prefix in the message).
+    /// A failure rejects with a `MarketDataError` (`code`, `sourceKind`, … as
+    /// properties; no `[code]` prefix in the message). If the server rejects
+    /// the credentials, its `code` is `2002`, its `message` the server's and
+    /// its `data` the server's `data` object (after `unauthenticated` fires).
     ///
     /// For 1.x compatibility, when the client has an `error` listener, a
     /// connection failure reaching this Promise or a `.then(f)` chain on it
@@ -2427,8 +2438,8 @@ impl StockWebSocketClient {
     /// been re-sent, so a `subscribe()` made then follows them. It rejects
     /// with code `2010` (`Connection aborted`) if disconnect() is called or
     /// the connection ends without reconnecting, `3005` (`ReconnectFailed`)
-    /// when the attempts run out, and with the server's `data` object when
-    /// the reconnect's credentials are rejected.
+    /// when the attempts run out, and `2002` when the reconnect's
+    /// credentials are rejected.
     #[napi(ts_return_type = "Promise<WebSocketAuthData | undefined>")]
     pub fn connect<'env>(&self, env: &'env Env) -> napi::Result<PromiseRaw<'env, Unknown<'env>>> {
         auth_promise(env, self.start_worker(env))
@@ -3488,9 +3499,10 @@ impl FutOptWebSocketClient {
 /// own.
 ///
 /// The first authentication outcome settles `connect()`: `Authenticated`
-/// resolves with the server's `data`, `Unauthenticated` rejects with it, and
-/// an `Error` before either rejects with that error's `MarketDataError` — each
-/// after its listener has run (see [`fire_and_settle`]). `Authenticated`
+/// resolves with the server's `data`, `Unauthenticated` rejects with an
+/// `Error` that carries it (#445), and an `Error` before either rejects with
+/// that error's `MarketDataError` — each after its listener has run (see
+/// [`fire_and_settle`]). `Authenticated`
 /// settles it only once the server's `authenticated` frame has been queued
 /// for `message` as well (#381), as 1.x had delivered that frame to `message`
 /// by the time `connect()` resolved: core queues the frames the handshake
@@ -3617,7 +3629,7 @@ fn spawn_stream_reader(
                             thread::sleep(delay);
                         }
                     }
-                    ConnectionEvent::Unauthenticated { data, .. } => {
+                    ConnectionEvent::Unauthenticated { message, data, .. } => {
                         reported = false;
                         lock_auth(&auth).last_auth = None;
                         // No reconnect follows rejected credentials (#201), so
@@ -3628,7 +3640,7 @@ fn spawn_stream_reader(
                             "unauthenticated",
                             EventArgs::Json(data.clone()),
                             &auth,
-                            AuthOutcome::Rejected(data),
+                            AuthOutcome::Rejected { message, data },
                             Some(&ending),
                         );
                     }

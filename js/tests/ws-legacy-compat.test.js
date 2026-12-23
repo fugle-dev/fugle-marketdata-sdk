@@ -11,10 +11,12 @@ const AUTH_DATA = { message: 'Authenticated successfully' };
 const AUTH_ERROR = { message: 'Invalid authentication credentials' };
 
 /**
- * Loopback server. `failAuth` rejects the first that many auth attempts;
+ * Loopback server. `failAuth` rejects the first that many auth attempts, with
+ * `authError` as the frame's `data` (`undefined`: a frame without `data`);
  * every frame the clients send is recorded in `wss.frames`.
  */
-function startServer({ failAuth = 0 } = {}) {
+function startServer({ failAuth = 0, ...rest } = {}) {
+  const authError = 'authError' in rest ? rest.authError : AUTH_ERROR;
   return new Promise((resolve) => {
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     wss.frames = [];
@@ -28,7 +30,7 @@ function startServer({ failAuth = 0 } = {}) {
             if (authFailuresLeft > 0) {
               authFailuresLeft -= 1;
               // The server's rejection: `error` code 1000, then a Close without a code (#201).
-              socket.send(JSON.stringify({ event: 'error', code: 1000, data: AUTH_ERROR }));
+              socket.send(JSON.stringify({ event: 'error', code: 1000, data: authError }));
               socket.close();
             } else {
               socket.send(JSON.stringify({ event: 'authenticated', data: AUTH_DATA }));
@@ -115,7 +117,7 @@ describe.each(['stock', 'futopt'])('%s legacy-compatible WebSocket API (#23)', (
     expect(ws.isConnected).toBe(true);
   });
 
-  test('rejected credentials fire connect then unauthenticated; connect() rejects with the server data', async () => {
+  test('rejected credentials fire connect then unauthenticated; connect() rejects with an Error (#445)', async () => {
     await setup({}, { failAuth: 1 });
     const calls = recordEvents(ws);
 
@@ -131,10 +133,44 @@ describe.each(['stock', 'futopt'])('%s legacy-compatible WebSocket API (#23)', (
     ]);
     await sleep(200);
 
-    expect(rejection).toEqual(AUTH_ERROR);
-    expect(isError(rejection)).toBe(false);
+    // The fields of a REST error, the server's text as the message.
+    expect(isError(rejection)).toBe(true);
+    expect(rejection.message).toBe(AUTH_ERROR.message);
+    expect({ ...rejection }).toEqual({
+      code: 2002,
+      sourceKind: 'auth',
+      status: null,
+      body: null,
+      requestId: null,
+      headers: {},
+      data: AUTH_ERROR,
+    });
     expect(names(calls)).not.toContain('error');
     expect(names(calls)).not.toContain('authenticated');
+  });
+
+  test('rejected credentials: data is the whole object the server sent (#445)', async () => {
+    const authError = { message: 'Token expired', detail: { expiredAt: 1 } };
+    await setup({}, { failAuth: 1, authError });
+    const calls = recordEvents(ws);
+
+    const rejection = await ws.connect().catch((e) => e);
+
+    expect(calls).toContainEqual(['unauthenticated', [authError]]);
+    expect(isError(rejection)).toBe(true);
+    expect(rejection).toMatchObject({ code: 2002, message: 'Token expired', data: authError });
+  });
+
+  test('rejected credentials without data: data is undefined, as the event argument (#445)', async () => {
+    await setup({}, { failAuth: 1, authError: undefined });
+    const calls = recordEvents(ws);
+
+    const rejection = await ws.connect().catch((e) => e);
+
+    expect(calls).toContainEqual(['unauthenticated', [undefined]]);
+    expect(isError(rejection)).toBe(true);
+    expect(rejection).toMatchObject({ code: 2002, sourceKind: 'auth', message: 'Unknown error' });
+    expect(rejection.data).toBeUndefined();
   });
 
   test('error listener receives an Error with a numeric code and no [code] prefix; connect() rejects with the same fields', async () => {

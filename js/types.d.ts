@@ -865,8 +865,8 @@ export interface WebSocketPingParams {
 
 /**
  * The server's `data` from an `authenticated` or authentication `error`
- * frame, as delivered to `authenticated` / `unauthenticated` and to
- * `connect()`'s resolution or rejection.
+ * frame, as delivered to `authenticated` / `unauthenticated`, to
+ * `connect()`'s resolution and, as `data`, to its rejection with code 2002.
  */
 export interface WebSocketAuthData {
   message?: string;
@@ -935,8 +935,7 @@ export interface MarketDataErrorFields {
 
 /**
  * Error thrown by constructors and rejected by REST methods and
- * `connect()` (except an `unauthenticated` rejection, which rejects with the
- * server's data).
+ * `connect()`.
  *
  * ```js
  * try {
@@ -946,7 +945,14 @@ export interface MarketDataErrorFields {
  * }
  * ```
  */
-export interface MarketDataError extends Error, MarketDataErrorFields {}
+export interface MarketDataError extends Error, MarketDataErrorFields {
+  /**
+   * WebSocket `connect()` rejected with code 2002: the server's `data`, as
+   * passed to `unauthenticated` (`undefined` when it sent none). Not set on
+   * other errors.
+   */
+  data?: WebSocketAuthData;
+}
 
 /**
  * Argument of the `error` event: a {@link MarketDataError}.

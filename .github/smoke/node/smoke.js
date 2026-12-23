@@ -29,7 +29,8 @@ function describe(err) {
     if (err.status !== undefined) parts.push(`status=${err.status}`);
     return parts.join(' ');
   }
-  // connect() rejects with the server's data object when credentials are refused.
+  // Published versions before #445: connect() rejects with the server's data
+  // object, not an Error, when credentials are refused.
   const code = err && typeof err === 'object' && err.code !== undefined ? ` code=${err.code}` : '';
   return `auth rejected${code}`;
 }

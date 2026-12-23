@@ -90,7 +90,7 @@ ws.stock.on('error', (err) => {
 
 async function main() {
   // Connect: resolves with the server's authenticated data, or rejects with
-  // the server's data object when the credentials are rejected. By then the
+  // an Error (code 2002 when the credentials are rejected). By then the
   // `authenticated` listeners have run and the server's authenticated frame
   // has reached the `message` listeners, in that order — unless the message
   // buffer dropped that frame (reported through `messagesDropped`).
@@ -197,7 +197,7 @@ and subscribes again from a `disconnect` listener keeps working; the repeated
 subscriptions are harmless ([migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default)).
 It rejects if the reconnect does not come back — code 2010 on `disconnect()`
 or when the connection ends without reconnecting, 3005 when the attempts run
-out, the server's `data` object when the credentials are rejected — so give
+out, 2002 when the credentials are rejected — so give
 it a `.catch`. The same applies when the restored connection is lost again
 before `connect()` settles and the reconnect that follows does not come back
 (#273).
@@ -578,8 +578,9 @@ passed to the WebSocket `error` event carry the same fields
 | `requestId` | `string \| null` | `x-request-id` response header |
 | `headers` | `Record<string, string>` | HTTP response headers, lowercase names (REST) |
 
-`connect()` rejected because the server refused the credentials rejects with
-the server's data instead. The
+When the server refuses the credentials, `connect()` rejects with `code` 2002,
+and the error also has the server's data, the argument of the
+`unauthenticated` event, as `data`. The
 [error reference](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/errors.md) has the same table for every language.
 
 ## Custom TLS / self-signed servers

@@ -865,8 +865,8 @@ export interface WebSocketPingParams {
 
 /**
  * The server's `data` from an `authenticated` or authentication `error`
- * frame, as delivered to `authenticated` / `unauthenticated` and to
- * `connect()`'s resolution or rejection.
+ * frame, as delivered to `authenticated` / `unauthenticated`, to
+ * `connect()`'s resolution and, as `data`, to its rejection with code 2002.
  */
 export interface WebSocketAuthData {
   message?: string;
@@ -935,8 +935,7 @@ export interface MarketDataErrorFields {
 
 /**
  * Error thrown by constructors and rejected by REST methods and
- * `connect()` (except an `unauthenticated` rejection, which rejects with the
- * server's data).
+ * `connect()`.
  *
  * ```js
  * try {
@@ -946,7 +945,14 @@ export interface MarketDataErrorFields {
  * }
  * ```
  */
-export interface MarketDataError extends Error, MarketDataErrorFields {}
+export interface MarketDataError extends Error, MarketDataErrorFields {
+  /**
+   * WebSocket `connect()` rejected with code 2002: the server's `data`, as
+   * passed to `unauthenticated` (`undefined` when it sent none). Not set on
+   * other errors.
+   */
+  data?: WebSocketAuthData;
+}
 
 /**
  * Argument of the `error` event: a {@link MarketDataError}.
@@ -2963,10 +2969,10 @@ export declare class StockWebSocketClient {
    * });
    * ```
    *
-   * If the server rejects the credentials, the Promise rejects with the
-   * server's `data` object itself (after `unauthenticated` fires); any other
-   * failure rejects with a `MarketDataError` (`code`, `sourceKind`, … as
-   * properties; no `[code]` prefix in the message).
+   * A failure rejects with a `MarketDataError` (`code`, `sourceKind`, … as
+   * properties; no `[code]` prefix in the message). If the server rejects
+   * the credentials, its `code` is `2002`, its `message` the server's and
+   * its `data` the server's `data` object (after `unauthenticated` fires).
    *
    * For 1.x compatibility, when the client has an `error` listener, a
    * connection failure reaching this Promise or a `.then(f)` chain on it
@@ -2990,8 +2996,8 @@ export declare class StockWebSocketClient {
    * been re-sent, so a `subscribe()` made then follows them. It rejects
    * with code `2010` (`Connection aborted`) if disconnect() is called or
    * the connection ends without reconnecting, `3005` (`ReconnectFailed`)
-   * when the attempts run out, and with the server's `data` object when
-   * the reconnect's credentials are rejected.
+   * when the attempts run out, and `2002` when the reconnect's
+   * credentials are rejected.
    */
   connect(): Promise<WebSocketAuthData | undefined>
   /**
