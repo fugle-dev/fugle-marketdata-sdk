@@ -2472,7 +2472,14 @@ export declare class FutOptWebSocketClient {
    * `@fugle/marketdata` Node SDK semantics.
    */
   subscriptions(): void
-  /** Disconnect from the WebSocket server */
+  /**
+   * Disconnect from the WebSocket server
+   *
+   * Returns at once; the `disconnect` event follows once the connection is
+   * closed. An established connection is closed within 5 seconds, also
+   * when the server has stopped reading. Commands made just before may not
+   * be sent; those still waiting for the server 100 ms later are not.
+   */
   disconnect(): void
   /**
    * The endpoint this client connects to, e.g.
@@ -3052,7 +3059,14 @@ export declare class StockWebSocketClient {
    * `@fugle/marketdata` Node SDK semantics.
    */
   subscriptions(): void
-  /** Disconnect from the WebSocket server */
+  /**
+   * Disconnect from the WebSocket server
+   *
+   * Returns at once; the `disconnect` event follows once the connection is
+   * closed. An established connection is closed within 5 seconds, also
+   * when the server has stopped reading. Commands made just before may not
+   * be sent; those still waiting for the server 100 ms later are not.
+   */
   disconnect(): void
   /**
    * The endpoint this client connects to, e.g.
