@@ -499,6 +499,22 @@ let _ = urls::WS_BASE_ROOT;    // wss://api.fugle.tw/marketdata
 let _ = urls::API_VERSION;     // v1.0
 ```
 
+### REST timeout
+
+A request may take 30 seconds in all, from the call to the last byte of the
+response, redirects and a proxy included. Then it fails with
+`MarketDataError::TimeoutError`. To change it:
+
+```rust,no_run
+use fugle_marketdata::{Auth, RestClient};
+use std::time::Duration;
+
+let client = RestClient::new(Auth::SdkToken("t".into()))
+    .with_request_timeout(Duration::from_secs(60))?;
+# drop(client);
+# Ok::<(), fugle_marketdata::MarketDataError>(())
+```
+
 ### REST retry
 
 The client reports every failure and does not retry it. To retry, ask

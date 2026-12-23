@@ -231,6 +231,8 @@ fn rest_client() {
 
     let _: fn(Auth) -> RestClient = RestClient::new;
     let _: fn(Auth, TlsConfig) -> Result<RestClient, MarketDataError> = RestClient::with_tls;
+    let _: fn(RestClient, Duration) -> Result<RestClient, MarketDataError> =
+        RestClient::with_request_timeout;
     let _: fn(RestClient, &str) -> RestClient = RestClient::base_url;
     let _: fn(RestClient, &str) -> Result<RestClient, MarketDataError> = RestClient::try_base_url;
     let _: fn(&RestClient) -> &str = RestClient::resolved_base_url;

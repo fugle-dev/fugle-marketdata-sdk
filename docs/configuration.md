@@ -1,6 +1,6 @@
 # Configuration Reference
 
-This document provides comprehensive reference for all WebSocket configuration options available in the Fugle Market Data SDK across all supported languages.
+This document is the reference for the WebSocket configuration options, and for the REST request timeout, proxy and certificate settings, available in the Fugle Market Data SDK across all supported languages.
 
 **Key Principles:**
 
@@ -574,6 +574,41 @@ using var client = new WebSocketClient(new WebSocketClientOptions
 
 ---
 
+## REST Request Timeout
+
+How long a REST request may take in all: from the call until the last byte of
+the response has arrived (#444). The default is 30 seconds. A request that
+takes longer fails with a timeout error (code 3001, `TimeoutError`). If the
+server has answered with an HTTP error and only its body is late, you get that
+error, with `body` null. When a host has several addresses, each gets a share
+of the time to connect, so connecting can time out before the limit.
+
+The one limit covers looking up the host name, connecting, a proxy, the TLS
+handshake, waiting for the response, reading the body, every redirect, and
+the [automatic resend](errors.md) of a request whose connection the server
+closed. A signal does not extend it.
+
+Set it for the whole client:
+
+```rust
+use fugle_marketdata::{Auth, RestClient};
+use std::time::Duration;
+
+let client = RestClient::new(Auth::ApiKey("your-api-key".into()))
+    .with_request_timeout(Duration::from_secs(60))?;
+```
+
+- Less than 1 ms, zero included, is a configuration error (code 1004). There
+  is no value for "no limit"; use a long one.
+- Set it while building the client. Clones made earlier keep their own.
+- The operating system's host name lookup cannot be cancelled. When a request
+  times out on it, a thread waits for the lookup to end, which can take about
+  a minute with a DNS server that does not answer. A program that goes on
+  sending requests meanwhile has one such thread for each request that timed
+  out within that time.
+
+---
+
 ## Receiving messages and backpressure
 
 Every client reads the socket on a thread of its own and queues what arrives
@@ -1095,6 +1130,7 @@ Quick reference of all default values:
 | | `probe_enabled` | false | Opt-in |
 | | `idle_probe_after_ms` | 30000 | Server heartbeat (30 s); probe mode only |
 | | `probe_timeout_ms` | 5000 | Probe mode only |
+| **REST** | request timeout | 30000 | For the whole request |
 | **Connection** | `auth_timeout_ms` | 10000 | Auth handshake limit; the 10 s that was hardcoded before |
 
 **Default values sourced from:**
@@ -1102,6 +1138,7 @@ Quick reference of all default values:
 - `core/src/websocket/reconnection.rs` constants
 - `core/src/websocket/health_check.rs` constants
 - `core/src/websocket/config.rs` (`DEFAULT_AUTH_TIMEOUT`)
+- `core/src/rest/client.rs` (`REQUEST_TIMEOUT`)
 
 ---
 

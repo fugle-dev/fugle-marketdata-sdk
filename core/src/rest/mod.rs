@@ -13,6 +13,7 @@ mod error;
 // For the Python binding (`PerProcess`), not part of the public API.
 #[doc(hidden)]
 pub mod fork_safe;
+mod resolver;
 mod symbol_path;
 
 pub(crate) use symbol_path::encode_symbol;

@@ -83,6 +83,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   panicking when created
   ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
   ([#459](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/459)).
+- **All languages: a REST request may take 30 seconds in all.** It used to be
+  30 seconds for each phase (connect, send, wait for the response, read the
+  body), so a slow request that kept making progress took longer and
+  succeeded; it now fails with a `TimeoutError` (3001). The limit also covers
+  what had none: looking up the host name, every redirect together, and the
+  automatic resend. In Rust, raise it with
+  `RestClient::with_request_timeout(Duration)`, which rejects less than 1 ms
+  with a configuration error (1004)
+  ([details](MIGRATION.md#rest-timeout-from-300-rc20-or-earlier))
+  ([#444](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/444)).
 - **Rust**: `RetryPolicy` and `RestClient::with_retry` are removed. No other
   language had them, and they were off by default. `is_retryable()` stays, so
   you can retry around the request
@@ -106,10 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#446](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/446)).
 - All languages: a signal that arrives while a REST request waits for the
   response no longer fails it with `ConnectionError` ("Interrupted system
-  call"). The request goes on waiting and is not sent again, and its timeout
-  is unchanged. A TLS handshake or a proxy that sends its answer a few bytes
-  at a time can no longer go on past the timeout for connecting. `ureq` is now
-  3.6 ([#464](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/464)).
+  call"). The request goes on waiting, is not sent again, and ends at its
+  timeout as before. A TLS handshake or a proxy that sends its answer a few
+  bytes at a time can no longer go on past the timeout. `ureq` is now 3.6
+  ([#464](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/464)).
 - All languages: REST can now send a proxy user name or password containing a
   space, a non-ASCII character or any of `# / ? \ " < > ^ { | } [ ]` or a
   backtick, percent-encoded in the proxy URL, as WebSocket already could. It

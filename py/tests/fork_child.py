@@ -1,6 +1,6 @@
 """The forking program behind ``test_rest_fork.py`` (#414).
 
-Run as ``fork_child.py SCENARIO`` in a process of its own, so no thread of the
+Run as ``fork_child.py SCENARIO HOST`` in a process of its own, so no thread of the
 test process is around when it forks. ``fork_child.py serve`` is its server: it
 answers every request with the path's last segment as ``symbol`` and the API
 key it came with, over keep-alive HTTP/1.1.
@@ -205,7 +205,7 @@ SCENARIOS = {
 }
 
 
-def main(scenario):
+def main(scenario, host):
     # Python 3.12+ warns about forking a process that has threads, which is
     # what `busy_parent` is about.
     warnings.simplefilter("ignore", DeprecationWarning)
@@ -218,7 +218,7 @@ def main(scenario):
         text=True,
     )
     try:
-        url = f"http://127.0.0.1:{int(server.stdout.readline())}"
+        url = f"http://{host}:{int(server.stdout.readline())}"
         holder = RestClient(api_key="test-key", base_url=url)
         SCENARIOS[scenario](holder)
     finally:
@@ -231,4 +231,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "serve":
         serve()
     else:
-        main(sys.argv[1])
+        main(*sys.argv[1:])

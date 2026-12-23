@@ -43,6 +43,13 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — one timeout for a whole REST request (#444, breaking)
+
+- `+` `RestClient::with_request_timeout(self, Duration) -> Result<Self, MarketDataError>`.
+
+The break is in behaviour: a request may take 30 seconds in all, where each
+phase had 30 seconds of its own.
+
 ### Unreleased — `RetryPolicy` removed (#472, breaking)
 
 - `-` `RetryPolicy` (also `rest::RetryPolicy`), with `new`, `conservative`,

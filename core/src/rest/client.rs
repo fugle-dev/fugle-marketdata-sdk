@@ -2,11 +2,13 @@
 
 use super::auth::Auth;
 use super::fork_safe::{PerProcess, Swap};
+use super::resolver::DeadlineResolver;
 use crate::errors::{HttpErrorContext, MarketDataError};
 use crate::proxy::{ProxyConfig, ProxyEndpoint};
 use super::error::{body_error, dropped_before_response, status_error, transport_error};
 use crate::tls::{build_ureq_tls_config, TlsConfig};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Idle connections kept per host.
 ///
@@ -18,8 +20,12 @@ use std::sync::Arc;
 /// 20 ms on a reused one.
 const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 16;
 
-/// Network timeout applied to each phase of a request.
-const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a request may take in all, unless `with_request_timeout` says so.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Longer timeouts count as this one (about 136 years), as adding
+/// `Duration::MAX` to the current time overflows.
+const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(u32::MAX as u64);
 
 /// Redirects followed before a request fails, as ureq does by default.
 const MAX_REDIRECTS: u32 = 10;
@@ -44,6 +50,12 @@ const MAX_REDIRECTS: u32 = 10;
 /// is sent only to the scheme, host and port of the original URL, or to the
 /// same host over `https` when the original was `http` on the default ports;
 /// once a redirect leaves those, it is not sent again.
+///
+/// # Timeout
+///
+/// A request may take 30 seconds in all, from the call to the last byte of
+/// the response; [`with_request_timeout`](Self::with_request_timeout) changes
+/// that.
 ///
 /// # Connection Pooling
 ///
@@ -83,14 +95,14 @@ pub struct RestClient {
     /// belongs to the agent, not to each request, so that ureq keeps the TLS
     /// configuration, and with it TLS session resumption.
     proxied: Arc<[PerProcess<ureq::Agent>; 2]>,
-    /// The network timeout the agents are built with.
-    timeout: std::time::Duration,
+    /// How long one request may take, resend and redirects included.
+    timeout: Duration,
 }
 
 /// The settings shared by the direct and the proxied agents.
 fn agent_config(
     tls: ureq::tls::TlsConfig,
-    timeout: std::time::Duration,
+    timeout: Duration,
     proxy: Option<ureq::Proxy>,
 ) -> ureq::config::Config {
     ureq::Agent::config_builder()
@@ -105,12 +117,13 @@ fn agent_config(
         // the error message.
         .http_status_as_error(false)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
-        .timeout_connect(Some(timeout))
-        .timeout_send_request(Some(timeout))
-        .timeout_send_body(Some(timeout))
-        .timeout_recv_response(Some(timeout))
-        .timeout_recv_body(Some(timeout))
+        .timeout_global(Some(timeout))
         .build()
+}
+
+fn new_agent(config: ureq::config::Config) -> ureq::Agent {
+    let connector = ureq::unversioned::transport::DefaultConnector::default();
+    ureq::Agent::with_parts(config, connector, DeadlineResolver::default())
 }
 
 /// Have `ureq` build what it keeps in a `LazyLock` for every later request,
@@ -264,29 +277,57 @@ impl RestClient {
     /// Returns [`MarketDataError`] on transport, deserialization, validation,
     /// or non-2xx API failures.
     pub fn with_tls(auth: Auth, tls: TlsConfig) -> Result<Self, MarketDataError> {
-        Self::with_tls_and_timeout(auth, tls, REQUEST_TIMEOUT)
-    }
-
-    /// `with_tls` with a custom network timeout. Crate-internal so tests can
-    /// exercise the timeout path without waiting the full default.
-    pub(crate) fn with_tls_and_timeout(
-        auth: Auth,
-        tls: TlsConfig,
-        timeout: std::time::Duration,
-    ) -> Result<Self, MarketDataError> {
-        let config = agent_config(build_ureq_tls_config(&tls)?, timeout, None);
+        let config = agent_config(build_ureq_tls_config(&tls)?, REQUEST_TIMEOUT, None);
         #[cfg(unix)]
         initialize_ureq_statics();
 
         Ok(Self {
-            agent: Arc::new(PerProcess::new(config.into())),
+            agent: Arc::new(PerProcess::new(new_agent(config))),
             auth_header: Arc::new(Swap::new(auth_header(&auth))),
             base_url: crate::urls::REST_BASE.to_string(),
             config_error: None,
             proxy: ProxyConfig::default(),
             proxied: empty_pools(),
-            timeout,
+            timeout: REQUEST_TIMEOUT,
         })
+    }
+
+    /// Set how long a request may take in all (default 30 seconds).
+    ///
+    /// The time runs from the call to the last byte of the response. It
+    /// covers looking up the host name, connecting, a proxy, the TLS
+    /// handshake, redirects and the automatic resend. A request that takes
+    /// longer fails with [`MarketDataError::TimeoutError`]; if only the body of
+    /// an HTTP error is late, with that error, without its body.
+    ///
+    /// Call it while building the client: the returned client has its own
+    /// connections, and clones made before keep theirs and their timeout.
+    ///
+    /// # Example
+    /// ```
+    /// # extern crate marketdata_core as fugle_marketdata;
+    /// use fugle_marketdata::{Auth, RestClient};
+    /// use std::time::Duration;
+    ///
+    /// let client = RestClient::new(Auth::ApiKey("my-key".into()))
+    ///     .with_request_timeout(Duration::from_secs(60))?;
+    /// # Ok::<(), fugle_marketdata::MarketDataError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MarketDataError::ConfigError`] for less than 1 millisecond.
+    pub fn with_request_timeout(mut self, timeout: Duration) -> Result<Self, MarketDataError> {
+        if timeout < Duration::from_millis(1) {
+            return Err(MarketDataError::ConfigError(format!(
+                "request_timeout must be at least 1 ms (got {timeout:?})"
+            )));
+        }
+        self.timeout = timeout.min(MAX_REQUEST_TIMEOUT);
+        let tls = self.direct_agent().config().tls_config().clone();
+        self.agent = Arc::new(PerProcess::new(new_agent(agent_config(tls, self.timeout, None))));
+        self.proxied = empty_pools();
+        Ok(self)
     }
 
     /// Replace the credential that later requests send — on this client and
@@ -332,14 +373,16 @@ impl RestClient {
             return Err(MarketDataError::ConfigError(message.clone()));
         }
 
+        // One deadline for everything below, the resend and redirects included.
+        let deadline = Instant::now() + self.timeout;
         // Read once per send, so a resend carries the header of its first try.
         let (name, value) = self.auth_header.load().map_err(MarketDataError::ConfigError)?;
         // A pooled connection the server has just closed fails before a full
         // response header arrives. GET is idempotent, so send it once more
         // on its own. See `dropped_before_response` for the scope.
-        let outcome = match self.follow(url, name, &value) {
+        let outcome = match self.follow(url, name, &value, deadline, true) {
             Err(Failure::Transport(e, _)) if dropped_before_response(&e) => {
-                self.follow(url, name, &value)
+                self.follow(url, name, &value, deadline, false)
             }
             outcome => outcome,
         };
@@ -385,11 +428,14 @@ impl RestClient {
 
     /// Send a GET for `url` and follow its redirects. Every hop is routed on
     /// its own: through a proxy, or direct for `NO_PROXY` and loopback.
+    /// `first` says that nothing has been sent for this request yet.
     fn follow(
         &self,
         url: &str,
         name: &str,
         value: &ureq::http::HeaderValue,
+        deadline: Instant,
+        first: bool,
     ) -> Result<Routed, Failure> {
         // Parsed only once a redirect has to be judged.
         let mut original = None;
@@ -402,6 +448,18 @@ impl RestClient {
             let mut request = agent.get(target);
             if with_credential {
                 request = request.header(name, value);
+            }
+            // The first send has the whole time, which the agent is set to:
+            // ureq keeps the TLS settings it builds, and with them the
+            // sessions to resume, only for a request without settings of its
+            // own. Later ones get what is left.
+            if !first || redirects > 0 {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    let timeout = ureq::Error::Timeout(ureq::Timeout::Global);
+                    return Err(Failure::Transport(timeout, proxy));
+                }
+                request = request.config().timeout_global(Some(left)).build();
             }
             let mut response = match request.call() {
                 Ok(response) => response,
@@ -441,15 +499,18 @@ impl RestClient {
         }
     }
 
+    /// This process's agent for requests that go through no proxy.
+    fn direct_agent(&self) -> &ureq::Agent {
+        self.agent.get(|inherited| new_agent(inherited.config().clone()))
+    }
+
     /// The agent for a request to `url`, and the proxy it goes through, if
     /// any. A URL this cannot take apart is left to ureq to report.
     fn route(
         &self,
         url: &str,
     ) -> Result<(&ureq::Agent, Option<Arc<ProxyEndpoint>>), MarketDataError> {
-        let direct = self
-            .agent
-            .get(|inherited| ureq::Agent::new_with_config(inherited.config().clone()));
+        let direct = self.direct_agent();
         if self.proxy.is_unset() {
             return Ok((direct, None));
         }
@@ -471,7 +532,7 @@ impl RestClient {
                     Some(ureq_proxy(&endpoint)?),
                 ),
             };
-            Ok::<_, MarketDataError>(ureq::Agent::new_with_config(config))
+            Ok::<_, MarketDataError>(new_agent(config))
         })?;
         Ok((proxied, Some(endpoint)))
     }

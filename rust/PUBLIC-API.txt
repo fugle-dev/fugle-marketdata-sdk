@@ -649,6 +649,7 @@ pub fn fugle_marketdata::RestClient::resolved_base_url(&self) -> &str
 pub fn fugle_marketdata::RestClient::set_credentials(&self, fugle_marketdata::Auth) -> core::result::Result<(), fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::RestClient::stock(&self) -> fugle_marketdata::rest::StockClient<'_>
 pub fn fugle_marketdata::RestClient::try_base_url(self, &str) -> core::result::Result<Self, fugle_marketdata::MarketDataError>
+pub fn fugle_marketdata::RestClient::with_request_timeout(self, core::time::Duration) -> core::result::Result<Self, fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::RestClient::with_tls(fugle_marketdata::Auth, fugle_marketdata::TlsConfig) -> core::result::Result<Self, fugle_marketdata::MarketDataError>
 impl core::clone::Clone for fugle_marketdata::RestClient
 pub fn fugle_marketdata::RestClient::clone(&self) -> Self
