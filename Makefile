@@ -64,9 +64,9 @@ gen-cpp:
 # `access_modifier = "public"` in uniffi/uniffi.toml ensures generated types
 # (records, interfaces, enums, classes, MarketdataUniffiMethods static class)
 # are consumer-visible. See CONFIGURATION.md in NordSecurity/uniffi-bindgen-cs.
-# patch-csharp-bindings.py renames record properties to PascalCase (#435) and
-# adds ConfigureAwait(false) to every await (#438). Its header says when each
-# part can go.
+# patch-csharp-bindings.py renames record properties to PascalCase (#435), adds
+# ConfigureAwait(false) to every await (#438) and sets the exceptions' Message
+# (#492). Its header says when each part can go.
 gen-csharp:
 	cargo build -p marketdata-uniffi --release
 	uniffi-bindgen-cs --library $(UNIFFI_LIB) --config uniffi/uniffi.toml -o bindings/csharp/MarketdataUniffi/
@@ -79,9 +79,9 @@ gen-csharp:
 
 # Generate Go bindings from UniFFI (library mode - proc-macro approach)
 # patch-go-bindings.py passes the WebSocketListener handle as an integer
-# (#340) and makes calls on a destroyed object return ClientClosed instead of
-# panicking (#440). Only the first part can go when uniffi is upgraded to
-# 0.30+; keep the second, see its header.
+# (#340), makes calls on a destroyed object return ClientClosed instead of
+# panicking (#440) and sets the text of Error() (#492). Only the first part can
+# go when uniffi is upgraded to 0.30+; keep the others, see its header.
 # The generator names the Go package after the UniFFI namespace and has no
 # setting for it (`package_name` only moves the output and renames the C
 # header), so the last step renames the package clause (#417); the grep fails
@@ -104,7 +104,8 @@ gen-go:
 
 # Generate Java bindings from UniFFI (library mode - proc-macro approach)
 # patch-java-bindings.py makes async calls hold no thread while they wait
-# (#468). Its header says when it can go.
+# (#468) and sets the exceptions' message (#492). Its header says when each part
+# can go.
 gen-java:
 	cargo build -p marketdata-uniffi --release
 	mkdir -p bindings/java/src/main/java

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Make the generated Java async calls hold no thread while they wait (#468).
+"""Make the generated Java async calls hold no thread while they wait (#468),
+and `getMessage()` of the exceptions readable (#492).
 
     python3 scripts/patch-java-bindings.py [DIR]
     # DIR defaults to bindings/java/src/main/java/tw/com/fugle/marketdata/generated
@@ -7,8 +8,8 @@
 `make gen-java` runs this right after uniffi-bindgen-java. Do not run it by
 hand on committed files: it refuses files that are already patched.
 
-Why
----
+Why: async calls
+----------------
 uniffi-bindgen-java 0.2.1 runs each async call on a thread of
 `ForkJoinPool.commonPool()` that spins until the call completes:
 
@@ -24,9 +25,16 @@ other threads, as that runs what the application chained to it. The first poll r
 thread, as in the C# binding. The C ABI, the Rust side and the checksums are
 unchanged.
 
+Why: exception messages
+-----------------------
+The generator passes every field to the super constructor, so `getMessage()` is
+`msg=..., info=tw.com...ErrorInfo@1b2c3d`, and `FugleException` copies it. This script
+passes `ErrorInfo.message` instead, as in the other languages.
+
 When to delete
 --------------
-When the generator is upgraded: 0.6 takes an executor and does not block. It
+The exception part when the generator no longer writes the fields into the
+message. The async part when the generator is upgraded: 0.6 takes an executor and does not block. It
 needs uniffi 0.33, and the workspace pins `=0.29.4` (see
 patch-csharp-bindings.py). Check then on which threads it runs the calls; the
 tests are in WaitingCallsTest.java.
@@ -47,6 +55,7 @@ from pathlib import Path
 
 DEFAULT_DIR = "bindings/java/src/main/java/tw/com/fugle/marketdata/generated"
 JAVA_FILE = "UniffiAsyncHelpers.java"
+EXCEPTION_FILE = "MarketDataException.java"
 # What runs on the common pool unless given an executor.
 COMMON_POOL = re.compile(r"\b(?:runAsync|supplyAsync|commonPool)\(")
 
@@ -393,6 +402,58 @@ import java.util.concurrent.atomic.AtomicLong;
 ]
 
 
+SUPER_OLD = """\
+    private MarketDataException(String message) {
+      super(message); 
+    }
+"""
+# The text of an exception. `name` is the last resort, so it is never empty.
+SUPER_NEW = SUPER_OLD + """
+    private static String messageText(String name, ErrorInfo info, String msg) {
+      if (info != null && info.message() != null && !info.message().isEmpty()) {
+        return info.message();
+      }
+      return msg != null && !msg.isEmpty() ? msg : name;
+    }
+"""
+VARIANT = re.compile(r"^    public static class (\w+) extends MarketDataException \{$", re.M)
+# A variant's constructor, up to the end of the super call. ClientClosed has no
+# `msg`. Some of the blank lines hold spaces.
+VARIANT_SUPER = re.compile(
+    r"^(?P<head>      public (?P<name>\w+)\((?P<msg>String msg, )?ErrorInfo info\) \{\n)"
+    r"        super\(new StringBuilder\(\)\n"
+    r'(?(msg)        \.append\("msg="\)\n        \.append\(msg\)\n\s*\.append\(", "\)\n\s*?(?=        \.))'
+    r'        \.append\("info="\)\n        \.append\(info\)\n\s*\.toString\(\)\);$',
+    re.M,
+)
+# Left behind by a variant of a shape neither of the two reads.
+FIELDS_TEXT = '.append("info=")'
+
+
+def patch_messages(text: str) -> tuple[str, list[str]]:
+    """Returns (patched MarketDataException.java, errors)."""
+    errors = []
+    found = text.count(SUPER_OLD)
+    if found != 1 or "messageText" in text:
+        errors.append(f"{EXCEPTION_FILE}: expected the generator's constructor once, found {found} (already patched?)")
+    variants = VARIANT.findall(text)
+    patched = [match["name"] for match in VARIANT_SUPER.finditer(text)]
+    if not variants or patched != variants:
+        errors.append(
+            f"{EXCEPTION_FILE}: expected each of {', '.join(variants) or 'the exceptions'} to pass its fields to the "
+            f"super constructor, found {', '.join(patched) or 'none'} (already patched?)"
+        )
+
+    def replace(match: re.Match[str]) -> str:
+        msg = "msg" if match["msg"] else "null"
+        return f'{match["head"]}        super(messageText("{match["name"]}", info, {msg}));'
+
+    text = VARIANT_SUPER.sub(replace, text.replace(SUPER_OLD, SUPER_NEW))
+    if left := text.count(FIELDS_TEXT):
+        errors.append(f"{EXCEPTION_FILE}: expected no `{FIELDS_TEXT}` after patching, found {left}")
+    return text, errors
+
+
 def patch(text: str) -> tuple[str, list[str]]:
     """Returns (patched text, errors)."""
     errors = []
@@ -424,17 +485,24 @@ def main(argv: list[str]) -> int:
     path = directory / JAVA_FILE
     with path.open(encoding="utf-8", newline="") as f:
         text, errors = patch(f.read())
+    exception_path = directory / EXCEPTION_FILE
+    with exception_path.open(encoding="utf-8", newline="") as f:
+        exceptions, exception_errors = patch_messages(f.read())
+    errors += exception_errors
     for other in sorted(directory.glob("*.java")):
         source = text if other == path else other.read_text(encoding="utf-8")
         if match := COMMON_POOL.search(source):
             errors.append(f"{other.name}: `{match[0]}` runs on the common pool")
     if errors:
-        print(f"patch-java-bindings: {path} left unchanged:", file=sys.stderr)
+        print(f"patch-java-bindings: {directory} left unchanged:", file=sys.stderr)
         for e in errors:
             print(f"  {e}", file=sys.stderr)
         return 1
     write_atomically(path, text)
-    print(f"patch-java-bindings: made the async calls of {path} hold no thread while they wait")
+    write_atomically(exception_path, exceptions)
+    print(
+        f"patch-java-bindings: made the async calls hold no thread while they wait and set the exception messages in {directory}"
+    )
     return 0
 
 

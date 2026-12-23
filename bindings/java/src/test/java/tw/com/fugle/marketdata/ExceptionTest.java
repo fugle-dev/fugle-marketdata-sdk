@@ -9,6 +9,9 @@ import tw.com.fugle.marketdata.generated.MarketDataException;
 
 import java.lang.reflect.Method;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.function.BiFunction;
 
 /**
  * Tests for Fugle exception hierarchy.
@@ -239,5 +242,61 @@ public class ExceptionTest {
         assertNull(((RateLimitException) converted).getRetryAfterSeconds());
         assertEquals(Integer.valueOf(2003), converted.getCode());
         assertEquals(ErrorSourceKind.RATE_LIMIT, converted.getSourceKind());
+    }
+
+    // ========== Message text (#492) ==========
+
+    private static Map<String, BiFunction<String, ErrorInfo, MarketDataException>> variants() {
+        Map<String, BiFunction<String, ErrorInfo, MarketDataException>> variants = new LinkedHashMap<>();
+        variants.put("ConnectionException", MarketDataException.ConnectionException::new);
+        variants.put("AuthException", MarketDataException.AuthException::new);
+        variants.put("RateLimitException", MarketDataException.RateLimitException::new);
+        variants.put("InvalidSymbol", MarketDataException.InvalidSymbol::new);
+        variants.put("ParseException", MarketDataException.ParseException::new);
+        variants.put("TimeoutException", MarketDataException.TimeoutException::new);
+        variants.put("WebSocketException", MarketDataException.WebSocketException::new);
+        variants.put("ClientClosed", (msg, info) -> new MarketDataException.ClientClosed(info));
+        variants.put("ConfigException", MarketDataException.ConfigException::new);
+        variants.put("ApiException", MarketDataException.ApiException::new);
+        variants.put("Other", MarketDataException.Other::new);
+        return variants;
+    }
+
+    private static ErrorInfo info(String message, Short status) {
+        return new ErrorInfo(2003, ErrorSourceKind.CLIENT, message, status, null, null, Collections.emptyMap());
+    }
+
+    @Test
+    @DisplayName("The variants tested here are all there are")
+    void everyVariantIsTested() {
+        assertEquals(MarketDataException.class.getDeclaredClasses().length, variants().size());
+    }
+
+    @Test
+    @DisplayName("getMessage() of every exception is ErrorInfo.message")
+    void messageIsTheInfoMessage() {
+        variants().forEach((name, create) -> {
+            for (Short status : new Short[] {null, (short) 404}) {
+                MarketDataException generated = create.apply("internal msg", info("the message", status));
+                assertEquals("the message", generated.getMessage(), name);
+                assertEquals("the message", FugleException.from(generated).getMessage(), name);
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("An exception without a message still has a text")
+    void messageIsNeverEmpty() {
+        variants().forEach((name, create) -> {
+            String msg = name.equals("ClientClosed") ? name : "internal msg"; // it has no msg
+            for (ErrorInfo info : new ErrorInfo[] {null, info("", null), info(null, null)}) {
+                assertEquals(msg, create.apply("internal msg", info).getMessage(), name);
+                for (String empty : new String[] {"", null}) {
+                    MarketDataException generated = create.apply(empty, info);
+                    assertEquals(name, generated.getMessage(), name);
+                    assertEquals(name, FugleException.from(generated).getMessage(), name);
+                }
+            }
+        });
     }
 }

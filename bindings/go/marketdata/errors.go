@@ -18,7 +18,20 @@ type StreamError struct {
 
 // Error implements the error interface, returning the human-readable message.
 func (e *StreamError) Error() string {
-	return e.Info.Message
+	return errorText("StreamError", e.Info, "")
+}
+
+// errorText is what Error() of a generated variant or a StreamError returns:
+// info.Message, or without one the error's own Msg, or its name (#492). See
+// scripts/patch-go-bindings.py.
+func errorText(name string, info ErrorInfo, msg string) string {
+	if info.Message != "" {
+		return info.Message
+	}
+	if msg != "" {
+		return msg
+	}
+	return name
 }
 
 // ErrorInfoOf extracts the unified ErrorInfo from an error this package

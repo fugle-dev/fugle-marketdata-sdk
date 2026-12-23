@@ -62,7 +62,7 @@ or `Authentication error: <body>` for 401 / 403.
 |---|---|---|---|---|---|
 | `code` | `err.code` | `e.code` | `ex.GetInfo().Code` | `info.Code` | `e.getCode()` |
 | `source_kind` | `err.sourceKind` | `e.source_kind` | `ex.GetInfo().SourceKind` | `info.SourceKind` | `e.getSourceKind()` |
-| `message` | `err.message` | `e.message` | `ex.GetInfo().Message` | `info.Message` | `e.getMessage()` |
+| `message` | `err.message` | `e.message` | `ex.Message` or `ex.GetInfo().Message` | `err.Error()` or `info.Message` | `e.getMessage()` |
 | `status` | `err.status` | `e.status` | `ex.GetInfo().Status` | `info.Status` | `e.getStatus()` |
 | `body` | `err.body` | `e.body` | `ex.GetInfo().Body` | `info.Body` | `e.getBody()` |
 | `request_id` | `err.requestId` | `e.request_id` | `ex.GetInfo().RequestId` | `info.RequestId` | `e.getRequestId()` |
@@ -85,11 +85,15 @@ Where the fields live:
   `event`, `count` and `__cause__`.
 - **C#** — `GetInfo()` (namespace `FugleMarketData`) on any
   `MarketDataException` returns the `ErrorInfo` record; each exception variant
-  also has it as `info`. `IWebSocketListener.OnError` receives an `ErrorInfo`.
+  also has it as `info`. `ex.Message` is the message alone, without the other
+  fields. `IWebSocketListener.OnError` receives an `ErrorInfo`.
 - **Go** — `ErrorInfoOf(err)` returns `(ErrorInfo, bool)` for an error
   returned by the SDK or a `*StreamError` read from `StreamingClient.Errors()`.
   Optional fields are pointers (`Status *uint16`, `Body *string`,
   `RequestId *string`); the generated variants also have it as `Info`.
+  `err.Error()`, and so `%v` and `%s`, is the message alone; `NewFugleRestClient`
+  and the methods of `StreamingClient` put what failed before it
+  (`subscribe failed: …`).
 - **Java** — getters on `FugleException`; `getInfo()` returns the whole
   `ErrorInfo` record, `getStatus()` an `Integer`. The listener's `onError`
   receives an `ErrorInfo`; pull mode's error queue still holds the message

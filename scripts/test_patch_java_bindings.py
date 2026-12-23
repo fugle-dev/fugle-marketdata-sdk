@@ -29,10 +29,33 @@ spec.loader.exec_module(pjb)
 GENERATED = "// start\n" + "// between\n".join(old for _, old, _ in pjb.REPLACEMENTS) + "// end\n"
 PATCHED = "// start\n" + "// between\n".join(new for _, _, new in pjb.REPLACEMENTS) + "// end\n"
 
+MSG = '        .append("msg=")\n        .append(msg)\n        \n        .append(", ")\n        \n        \n'
+
+
+def exception(name: str, msg: bool = True) -> str:
+    """As the generator writes it, spaces on blank lines included."""
+    return (
+        f"    public static class {name} extends MarketDataException {{\n      \n"
+        f"      public {name}({'String msg, ' if msg else ''}ErrorInfo info) {{\n"
+        f"        super(new StringBuilder()\n{MSG if msg else ''}"
+        '        .append("info=")\n        .append(info)\n        \n        \n        .toString());\n'
+        "        this.info = info;\n        }\n    }\n"
+    )
+
+
+EXCEPTIONS = (
+    "public class MarketDataException extends Exception {\n"
+    + pjb.SUPER_OLD
+    + exception("ApiException")
+    + exception("ClientClosed", msg=False)
+    + "}\n"
+)
+
 
 class PatchTest(unittest.TestCase):
-    def run_on(self, text: str, **others: str) -> tuple[int, str, str]:
+    def run_on(self, text: str, exceptions: str = EXCEPTIONS, **others: str) -> tuple[int, str, str]:
         """Returns (exit code, the file afterwards, stderr)."""
+        others = {**others, "MarketDataException": exceptions}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / pjb.JAVA_FILE
             path.write_text(text, encoding="utf-8")
@@ -42,6 +65,9 @@ class PatchTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 code = pjb.main(["patch-java-bindings.py", tmp])
             self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), sorted([pjb.JAVA_FILE, *(f"{n}.java" for n in others)]))
+            self.exceptions = (Path(tmp) / pjb.EXCEPTION_FILE).read_text(encoding="utf-8")
+            if code:
+                self.assertEqual(self.exceptions, exceptions, "a refused file was written")
             return code, path.read_text(encoding="utf-8"), err.getvalue()
 
     def assert_refused(self, text: str, message: str, **others: str) -> None:
@@ -54,6 +80,42 @@ class PatchTest(unittest.TestCase):
         code, after, err = self.run_on(GENERATED, Other="class Other {}\n")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(after, PATCHED)
+
+    def test_sets_the_message_of_every_exception(self):
+        code, _, err = self.run_on(GENERATED)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(pjb.SUPER_NEW, self.exceptions)
+        for constructor in (
+            "public ApiException(String msg, ErrorInfo info) {\n"
+            '        super(messageText("ApiException", info, msg));\n        this.info = info;\n',
+            "public ClientClosed(ErrorInfo info) {\n"
+            '        super(messageText("ClientClosed", info, null));\n        this.info = info;\n',
+        ):
+            self.assertIn(constructor, self.exceptions)
+        self.assertNotIn("StringBuilder", self.exceptions)
+
+    def test_refuses_patched_exceptions(self):
+        self.run_on(GENERATED)
+        self.assert_refused(GENERATED, "already patched?", exceptions=self.exceptions)
+
+    def test_refuses_changed_exceptions(self):
+        api = exception("ApiException")
+        cases = {
+            "a new field": (api, api.replace(".append(info)\n", '.append(info)\n        .append("id=")\n'), "found ClientClosed"),
+            "msg not in the text": (api, api.replace(MSG, ""), "found ClientClosed"),
+            "other parameters": (api, api.replace("ErrorInfo info)", "Info info)"), "found ClientClosed"),
+            "an exception of an unknown shape": (
+                api,
+                api.replace("static class", "static final class").replace("ErrorInfo info)", "final ErrorInfo info)"),
+                'expected no `.append("info=")` after patching, found 1',
+            ),
+            "constructor changed": (pjb.SUPER_OLD, "", "expected the generator's constructor once, found 0"),
+            "no exceptions": (api + exception("ClientClosed", msg=False), "", "each of the exceptions"),
+        }
+        for name, (old, new, message) in cases.items():
+            with self.subTest(name):
+                self.assertIn(old, EXCEPTIONS)
+                self.assert_refused(GENERATED, message, exceptions=EXCEPTIONS.replace(old, new))
 
     def test_refuses_a_patched_file(self):
         self.assert_refused(PATCHED, "already patched?")
