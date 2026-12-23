@@ -574,6 +574,17 @@ jobs:
           dotnet build /tmp/cs-net6-smoke
           LD_LIBRARY_PATH="$PWD/target/release" scripts/loopback-only.py dotnet run --no-build --project /tmp/cs-net6-smoke
 
+      # A crash here ends the process, so this is a program rather than a test
+      # of the suite above, which also runs only on net8.0. On net6.0 it loads
+      # the netstandard2.0 assets (#517).
+      - name: C# listener after garbage collection
+        run: |
+          dotnet build bindings/csharp/ListenerGcTest
+          export LD_LIBRARY_PATH="$PWD/target/release"
+          scripts/loopback-only.py dotnet run --no-build --project bindings/csharp/ListenerGcTest -f net6.0
+          scripts/loopback-only.py dotnet run --no-build --project bindings/csharp/ListenerGcTest -f net8.0 -- collectible
+          scripts/loopback-only.py dotnet run --no-build --project bindings/csharp/ListenerGcTest -f net10.0 -- collectible
+
       - name: Go tests
         working-directory: bindings/go/marketdata
         env:

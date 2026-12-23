@@ -231,8 +231,32 @@ public interface IRestClient
 public static class MarketdataUniffiMethods { }
 """
 
+VTABLE = """\
+
+internal static class _UniFFILib
+{
+    [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern void uniffi_marketdata_uniffi_fn_init_callback_vtable_listener(
+        ref _UniFFILib.UniffiVTableCallbackInterfaceListener @vtable
+    );
+}
+
+class UniffiCallbackInterfaceListener
+{
+    public static _UniFFILib.UniffiVTableCallbackInterfaceListener _vtable =
+        new _UniFFILib.UniffiVTableCallbackInterfaceListener { };
+
+    public static void Register()
+    {
+        _UniFFILib.uniffi_marketdata_uniffi_fn_init_callback_vtable_listener(
+            ref UniffiCallbackInterfaceListener._vtable
+        );
+    }
+}
+"""
+
 # Every shape the script reads, as in a real file.
-FILE = HEAD + RECORD + TYPES + OTHER + ASYNC
+FILE = HEAD + RECORD + TYPES + VTABLE + OTHER + ASYNC
 
 
 class PatchTest(unittest.TestCase):
@@ -356,6 +380,33 @@ class PatchTest(unittest.TestCase):
 
     def test_no_exceptions_is_refused(self) -> None:
         self.assert_refused(RECORD + ASYNC, "expected each of the exceptions to pass")
+
+    def test_registers_a_copy_of_every_vtable(self) -> None:
+        second = VTABLE.replace("Listener", "Other").replace("_listener", "_other")
+        patched = self.patch(FILE + second)
+        for name in ("Listener", "Other"):
+            init = f"uniffi_marketdata_uniffi_fn_init_callback_vtable_{name.lower()}"
+            self.assertIn(f"    public static extern void {init}(\n        IntPtr @vtable\n    );\n", patched)
+            struct = f"_UniFFILib.UniffiVTableCallbackInterface{name}"
+            self.assertIn(f"var vtable = ({struct}*)Marshal.AllocHGlobal(sizeof({struct}));\n", patched)
+            self.assertIn(f"        *vtable = UniffiCallbackInterface{name}._vtable;\n", patched)
+            self.assertIn(f"        _UniFFILib.{init}((IntPtr)vtable);\n", patched)
+        self.assertNotRegex(patched, r"ref \S*_vtable|ref \S*UniffiVTable")
+
+    def test_changed_vtable_registration_is_refused(self) -> None:
+        init = "uniffi_marketdata_uniffi_fn_init_callback_vtable_listener"
+        message = "expected each callback interface to pass `ref _vtable` to Rust once"
+        cases = {
+            "no callback interface": FILE.replace(VTABLE, ""),
+            "other parameter": FILE.replace("InterfaceListener @vtable", "InterfaceListener @table"),
+            "other argument": FILE.replace("ref UniffiCallbackInterfaceListener._vtable", "ref table"),
+            "vtable of another interface": FILE.replace("ref UniffiCallbackInterfaceListener.", "ref UniffiCallbackInterfaceX."),
+            "registered twice": FILE + f"class New {{ void X() {{ _UniFFILib.{init}(ref table); }} }}\n",
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(source, FILE)
+                self.assert_refused(source, message)
 
     def test_renames_records_only(self) -> None:
         patched = self.patch_members(RECORD + OTHER + ASYNC)
