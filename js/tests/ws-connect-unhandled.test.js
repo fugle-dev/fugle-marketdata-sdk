@@ -16,7 +16,10 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 
 const PKG = path.resolve(__dirname, '..');
-/** A server that drops every connection: connect() fails at once with a transport error. */
+/**
+ * A server that drops every connection, so connect() fails at once. The error
+ * differs by platform: a connection reset or an unfinished handshake.
+ */
 let REFUSED;
 let refusing;
 
@@ -139,7 +142,7 @@ describe('stock: which uses of a failed connect() reject unhandled', () => {
     ['an async function returning connect()', "(async () => ws.connect())().then(() => console.log('F'));", true],
   ])('unhandled: %s', async (_, body, withErrorListener) => {
     const result = await runChild('stock', REFUSED, `${withErrorListener ? ON_ERROR : ''}\n${body}`);
-    expect(result).toMatchObject({ code: 1, stderr: expect.stringMatching(/transport error/i) });
+    expect(result).toMatchObject({ code: 1, stderr: expect.stringMatching(/WebSocket error/) });
     expect(result.lines).not.toContain('F');
   });
 });
