@@ -5660,6 +5660,9 @@ mod tests {
         _server: MockWsServer,
         listener: Arc<TestListener>,
         client: Arc<WebSocketClient>,
+        /// Read before the thread waits: with its lock held meanwhile (#465),
+        /// a test reading it later would hang rather than fail.
+        runtime: std::sync::Weak<tokio::runtime::Runtime>,
         /// Set, the thread ends with the call it is in.
         last: Arc<AtomicBool>,
         /// Returns what its last call did.
@@ -5691,6 +5694,7 @@ mod tests {
         let listener = Arc::new(TestListener::new());
         let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
         client.connect_sync().expect("connect_sync");
+        let runtime = Arc::downgrade(&client.sync_runtime().expect("a runtime"));
 
         let (stalled, resumed) = std::sync::mpsc::channel::<()>();
         let (entered_tx, entered) = std::sync::mpsc::channel();
@@ -5726,7 +5730,7 @@ mod tests {
             before = now;
         }
         assert!(!subscribing.is_finished(), "subscribe_sync() is not waiting");
-        WaitingSubscribe { stalled, server_rt, _server: server, listener, client, last, subscribing }
+        WaitingSubscribe { stalled, server_rt, _server: server, listener, client, runtime, last, subscribing }
     }
 
     /// #465: it waited for the `subscribe_sync()`, and so for the server.
@@ -5734,14 +5738,13 @@ mod tests {
     #[test]
     fn disconnect_sync_returns_while_a_subscribe_sync_waits_on_a_full_queue() {
         let waiting = waiting_subscribe_sync();
-        let runtime = Arc::downgrade(&waiting.client.sync_runtime().expect("a runtime"));
         // Its own timeout is 5 s.
         disconnect_sync_within(&waiting.client, std::time::Duration::from_secs(8));
 
         let error = subscribed(waiting.subscribing).expect_err("subscribe_sync() failed");
         assert_eq!(error_code(&error), 2001, "{error}");
         assert_nothing_left(&waiting.client);
-        until("the runtime is still held", || runtime.strong_count() == 0);
+        until("the runtime is still held", || waiting.runtime.strong_count() == 0);
         assert_eq!(waiting.listener.disconnected_count.load(Ordering::SeqCst), 1);
         assert_eq!(Arc::strong_count(&waiting.listener), 2, "the stream reader is still running");
     }
