@@ -26,18 +26,18 @@ published under the shared number is the one after 3.0.0-rc.17.
 
 ```bash
 # sync (no tokio in the dependency tree)
-cargo add fugle-marketdata@=3.0.0-rc.20
+cargo add fugle-marketdata@=3.0.0-rc.21
 
 # async (tokio + tokio-tungstenite)
-cargo add fugle-marketdata@=3.0.0-rc.20 --features tokio-comp
+cargo add fugle-marketdata@=3.0.0-rc.21 --features tokio-comp
 
 # opt in to structured tracing (no-op when off; zero binary cost)
-cargo add fugle-marketdata@=3.0.0-rc.20 --features tokio-comp,tracing
+cargo add fugle-marketdata@=3.0.0-rc.21 --features tokio-comp,tracing
 
 # opt in to the `metrics` crate integration for Prometheus / OTLP / statsd
 # exporters. Registers `fugle_marketdata_ws_messages_dropped_total` +
 # `fugle_marketdata_ws_events_dropped_total` counters automatically.
-cargo add fugle-marketdata@=3.0.0-rc.20 --features tokio-comp,metrics
+cargo add fugle-marketdata@=3.0.0-rc.21 --features tokio-comp,metrics
 ```
 
 `metrics` is a 0.x dependency. A minor release of this crate may move to a
