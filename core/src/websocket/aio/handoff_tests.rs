@@ -2,7 +2,8 @@
 //! stored subscriptions over to its new connection (#409).
 
 use super::*;
-use crate::websocket::channels::StockSubscription;
+use crate::models::futopt::FutOptChannel;
+use crate::websocket::channels::{FutOptSubscription, StockSubscription};
 use crate::websocket::StreamItem;
 use crate::AuthRequest;
 use std::collections::HashMap;
@@ -257,19 +258,80 @@ async fn a_handoff_cannot_come_between_recording_and_sending() {
     client.force_close().await.expect("force_close");
 }
 
+/// The frame of a sender picked before `disconnect()`, whose writer has ended
+/// by the time it is used, is an error, reconnection enabled or not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_send_failing_during_disconnect_is_an_error() {
     let server = Server::start().await;
     let client = connected(&server).await;
-    // `disconnect()` under way: flagged, the writer gone, nothing reported.
     client.shutdown_requested.store(true, Ordering::SeqCst);
     let (dead, _) = tokio_mpsc::channel(1);
-    *client.write_tx.lock().await = Some(dead);
 
-    let sent = client.subscribe(StockSubscription::new(Channel::Trades, "2330")).await;
+    let sent = client.send_recorded(Some(dead), "{}".to_string()).await;
 
-    assert!(sent.is_err(), "{sent:?}");
+    assert!(matches!(sent, Err(MarketDataError::ConnectionError { .. })), "{sent:?}");
     client.force_close().await.expect("force_close");
+}
+
+/// Every call that changes the stored subscriptions; `trades:2330` is stored.
+const CALLS: [&str; 4] = ["subscribe", "batch", "futopt", "unsubscribe"];
+
+async fn call(client: &WebSocketClient, name: &str) -> Result<(), MarketDataError> {
+    match name {
+        "subscribe" => client.subscribe(StockSubscription::new(Channel::Trades, "2317")).await,
+        "batch" => client.subscribe(StockSubscription::new(Channel::Trades, ["2317", "2454"])).await,
+        "futopt" => client.subscribe_futopt(FutOptSubscription::new(FutOptChannel::Trades, "TXFA4")).await,
+        _ => client.unsubscribe(["trades:2330"]).await,
+    }
+}
+
+/// A client with `trades:2330` stored, in `state`.
+async fn client_in(state: ConnectionState) -> Arc<WebSocketClient> {
+    let config = ConnectionConfig::new("ws://127.0.0.1:1", AuthRequest::with_api_key("test-key"));
+    let client = Arc::new(WebSocketClient::new(config));
+    subscribe(&client, "2330").await;
+    *write_state(&client.state) = state;
+    client
+}
+
+fn assert_refused(name: &str, client: &WebSocketClient, result: Result<(), MarketDataError>) {
+    assert!(matches!(result, Err(MarketDataError::ClientClosed)), "{name}: {result:?}");
+    assert_eq!(client.subscription_keys(), ["trades:2330"], "{name}");
+}
+
+/// A client closed while a call waits for its turn refuses it, instead of
+/// taking the client for one not connected yet (#502).
+#[tokio::test]
+async fn a_call_waiting_while_the_client_is_closed_is_refused() {
+    for name in CALLS {
+        let client = client_in(ConnectionState::Connected).await;
+        let slot = client.write_tx.lock().await;
+        let calling = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { call(&client, name).await })
+        };
+        // Runs the call, on this thread, up to its wait for `write_tx`.
+        tokio::task::yield_now().await;
+        client.stream.client_closed(&client.state, 1000, "bye".into());
+        drop(slot);
+
+        let result = calling.await.expect("task");
+        assert_refused(name, &client, result);
+    }
+}
+
+/// `disconnect()` has begun and the state does not read `Closed` yet, with
+/// the connection up or being replaced.
+#[tokio::test]
+async fn a_call_made_while_the_client_is_closing_is_refused() {
+    for name in CALLS {
+        for state in [ConnectionState::Connected, ConnectionState::Reconnecting { attempt: 1 }] {
+            let client = client_in(state).await;
+            client.shutdown_requested.store(true, Ordering::SeqCst);
+
+            assert_refused(name, &client, call(&client, name).await);
+        }
+    }
 }
 
 /// Subscribing without pause across several reconnects: none fails, and each

@@ -571,7 +571,7 @@ impl WebSocketClient {
 
     /// Record `rows`, and send `json`, their frame, if the client is
     /// connected; otherwise the handoff to the next connection sends them
-    /// (#407, #409).
+    /// (#407, #409). Records nothing if the client is closed or closing.
     fn record_and_send(
         &self,
         rows: Vec<SubscribeRequest>,
@@ -579,10 +579,11 @@ impl WebSocketClient {
     ) -> Result<(), MarketDataError> {
         let sender = {
             let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            let sender = self.connected_sender()?;
             for row in rows {
                 self.shared.subscriptions.subscribe(row);
             }
-            self.connected_sender()
+            sender
         };
         // Sent outside `handoff`: a full queue blocks.
         match sender {
@@ -624,10 +625,22 @@ impl WebSocketClient {
     /// `None` when not connected, so nothing is to be sent; otherwise what
     /// the write slot holds. Called under `handoff`, so that it is the
     /// sender of the connection the state is of.
-    fn connected_sender(&self) -> Option<Option<mpsc::SyncSender<String>>> {
-        self.is_connected().then(|| {
+    ///
+    /// `ClientClosed` once the client is closed or closing: no connection
+    /// follows, so "not connected" would not mean "sent later" (#502). A
+    /// close does not take `handoff`, so this is checked last: it sets
+    /// `closing` before it clears the slot or changes the state, and whoever
+    /// read either as it left them sees `closing` here.
+    fn connected_sender(
+        &self,
+    ) -> Result<Option<Option<mpsc::SyncSender<String>>>, MarketDataError> {
+        let sender = self.is_connected().then(|| {
             self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned").clone()
-        })
+        });
+        if self.shared.closing.load(Ordering::SeqCst) || self.is_closed() {
+            return Err(MarketDataError::ClientClosed);
+        }
+        Ok(sender)
     }
 
     /// Unsubscribe by server id or local key.
@@ -660,8 +673,8 @@ impl WebSocketClient {
         // connection issued is never sent on the next one (#409).
         let (wire_ids, sender) = {
             let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-            let wire_ids = unsubscribe_wire_ids(&self.shared.subscriptions, &keys);
-            (wire_ids, self.connected_sender())
+            let sender = self.connected_sender()?;
+            (unsubscribe_wire_ids(&self.shared.subscriptions, &keys), sender)
         };
         match sender {
             Some(sender) if !wire_ids.is_empty() => {

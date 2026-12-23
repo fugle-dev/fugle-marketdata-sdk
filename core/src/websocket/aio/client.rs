@@ -1178,7 +1178,7 @@ impl WebSocketClient {
     ///
     /// # Errors
     ///
-    /// Returns `ClientClosed` if the client has been closed.
+    /// Returns `ClientClosed` if the client has been closed or is being closed.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.subscribe", skip(self, sub))
@@ -1225,7 +1225,7 @@ impl WebSocketClient {
 
     /// Record `rows`, and send `json`, their frame, if the client is
     /// connected; otherwise the handoff to the next connection sends them
-    /// (#407, #409).
+    /// (#407, #409). Records nothing if the client is closed or closing.
     async fn record_and_send(
         &self,
         rows: Vec<SubscribeRequest>,
@@ -1236,12 +1236,13 @@ impl WebSocketClient {
             // it: the sender is the one of the connection the state is of.
             let slot = self.write_tx.lock().await;
             let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            let sender = self.connected_sender(&slot)?;
             for row in rows {
                 self.subscriptions.subscribe(row);
             }
             #[cfg(test)]
             self.waiters.recorded.reached();
-            self.connected_sender(&slot)
+            sender
         };
         match sender {
             Some(sender) => self.send_recorded(sender, json).await,
@@ -1276,11 +1277,21 @@ impl WebSocketClient {
 
     /// `None` when not connected, so nothing is to be sent; otherwise what
     /// the write slot holds.
+    ///
+    /// `ClientClosed` once the client is closed or closing: no connection
+    /// follows, so "not connected" would not mean "sent later" (#502).
+    /// Checked last, as a close sets `shutdown_requested` before it changes
+    /// the slot or the state.
     fn connected_sender(
         &self,
         slot: &Option<tokio_mpsc::Sender<String>>,
-    ) -> Option<Option<tokio_mpsc::Sender<String>>> {
-        matches!(*read_state(&self.state), ConnectionState::Connected).then(|| slot.clone())
+    ) -> Result<Option<Option<tokio_mpsc::Sender<String>>>, MarketDataError> {
+        let sender =
+            matches!(*read_state(&self.state), ConnectionState::Connected).then(|| slot.clone());
+        if self.stopping() || self.is_closed_sync() {
+            return Err(MarketDataError::ClientClosed);
+        }
+        Ok(sender)
     }
 
     /// Unsubscribe by server id(s) or local key(s) — accepts single or batch
@@ -1298,7 +1309,7 @@ impl WebSocketClient {
     ///
     /// # Errors
     ///
-    /// Returns `ClientClosed` if the client has been closed.
+    /// Returns `ClientClosed` if the client has been closed or is being closed.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.unsubscribe", skip(self, ids))
@@ -1321,8 +1332,8 @@ impl WebSocketClient {
         let (wire_ids, sender) = {
             let slot = self.write_tx.lock().await;
             let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-            let wire_ids = unsubscribe_wire_ids(&self.subscriptions, &keys);
-            (wire_ids, self.connected_sender(&slot))
+            let sender = self.connected_sender(&slot)?;
+            (unsubscribe_wire_ids(&self.subscriptions, &keys), sender)
         };
         match sender {
             Some(sender) if !wire_ids.is_empty() => {
@@ -2877,7 +2888,8 @@ mod write_failure_tests {
 
         client.shutdown_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         break_writes(&client).await;
-        write(&client).await;
+        // As queued before the close began: a `subscribe()` is refused by now.
+        client.enqueue_write("{}".to_string()).await.expect("queued");
         // The dispatch task takes the failure and exits without a report.
         tokio::time::timeout(WAIT, async {
             while client.dispatch_task_running().await {
