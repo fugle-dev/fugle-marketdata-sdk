@@ -444,40 +444,27 @@ def test_connect_in_the_disconnect_callback_of_an_aborted_connect(
     ws.disconnect()
 
 
-# The refused connect waits for this callback: it is not to keep the client
-# to itself meanwhile.
+# The refused connect waits for this callback. Let in, each connect made in one
+# would wait for the next, and the first would not return.
 @hard_timeout
 @pytest.mark.parametrize("product", PRODUCTS)
-def test_connect_in_the_unauthenticated_callback(server, monkeypatch, product):
-    replies = server._server._replies
-    refused = threading.Event()
-
-    def refuse_first(frame):
-        if frame.get("event") == "auth" and not refused.is_set():
-            refused.set()
-            return [{"event": "error", "code": 1000, "data": {"message": "Invalid authentication credentials"}}]
-        return replies(frame)
-
-    monkeypatch.setattr(server._server, "_replies", refuse_first)
+def test_connect_in_the_unauthenticated_callback_is_refused(server, monkeypatch, product):
+    monkeypatch.setattr(server._server, "reject_auth", True)
     ws = product_ws(server.url, product)
-    done = []
+    codes = []
 
     def again(*_):
-        if done:
+        if len(codes) == 5:
             return
-        done.append("called")
         # The refused connect has got to waiting for this callback by then.
         time.sleep(0.3)
         try:
-            ws.disconnect()
             ws.connect()
-            done.append("reconnected")
         except MarketDataError as e:
-            done.append(e)
+            codes.append(e.args[1])
 
     ws.on("unauthenticated", again)
     with pytest.raises(MarketDataError):
         ws.connect()
-    assert done == ["called", "reconnected"]
-    assert ws.is_connected() is True
-    ws.disconnect()
+    assert codes == [2011]
+    assert ws.is_connected() is False

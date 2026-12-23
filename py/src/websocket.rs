@@ -1594,17 +1594,18 @@ enum ConnectOutcome {
     /// keepalive of the lost connection it replaced, for the caller to
     /// release once its own keepalive runs (#383).
     Installed(Option<Latch>),
-    /// The connect failed on its own; the caller joins the reader.
-    Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>),
+    /// The connect failed on its own; the caller joins the reader, holding
+    /// the claim until then: a callback that connects again on every failure
+    /// is refused, or each would wait for the next, without end.
+    Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>, ConnectClaim),
     /// A `disconnect()` took the pending entry and closes the connection;
     /// it also joins the reader.
     Aborted(marketdata_core::MarketDataError),
 }
 
 /// Settle a finished connect: install the connection if it succeeded and no
-/// `disconnect()` took it meanwhile (#143). It releases the connect claim,
-/// before the callbacks the caller lets run or waits for: they may connect
-/// again (#452, #461).
+/// `disconnect()` took it meanwhile (#143). Once installed it releases the
+/// connect claim, so before the callbacks run: they may connect again (#452).
 ///
 /// A connection it replaces was lost: its client is dropped here, and its
 /// reader parked for the next `disconnect()` to wait for (#277).
@@ -1626,7 +1627,7 @@ fn settle_connect(
         return Ok(ConnectOutcome::Aborted(err));
     };
     if let Err(e) = result {
-        return Ok(ConnectOutcome::Failed(e, entry.reader_thread));
+        return Ok(ConnectOutcome::Failed(e, entry.reader_thread, entry.claim));
     }
     let mut state = state.lock().map_err(lock_err)?;
     closed.store(false, Ordering::SeqCst);
@@ -2357,7 +2358,7 @@ impl AsyncConnect {
                 }
                 Ok(())
             }
-            ConnectOutcome::Failed(e, reader_thread) => {
+            ConnectOutcome::Failed(e, reader_thread, _claim) => {
                 // See `connect`: callbacks for the failure fire before we raise.
                 drop(ws_client);
                 join_reader_thread_async(Some(reader_thread)).await;
@@ -3016,7 +3017,7 @@ impl ProductClient {
                     keepalive.release();
                 })
             }
-            ConnectOutcome::Failed(e, reader_thread) => {
+            ConnectOutcome::Failed(e, reader_thread, _claim) => {
                 // Dropping the client closes the stream; the reader first
                 // delivers `unauthenticated` / `error`, so they fire before
                 // we raise.
