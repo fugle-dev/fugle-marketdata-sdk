@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Python**: WebSocket `on()` no longer raises
+  `ModuleNotFoundError: No module named 'inspect'` in a program bundled with
+  PyInstaller on Python 3.8
+  ([#446](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/446)).
 - C#, Go, C++, Java and Rust: the `symbol` of a `snapshot` or `data` message
   is no longer always empty. It is now read from `data.symbol`, where the
   server puts it; a top-level `symbol` still wins. In Rust, serializing such a

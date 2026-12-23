@@ -21,3 +21,11 @@ def test_the_package_imports_all_of_its_modules():
     }
     assert "fugle_marketdata._coroutine" in modules
     assert modules <= set(finder.modules)
+
+
+def test_the_package_imports_what_only_the_extension_uses():
+    # `on()` needs it, and on Python 3.8 nothing else brought it into a bundle.
+    finder = modulefinder.ModuleFinder([str(PACKAGE.parent)])
+    finder.import_hook("fugle_marketdata")
+    # Not followed, so listed among the modules that were not found.
+    assert "fugle_marketdata" in finder.badmodules.get("inspect", {})
