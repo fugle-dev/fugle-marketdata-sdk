@@ -204,6 +204,56 @@ quote = await client.stock.intraday.quote_async("2330")
 Every REST method `name` has a `name_async` sibling taking the same
 arguments (`quote_async`, `etf_holdings_async`, `daily_async`, ...).
 
+**From an earlier 3.0 release candidate only**: these methods and the WebSocket
+`*_async` ones (`connect_async`, `disconnect_async`, `subscribe_async`,
+`measure_latency_async`) return a coroutine instead of an `asyncio.Future`. 2.x
+had none of them. `asyncio.create_task()`, `TaskGroup.create_task()` and
+`asyncio.run()` now take them; `await`, `asyncio.gather()` and
+`asyncio.wait_for()` need no change. The differences:
+
+- **A call without `await` does nothing.** It used to send the request; now
+  Python only issues `RuntimeWarning: coroutine '...' was never awaited`.
+  Check `subscribe_async()`, which then subscribes to nothing, and
+  `disconnect_async()`, which then leaves the connection open:
+
+```python
+# Before: closed the connection. Now: does nothing
+ws.stock.disconnect_async()
+
+# Now
+await ws.stock.disconnect_async()
+# or, to go on meanwhile (keep a reference to the task)
+closing = asyncio.create_task(ws.stock.disconnect_async())
+```
+
+- **A task starts at the next turn of the event loop**, not where it is
+  created. To have requests under way while your code does something else,
+  create tasks and then `await` something.
+- **Cancelled before it has started, a call does nothing.**
+  `asyncio.wait_for(ws.stock.disconnect_async(), 0)` leaves the connection
+  open. Cancelling a call that has started is as before: a REST request has
+  been sent, and `disconnect_async()` still closes the connection.
+- **Cancelled just as it completes, a call can lose its result**, as any
+  asyncio task can: `task.cancel()` returns True and awaiting the task raises
+  `CancelledError`, where a future that was done kept its result. A
+  `connect_async()` cancelled at that moment leaves the connection open; check
+  `is_connected()`, or call `disconnect_async()`, after cancelling one.
+- **A coroutine is not a future.** `add_done_callback()`, `done()`, `result()`
+  and `cancel()` are methods of the task `asyncio.create_task()` returns. It
+  can be awaited only once, and `asyncio.wait()` takes only tasks from Python
+  3.11 on.
+- **No event loop is needed to make the call**, only to await it. In a
+  callback, a bare `ws.stock.disconnect_async()` therefore no longer raises
+  `RuntimeError: no running event loop`; it does nothing. Call `disconnect()`
+  there, or `asyncio.run(ws.stock.disconnect_async())`. Wrong
+  arguments still raise from the call itself, and an unknown channel in
+  `subscribe_async()` still when it is awaited.
+- In type annotations, replace `asyncio.Future[T]` with
+  `Coroutine[Any, Any, T]`.
+
+`messages().__anext__()` still returns an awaitable that is not a coroutine
+([§17](#17-from-an-earlier-30-release-candidate-only-a-python-messages__anext__-awaitable-can-already-be-done)).
+
 #### 2. Python REST: keywords are checked, and the legacy spellings work
 
 Legacy Python passes everything as kwargs and forwards extra `**params` to

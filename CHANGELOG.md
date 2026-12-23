@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **Python**: every `*_async` method, REST and WebSocket, now returns a
+  coroutine instead of an `asyncio.Future`, so `asyncio.create_task()`,
+  `TaskGroup.create_task()` and `asyncio.run()` take it. The call itself no
+  longer sends anything: without `await` or a task, `subscribe_async()` does
+  not subscribe and `disconnect_async()` leaves the connection open, with only
+  a `RuntimeWarning`. A call cancelled before it has started does nothing, and
+  future methods such as `add_done_callback()` need a task. `await`,
+  `asyncio.gather()` and `asyncio.wait_for()` work as before. A
+  `disconnect_async()` created in a callback can also be waited for there while
+  it runs on another thread's event loop
+  ([details](MIGRATION.md#1-python-rest-methods-sync-by-default-_async-siblings-available))
+  ([#446](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/446)).
 - **Node.js**: when the server rejects the credentials, WebSocket `connect()`
   now rejects with an `Error` instead of the server's `data` object, also
   when it waits for an automatic reconnect. It has the fields of a REST error

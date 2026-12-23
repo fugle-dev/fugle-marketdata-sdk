@@ -3,7 +3,7 @@
 //! Provides Python-friendly interface to marketdata-core RestClient.
 //! Mirrors the official SDK's API: `client.stock.intraday.quote()` pattern.
 
-use crate::exit_gate::{attach_or_err, future_into_py};
+use crate::exit_gate::{attach_or_err, coroutine};
 use crate::interruptible::{request, send_blocking};
 use crate::kwargs::BoolParam;
 use pyo3::prelude::*;
@@ -308,7 +308,7 @@ impl StockOwnershipClient {
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
-    ///     Awaitable[dict]: ETF holdings data
+    ///     Coroutine[Any, Any, dict]: ETF holdings data
     ///
     /// Example:
     ///     ```python
@@ -325,7 +325,7 @@ impl StockOwnershipClient {
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let query = OwnershipQuery::resolve("stock.ownership.etf_holdings", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, self.inner.clone(), query, send_etf_holdings)
+        ownership_async(py, "StockOwnershipClient.etf_holdings_async", self.inner.clone(), query, send_etf_holdings)
     }
 
     /// Sync sibling of `etf_holdings_async()`, matching the legacy fugle-marketdata call shape.
@@ -353,7 +353,7 @@ impl StockOwnershipClient {
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
-    ///     Awaitable[dict]: institutional trades data
+    ///     Coroutine[Any, Any, dict]: institutional trades data
     ///
     /// Example:
     ///     ```python
@@ -370,7 +370,7 @@ impl StockOwnershipClient {
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let query = OwnershipQuery::resolve("stock.ownership.institutional_trades", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, self.inner.clone(), query, send_institutional_trades)
+        ownership_async(py, "StockOwnershipClient.institutional_trades_async", self.inner.clone(), query, send_institutional_trades)
     }
 
     /// Sync sibling of `institutional_trades_async()`, matching the legacy fugle-marketdata call shape.
@@ -398,7 +398,7 @@ impl StockOwnershipClient {
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
-    ///     Awaitable[dict]: director holdings data
+    ///     Coroutine[Any, Any, dict]: director holdings data
     ///
     /// Example:
     ///     ```python
@@ -415,7 +415,7 @@ impl StockOwnershipClient {
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let query = OwnershipQuery::resolve("stock.ownership.director_holdings", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, self.inner.clone(), query, send_director_holdings)
+        ownership_async(py, "StockOwnershipClient.director_holdings_async", self.inner.clone(), query, send_director_holdings)
     }
 
     /// Sync sibling of `director_holdings_async()`, matching the legacy fugle-marketdata call shape.
@@ -443,7 +443,7 @@ impl StockOwnershipClient {
     ///     sort: "asc" (oldest first) or "desc" (newest first)
     ///
     /// Returns:
-    ///     Awaitable[dict]: TDCC distribution data
+    ///     Coroutine[Any, Any, dict]: TDCC distribution data
     ///
     /// Example:
     ///     ```python
@@ -460,7 +460,7 @@ impl StockOwnershipClient {
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let query = OwnershipQuery::resolve("stock.ownership.tdcc_distribution", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, self.inner.clone(), query, send_tdcc_distribution)
+        ownership_async(py, "StockOwnershipClient.tdcc_distribution_async", self.inner.clone(), query, send_tdcc_distribution)
     }
 
     /// Sync sibling of `tdcc_distribution_async()`, matching the legacy fugle-marketdata call shape.
@@ -546,11 +546,12 @@ type OwnershipSend = fn(
 
 fn ownership_async<'py>(
     py: Python<'py>,
+    name: &'static str,
     client: marketdata_core::RestClient,
     query: OwnershipQuery,
     send: OwnershipSend,
 ) -> PyResult<Bound<'py, PyAny>> {
-    future_into_py(py, async move {
+    coroutine(py, name, async move {
         let result = tokio::task::spawn_blocking(move || send(&client, query))
             .await
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
@@ -588,7 +589,7 @@ impl StockIntradayClient {
     ///     odd_lot: Whether to query odd lot data (default: False)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Quote data including prices, order book, and trading info
+    ///     Coroutine[Any, Any, dict]: Quote data including prices, order book, and trading info
     ///
     /// Raises:
     ///     MarketDataError: If the request fails
@@ -605,7 +606,7 @@ impl StockIntradayClient {
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockIntradayClient.quote_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let intraday = stock.intraday();
@@ -651,7 +652,7 @@ impl StockIntradayClient {
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Ticker data
+    ///     Coroutine[Any, Any, dict]: Ticker data
     ///
     /// Raises:
     ///     MarketDataError: If the request fails
@@ -667,7 +668,7 @@ impl StockIntradayClient {
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockIntradayClient.ticker_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let intraday = stock.intraday();
@@ -712,7 +713,7 @@ impl StockIntradayClient {
     ///     timeframe: Timeframe in minutes (default: "1")
     ///
     /// Returns:
-    ///     Awaitable[dict]: Candlestick data
+    ///     Coroutine[Any, Any, dict]: Candlestick data
     ///
     /// Raises:
     ///     MarketDataError: If the request fails
@@ -729,7 +730,7 @@ impl StockIntradayClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockIntradayClient.candles_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let intraday = stock.intraday();
@@ -786,7 +787,7 @@ impl StockIntradayClient {
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Trade ticks data
+    ///     Coroutine[Any, Any, dict]: Trade ticks data
     ///
     /// Raises:
     ///     MarketDataError: If the request fails
@@ -807,7 +808,7 @@ impl StockIntradayClient {
         let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockIntradayClient.trades_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let intraday = stock.intraday();
@@ -880,7 +881,7 @@ impl StockIntradayClient {
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Volume data
+    ///     Coroutine[Any, Any, dict]: Volume data
     ///
     /// Raises:
     ///     MarketDataError: If the request fails
@@ -896,7 +897,7 @@ impl StockIntradayClient {
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockIntradayClient.volumes_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let intraday = stock.intraday();
@@ -944,7 +945,7 @@ impl StockIntradayClient {
     ///     is_normal: Filter to normal-status tickers only
     ///
     /// Returns:
-    ///     Awaitable[dict]: Response envelope with the ticker info dicts in `data`
+    ///     Coroutine[Any, Any, dict]: Response envelope with the ticker info dicts in `data`
     ///
     /// Example:
     ///     ```python
@@ -970,7 +971,7 @@ impl StockIntradayClient {
         let is_halted = kw.take_bool("is_halted", is_halted)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockIntradayClient.tickers_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let intraday = stock.intraday();
@@ -1087,7 +1088,7 @@ impl StockHistoricalClient {
     ///     adjusted: Whether to adjust for splits/dividends
     ///
     /// Returns:
-    ///     Awaitable[dict]: Historical candles data
+    ///     Coroutine[Any, Any, dict]: Historical candles data
     ///
     /// Example:
     ///     ```python
@@ -1119,7 +1120,7 @@ impl StockHistoricalClient {
         let adjusted = kw.take_bool("adjusted", adjusted)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockHistoricalClient.candles_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let historical = stock.historical();
@@ -1208,7 +1209,7 @@ impl StockHistoricalClient {
     ///     symbol: Stock symbol (e.g., "2330" for TSMC)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Historical stats data including 52-week high/low
+    ///     Coroutine[Any, Any, dict]: Historical stats data including 52-week high/low
     ///
     /// Example:
     ///     ```python
@@ -1221,7 +1222,7 @@ impl StockHistoricalClient {
         let kw = crate::kwargs::Kwargs::parse("stock.historical.stats", &_extra)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockHistoricalClient.stats_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let historical = stock.historical();
@@ -1269,7 +1270,7 @@ impl StockSnapshotClient {
     ///     type_filter: Type filter ("ALLBUT0999", "COMMONSTOCK")
     ///
     /// Returns:
-    ///     Awaitable[dict]: Market-wide quotes snapshot
+    ///     Coroutine[Any, Any, dict]: Market-wide quotes snapshot
     ///
     /// Example:
     ///     ```python
@@ -1286,7 +1287,7 @@ impl StockSnapshotClient {
         let type_filter = kw.take_string("type", type_filter)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockSnapshotClient.quotes_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let snapshot = stock.snapshot();
@@ -1314,7 +1315,7 @@ impl StockSnapshotClient {
     ///     change: Change type ("percent" or "value")
     ///
     /// Returns:
-    ///     Awaitable[dict]: Top movers data
+    ///     Coroutine[Any, Any, dict]: Top movers data
     ///
     /// Example:
     ///     ```python
@@ -1340,7 +1341,7 @@ impl StockSnapshotClient {
         let eq = kw.take("eq", eq)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockSnapshotClient.movers_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let snapshot = stock.snapshot();
@@ -1394,7 +1395,7 @@ impl StockSnapshotClient {
     ///     eq: Only changes equal to this
     ///
     /// Returns:
-    ///     Awaitable[dict]: Most active stocks data
+    ///     Coroutine[Any, Any, dict]: Most active stocks data
     ///
     /// Example:
     ///     ```python
@@ -1412,7 +1413,7 @@ impl StockSnapshotClient {
         let type_filter = kw.take_string("type", type_filter)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockSnapshotClient.actives_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let snapshot = stock.snapshot();
@@ -1559,7 +1560,7 @@ impl StockTechnicalClient {
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
-    ///     Awaitable[dict]: SMA indicator data
+    ///     Coroutine[Any, Any, dict]: SMA indicator data
     #[pyo3(signature = (symbol, period=None, *, from_date=None, to_date=None, timeframe=None, **_extra))]
     pub fn sma_async<'py>(
         &self,
@@ -1578,7 +1579,7 @@ impl StockTechnicalClient {
         let period = kw.take("period", period)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockTechnicalClient.sma_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let technical = stock.technical();
@@ -1617,7 +1618,7 @@ impl StockTechnicalClient {
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
-    ///     Awaitable[dict]: RSI indicator data
+    ///     Coroutine[Any, Any, dict]: RSI indicator data
     #[pyo3(signature = (symbol, period=None, *, from_date=None, to_date=None, timeframe=None, **_extra))]
     pub fn rsi_async<'py>(
         &self,
@@ -1636,7 +1637,7 @@ impl StockTechnicalClient {
         let period = kw.take("period", period)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockTechnicalClient.rsi_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let technical = stock.technical();
@@ -1677,7 +1678,7 @@ impl StockTechnicalClient {
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
-    ///     Awaitable[dict]: KDJ indicator data with K, D, J values
+    ///     Coroutine[Any, Any, dict]: KDJ indicator data with K, D, J values
     #[pyo3(signature = (symbol, r_period=None, k_period=None, d_period=None, *, from_date=None, to_date=None, timeframe=None, **_extra))]
     pub fn kdj_async<'py>(
         &self,
@@ -1700,7 +1701,7 @@ impl StockTechnicalClient {
         let d_period = kw.take("d_period", d_period)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockTechnicalClient.kdj_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let technical = stock.technical();
@@ -1747,7 +1748,7 @@ impl StockTechnicalClient {
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
-    ///     Awaitable[dict]: MACD indicator data with MACD, signal, histogram
+    ///     Coroutine[Any, Any, dict]: MACD indicator data with MACD, signal, histogram
     #[pyo3(signature = (symbol, fast=None, slow=None, signal=None, *, from_date=None, to_date=None, timeframe=None, **_extra))]
     pub fn macd_async<'py>(
         &self,
@@ -1770,7 +1771,7 @@ impl StockTechnicalClient {
         let signal = kw.take("signal", signal)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockTechnicalClient.macd_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let technical = stock.technical();
@@ -1815,7 +1816,7 @@ impl StockTechnicalClient {
     ///     timeframe: Timeframe ("D", "W", "M", "1", "5", etc.)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Bollinger Bands data with upper, middle, lower bands
+    ///     Coroutine[Any, Any, dict]: Bollinger Bands data with upper, middle, lower bands
     #[pyo3(signature = (symbol, period=None, *, from_date=None, to_date=None, timeframe=None, **_extra))]
     pub fn bb_async<'py>(
         &self,
@@ -1834,7 +1835,7 @@ impl StockTechnicalClient {
         let period = kw.take("period", period)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockTechnicalClient.bb_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let technical = stock.technical();
@@ -2048,7 +2049,7 @@ impl StockCorporateActionsClient {
     ///     end_date: End date for range query (YYYY-MM-DD)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Capital changes data
+    ///     Coroutine[Any, Any, dict]: Capital changes data
     ///
     /// Example:
     ///     ```python
@@ -2070,7 +2071,7 @@ impl StockCorporateActionsClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockCorporateActionsClient.capital_changes_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let corp = stock.corporate_actions();
@@ -2104,7 +2105,7 @@ impl StockCorporateActionsClient {
     ///     sort: Sort order, "asc" or "desc"
     ///
     /// Returns:
-    ///     Awaitable[dict]: Dividend data
+    ///     Coroutine[Any, Any, dict]: Dividend data
     ///
     /// Example:
     ///     ```python
@@ -2128,7 +2129,7 @@ impl StockCorporateActionsClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockCorporateActionsClient.dividends_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let corp = stock.corporate_actions();
@@ -2166,7 +2167,7 @@ impl StockCorporateActionsClient {
     ///     sort: Sort order, "asc" or "desc"
     ///
     /// Returns:
-    ///     Awaitable[dict]: Listing applicants data
+    ///     Coroutine[Any, Any, dict]: Listing applicants data
     ///
     /// Example:
     ///     ```python
@@ -2187,7 +2188,7 @@ impl StockCorporateActionsClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "StockCorporateActionsClient.listing_applicants_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let stock = client.stock();
                 let corp = stock.corporate_actions();
@@ -2366,7 +2367,7 @@ impl FutOptIntradayClient {
     ///     after_hours: Whether to query after-hours session data (default: False)
     ///
     /// Returns:
-    ///     Awaitable[dict]: Quote data including prices, order book, and trading info
+    ///     Coroutine[Any, Any, dict]: Quote data including prices, order book, and trading info
     ///
     /// Raises:
     ///     MarketDataError: If the request fails
@@ -2386,7 +2387,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptIntradayClient.quote_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let futopt = client.futopt();
                 let intraday = futopt.intraday();
@@ -2414,7 +2415,7 @@ impl FutOptIntradayClient {
     ///     contract_type: Contract type code ("I", "R", "B", "C", "S", "E")
     ///
     /// Returns:
-    ///     Awaitable[dict]: Response envelope with the FutOpt ticker info dicts in `data`
+    ///     Coroutine[Any, Any, dict]: Response envelope with the FutOpt ticker info dicts in `data`
     ///
     /// Example:
     ///     ```python
@@ -2438,7 +2439,7 @@ impl FutOptIntradayClient {
         let product = kw.take_string("product", product)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptIntradayClient.tickers_async", async move {
             let typ = parse_futopt_type(&r#type)?;
             let ct = match contract_type.as_deref() {
                 Some(s) => Some(parse_contract_type(s)?),
@@ -2486,7 +2487,7 @@ impl FutOptIntradayClient {
     ///     product: Only contracts of this product (e.g. "TXF")
     ///
     /// Returns:
-    ///     Awaitable[dict]: Response envelope with the product info dicts in `data`
+    ///     Coroutine[Any, Any, dict]: Response envelope with the product info dicts in `data`
     ///
     /// Example:
     ///     ```python
@@ -2507,7 +2508,7 @@ impl FutOptIntradayClient {
         let status = kw.take_string("status", status)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptIntradayClient.products_async", async move {
             let typ = parse_futopt_type(&r#type)?;
             let ct = match contract_type.as_deref() {
                 Some(s) => Some(parse_contract_type(s)?),
@@ -2677,7 +2678,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptIntradayClient.ticker_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let futopt = client.futopt();
                 let intraday = futopt.intraday();
@@ -2742,7 +2743,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptIntradayClient.candles_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let futopt = client.futopt();
                 let intraday = futopt.intraday();
@@ -2810,7 +2811,7 @@ impl FutOptIntradayClient {
         let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptIntradayClient.trades_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let futopt = client.futopt();
                 let intraday = futopt.intraday();
@@ -2889,7 +2890,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptIntradayClient.volumes_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let futopt = client.futopt();
                 let intraday = futopt.intraday();
@@ -2986,7 +2987,7 @@ impl FutOptHistoricalClient {
     ///     sort: "asc" or "desc"
     ///
     /// Returns:
-    ///     Awaitable[dict]: Historical candles data
+    ///     Coroutine[Any, Any, dict]: Historical candles data
     ///
     /// Example:
     ///     ```python
@@ -3028,7 +3029,7 @@ impl FutOptHistoricalClient {
         let call_put = kw.take_string("call_put", call_put)?;
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptHistoricalClient.candles_async", async move {
             let result = tokio::task::spawn_blocking(move || {
                 let query = FutOptCandlesQuery { symbol, from_date, to_date, timeframe, after_hours, contract_month, fields, sort, strike_price, call_put };
                 query.send(&client)
@@ -3090,7 +3091,7 @@ impl FutOptHistoricalClient {
     ///         returns every contract month
     ///
     /// Returns:
-    ///     Awaitable[dict]: Daily quotes, one row per listed contract
+    ///     Coroutine[Any, Any, dict]: Daily quotes, one row per listed contract
     ///
     /// Raises:
     ///     TypeError: If `from_date` / `to_date` are passed — the endpoint takes a single `date`
@@ -3119,7 +3120,7 @@ impl FutOptHistoricalClient {
         };
         kw.finish()?;
         let client = self.inner.clone();
-        future_into_py(py, async move {
+        coroutine(py, "FutOptHistoricalClient.daily_async", async move {
             let result = tokio::task::spawn_blocking(move || query.send(&client))
                 .await
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
