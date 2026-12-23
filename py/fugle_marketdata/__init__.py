@@ -58,6 +58,10 @@ from .fugle_marketdata import (
     DisconnectInfo,
 )
 
+# Used by the native extension only. Imported here so that PyInstaller and the
+# like, which read Python source, put it in the bundle.
+from . import _coroutine as _coroutine
+
 from importlib.metadata import version as _pkg_version, PackageNotFoundError
 
 try:

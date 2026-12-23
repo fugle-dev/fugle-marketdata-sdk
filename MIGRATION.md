@@ -228,7 +228,9 @@ closing = asyncio.create_task(ws.stock.disconnect_async())
 
 - **A task starts at the next turn of the event loop**, not where it is
   created. To have requests under way while your code does something else,
-  create tasks and then `await` something.
+  create tasks and then `await` something. The exception is a loop with
+  `asyncio.eager_task_factory` (Python 3.12 and later), where
+  `asyncio.create_task()` sends the request at once.
 - **Cancelled before it has started, a call does nothing.**
   `asyncio.wait_for(ws.stock.disconnect_async(), 0)` leaves the connection
   open. Cancelling a call that has started is as before: a REST request has
@@ -236,8 +238,8 @@ closing = asyncio.create_task(ws.stock.disconnect_async())
 - **Cancelled just as it completes, a call can lose its result**, as any
   asyncio task can: `task.cancel()` returns True and awaiting the task raises
   `CancelledError`, where a future that was done kept its result. A
-  `connect_async()` cancelled at that moment leaves the connection open; check
-  `is_connected()`, or call `disconnect_async()`, after cancelling one.
+  `connect_async()` cancelled at that moment leaves the connection open: call
+  `disconnect_async()` after cancelling one.
 - **A coroutine is not a future.** `add_done_callback()`, `done()`, `result()`
   and `cancel()` are methods of the task `asyncio.create_task()` returns. It
   can be awaited only once, and `asyncio.wait()` takes only tasks from Python
