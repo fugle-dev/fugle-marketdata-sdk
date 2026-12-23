@@ -142,3 +142,54 @@ test('a method called on something else still throws at once', () => {
   const { quote } = rest().stock.intraday;
   expect(() => quote.call({}, '2330')).toThrow();
 });
+
+describe.each([
+  ['is missing', undefined],
+  [
+    'throws',
+    () => {
+      throw new TypeError('Cannot define property stack, object is not extensible');
+    },
+  ],
+])('when Error.captureStackTrace %s', (_name, replacement) => {
+  const original = Object.getOwnPropertyDescriptor(Error, 'captureStackTrace');
+
+  // Replaced for the call only: Jest uses it too.
+  async function settle(call) {
+    Object.defineProperty(Error, 'captureStackTrace', { ...original, value: replacement });
+    try {
+      return await call().then(
+        () => undefined,
+        (reason) => reason,
+      );
+    } finally {
+      Object.defineProperty(Error, 'captureStackTrace', original);
+    }
+  }
+
+  afterEach(() => {
+    expect(Object.getOwnPropertyDescriptor(Error, 'captureStackTrace')).toEqual(original);
+  });
+
+  test('a REST call rejects with its own error', async () => {
+    const client = rest();
+    const error = await settle(() => client.stock.intraday.quote('2330'));
+    expect(error.code).toBe(2003);
+    expect(error.status).toBe(404);
+    expect(Object.keys(error)).toEqual(FIELDS);
+  });
+
+  test('connect() still connects, and rejects with its own error', async () => {
+    const { stock } = websocket();
+    stock.on('error', () => {});
+    const error = await settle(() => stock.connect());
+    expect(error.code).toBe(3002);
+    expect(Object.keys(error)).toEqual(FIELDS);
+  });
+
+  test('measureLatency() rejects with its own error', async () => {
+    const { stock } = websocket();
+    const error = await settle(() => stock.measureLatency());
+    expect(error.code).toBe(2010);
+  });
+});

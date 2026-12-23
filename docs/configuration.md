@@ -1035,6 +1035,9 @@ URL that names an address. To turn the proxy off for this SDK alone, use
 - The SDK hides a user name and password in `base_url` in its own messages, but
   the logs of the libraries it uses may show them, and the query, once a Rust
   application turns on their debug or trace logs.
+- Once a Rust application turns on trace logs, the WebSocket library logs the
+  whole authentication message, the API key included. Do not turn them on in
+  production.
 
 See [errors.md](errors.md#proxy-errors) for how failures are reported.
 

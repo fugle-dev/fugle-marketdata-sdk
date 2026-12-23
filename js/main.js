@@ -21,6 +21,19 @@ const isError = (value) => Object.prototype.toString.call(value) === '[object Er
 // Only `stack` is changed below: the error stays the same object.
 
 /**
+ * Records in `target.stack` the frames below `above`. Never throws: without
+ * `Error.captureStackTrace`, or when it fails (on an object that is not
+ * extensible, for example), `stack` stays as it is.
+ */
+function captureStack(target, above) {
+  try {
+    Error.captureStackTrace(target, above)
+  } catch {
+    // The caller's own error matters more than its `stack`.
+  }
+}
+
+/**
  * Settles as `pending`. On a rejection V8 records the async functions awaiting
  * this one, so a call that succeeds pays for one more `await` and nothing else.
  * Callers that do not `await` (`.then()`, `.catch()`) are not recorded.
@@ -29,7 +42,7 @@ async function withAsyncStack(pending) {
   try {
     return await pending
   } catch (reason) {
-    if (isError(reason)) Error.captureStackTrace(reason, withAsyncStack)
+    if (isError(reason)) captureStack(reason, withAsyncStack)
     throw reason
   }
 }
@@ -70,9 +83,13 @@ wrapAsync(FutOptWebSocketClient.prototype, 'measureLatency')
 
 /** Gives `reason` the frames of `site`, recorded when connect() was called. */
 function setCallSite(reason, site) {
-  if (!isError(reason) || typeof site.stack !== 'string') return
-  const frames = site.stack.indexOf('\n    at ')
-  if (frames !== -1) reason.stack = `${reason.name}: ${reason.message}${site.stack.slice(frames)}`
+  try {
+    if (!isError(reason) || typeof site.stack !== 'string') return
+    const frames = site.stack.indexOf('\n    at ')
+    if (frames !== -1) reason.stack = `${reason.name}: ${reason.message}${site.stack.slice(frames)}`
+  } catch {
+    // As in captureStack().
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +194,7 @@ for (const Client of [StockWebSocketClient, FutOptWebSocketClient]) {
     // A ConnectPromise hides who awaits it from V8, so record the caller now;
     // connect() is called rarely enough for that.
     const site = {}
-    Error.captureStackTrace(site, connect)
+    captureStack(site, connect)
     const pending = nativeConnect.apply(client, arguments)
     const promise = new ConnectPromise((resolve, reject) => {
       pending.then(resolve, (reason) => {
