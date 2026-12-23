@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Text.Json;
 using System.Threading.Tasks;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -49,7 +50,7 @@ public class RestClientTests
 
     private static void AssertCredentialsRejected(Action create)
     {
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(create);
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(create);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
         Assert.AreEqual(1004, info.Code); // marketdata_core::error_code::CONFIG
         StringAssert.Contains(info.Message, "exactly one non-empty credential");

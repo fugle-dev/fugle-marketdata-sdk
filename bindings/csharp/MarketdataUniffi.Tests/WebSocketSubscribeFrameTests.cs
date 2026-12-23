@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -85,7 +86,7 @@ public class WebSocketSubscribeFrameTests
 
     private static async Task AssertInvalidParameter(Func<Task> call)
     {
-        var ex = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.ApiException>(call);
+        var ex = await Assert.ThrowsExceptionAsync<MarketDataException.ApiException>(call);
         Assert.AreEqual(1005, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
     }
 

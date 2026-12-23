@@ -59,7 +59,7 @@ public class MarketDataExceptionExtensionsTests
         var ex = await AssertEx.ThrowsAnyAsync(() =>
             client.Stock.Intraday.GetQuoteAsync("2330"));
 
-        var mde = ex as uniffi.marketdata_uniffi.MarketDataException;
+        var mde = ex as MarketDataException;
         Assert.IsNotNull(mde, $"expected a MarketDataException, got {ex.GetType()}");
 
         var info = mde!.GetInfo();
@@ -79,13 +79,13 @@ public class MarketDataExceptionExtensionsTests
         var ex = await AssertEx.ThrowsAnyAsync(() =>
             client.Stock.Intraday.GetQuoteAsync("2330"));
 
-        var mde = ex as uniffi.marketdata_uniffi.MarketDataException;
+        var mde = ex as MarketDataException;
         Assert.IsNotNull(mde, $"expected a MarketDataException, got {ex.GetType()}");
 
         var info = mde!.GetInfo();
         Assert.AreEqual((ushort)401, info.Status);
         Assert.AreEqual(2002, info.Code); // marketdata_core::error_code::AUTH
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Auth, info.SourceKind);
+        Assert.AreEqual(ErrorSourceKind.Auth, info.SourceKind);
     }
 
     [TestMethod]
@@ -104,11 +104,11 @@ public class MarketDataExceptionExtensionsTests
         var ex = await AssertEx.ThrowsAnyAsync(() =>
             client.Stock.Intraday.GetQuoteAsync("2330"));
 
-        var mde = ex as uniffi.marketdata_uniffi.MarketDataException;
+        var mde = ex as MarketDataException;
         Assert.IsNotNull(mde, $"expected a MarketDataException, got {ex.GetType()}");
 
         var info = mde!.GetInfo();
         Assert.AreEqual(2001, info.Code); // marketdata_core::error_code::CONNECTION
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Network, info.SourceKind);
+        Assert.AreEqual(ErrorSourceKind.Network, info.SourceKind);
     }
 }

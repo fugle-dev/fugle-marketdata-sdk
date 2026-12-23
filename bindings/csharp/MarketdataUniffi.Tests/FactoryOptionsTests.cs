@@ -47,7 +47,12 @@ public class FactoryOptionsTests
             var a = prop.GetValue(original);
             var b = prop.GetValue(clone);
             var name = $"{type.Name}.{prop.Name}";
-            if (IsNested(prop.PropertyType))
+            if (prop.PropertyType == typeof(byte[]))
+            {
+                Assert.AreNotSame(a, b, name + " must be a copy");
+                CollectionAssert.AreEqual((byte[])a!, (byte[])b!, name);
+            }
+            else if (IsNested(prop.PropertyType))
             {
                 Assert.IsNotNull(a, name);
                 Assert.IsNotNull(b, name);
@@ -78,6 +83,7 @@ public class FactoryOptionsTests
             else if (t == typeof(int)) value = 10 + n;
             else if (t == typeof(uint)) value = (uint)(10 + n);
             else if (t == typeof(ulong)) value = (ulong)(10 + n);
+            else if (t == typeof(byte[])) value = new[] { (byte)n };
             else if (t.IsEnum) value = Enum.GetValues(t).Cast<object>().Last();
             else if (t.IsClass) value = Filled(t);
             else throw new AssertFailedException($"Unhandled property type {t} of {type.Name}.{prop.Name}; teach Filled about it");
@@ -223,7 +229,7 @@ public class FactoryOptionsTests
     [TestMethod]
     public void Create_NoCredential_IsConfigError1004()
     {
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(
             () => FugleWebsocketClientFactory.Create(new WebSocketClientOptions()));
         Assert.AreEqual(1004, ex.GetInfo().Code);
     }

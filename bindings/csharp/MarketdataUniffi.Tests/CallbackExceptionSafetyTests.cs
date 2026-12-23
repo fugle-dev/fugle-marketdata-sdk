@@ -64,14 +64,14 @@ public class CallbackExceptionSafetyTests
         var listener = new RecordingListener { ThrowOn = nameof(RecordingListener.OnMessage) };
         var adapter = new WebSocketListenerAdapter(listener);
 
-        adapter.OnMessage(new uniffi.marketdata_uniffi.StreamMessage(
+        adapter.OnMessage(new StreamMessage(
             Raw: "{}", Event: "data", Channel: "trades", Symbol: "2330",
             Id: null, DataJson: null, ErrorCode: null, ErrorMessage: null));
 
         Assert.AreEqual(1, listener.Errors.Count);
         var error = listener.Errors[0];
         Assert.AreEqual(3004, error.Code);
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Client, error.SourceKind);
+        Assert.AreEqual(ErrorSourceKind.Client, error.SourceKind);
         StringAssert.Contains(error.Message, "OnMessage");
         StringAssert.Contains(error.Message, typeof(InvalidOperationException).FullName);
         StringAssert.Contains(error.Message, "boom");
@@ -87,7 +87,7 @@ public class CallbackExceptionSafetyTests
         var listener = new RecordingListener { ThrowOn = nameof(RecordingListener.OnMessage) };
         var adapter = new WebSocketListenerAdapter(listener);
 
-        adapter.OnMessage(new uniffi.marketdata_uniffi.StreamMessage(
+        adapter.OnMessage(new StreamMessage(
             Raw: "{}", Event: "data", Channel: null, Symbol: null,
             Id: null, DataJson: null, ErrorCode: null, ErrorMessage: null));
 
@@ -109,7 +109,7 @@ public class CallbackExceptionSafetyTests
         var adapter = new WebSocketListenerAdapter(listener);
 
         // Must not throw out of the adapter.
-        adapter.OnMessage(new uniffi.marketdata_uniffi.StreamMessage(
+        adapter.OnMessage(new StreamMessage(
             Raw: "{}", Event: "data", Channel: null, Symbol: null,
             Id: null, DataJson: null, ErrorCode: null, ErrorMessage: null));
 
@@ -124,9 +124,9 @@ public class CallbackExceptionSafetyTests
         var listener = new RecordingListener();
         var adapter = new WebSocketListenerAdapter(listener);
 
-        var sdkError = new uniffi.marketdata_uniffi.ErrorInfo(
+        var sdkError = new ErrorInfo(
             Code: 2001,
-            SourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Network,
+            SourceKind: ErrorSourceKind.Network,
             Message: "connection reset",
             Status: null,
             Body: null,
@@ -148,7 +148,7 @@ public class CallbackExceptionSafetyTests
         public int Connected { get; private set; }
         public int OnErrorCallCount { get; private set; }
         public uint? LastReconnectingAttempt { get; private set; }
-        public List<uniffi.marketdata_uniffi.ErrorInfo> Errors { get; } = new();
+        public List<ErrorInfo> Errors { get; } = new();
 
         private void MaybeThrow(string methodName)
         {
@@ -170,9 +170,9 @@ public class CallbackExceptionSafetyTests
 
         public void OnDisconnected(bool willReconnect) => MaybeThrow(nameof(OnDisconnected));
 
-        public void OnMessage(uniffi.marketdata_uniffi.StreamMessage message) => MaybeThrow(nameof(OnMessage));
+        public void OnMessage(StreamMessage message) => MaybeThrow(nameof(OnMessage));
 
-        public void OnError(uniffi.marketdata_uniffi.ErrorInfo error)
+        public void OnError(ErrorInfo error)
         {
             OnErrorCallCount++;
             if (ThrowOnError)

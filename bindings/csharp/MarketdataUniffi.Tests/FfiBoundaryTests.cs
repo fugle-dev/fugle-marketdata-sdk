@@ -3,6 +3,7 @@ using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Linq;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -139,7 +140,7 @@ public class FfiBoundaryTests
         SkipIfNativeLibraryUnavailable();
 
         // Empty API key is rejected by core with a managed exception, not a panic
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(() =>
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(() =>
             new FugleMarketData.RestClient(""));
         Assert.AreEqual(1004, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
     }
@@ -150,7 +151,7 @@ public class FfiBoundaryTests
         SkipIfNativeLibraryUnavailable();
 
         // Null is passed to core as "not provided"
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(() =>
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(() =>
             new FugleMarketData.RestClient((string)null!));
         Assert.AreEqual(1004, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
     }

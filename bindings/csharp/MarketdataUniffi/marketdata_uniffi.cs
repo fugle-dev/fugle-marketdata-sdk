@@ -12,9 +12,450 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using FugleMarketData;
 
-namespace uniffi.marketdata_uniffi;
+namespace FugleMarketData
+{
+/// <summary>
+/// The last disconnect of a client: who closed the connection and whether a
+/// reconnect follows. Read it with `WebSocketClient::last_disconnect()`
+/// (#293).
+/// </summary>
+/// <param name="Code">
+/// WebSocket close code, or none when the connection ended without one
+/// (transport error, EOF, heartbeat timeout, or a server Close frame
+/// without a code).
+/// </param>
+/// <param name="Reason">
+/// Close reason (may be empty).
+/// </param>
+/// <param name="Intent">
+/// Who closed the connection.
+/// </param>
+/// <param name="WillReconnect">
+/// The `will_reconnect` of the matching `on_disconnected`: true if a
+/// reconnect follows (unless `disconnect()` is called first), false if
+/// this connection is over.
+/// </param>
+public record DisconnectInfo(
+    /// <summary>
+    /// WebSocket close code, or none when the connection ended without one
+    /// (transport error, EOF, heartbeat timeout, or a server Close frame
+    /// without a code).
+    /// </summary>
+    ushort? Code,
+    /// <summary>
+    /// Close reason (may be empty).
+    /// </summary>
+    string Reason,
+    /// <summary>
+    /// Who closed the connection.
+    /// </summary>
+    DisconnectIntent Intent,
+    /// <summary>
+    /// The `will_reconnect` of the matching `on_disconnected`: true if a
+    /// reconnect follows (unless `disconnect()` is called first), false if
+    /// this connection is over.
+    /// </summary>
+    bool WillReconnect
+) { }
 
+/// <summary>
+/// The cross-language view of an error: the fields every binding exposes
+/// under the same names. Mirrors `marketdata_core::ErrorInfo`.
+/// </summary>
+/// <param name="Code">
+/// Numeric code from `marketdata_core::error_code`, stable across
+/// languages and releases.
+/// </param>
+/// <param name="SourceKind">
+/// Category of the failure.
+/// </param>
+/// <param name="Message">
+/// Human-readable message.
+/// </param>
+/// <param name="Status">
+/// HTTP status, when the error came from an HTTP response (REST, or the
+/// WebSocket upgrade).
+/// </param>
+/// <param name="Body">
+/// Raw HTTP response body (REST only).
+/// </param>
+/// <param name="RequestId">
+/// Server-assigned request id (`x-request-id`), when present.
+/// </param>
+/// <param name="Headers">
+/// HTTP response headers (REST only; empty otherwise).
+/// </param>
+public record ErrorInfo(
+    /// <summary>
+    /// Numeric code from `marketdata_core::error_code`, stable across
+    /// languages and releases.
+    /// </summary>
+    int Code,
+    /// <summary>
+    /// Category of the failure.
+    /// </summary>
+    ErrorSourceKind SourceKind,
+    /// <summary>
+    /// Human-readable message.
+    /// </summary>
+    string Message,
+    /// <summary>
+    /// HTTP status, when the error came from an HTTP response (REST, or the
+    /// WebSocket upgrade).
+    /// </summary>
+    ushort? Status,
+    /// <summary>
+    /// Raw HTTP response body (REST only).
+    /// </summary>
+    string? Body,
+    /// <summary>
+    /// Server-assigned request id (`x-request-id`), when present.
+    /// </summary>
+    string? RequestId,
+    /// <summary>
+    /// HTTP response headers (REST only; empty otherwise).
+    /// </summary>
+    Dictionary<string, string> Headers
+) { }
+
+/// <summary>
+/// An inbound streaming frame.
+///
+/// `raw` is the frame exactly as the server sent it — decode that when you
+/// want the payload. The other fields are the routing subset this SDK parses
+/// out so callbacks can dispatch without decoding the whole frame first; they
+/// are a convenience, not the source of truth.
+/// </summary>
+/// <param name="Raw">
+/// The frame verbatim, as received on the wire.
+/// </param>
+/// <param name="Event">
+/// Event type: "data", "subscribed", "error", "authenticated", "pong".
+/// </param>
+/// <param name="Channel">
+/// Channel name, for data events.
+/// </param>
+/// <param name="Symbol">
+/// Symbol, for data events.
+/// </param>
+/// <param name="Id">
+/// Subscription id, for subscribed events.
+/// </param>
+/// <param name="DataJson">
+/// The `data` member of the frame, still encoded as JSON.
+/// </param>
+/// <param name="ErrorCode">
+/// Server error code, for error events: `1000` credentials rejected,
+/// `1001` subscription limit exceeded, `1002` command before
+/// authentication, `1003` request validation failed, `1004` no auth
+/// request within 60 s, `1011` auth service unavailable. Absent when the
+/// server sent an error frame without a code.
+/// </param>
+/// <param name="ErrorMessage">
+/// Error message, for error events: the frame's `data.message`, or its
+/// top-level `message` when the server sent the code-less shape.
+/// </param>
+public record StreamMessage(
+    /// <summary>
+    /// The frame verbatim, as received on the wire.
+    /// </summary>
+    string Raw,
+    /// <summary>
+    /// Event type: "data", "subscribed", "error", "authenticated", "pong".
+    /// </summary>
+    string Event,
+    /// <summary>
+    /// Channel name, for data events.
+    /// </summary>
+    string? Channel,
+    /// <summary>
+    /// Symbol, for data events.
+    /// </summary>
+    string? Symbol,
+    /// <summary>
+    /// Subscription id, for subscribed events.
+    /// </summary>
+    string? Id,
+    /// <summary>
+    /// The `data` member of the frame, still encoded as JSON.
+    /// </summary>
+    string? DataJson,
+    /// <summary>
+    /// Server error code, for error events: `1000` credentials rejected,
+    /// `1001` subscription limit exceeded, `1002` command before
+    /// authentication, `1003` request validation failed, `1004` no auth
+    /// request within 60 s, `1011` auth service unavailable. Absent when the
+    /// server sent an error frame without a code.
+    /// </summary>
+    int? ErrorCode,
+    /// <summary>
+    /// Error message, for error events: the frame's `data.message`, or its
+    /// top-level `message` when the server sent the code-less shape.
+    /// </summary>
+    string? ErrorMessage
+) { }
+
+/// <summary>
+/// Who closed the connection, in a [`DisconnectInfo`] (#293).
+/// </summary>
+public enum DisconnectIntent : int
+{
+    /// <summary>
+    /// Your `disconnect()`.
+    /// </summary>
+    Client,
+
+    /// <summary>
+    /// The server's Close frame, whatever its code.
+    /// </summary>
+    Server,
+
+    /// <summary>
+    /// Transport error, EOF without a Close frame, or heartbeat timeout.
+    /// </summary>
+    Network,
+}
+
+/// <summary>
+/// Coarse-grained classification of the source of a [`MarketDataError`].
+///
+/// Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
+/// so a future variant this crate doesn't know about yet maps to `Client`
+/// (see the `From` impl below) rather than failing to compile.
+/// </summary>
+public enum ErrorSourceKind : int
+{
+    /// <summary>
+    /// Transport-level transient failure: connection reset, timeout,
+    /// heartbeat gap, server outage (5xx). Generally safe to retry with
+    /// backoff.
+    /// </summary>
+    Network,
+
+    /// <summary>
+    /// Protocol-level violation or unclassified WebSocket failure. Indicates
+    /// an SDK / version mismatch or a server-side bug; retry is unlikely to
+    /// help.
+    /// </summary>
+    Protocol,
+
+    /// <summary>
+    /// Authentication / authorization failure: bad credentials, 401/403,
+    /// expired token, TLS cert failure. Human intervention required.
+    /// </summary>
+    Auth,
+
+    /// <summary>
+    /// Server is rejecting requests because the caller is exceeding its
+    /// rate budget (HTTP 429).
+    /// </summary>
+    RateLimit,
+
+    /// <summary>
+    /// Caller-side problem: invalid input, configuration error, client
+    /// already closed, serialization failure, non-auth/non-throttle 4xx.
+    /// </summary>
+    Client,
+}
+
+/// <summary>
+/// Error type for UniFFI bindings
+///
+/// Maps to MarketDataError in the UDL file. Each variant becomes an exception
+/// in the target language with the error message preserved, plus an `info`
+/// field carrying the unified [`ErrorInfo`].
+///
+/// Note: This is a FLAT enum per UniFFI constraints - no nested error types.
+/// </summary>
+public class MarketDataException : System.Exception
+{
+    MarketDataException()
+        : base() { }
+
+    MarketDataException(String @Message)
+        : base(@Message) { }
+
+    // Each variant is a nested class
+
+    public class ConnectionException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public ConnectionException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class AuthException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public AuthException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class RateLimitException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public RateLimitException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class InvalidSymbol : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public InvalidSymbol(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class ParseException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public ParseException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class TimeoutException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public TimeoutException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class WebSocketException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public WebSocketException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class ClientClosed : MarketDataException
+    {
+        // Members
+        public ErrorInfo @info;
+
+        // Constructor
+        public ClientClosed(ErrorInfo @info)
+            : base("@info" + "=" + @info)
+        {
+            this.@info = @info;
+        }
+    }
+
+    public class ConfigException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public ConfigException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class ApiException : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public ApiException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+
+    public class Other : MarketDataException
+    {
+        // Members
+        public string @msg;
+        public ErrorInfo @info;
+
+        // Constructor
+        public Other(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+
+            this.@info = @info;
+        }
+    }
+}
+}
+
+namespace uniffi.marketdata_uniffi
+{
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
 // pointer to the underlying data.
@@ -219,7 +660,7 @@ struct UniffiRustCallStatus
 }
 
 // Base class for all uniffi exceptions
-public class UniffiException : System.Exception
+internal class UniffiException : System.Exception
 {
     public UniffiException()
         : base() { }
@@ -228,43 +669,43 @@ public class UniffiException : System.Exception
         : base(message) { }
 }
 
-public class UndeclaredErrorException : UniffiException
+internal class UndeclaredErrorException : UniffiException
 {
     public UndeclaredErrorException(string message)
         : base(message) { }
 }
 
-public class PanicException : UniffiException
+internal class PanicException : UniffiException
 {
     public PanicException(string message)
         : base(message) { }
 }
 
-public class AllocationException : UniffiException
+internal class AllocationException : UniffiException
 {
     public AllocationException(string message)
         : base(message) { }
 }
 
-public class InternalException : UniffiException
+internal class InternalException : UniffiException
 {
     public InternalException(string message)
         : base(message) { }
 }
 
-public class InvalidEnumException : InternalException
+internal class InvalidEnumException : InternalException
 {
     public InvalidEnumException(string message)
         : base(message) { }
 }
 
-public class UniffiContractVersionException : UniffiException
+internal class UniffiContractVersionException : UniffiException
 {
     public UniffiContractVersionException(string message)
         : base(message) { }
 }
 
-public class UniffiContractChecksumException : UniffiException
+internal class UniffiContractChecksumException : UniffiException
 {
     public UniffiContractChecksumException(string message)
         : base(message) { }
@@ -304,7 +745,7 @@ class _UniffiHelpers
         CallStatusErrorHandler<E> errorHandler,
         RustCallFunc<U> callback
     )
-        where E : UniffiException
+        where E : System.Exception
     {
         var status = new UniffiRustCallStatus();
         var return_value = callback(ref status);
@@ -341,7 +782,7 @@ class _UniffiHelpers
         CallStatusErrorHandler<E> errorHandler,
         RustCallAction callback
     )
-        where E : UniffiException
+        where E : System.Exception
     {
         _UniffiHelpers.RustCallWithError(
             errorHandler,
@@ -4046,7 +4487,7 @@ class FfiConverterByteArray : FfiConverterRustBuffer<byte[]>
 /// <summary>
 /// FutOpt market data client
 /// </summary>
-public interface IFutOptClient
+internal interface IFutOptClient
 {
     /// <summary>
     /// Access historical data endpoints
@@ -4062,7 +4503,7 @@ public interface IFutOptClient
 /// <summary>
 /// FutOpt market data client
 /// </summary>
-public class FutOptClient : IFutOptClient, IDisposable
+internal class FutOptClient : IFutOptClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -4246,7 +4687,7 @@ class FfiConverterTypeFutOptClient : FfiConverter<FutOptClient, IntPtr>
 ///
 /// Provides access to historical candles and daily data for futures and options.
 /// </summary>
-public interface IFutOptHistoricalClient
+internal interface IFutOptHistoricalClient
 {
     /// <summary>
     /// Get historical candles for a product such as "TXF" (sync/blocking)
@@ -4278,7 +4719,7 @@ public interface IFutOptHistoricalClient
 ///
 /// Provides access to historical candles and daily data for futures and options.
 /// </summary>
-public class FutOptHistoricalClient : IFutOptHistoricalClient, IDisposable
+internal class FutOptHistoricalClient : IFutOptHistoricalClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -4559,7 +5000,7 @@ class FfiConverterTypeFutOptHistoricalClient : FfiConverter<FutOptHistoricalClie
 /// <summary>
 /// FutOpt intraday endpoints
 /// </summary>
-public interface IFutOptIntradayClient
+internal interface IFutOptIntradayClient
 {
     /// <summary>
     /// Get candlestick data for a contract (sync/blocking)
@@ -4657,7 +5098,7 @@ public interface IFutOptIntradayClient
 /// <summary>
 /// FutOpt intraday endpoints
 /// </summary>
-public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
+internal class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -5258,7 +5699,7 @@ class FfiConverterTypeFutOptIntradayClient : FfiConverter<FutOptIntradayClient, 
 ///
 /// Wraps the core RestClient and provides Arc-wrapped sub-clients for FFI safety.
 /// </summary>
-public interface IRestClient
+internal interface IRestClient
 {
     /// <summary>
     /// The prefix every request from this client is built on, fully resolved —
@@ -5298,7 +5739,7 @@ public interface IRestClient
 ///
 /// Wraps the core RestClient and provides Arc-wrapped sub-clients for FFI safety.
 /// </summary>
-public class RestClient : IRestClient, IDisposable
+internal class RestClient : IRestClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -5528,7 +5969,7 @@ class FfiConverterTypeRestClient : FfiConverter<RestClient, IntPtr>
 /// <summary>
 /// Stock market data client
 /// </summary>
-public interface IStockClient
+internal interface IStockClient
 {
     /// <summary>
     /// The fully resolved request prefix for this product client.
@@ -5570,7 +6011,7 @@ public interface IStockClient
 /// <summary>
 /// Stock market data client
 /// </summary>
-public class StockClient : IStockClient, IDisposable
+internal class StockClient : IStockClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -5847,7 +6288,7 @@ class FfiConverterTypeStockClient : FfiConverter<StockClient, IntPtr>
 /// One record serves all three; `capital-changes` has no `exchange`, so
 /// setting it there is 1005 `INVALID_PARAMETER`.
 /// </summary>
-public interface IStockCorporateActionsClient
+internal interface IStockCorporateActionsClient
 {
     /// <summary>
     /// Get capital structure changes (sync/blocking)
@@ -5893,7 +6334,7 @@ public interface IStockCorporateActionsClient
 /// One record serves all three; `capital-changes` has no `exchange`, so
 /// setting it there is 1005 `INVALID_PARAMETER`.
 /// </summary>
-public class StockCorporateActionsClient : IStockCorporateActionsClient, IDisposable
+internal class StockCorporateActionsClient : IStockCorporateActionsClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -6227,7 +6668,7 @@ class FfiConverterTypeStockCorporateActionsClient
 /// <summary>
 /// Stock historical endpoints
 /// </summary>
-public interface IStockHistoricalClient
+internal interface IStockHistoricalClient
 {
     /// <summary>
     /// Get historical candles for a symbol (sync/blocking)
@@ -6259,7 +6700,7 @@ public interface IStockHistoricalClient
 /// <summary>
 /// Stock historical endpoints
 /// </summary>
-public class StockHistoricalClient : IStockHistoricalClient, IDisposable
+internal class StockHistoricalClient : IStockHistoricalClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -6544,7 +6985,7 @@ class FfiConverterTypeStockHistoricalClient : FfiConverter<StockHistoricalClient
 /// - Async methods are preferred for best performance (non-blocking)
 /// - Sync methods block the calling thread (simpler API for scripting)
 /// </summary>
-public interface IStockIntradayClient
+internal interface IStockIntradayClient
 {
     /// <summary>
     /// Get candlestick data for a symbol (sync/blocking)
@@ -6632,7 +7073,7 @@ public interface IStockIntradayClient
 /// - Async methods are preferred for best performance (non-blocking)
 /// - Sync methods block the calling thread (simpler API for scripting)
 /// </summary>
-public class StockIntradayClient : IStockIntradayClient, IDisposable
+internal class StockIntradayClient : IStockIntradayClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -7166,7 +7607,7 @@ class FfiConverterTypeStockIntradayClient : FfiConverter<StockIntradayClient, In
 /// <summary>
 /// Stock ownership endpoints client
 /// </summary>
-public interface IStockOwnershipClient
+internal interface IStockOwnershipClient
 {
     /// <summary>
     /// Get monthly holdings and pledges disclosed by directors and supervisors (sync/blocking)
@@ -7220,7 +7661,7 @@ public interface IStockOwnershipClient
 /// <summary>
 /// Stock ownership endpoints client
 /// </summary>
-public class StockOwnershipClient : IStockOwnershipClient, IDisposable
+internal class StockOwnershipClient : IStockOwnershipClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -7628,7 +8069,7 @@ class FfiConverterTypeStockOwnershipClient : FfiConverter<StockOwnershipClient, 
 /// Provides access to quotes, movers (gainers/losers), and most active stocks
 /// across entire markets.
 /// </summary>
-public interface IStockSnapshotClient
+internal interface IStockSnapshotClient
 {
     /// <summary>
     /// Get most actively traded stocks (sync/blocking)
@@ -7690,7 +8131,7 @@ public interface IStockSnapshotClient
 /// Provides access to quotes, movers (gainers/losers), and most active stocks
 /// across entire markets.
 /// </summary>
-public class StockSnapshotClient : IStockSnapshotClient, IDisposable
+internal class StockSnapshotClient : IStockSnapshotClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -8060,7 +8501,7 @@ class FfiConverterTypeStockSnapshotClient : FfiConverter<StockSnapshotClient, In
 /// The periods are required by the server and so are positional; the date
 /// range is the record.
 /// </summary>
-public interface IStockTechnicalClient
+internal interface IStockTechnicalClient
 {
     /// <summary>
     /// Get Bollinger Bands (sync/blocking)
@@ -8154,7 +8595,7 @@ public interface IStockTechnicalClient
 /// The periods are required by the server and so are positional; the date
 /// range is the record.
 /// </summary>
-public class StockTechnicalClient : IStockTechnicalClient, IDisposable
+internal class StockTechnicalClient : IStockTechnicalClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -8664,7 +9105,7 @@ class FfiConverterTypeStockTechnicalClient : FfiConverter<StockTechnicalClient, 
 /// Wraps the core WebSocketClient and forwards messages to the provided
 /// WebSocketListener implementation via a background task.
 /// </summary>
-public interface IWebSocketClient
+internal interface IWebSocketClient
 {
     /// <summary>
     /// Connect to the WebSocket server and authenticate.
@@ -8834,7 +9275,7 @@ public interface IWebSocketClient
 /// Wraps the core WebSocketClient and forwards messages to the provided
 /// WebSocketListener implementation via a background task.
 /// </summary>
-public class WebSocketClient : IWebSocketClient, IDisposable
+internal class WebSocketClient : IWebSocketClient, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -9733,7 +10174,7 @@ class FfiConverterTypeWebSocketClient : FfiConverter<WebSocketClient, IntPtr>
 /// }
 /// ```
 /// </summary>
-public interface WebSocketListener
+internal interface WebSocketListener
 {
     /// <summary>
     /// Called when the transport is established, before the server has
@@ -9858,7 +10299,7 @@ public interface WebSocketListener
 /// }
 /// ```
 /// </summary>
-public class WebSocketListenerImpl : WebSocketListener, IDisposable
+internal class WebSocketListenerImpl : WebSocketListener, IDisposable
 {
     protected IntPtr pointer;
     private int _wasDestroyed = 0;
@@ -10542,7 +10983,7 @@ class FfiConverterTypeWebSocketListener : FfiConverter<WebSocketListener, IntPtr
 /// `true` asks for the after-hours session (`session=afterhours`);
 /// unset or `false` is the regular session.
 /// </param>
-public record AfterHoursParams(
+internal record AfterHoursParams(
     /// <summary>
     /// `true` asks for the after-hours session (`session=afterhours`);
     /// unset or `false` is the regular session.
@@ -10586,7 +11027,7 @@ class FfiConverterTypeAfterHoursParams : FfiConverterRustBuffer<AfterHoursParams
 /// first `connect()` and to every reconnect; elapsing it fails the
 /// attempt with a `TimeoutError` (3001). The server itself allows 60 s.
 /// </param>
-public record ConnectionConfigRecord(
+internal record ConnectionConfigRecord(
     /// <summary>
     /// How long the auth handshake may take once the WebSocket is open, in
     /// milliseconds: from the auth frame being sent until the server's
@@ -10636,7 +11077,7 @@ class FfiConverterTypeConnectionConfigRecord : FfiConverterRustBuffer<Connection
 /// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
-public record CorporateActionsParams(
+internal record CorporateActionsParams(
     /// <summary>
     /// `YYYY-MM-DD`.
     /// </summary>
@@ -10707,7 +11148,7 @@ class FfiConverterTypeCorporateActionsParams : FfiConverterRustBuffer<CorporateA
 /// <param name="SdkToken">
 /// Fugle SDK token, sent as `sdkToken`
 /// </param>
-public record CredentialsRecord(
+internal record CredentialsRecord(
     /// <summary>
     /// Fugle API key, sent as `apikey`
     /// </summary>
@@ -10752,50 +11193,6 @@ class FfiConverterTypeCredentialsRecord : FfiConverterRustBuffer<CredentialsReco
     }
 }
 
-/// <summary>
-/// The last disconnect of a client: who closed the connection and whether a
-/// reconnect follows. Read it with `WebSocketClient::last_disconnect()`
-/// (#293).
-/// </summary>
-/// <param name="Code">
-/// WebSocket close code, or none when the connection ended without one
-/// (transport error, EOF, heartbeat timeout, or a server Close frame
-/// without a code).
-/// </param>
-/// <param name="Reason">
-/// Close reason (may be empty).
-/// </param>
-/// <param name="Intent">
-/// Who closed the connection.
-/// </param>
-/// <param name="WillReconnect">
-/// The `will_reconnect` of the matching `on_disconnected`: true if a
-/// reconnect follows (unless `disconnect()` is called first), false if
-/// this connection is over.
-/// </param>
-public record DisconnectInfo(
-    /// <summary>
-    /// WebSocket close code, or none when the connection ended without one
-    /// (transport error, EOF, heartbeat timeout, or a server Close frame
-    /// without a code).
-    /// </summary>
-    ushort? Code,
-    /// <summary>
-    /// Close reason (may be empty).
-    /// </summary>
-    string Reason,
-    /// <summary>
-    /// Who closed the connection.
-    /// </summary>
-    DisconnectIntent Intent,
-    /// <summary>
-    /// The `will_reconnect` of the matching `on_disconnected`: true if a
-    /// reconnect follows (unless `disconnect()` is called first), false if
-    /// this connection is over.
-    /// </summary>
-    bool WillReconnect
-) { }
-
 class FfiConverterTypeDisconnectInfo : FfiConverterRustBuffer<DisconnectInfo>
 {
     public static FfiConverterTypeDisconnectInfo INSTANCE = new FfiConverterTypeDisconnectInfo();
@@ -10827,66 +11224,6 @@ class FfiConverterTypeDisconnectInfo : FfiConverterRustBuffer<DisconnectInfo>
         FfiConverterBoolean.INSTANCE.Write(value.WillReconnect, stream);
     }
 }
-
-/// <summary>
-/// The cross-language view of an error: the fields every binding exposes
-/// under the same names. Mirrors `marketdata_core::ErrorInfo`.
-/// </summary>
-/// <param name="Code">
-/// Numeric code from `marketdata_core::error_code`, stable across
-/// languages and releases.
-/// </param>
-/// <param name="SourceKind">
-/// Category of the failure.
-/// </param>
-/// <param name="Message">
-/// Human-readable message.
-/// </param>
-/// <param name="Status">
-/// HTTP status, when the error came from an HTTP response (REST, or the
-/// WebSocket upgrade).
-/// </param>
-/// <param name="Body">
-/// Raw HTTP response body (REST only).
-/// </param>
-/// <param name="RequestId">
-/// Server-assigned request id (`x-request-id`), when present.
-/// </param>
-/// <param name="Headers">
-/// HTTP response headers (REST only; empty otherwise).
-/// </param>
-public record ErrorInfo(
-    /// <summary>
-    /// Numeric code from `marketdata_core::error_code`, stable across
-    /// languages and releases.
-    /// </summary>
-    int Code,
-    /// <summary>
-    /// Category of the failure.
-    /// </summary>
-    ErrorSourceKind SourceKind,
-    /// <summary>
-    /// Human-readable message.
-    /// </summary>
-    string Message,
-    /// <summary>
-    /// HTTP status, when the error came from an HTTP response (REST, or the
-    /// WebSocket upgrade).
-    /// </summary>
-    ushort? Status,
-    /// <summary>
-    /// Raw HTTP response body (REST only).
-    /// </summary>
-    string? Body,
-    /// <summary>
-    /// Server-assigned request id (`x-request-id`), when present.
-    /// </summary>
-    string? RequestId,
-    /// <summary>
-    /// HTTP response headers (REST only; empty otherwise).
-    /// </summary>
-    Dictionary<string, string> Headers
-) { }
 
 class FfiConverterTypeErrorInfo : FfiConverterRustBuffer<ErrorInfo>
 {
@@ -10938,7 +11275,7 @@ class FfiConverterTypeErrorInfo : FfiConverterRustBuffer<ErrorInfo>
 /// <param name="Timeframe">
 /// `1`, `5`, `10`, `15`, `30` or `60` minutes.
 /// </param>
-public record FutOptCandlesParams(
+internal record FutOptCandlesParams(
     /// <summary>
     /// `true` asks for the after-hours session (`session=afterhours`).
     /// </summary>
@@ -10990,7 +11327,7 @@ class FfiConverterTypeFutOptCandlesParams : FfiConverterRustBuffer<FutOptCandles
 /// spread `YYYYMM/YYYYMM`, or (futures only) `1!` / `2!` / `3!`. Unset
 /// returns every contract month.
 /// </param>
-public record FutOptDailyParams(
+internal record FutOptDailyParams(
     /// <summary>
     /// `YYYY-MM-DD`.
     /// </summary>
@@ -11071,7 +11408,7 @@ class FfiConverterTypeFutOptDailyParams : FfiConverterRustBuffer<FutOptDailyPara
 /// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=afterhours`).
 /// </param>
-public record FutOptHistoricalCandlesParams(
+internal record FutOptHistoricalCandlesParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
@@ -11176,7 +11513,7 @@ class FfiConverterTypeFutOptHistoricalCandlesParams
 /// <param name="Status">
 /// `N` (normal) or `U` (unlisted).
 /// </param>
-public record FutOptProductsParams(
+internal record FutOptProductsParams(
     /// <summary>
     /// `TAIFEX`.
     /// </summary>
@@ -11245,7 +11582,7 @@ class FfiConverterTypeFutOptProductsParams : FfiConverterRustBuffer<FutOptProduc
 /// <param name="ContractType">
 /// `I`, `R`, `B`, `C`, `S` or `E`.
 /// </param>
-public record FutOptTickersParams(
+internal record FutOptTickersParams(
     /// <summary>
     /// `TAIFEX`.
     /// </summary>
@@ -11308,7 +11645,7 @@ class FfiConverterTypeFutOptTickersParams : FfiConverterRustBuffer<FutOptTickers
 /// <param name="AfterHours">
 /// `true` asks for the after-hours session (`session=afterhours`).
 /// </param>
-public record FutOptTradesParams(
+internal record FutOptTradesParams(
     /// <summary>
     /// `true` asks for the after-hours session (`session=afterhours`).
     /// </summary>
@@ -11388,7 +11725,7 @@ class FfiConverterTypeFutOptTradesParams : FfiConverterRustBuffer<FutOptTradesPa
 /// of a C# syntax limitation. Use named parameters for compatibility with
 /// future ordering changes.
 /// </remarks>
-public record HealthCheckConfigRecord(
+internal record HealthCheckConfigRecord(
     /// <summary>
     /// Maximum allowed gap between inbound frames before declaring the
     /// connection dead, in milliseconds. Default 35000; floor 5000.
@@ -11473,7 +11810,7 @@ class FfiConverterTypeHealthCheckConfigRecord : FfiConverterRustBuffer<HealthChe
 /// (0: no limit). Bindings validate their own setting and pass 0 only
 /// when it is unset.
 /// </param>
-public record MessageQueueConfigRecord(
+internal record MessageQueueConfigRecord(
     /// <summary>
     /// What happens while `buffer` messages are unread
     /// </summary>
@@ -11546,7 +11883,7 @@ class FfiConverterTypeMessageQueueConfigRecord : FfiConverterRustBuffer<MessageQ
 /// <param name="Eq">
 /// Change equal to.
 /// </param>
-public record MoversParams(
+internal record MoversParams(
     /// <summary>
     /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     /// </summary>
@@ -11617,7 +11954,7 @@ class FfiConverterTypeMoversParams : FfiConverterRustBuffer<MoversParams>
 /// <param name="OddLot">
 /// `true` asks for the intraday odd-lot session (`type=oddlot`).
 /// </param>
-public record OddLotParams(
+internal record OddLotParams(
     /// <summary>
     /// `true` asks for the intraday odd-lot session (`type=oddlot`).
     /// </summary>
@@ -11656,7 +11993,7 @@ class FfiConverterTypeOddLotParams : FfiConverterRustBuffer<OddLotParams>
 /// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
-public record OwnershipParams(
+internal record OwnershipParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
@@ -11726,7 +12063,7 @@ class FfiConverterTypeOwnershipParams : FfiConverterRustBuffer<OwnershipParams>
 /// of a C# syntax limitation. Use named parameters for compatibility with
 /// future ordering changes.
 /// </remarks>
-public record ReconnectConfigRecord(
+internal record ReconnectConfigRecord(
     /// <summary>
     /// Maximum reconnection attempts; 0 means unlimited (the default)
     /// </summary>
@@ -11785,7 +12122,7 @@ class FfiConverterTypeReconnectConfigRecord : FfiConverterRustBuffer<ReconnectCo
 /// <param name="TypeFilter">
 /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
 /// </param>
-public record SnapshotParams(
+internal record SnapshotParams(
     /// <summary>
     /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
     /// </summary>
@@ -11825,7 +12162,7 @@ class FfiConverterTypeSnapshotParams : FfiConverterRustBuffer<SnapshotParams>
 /// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
-public record StockCandlesParams(
+internal record StockCandlesParams(
     /// <summary>
     /// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
     /// default.
@@ -11892,7 +12229,7 @@ class FfiConverterTypeStockCandlesParams : FfiConverterRustBuffer<StockCandlesPa
 /// <param name="Adjusted">
 /// Adjusted prices.
 /// </param>
-public record StockHistoricalCandlesParams(
+internal record StockHistoricalCandlesParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
@@ -11971,7 +12308,7 @@ class FfiConverterTypeStockHistoricalCandlesParams
 /// <param name="Industry">
 /// Industry code.
 /// </param>
-public record StockTickersParams(
+internal record StockTickersParams(
     /// <summary>
     /// `TWSE` or `TPEx`.
     /// </summary>
@@ -12041,7 +12378,7 @@ class FfiConverterTypeStockTickersParams : FfiConverterRustBuffer<StockTickersPa
 /// <param name="Sort">
 /// `asc` or `desc`.
 /// </param>
-public record StockTradesParams(
+internal record StockTradesParams(
     /// <summary>
     /// `true` asks for the intraday odd-lot session (`type=oddlot`).
     /// </summary>
@@ -12090,83 +12427,6 @@ class FfiConverterTypeStockTradesParams : FfiConverterRustBuffer<StockTradesPara
         FfiConverterOptionalBoolean.INSTANCE.Write(value.IsTrial, stream);
     }
 }
-
-/// <summary>
-/// An inbound streaming frame.
-///
-/// `raw` is the frame exactly as the server sent it — decode that when you
-/// want the payload. The other fields are the routing subset this SDK parses
-/// out so callbacks can dispatch without decoding the whole frame first; they
-/// are a convenience, not the source of truth.
-/// </summary>
-/// <param name="Raw">
-/// The frame verbatim, as received on the wire.
-/// </param>
-/// <param name="Event">
-/// Event type: "data", "subscribed", "error", "authenticated", "pong".
-/// </param>
-/// <param name="Channel">
-/// Channel name, for data events.
-/// </param>
-/// <param name="Symbol">
-/// Symbol, for data events.
-/// </param>
-/// <param name="Id">
-/// Subscription id, for subscribed events.
-/// </param>
-/// <param name="DataJson">
-/// The `data` member of the frame, still encoded as JSON.
-/// </param>
-/// <param name="ErrorCode">
-/// Server error code, for error events: `1000` credentials rejected,
-/// `1001` subscription limit exceeded, `1002` command before
-/// authentication, `1003` request validation failed, `1004` no auth
-/// request within 60 s, `1011` auth service unavailable. Absent when the
-/// server sent an error frame without a code.
-/// </param>
-/// <param name="ErrorMessage">
-/// Error message, for error events: the frame's `data.message`, or its
-/// top-level `message` when the server sent the code-less shape.
-/// </param>
-public record StreamMessage(
-    /// <summary>
-    /// The frame verbatim, as received on the wire.
-    /// </summary>
-    string Raw,
-    /// <summary>
-    /// Event type: "data", "subscribed", "error", "authenticated", "pong".
-    /// </summary>
-    string Event,
-    /// <summary>
-    /// Channel name, for data events.
-    /// </summary>
-    string? Channel,
-    /// <summary>
-    /// Symbol, for data events.
-    /// </summary>
-    string? Symbol,
-    /// <summary>
-    /// Subscription id, for subscribed events.
-    /// </summary>
-    string? Id,
-    /// <summary>
-    /// The `data` member of the frame, still encoded as JSON.
-    /// </summary>
-    string? DataJson,
-    /// <summary>
-    /// Server error code, for error events: `1000` credentials rejected,
-    /// `1001` subscription limit exceeded, `1002` command before
-    /// authentication, `1003` request validation failed, `1004` no auth
-    /// request within 60 s, `1011` auth service unavailable. Absent when the
-    /// server sent an error frame without a code.
-    /// </summary>
-    int? ErrorCode,
-    /// <summary>
-    /// Error message, for error events: the frame's `data.message`, or its
-    /// top-level `message` when the server sent the code-less shape.
-    /// </summary>
-    string? ErrorMessage
-) { }
 
 class FfiConverterTypeStreamMessage : FfiConverterRustBuffer<StreamMessage>
 {
@@ -12228,7 +12488,7 @@ class FfiConverterTypeStreamMessage : FfiConverterRustBuffer<StreamMessage>
 /// v1.1 adds trial-matching (試撮) frames on trades / books — check the
 /// frame's `isTrial` before acting on a price.
 /// </param>
-public record StreamingVersionRecord(
+internal record StreamingVersionRecord(
     /// <summary>
     /// Stock streaming version. Only "v1.0" is served. None means latest.
     /// </summary>
@@ -12283,7 +12543,7 @@ class FfiConverterTypeStreamingVersionRecord : FfiConverterRustBuffer<StreamingV
 /// <param name="IntradayOddLot">
 /// Stock only: `true` subscribes to the intraday odd-lot session.
 /// </param>
-public record SubscribeOptions(
+internal record SubscribeOptions(
     /// <summary>
     /// FutOpt only: `true` subscribes to the after-hours session.
     /// </summary>
@@ -12334,7 +12594,7 @@ class FfiConverterTypeSubscribeOptions : FfiConverterRustBuffer<SubscribeOptions
 /// <param name="Timeframe">
 /// `D`, `W`, `M`, or `1`, `5`, `10`, `15`, `30`, `60` minutes.
 /// </param>
-public record TechnicalParams(
+internal record TechnicalParams(
     /// <summary>
     /// Start date, `YYYY-MM-DD`.
     /// </summary>
@@ -12396,7 +12656,7 @@ class FfiConverterTypeTechnicalParams : FfiConverterRustBuffer<TechnicalParams>
 /// Equivalent to `curl -k` / `wscat --no-check`. Do not use in
 /// production.
 /// </param>
-public record TlsConfigRecord(
+internal record TlsConfigRecord(
     /// <summary>
     /// PEM-encoded additional root CA bytes. Appended to the OS trust
     /// store; chains signed by either this CA or any OS-trusted root
@@ -12440,7 +12700,7 @@ class FfiConverterTypeTlsConfigRecord : FfiConverterRustBuffer<TlsConfigRecord>
 /// <summary>
 /// Which credential [`validate_credentials`] accepted.
 /// </summary>
-public enum CredentialKind : int
+internal enum CredentialKind : int
 {
     /// <summary>
     /// `api_key` was the credential provided.
@@ -12491,27 +12751,6 @@ class FfiConverterTypeCredentialKind : FfiConverterRustBuffer<CredentialKind>
     }
 }
 
-/// <summary>
-/// Who closed the connection, in a [`DisconnectInfo`] (#293).
-/// </summary>
-public enum DisconnectIntent : int
-{
-    /// <summary>
-    /// Your `disconnect()`.
-    /// </summary>
-    Client,
-
-    /// <summary>
-    /// The server's Close frame, whatever its code.
-    /// </summary>
-    Server,
-
-    /// <summary>
-    /// Transport error, EOF without a Close frame, or heartbeat timeout.
-    /// </summary>
-    Network,
-}
-
 class FfiConverterTypeDisconnectIntent : FfiConverterRustBuffer<DisconnectIntent>
 {
     public static FfiConverterTypeDisconnectIntent INSTANCE =
@@ -12546,48 +12785,6 @@ class FfiConverterTypeDisconnectIntent : FfiConverterRustBuffer<DisconnectIntent
     }
 }
 
-/// <summary>
-/// Coarse-grained classification of the source of a [`MarketDataError`].
-///
-/// Mirrors `marketdata_core::ErrorKind`. That core enum is `#[non_exhaustive]`
-/// so a future variant this crate doesn't know about yet maps to `Client`
-/// (see the `From` impl below) rather than failing to compile.
-/// </summary>
-public enum ErrorSourceKind : int
-{
-    /// <summary>
-    /// Transport-level transient failure: connection reset, timeout,
-    /// heartbeat gap, server outage (5xx). Generally safe to retry with
-    /// backoff.
-    /// </summary>
-    Network,
-
-    /// <summary>
-    /// Protocol-level violation or unclassified WebSocket failure. Indicates
-    /// an SDK / version mismatch or a server-side bug; retry is unlikely to
-    /// help.
-    /// </summary>
-    Protocol,
-
-    /// <summary>
-    /// Authentication / authorization failure: bad credentials, 401/403,
-    /// expired token, TLS cert failure. Human intervention required.
-    /// </summary>
-    Auth,
-
-    /// <summary>
-    /// Server is rejecting requests because the caller is exceeding its
-    /// rate budget (HTTP 429).
-    /// </summary>
-    RateLimit,
-
-    /// <summary>
-    /// Caller-side problem: invalid input, configuration error, client
-    /// already closed, serialization failure, non-auth/non-throttle 4xx.
-    /// </summary>
-    Client,
-}
-
 class FfiConverterTypeErrorSourceKind : FfiConverterRustBuffer<ErrorSourceKind>
 {
     public static FfiConverterTypeErrorSourceKind INSTANCE = new FfiConverterTypeErrorSourceKind();
@@ -12618,199 +12815,6 @@ class FfiConverterTypeErrorSourceKind : FfiConverterRustBuffer<ErrorSourceKind>
     public override void Write(ErrorSourceKind value, BigEndianStream stream)
     {
         stream.WriteInt((int)value + 1);
-    }
-}
-
-/// <summary>
-/// Error type for UniFFI bindings
-///
-/// Maps to MarketDataError in the UDL file. Each variant becomes an exception
-/// in the target language with the error message preserved, plus an `info`
-/// field carrying the unified [`ErrorInfo`].
-///
-/// Note: This is a FLAT enum per UniFFI constraints - no nested error types.
-/// </summary>
-public class MarketDataException : UniffiException
-{
-    MarketDataException()
-        : base() { }
-
-    MarketDataException(String @Message)
-        : base(@Message) { }
-
-    // Each variant is a nested class
-
-    public class ConnectionException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public ConnectionException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class AuthException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public AuthException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class RateLimitException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public RateLimitException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class InvalidSymbol : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public InvalidSymbol(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class ParseException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public ParseException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class TimeoutException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public TimeoutException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class WebSocketException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public WebSocketException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class ClientClosed : MarketDataException
-    {
-        // Members
-        public ErrorInfo @info;
-
-        // Constructor
-        public ClientClosed(ErrorInfo @info)
-            : base("@info" + "=" + @info)
-        {
-            this.@info = @info;
-        }
-    }
-
-    public class ConfigException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public ConfigException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class ApiException : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public ApiException(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
-    }
-
-    public class Other : MarketDataException
-    {
-        // Members
-        public string @msg;
-        public ErrorInfo @info;
-
-        // Constructor
-        public Other(string @msg, ErrorInfo @info)
-            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
-        {
-            this.@msg = @msg;
-
-            this.@info = @info;
-        }
     }
 }
 
@@ -13028,7 +13032,7 @@ class FfiConverterTypeMarketDataError
 /// What the client does with an inbound message while its queue already
 /// holds `buffer` unread messages.
 /// </summary>
-public enum MessageOverflowRecord : int
+internal enum MessageOverflowRecord : int
 {
     /// <summary>
     /// Drop new messages and report them through `on_messages_dropped`.
@@ -13085,7 +13089,7 @@ class FfiConverterTypeMessageOverflowRecord : FfiConverterRustBuffer<MessageOver
 /// <summary>
 /// Endpoint type for WebSocket connection
 /// </summary>
-public enum WebSocketEndpoint : int
+internal enum WebSocketEndpoint : int
 {
     /// <summary>
     /// Stock market data endpoint
@@ -14728,7 +14732,7 @@ internal static class _UniFFIAsync
         Func<F, T> liftFunc,
         CallStatusErrorHandler<E> errorHandler
     )
-        where E : UniffiException
+        where E : System.Exception
     {
         try
         {
@@ -14752,7 +14756,7 @@ internal static class _UniFFIAsync
         Action<IntPtr> freeFunc,
         CallStatusErrorHandler<E> errorHandler
     )
-        where E : UniffiException
+        where E : System.Exception
     {
         try
         {
@@ -14769,7 +14773,7 @@ internal static class _UniFFIAsync
     }
 }
 #pragma warning restore 8625
-public static class MarketdataUniffiMethods
+internal static class MarketdataUniffiMethods
 {
     /// <summary>
     /// Create a REST client with API key authentication
@@ -15037,4 +15041,5 @@ public static class MarketdataUniffiMethods
             )
         );
     }
+}
 }

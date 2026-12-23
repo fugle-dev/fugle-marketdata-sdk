@@ -214,6 +214,22 @@ namespace FugleMarketData
         public ulong? AuthTimeoutMs { get; set; }
 
         /// <summary>
+        /// An extra root CA to trust, as the bytes of a PEM file (optional),
+        /// for a server whose certificate a private CA issued. The operating
+        /// system's trust store still applies. A malformed certificate is
+        /// error code 1004, thrown when connecting.
+        /// </summary>
+        public byte[]? TlsRootCertPem { get; set; }
+
+        /// <summary>
+        /// Turn off ALL TLS verification: chain, host name and expiry
+        /// (default: false). For development and testing only: anyone on the
+        /// network path can then read and change the traffic, your credential
+        /// included. Prefer <see cref="TlsRootCertPem"/>, which this ignores.
+        /// </summary>
+        public bool TlsAcceptInvalidCerts { get; set; }
+
+        /// <summary>
         /// Deep copy, nested options included. Keep in step with the
         /// properties above; a reflection test fails when one is missed.
         /// </summary>
@@ -231,6 +247,8 @@ namespace FugleMarketData
             MessageMaxAgeMs = MessageMaxAgeMs,
             Versions = Versions?.Clone(),
             AuthTimeoutMs = AuthTimeoutMs,
+            TlsRootCertPem = (byte[]?)TlsRootCertPem?.Clone(),
+            TlsAcceptInvalidCerts = TlsAcceptInvalidCerts,
         };
     }
 }

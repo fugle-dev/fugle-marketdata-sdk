@@ -447,8 +447,6 @@ jobs:
           using FugleMarketData;
           using FugleMarketData.WebsocketClient;
           using FugleMarketData.WebsocketModels;
-          using uniffi.marketdata_uniffi;
-          using RestClient = FugleMarketData.RestClient;
 
           // REST: a real FFI call whose error is lifted back (nothing listens on port 9).
           using var rest = new RestClient(new RestClientOptions { ApiKey = "x", BaseUrl = "http://127.0.0.1:9" });

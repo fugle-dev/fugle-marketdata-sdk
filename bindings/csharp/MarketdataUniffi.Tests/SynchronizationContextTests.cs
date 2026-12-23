@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -93,8 +94,8 @@ public class SynchronizationContextTests
         public void OnAuthenticated(string? dataJson) { }
         public void OnUnauthenticated(string? dataJson) { }
         public void OnDisconnected(bool willReconnect) { }
-        public void OnMessage(uniffi.marketdata_uniffi.StreamMessage message) { }
-        public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) { }
+        public void OnMessage(StreamMessage message) { }
+        public void OnError(ErrorInfo error) { }
         public void OnReconnecting(uint attempt) { }
         public void OnReconnectFailed(uint attempts) { }
         public void OnMessagesDropped(ulong count) { }

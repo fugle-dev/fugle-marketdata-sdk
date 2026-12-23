@@ -6,6 +6,7 @@ using FugleMarketData.QueryModels;
 using FugleMarketData.QueryModels.FuOpt;
 using FugleMarketData.QueryModels.Stock.CorporateActions;
 using FugleMarketData.QueryModels.Stock.Intraday;
+using FugleMarketData;
 using FuOptIntraday = FugleMarketData.QueryModels.FuOpt.Intraday;
 
 namespace MarketdataUniffi.Tests;
@@ -112,7 +113,7 @@ public class QueryParamsTests
         using var server = new LoopbackServer("{}");
         using var client = server.NewClient();
 
-        var ex = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.ApiException>(
+        var ex = await Assert.ThrowsExceptionAsync<MarketDataException.ApiException>(
             () => client.Stock.CorporateActions.GetCapitalChangesAsync(
                 new CorporateActionsRequest { Exchange = "TWSE" }));
 

@@ -57,7 +57,7 @@ namespace FugleMarketData.WebsocketClient
         /// <param name="sdkToken">SDK token, sent as <c>sdkToken</c> in the auth frame</param>
         /// <param name="versions">Streaming version per endpoint; null lets the server pick the latest</param>
         /// <param name="baseUrl">Custom base URL; null uses the default Fugle MarketData WebSocket URL</param>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if sdkToken is null, empty or whitespace</exception>
+        /// <exception cref="MarketDataException">Code 1004 if sdkToken is null, empty or whitespace</exception>
         public static FugleWebsocketClientFactory Create(string sdkToken, WebsocketVersionOptions? versions = null, string? baseUrl = null)
         {
             uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(null, null, sdkToken);
@@ -70,7 +70,7 @@ namespace FugleMarketData.WebsocketClient
         /// <param name="apiKey">Fugle API key</param>
         /// <param name="versions">Streaming version per endpoint; null lets the server pick the latest</param>
         /// <param name="baseUrl">Custom base URL; null uses the default Fugle MarketData WebSocket URL</param>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
+        /// <exception cref="MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
         public static FugleWebsocketClientFactory CreateWithApiKey(string apiKey, WebsocketVersionOptions? versions = null, string? baseUrl = null)
         {
             uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(apiKey, null, null);
@@ -99,7 +99,7 @@ namespace FugleMarketData.WebsocketClient
         /// </remarks>
         /// <param name="options">Full client options, copied at this call</param>
         /// <exception cref="ArgumentNullException">If options is null</exception>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given</exception>
+        /// <exception cref="MarketDataException">Code 1004 unless exactly one non-empty credential is given</exception>
         /// <exception cref="ArgumentOutOfRangeException">If MessageBuffer, MessageMaxAgeMs or AuthTimeoutMs is set to a value that is not greater than 0</exception>
         /// <example>
         /// <code>
@@ -159,7 +159,7 @@ namespace FugleMarketData.WebsocketClient
         /// <param name="apiKey">Fugle API key</param>
         /// <param name="bearerToken">OAuth bearer token</param>
         /// <param name="sdkToken">Fugle SDK token</param>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
+        /// <exception cref="MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
         /// <exception cref="ObjectDisposedException">After <see cref="Dispose"/></exception>
         public void SetCredentials(string? apiKey = null, string? bearerToken = null, string? sdkToken = null)
         {

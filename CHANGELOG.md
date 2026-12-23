@@ -22,8 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Rename property accesses and named constructor arguments; `ToString()` of a
   record prints the new names. The `msg` and `info` fields of the
   `MarketDataException` variants are unchanged
-  ([name list](bindings/csharp/README.md#property-names-on-generated-types))
+  ([name list](bindings/csharp/README.md#names-that-changed-since-300-rc20))
   ([#435](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/435)).
+- **C#**: the types you need moved from `uniffi.marketdata_uniffi` to
+  `FugleMarketData`, and the rest of that namespace is no longer public
+  ([#443](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/443),
+  [upgrade steps](MIGRATION.md#c-from-300-rc20-or-earlier)):
+
+  | Before (`uniffi.marketdata_uniffi`) | Now (`FugleMarketData`) |
+  |---|---|
+  | `MarketDataException`, `ErrorInfo`, `ErrorSourceKind`, `StreamMessage`, `DisconnectInfo`, `DisconnectIntent` | Same names |
+  | `RestClient`, `WebSocketClient`, `WebSocketListener`, `MarketdataUniffiMethods`, … | `RestClient`, `WebSocketClient`, `IWebSocketListener` |
+  | `TlsConfigRecord` | New options `TlsRootCertPem` and `TlsAcceptInvalidCerts` on `RestClientOptions` and `WebSocketClientOptions` |
+  | `UniffiException`, `PanicException` and the generator's other exceptions | Not public; `MarketDataException` now derives from `System.Exception` |
+
 - **Rust**: a client's stream now ends once the client is closed for good and
   everything queued has been read: after `disconnect()`,
   `shutdown_with_timeout()` or `force_close()`, a close no reconnect follows,

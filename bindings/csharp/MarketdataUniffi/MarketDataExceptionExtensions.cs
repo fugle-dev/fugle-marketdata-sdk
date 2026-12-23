@@ -5,14 +5,14 @@ using System;
 namespace FugleMarketData
 {
     /// <summary>
-    /// Extension methods for <see cref="uniffi.marketdata_uniffi.MarketDataException"/>.
+    /// Extension methods for <see cref="MarketDataException"/>.
     /// </summary>
     public static class MarketDataExceptionExtensions
     {
         /// <summary>
         /// The unified cross-language error info (code, source kind, message,
         /// HTTP details) carried by every generated
-        /// <see cref="uniffi.marketdata_uniffi.MarketDataException"/> variant.
+        /// <see cref="MarketDataException"/> variant.
         /// </summary>
         /// <param name="ex">The exception to read the info from</param>
         /// <returns>The error info</returns>
@@ -21,31 +21,31 @@ namespace FugleMarketData
         /// know about (should not happen: every generated variant carries
         /// an `info` field as of 0.2.0-rc.2)
         /// </exception>
-        public static uniffi.marketdata_uniffi.ErrorInfo GetInfo(this uniffi.marketdata_uniffi.MarketDataException ex)
+        public static ErrorInfo GetInfo(this MarketDataException ex)
         {
             switch (ex)
             {
-                case uniffi.marketdata_uniffi.MarketDataException.ConnectionException e:
+                case MarketDataException.ConnectionException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.AuthException e:
+                case MarketDataException.AuthException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.RateLimitException e:
+                case MarketDataException.RateLimitException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.InvalidSymbol e:
+                case MarketDataException.InvalidSymbol e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.ParseException e:
+                case MarketDataException.ParseException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.TimeoutException e:
+                case MarketDataException.TimeoutException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.WebSocketException e:
+                case MarketDataException.WebSocketException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.ClientClosed e:
+                case MarketDataException.ClientClosed e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.ConfigException e:
+                case MarketDataException.ConfigException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.ApiException e:
+                case MarketDataException.ApiException e:
                     return e.info;
-                case uniffi.marketdata_uniffi.MarketDataException.Other e:
+                case MarketDataException.Other e:
                     return e.info;
                 default:
                     throw new ArgumentException(

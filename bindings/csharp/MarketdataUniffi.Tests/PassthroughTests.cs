@@ -283,7 +283,7 @@ public class PassthroughTests
                 BaseUrl = "http://127.0.0.1:65123/marketdata/v1.0",
             });
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex)
+        catch (MarketDataException ex)
         {
             Assert.AreEqual(1004, ex.GetInfo().Code); // marketdata_core::error_code::CONFIG
             return;

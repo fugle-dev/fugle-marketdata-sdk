@@ -506,7 +506,7 @@ help.
 - Must be greater than 0. Node.js and Python raise a configuration error
   (code 1004; Python: `ConfigError`) from the constructor; the C# wrapper
   throws `ArgumentOutOfRangeException`; the Go option returns an error.
-- In the generated C#, Go, Java and C++ record (`ConnectionConfigRecord`)
+- In the generated Go, Java and C++ record (`ConnectionConfigRecord`)
   the zero value means "use default", like every other record, so a
   zero-valued or omitted record keeps the 10 s default.
 

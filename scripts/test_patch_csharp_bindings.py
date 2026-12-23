@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import re
 import sys
 import tempfile
 import unittest
@@ -131,6 +132,97 @@ public class AsyncClient
 }
 """
 
+HEAD = """\
+#nullable enable
+
+using System;
+
+namespace uniffi.marketdata_uniffi;
+
+// A helper.
+internal static class _UniffiHelpers
+{
+    public static void RustCallWithError<E>(CallStatusErrorHandler<E> errorHandler)
+        where E : UniffiException
+    {
+        throw new PanicException("Rust panic");
+    }
+}
+
+public class UniffiException : System.Exception
+{
+    public UniffiException() { }
+}
+
+public class PanicException : UniffiException { }
+
+"""
+
+TYPES = """\
+
+/// <summary>
+/// An error.
+/// </summary>
+public record ErrorInfo(
+    int @code
+) { }
+
+class FfiConverterTypeErrorInfo : FfiConverterRustBuffer<ErrorInfo>
+{
+    public override ErrorInfo Read(BigEndianStream stream)
+    {
+        return new ErrorInfo(@code: 1);
+    }
+
+    public override int AllocationSize(ErrorInfo value)
+    {
+        return Size(value.@code) + Write(value.@code);
+    }
+}
+
+public record DisconnectInfo(
+    int @code
+) { }
+
+class FfiConverterTypeDisconnectInfo : FfiConverterRustBuffer<DisconnectInfo>
+{
+    public override DisconnectInfo Read(BigEndianStream stream)
+    {
+        return new DisconnectInfo(@code: 1);
+    }
+
+    public override int AllocationSize(DisconnectInfo value)
+    {
+        return Size(value.@code) + Write(value.@code);
+    }
+}
+
+public enum DisconnectIntent : int
+{
+    Client,
+}
+
+public enum ErrorSourceKind : int
+{
+    Network,
+}
+
+public enum CredentialKind : int
+{
+    ApiKey,
+}
+
+public interface IRestClient
+{
+    void Get();
+}
+
+public static class MarketdataUniffiMethods { }
+"""
+
+# Every shape the script reads, as in a real file.
+FILE = HEAD + RECORD + TYPES + OTHER + ASYNC
+
 
 class PatchTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -152,11 +244,76 @@ class PatchTest(unittest.TestCase):
         self.assertIn(message, out)
         self.assertEqual(self.path.read_text(encoding="utf-8"), source)
 
-    def test_renames_records_only(self) -> None:
-        self.path.write_text(RECORD + OTHER + ASYNC, encoding="utf-8")
+    def patch(self, source: str) -> str:
+        """The whole patched file."""
+        self.path.write_text(source, encoding="utf-8")
         code, out = self.run_script()
         self.assertEqual(code, 0, out)
+        return self.path.read_text(encoding="utf-8")
 
+    def patch_members(self, source: str) -> str:
+        """Records and awaits only: the types stay where they are."""
+        text, _, errors = pcb.patch_text(source)
+        self.assertEqual(errors, [])
+        text, _, errors = pcb.patch_awaits(text)
+        self.assertEqual(errors, [])
+        return text
+
+    def test_moves_the_public_types_and_hides_the_rest(self) -> None:
+        patched = self.patch(FILE)
+        head, rest = patched.split("\nnamespace FugleMarketData\n{\n")
+        moved, raw = rest.split("}\n\nnamespace uniffi.marketdata_uniffi\n{\n")
+
+        self.assertTrue(head.endswith("using System;\nusing FugleMarketData;\n"), head)
+        declared = re.findall(r"^public \w+ (\w+)", moved, re.M)
+        self.assertEqual(sorted(declared), sorted(pcb.PUBLIC_TYPES))
+        self.assertIn("/// An error.\n/// </summary>\npublic record ErrorInfo(\n    int Code\n) { }\n", moved)
+        self.assertIn("public class MarketDataException : System.Exception\n", moved)
+        # Members keep their visibility, nested classes included.
+        self.assertIn("    public class ApiException : MarketDataException\n", moved)
+
+        self.assertNotRegex(raw, r"(?m)^public ")
+        for line in (
+            "internal class UniffiException : System.Exception",
+            "internal class PanicException : UniffiException { }",
+            "internal enum CredentialKind : int",
+            "internal interface IRestClient",
+            "internal static class MarketdataUniffiMethods { }",
+            "internal static class _UniffiHelpers",
+            "    public UniffiException() { }",
+            "        where E : System.Exception",
+        ):
+            self.assertIn(line + "\n", raw)
+        self.assertNotIn("An error.", raw)
+        self.assertTrue(raw.endswith("\n}\n"))
+        self.assertEqual([p.name for p in self.dir.iterdir()], [pcb.CS_FILE])
+
+    def test_missing_public_type_is_refused(self) -> None:
+        source = FILE.replace("public enum DisconnectIntent", "public enum Renamed")
+        self.assert_refused(source, "expected 1 `public type DisconnectIntent`, found 0")
+
+    def test_one_line_public_type_is_refused(self) -> None:
+        source = FILE.replace("ErrorSourceKind : int\n{\n    Network,\n}", "ErrorSourceKind : int { Network }")
+        self.assert_refused(source, "ErrorSourceKind: cannot tell where it starts and ends, found `public enum CredentialKind")
+
+    def test_attribute_on_a_public_type_is_refused(self) -> None:
+        source = FILE.replace("public enum ErrorSourceKind", "[Flags]\npublic enum ErrorSourceKind")
+        self.assert_refused(source, "ErrorSourceKind: cannot tell where it starts and ends, found `[Flags]`")
+
+    def test_missing_namespace_is_refused(self) -> None:
+        source = FILE.replace("namespace uniffi.marketdata_uniffi;", "namespace other;")
+        self.assert_refused(source, "expected 1 `namespace uniffi.marketdata_uniffi;`, found 0")
+
+    def test_changed_exception_base_is_refused(self) -> None:
+        source = FILE.replace("class MarketDataException : UniffiException", "class MarketDataException : Base")
+        self.assert_refused(source, "expected 1 `class MarketDataException : UniffiException`, found 0")
+
+    def test_missing_exception_constraint_is_refused(self) -> None:
+        source = FILE.replace("where E : UniffiException", "where E : Base")
+        self.assert_refused(source, "expected at least 1 `where E : UniffiException`, found 0")
+
+    def test_renames_records_only(self) -> None:
+        patched = self.patch_members(RECORD + OTHER + ASYNC)
         expected = (
             RECORD.replace('name="event"', 'name="Event"')
             .replace('name="data_json"', 'name="DataJson"')
@@ -170,24 +327,18 @@ class PatchTest(unittest.TestCase):
             .replace("Write(value.@event", "Write(value.Event")
             .replace("Write(value.@dataJson", "Write(value.DataJson")
         )
-        self.assertTrue(self.path.read_text(encoding="utf-8").startswith(expected + OTHER))
-        self.assertEqual([p.name for p in self.dir.iterdir()], [pcb.CS_FILE])
+        self.assertTrue(patched.startswith(expected + OTHER))
 
     def test_wrapped_header_and_generic_type(self) -> None:
         source = RECORD.replace(
             "StreamMessage : FfiConverterRustBuffer", "StreamMessage\n    : FfiConverterRustBuffer"
         ).replace("string? @dataJson = null", "Dictionary<string, string> @dataJson")
-        self.path.write_text(source + ASYNC, encoding="utf-8")
-        code, out = self.run_script()
-        self.assertEqual(code, 0, out)
-        patched = self.path.read_text(encoding="utf-8")
+        patched = self.patch_members(source + ASYNC)
         self.assertIn("Dictionary<string, string> DataJson\n", patched)
         self.assertIn("value.DataJson", patched)
 
     def test_second_run_is_refused(self) -> None:
-        self.path.write_text(RECORD + ASYNC, encoding="utf-8")
-        self.assertEqual(self.run_script()[0], 0)
-        self.assert_refused(self.path.read_text(encoding="utf-8"), "already patched?")
+        self.assert_refused(self.patch(FILE), "already patched?")
 
     def test_converter_count_mismatch_is_refused(self) -> None:
         source = RECORD.replace("Write(value.@event, stream)", "Write(value.other, stream)")
@@ -214,10 +365,10 @@ class PatchTest(unittest.TestCase):
         self.assert_refused(source, "`DataJson` is not a legal property name")
 
     def test_configures_every_await(self) -> None:
-        self.path.write_text(RECORD + ASYNC, encoding="utf-8")
-        code, out = self.run_script()
-        self.assertEqual(code, 0, out)
-        self.assertIn("configured 4 awaits", out)
+        _, awaits, _ = pcb.patch_awaits(ASYNC)
+        self.assertEqual(awaits, 4)
+        # Through the whole script: the namespace step keeps them.
+        patched = self.patch(FILE)
 
         expected = (
             ASYNC.replace("pollResult = await tcs.Task;", "pollResult = await tcs.Task.ConfigureAwait(false);")
@@ -225,7 +376,7 @@ class PatchTest(unittest.TestCase):
             .replace("\n        );", "\n        ).ConfigureAwait(false);")
             .replace("(Lower(@symbol));", "(Lower(@symbol)).ConfigureAwait(false);")
         )
-        self.assertTrue(self.path.read_text(encoding="utf-8").endswith(expected))
+        self.assertTrue(patched.endswith(re.sub(r"(?m)^public ", "internal ", expected) + "}\n"))
 
     def test_unknown_await_is_refused(self) -> None:
         source = RECORD + ASYNC + "\nclass New { async Task X() { await Task.Yield(); } }\n"
@@ -272,10 +423,7 @@ class PatchTest(unittest.TestCase):
 
     def test_paren_in_a_char_is_skipped(self) -> None:
         source = RECORD + ASYNC.replace("Lower(@symbol));", "Lower(@symbol, ')'));")
-        self.path.write_text(source, encoding="utf-8")
-        code, out = self.run_script()
-        self.assertEqual(code, 0, out)
-        self.assertIn("Lower(@symbol, ')')).ConfigureAwait(false);", self.path.read_text(encoding="utf-8"))
+        self.assertIn("Lower(@symbol, ')')).ConfigureAwait(false);", self.patch_members(source))
 
     def test_missing_await_shape_is_refused(self) -> None:
         source = RECORD + ASYNC.replace("pollResult = await tcs.Task;", "pollResult = tcs.Task.Result;")

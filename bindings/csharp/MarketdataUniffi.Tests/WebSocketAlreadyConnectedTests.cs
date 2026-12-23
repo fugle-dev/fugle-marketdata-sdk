@@ -1,6 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Threading.Tasks;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -21,7 +22,7 @@ public class WebSocketAlreadyConnectedTests
 
         await client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
-        var error = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.WebSocketException>(
+        var error = await Assert.ThrowsExceptionAsync<MarketDataException.WebSocketException>(
             () => client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.AreEqual(2011, FugleMarketData.MarketDataExceptionExtensions.GetInfo(error).Code);
         Assert.IsTrue(client.IsConnected, "the first connection stays up");

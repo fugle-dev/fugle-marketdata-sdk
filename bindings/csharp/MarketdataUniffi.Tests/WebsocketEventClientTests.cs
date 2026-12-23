@@ -67,7 +67,7 @@ public class WebsocketEventClientTests
     public async Task Subscribe_NoSymbols_IsInvalidParameter()
     {
         using var client = new FugleWebsocketStockClient(new WebSocketClientOptions { ApiKey = "the-key" });
-        var ex = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.ApiException>(
+        var ex = await Assert.ThrowsExceptionAsync<MarketDataException.ApiException>(
             () => client.Subscribe(StockChannel.Trades, new StockSubscribeParams()));
         Assert.AreEqual(1005, ex.GetInfo().Code);
     }
@@ -204,7 +204,7 @@ public class WebsocketEventClientTests
         var exceptions = new ConcurrentQueue<Exception>();
         client.OnException += exceptions.Enqueue;
 
-        await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.AuthException>(
+        await Assert.ThrowsExceptionAsync<MarketDataException.AuthException>(
             () => client.Connect().WaitAsync(Timeout));
         await WaitFor(events, 3);
 
@@ -214,7 +214,7 @@ public class WebsocketEventClientTests
         var ex = exceptions.Single() as MarketDataStreamException;
         Assert.IsNotNull(ex);
         Assert.AreEqual(2002, ex!.Info.Code);
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Auth, ex.Info.SourceKind);
+        Assert.AreEqual(ErrorSourceKind.Auth, ex.Info.SourceKind);
     }
 
     [TestMethod]
@@ -257,7 +257,7 @@ public class WebsocketEventClientTests
         Assert.AreSame(factory.FutureOption, factory.FutureOption);
         Assert.IsFalse(factory.Stock.IsConnected);
 
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(
             () => FugleWebsocketClientFactory.Create(" "));
         Assert.AreEqual(1004, ex.GetInfo().Code);
 
