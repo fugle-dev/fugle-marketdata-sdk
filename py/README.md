@@ -937,9 +937,11 @@ Every exception class is a `MarketDataError`: `ApiError` (with
 `RateLimitError` under it), `AuthError`, `ConfigError`, `ConnectionError`,
 `TimeoutError` and `WebSocketError`. None of them is a built-in `ValueError`.
 An invalid `ReconnectConfig` or `HealthCheckConfig` value and the credential
-rule raise `ConfigError` (code 1004); the other constructor keyword checks
-(`base_url`, TLS options, `message_buffer`, ...) and the REST argument checks
-keep their built-in `TypeError` / `ValueError`.
+rule raise `ConfigError` (code 1004), and so does a root CA without a valid PEM
+certificate (`RestClient` when created, a WebSocket client on `connect()`); the
+other constructor keyword checks (`base_url`, both TLS CA options given,
+`message_buffer`, ...) and the REST argument checks keep their built-in
+`TypeError` / `ValueError`.
 
 ### Error Codes
 
@@ -948,14 +950,15 @@ keep their built-in `TypeError` / `ValueError`.
 | 1001 | InvalidSymbol | Invalid or unsupported symbol |
 | 1002 | DeserializationError | JSON parsing failed |
 | 1003 | RuntimeError | Internal runtime error |
-| 1004 | ConfigError | Invalid configuration: not exactly one credential, or a `ReconnectConfig` / `HealthCheckConfig` value below its floor |
+| 1004 | ConfigError | Invalid configuration: not exactly one credential, or a `ReconnectConfig` / `HealthCheckConfig` value below its floor, or a root CA without a valid PEM certificate |
 | 1005 | InvalidParameter | Invalid or missing parameter (including an unknown WebSocket channel) |
-| 2001 | ConnectionError | A REST request cannot reach the server (DNS, connection refused, TLS), a WebSocket command is sent while the connection is down (not before `connect()` or after `disconnect()`: that is a `RuntimeError`), or the WebSocket auth handshake fails for a reason other than rejected credentials |
+| 2001 | ConnectionError | A REST request cannot reach the server (DNS, connection refused, a TLS failure other than 2013), a WebSocket command is sent while the connection is down (not before `connect()` or after `disconnect()`: that is a `RuntimeError`), or the WebSocket auth handshake fails for a reason other than rejected credentials |
 | 2002 | AuthError | Authentication failed |
 | 2003 | ApiError | API returned error response |
 | 2010 | ClientClosed, ConnectionAborted | Client has been closed, or `connect()` / `connect_async()` was given up because `disconnect()` was called before the connection was established or while it waited on an automatic reconnect (raised as `WebSocketError`, message `Connection aborted: …`) |
 | 2011 | AlreadyConnected | `connect()` / `connect_async()` called while connected or while another connect is in progress; during an automatic reconnect it waits instead (raised as `WebSocketError`) |
 | 2012 | ConnectionLimit | The server refused the WebSocket connection because the account is at its connection limit (Close 1013, or `error` 1003 / Close 1001 with the message `Maximum number of connections reached`). `connect()` / `connect_async()` raise `ConnectionError`; the `error` callback receives `WebSocketError`; both with code 2012. Automatic reconnect keeps retrying (see [configuration](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#reconnectconfig--reconnectoptions)) |
+| 2013 | ConnectionError / WebSocketError | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `source_kind` is `auth`. A REST request raises `ConnectionError`, as for 2001; `connect()` / `connect_async()` raise `WebSocketError`, as for 3002. Automatic reconnect keeps retrying |
 | 3001 | TimeoutError | Operation timed out |
 | 3002 | WebSocketError | WebSocket connect, read or write failed |
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an `error`: `disconnect` fires with code `None` and the reason `Heartbeat timeout after …`, and `last_disconnect.intent` is `"network"` |

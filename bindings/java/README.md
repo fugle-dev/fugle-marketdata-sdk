@@ -234,6 +234,11 @@ RestClient devClient = MarketdataUniffi.newRestClientWithApiKeyAndTls(
 For WebSocket use `WebSocketClient.newWithFullConfig(...)` — same pattern,
 accepts a `TlsConfigRecord` (or `null`) plus reconnect/health check configs.
 
+`rootCertPem` must be PEM. Convert a DER file (often `.cer`) first:
+`openssl x509 -inform der -in a.cer -out a.pem`. Content the SDK cannot use is an error with code
+1004: a REST factory throws it, a WebSocket client's
+`connect()` fails with it.
+
 ## Proxy
 
 REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
@@ -518,6 +523,7 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 | 2003 | ApiError | API returned error response |
 | 2010 | ClientClosed | Client has been closed |
 | 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `code` |
+| 2013 | ConnectionError / WebSocketError | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `sourceKind` is `AUTH`. Same variant as 2001 (REST) and 3002 (WebSocket), told apart by `code`; automatic reconnect keeps retrying |
 | 3001 | TimeoutError | Operation timed out |
 | 3002 | WebSocketError | WebSocket connect, read or write failed |
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an error: `onDisconnected` reports it, and `lastDisconnect()` has intent `NETWORK`, no code and the reason `Heartbeat timeout after …` |

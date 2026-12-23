@@ -1,6 +1,6 @@
 //! Error conversion from HTTP outcomes to MarketDataError
 
-use crate::errors::{HttpErrorContext, MarketDataError};
+use crate::errors::{is_certificate_error, HttpErrorContext, MarketDataError};
 
 /// Map an HTTP error response to a `MarketDataError`.
 ///
@@ -21,7 +21,8 @@ pub(crate) fn status_error(http: HttpErrorContext) -> MarketDataError {
 
 /// Map a transport-level failure (no HTTP response) to a `MarketDataError`.
 ///
-/// Timeouts become `TimeoutError`; everything else is a `ConnectionError`.
+/// Timeouts become `TimeoutError`, a rejected server certificate
+/// `TlsCertificate` (#456); everything else is a `ConnectionError`.
 /// The request URL is prefixed so the message says where the call went.
 pub(crate) fn transport_error(url: &str, error: ureq::Error) -> MarketDataError {
     let is_timeout = match &error {
@@ -32,6 +33,8 @@ pub(crate) fn transport_error(url: &str, error: ureq::Error) -> MarketDataError 
     let message = format!("{url}: {error}");
     if is_timeout {
         MarketDataError::TimeoutError { operation: message }
+    } else if matches!(&error, ureq::Error::Io(io) if is_certificate_error(io)) {
+        MarketDataError::TlsCertificate { msg: message }
     } else {
         MarketDataError::ConnectionError { msg: message }
     }

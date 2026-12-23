@@ -252,7 +252,8 @@ impl RestClient {
     /// or "accept invalid certs"). Prefer `new()` for production usage
     /// against public Fugle endpoints.
     ///
-    /// Returns a `ConfigError` if the PEM in `tls.root_cert_pem` is malformed.
+    /// Returns a `ConfigError` if `tls.root_cert_pem` is malformed or holds no
+    /// PEM certificate.
     ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, deserialization, validation,

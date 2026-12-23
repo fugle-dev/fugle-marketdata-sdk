@@ -398,6 +398,10 @@ defaults). `WebSocketClientNewWithFullConfig(...)` also takes a
 `*WebSocketClient`, which delivers events to the `WebSocketListener` you pass
 instead of through `Messages()` / `Errors()`.
 
+`RootCertPem` must be PEM. Convert a DER file (often `.cer`) first:
+`openssl x509 -inform der -in a.cer -out a.pem`. Content the SDK cannot use is an error with code
+1004: a REST constructor returns it, a WebSocket client's `Connect()` does.
+
 ## Low-level generated API
 
 The package also exports the functions UniFFI generates from the Rust core:
@@ -803,6 +807,7 @@ SDK or a `*StreamError` read from `StreamingClient.Errors()`:
 | 2003 | ApiError | API returned error response |
 | 2010 | ClientClosed | Client has been closed |
 | 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `code` |
+| 2013 | ConnectionError / WebSocketError | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `SourceKind` is `ErrorSourceKindAuth`. Same variant as 2001 (REST) and 3002 (WebSocket), told apart by `code`; automatic reconnect keeps retrying |
 | 3001 | TimeoutError | Operation timed out |
 | 3002 | WebSocketError | WebSocket connect, read or write failed |
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not sent to `Errors()`: the connection drops (and reconnects if enabled) and `LastDisconnect()` has intent `DisconnectIntentNetwork`, no code and the reason `Heartbeat timeout after …` |

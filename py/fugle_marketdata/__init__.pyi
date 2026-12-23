@@ -99,14 +99,16 @@ class ConnectionError(MarketDataError):
     """Network connection failed (code 2001, ``source_kind == "network"``).
 
     Raised when a REST request cannot reach the server (DNS resolution,
-    connection refused, TLS), when a WebSocket command is sent while the
-    connection is down (not before ``connect()`` or after ``disconnect()``:
+    connection refused, a TLS failure), when a WebSocket command is sent while
+    the connection is down (not before ``connect()`` or after ``disconnect()``:
     that is a ``RuntimeError``), or when the WebSocket auth handshake fails for a
     reason other than rejected credentials. When the server refuses the
     connection because the account is at its connection limit, ``code`` is
-    2012 instead (#300). Not a ``WebSocketError`` (#219);
+    2012 instead (#300). When a REST request rejects the server's certificate,
+    ``code`` is 2013 and ``source_kind`` is ``"auth"`` (#456).
+    Not a ``WebSocketError`` (#219);
     a WebSocket *connect* that cannot reach the server is ``WebSocketError``
-    code 3002.
+    code 3002, or 2013 when the server's certificate is rejected.
     """
     ...
 
@@ -199,7 +201,8 @@ class RestClient:
             TypeError: both TLS cert options set, or a base_url carrying a
                 version segment
             OSError: tls_ca_file path not readable
-            ValueError: tls_root_cert_pem contents not a valid PEM certificate
+            ConfigError: code 1004 if the root CA given holds no valid PEM
+                certificate (a DER file, say)
 
         Example:
             ```python
@@ -2080,8 +2083,11 @@ class WebSocketClient:
             TypeError: both TLS cert options set, or a base_url carrying a
                 version segment
             OSError: tls_ca_file path not readable
-            ValueError: tls_root_cert_pem contents not a valid PEM certificate,
-                an unknown message_overflow, or a message_buffer below 1
+            ValueError: an unknown message_overflow, or a message_buffer
+                below 1
+
+        A root CA without a valid PEM certificate is a ConfigError (code 1004)
+        from connect() / connect_async(), not from here.
 
         Example:
             ```python

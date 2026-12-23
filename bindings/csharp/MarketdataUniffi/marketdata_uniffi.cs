@@ -12649,7 +12649,9 @@ class FfiConverterTypeTechnicalParams : FfiConverterRustBuffer<TechnicalParams>
 /// <param name="RootCertPem">
 /// PEM-encoded additional root CA bytes. Appended to the OS trust
 /// store; chains signed by either this CA or any OS-trusted root
-/// are accepted.
+/// are accepted. Bytes without a valid PEM certificate (a DER file,
+/// say) are a configuration error (code 1004): a REST client's
+/// constructor returns it, a WebSocket client's `connect()` does.
 /// </param>
 /// <param name="AcceptInvalidCerts">
 /// Disable ALL TLS verification (chain + hostname + expiry).
@@ -12660,7 +12662,9 @@ internal record TlsConfigRecord(
     /// <summary>
     /// PEM-encoded additional root CA bytes. Appended to the OS trust
     /// store; chains signed by either this CA or any OS-trusted root
-    /// are accepted.
+    /// are accepted. Bytes without a valid PEM certificate (a DER file,
+    /// say) are a configuration error (code 1004): a REST client's
+    /// constructor returns it, a WebSocket client's `connect()` does.
     /// </summary>
     byte[]? RootCertPem,
     /// <summary>

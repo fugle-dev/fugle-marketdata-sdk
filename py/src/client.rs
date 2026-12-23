@@ -87,11 +87,9 @@ impl RestClient {
             tls_accept_invalid_certs,
         )?;
 
-        // Create client. with_tls returns Err only on malformed PEM —
-        // surface that as a Python ValueError.
-        let mut inner = marketdata_core::RestClient::with_tls(auth, tls).map_err(|e| {
-            pyo3::exceptions::PyValueError::new_err(format!("{e}"))
-        })?;
+        // Fails on a root certificate it cannot use: a `ConfigError` (1004).
+        let mut inner =
+            marketdata_core::RestClient::with_tls(auth, tls).map_err(errors::to_py_err)?;
         if let Some(url) = base_url {
             // `try_base_url` rather than `base_url`: a Python caller expects a
             // bad kwarg to raise at construction, matching the official SDK's

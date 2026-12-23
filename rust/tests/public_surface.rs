@@ -416,6 +416,7 @@ fn error_code_values_are_fixed() {
     assert_eq!(code::CLIENT_CLOSED, 2010);
     assert_eq!(code::ALREADY_CONNECTED, 2011);
     assert_eq!(code::CONNECTION_LIMIT, 2012);
+    assert_eq!(code::TLS_CERTIFICATE, 2013);
     assert_eq!(code::TIMEOUT, 3001);
     assert_eq!(code::WEBSOCKET, 3002);
     assert_eq!(code::HEARTBEAT_TIMEOUT, 3003);

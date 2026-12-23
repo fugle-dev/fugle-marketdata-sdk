@@ -36,6 +36,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `TlsConfigRecord` | New options `TlsRootCertPem` and `TlsAcceptInvalidCerts` on `RestClientOptions` and `WebSocketClientOptions` |
   | `UniffiException`, `PanicException` and the generator's other exceptions | Not public; `MarketDataException` now derives from `System.Exception` |
 
+- **All languages: a rejected server certificate is error code 2013
+  (`TLS_CERTIFICATE`) instead of 2001 (REST) or 3002 (WebSocket)**, and its
+  `source_kind` is `auth` instead of `network`. That is a certificate that is
+  expired, for another host name, or from an issuer that is not trusted. Code
+  that checks for 2001 or 3002 to catch it needs to check 2013. The exception
+  classes and variants are unchanged, other TLS failures keep their code, and
+  automatic reconnect still retries. `is_retryable()` is now false, so a
+  `RetryPolicy` no longer retries it. Rust reports it as the new
+  `MarketDataError::TlsCertificate` (REST) and
+  `WebSocketErrorKind::TlsCertificate` (was `ConnectionError` and `Io`)
+  ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
+  ([#456](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/456)).
+- **All languages: a custom root CA without a PEM certificate is a
+  configuration error (1004)** instead of being ignored: a DER file, an empty
+  one, or only a private key. REST clients report it when created, WebSocket
+  clients on `connect()`. For a root CA the SDK cannot use, a malformed PEM
+  included, Python's `RestClient` now raises `ConfigError` instead of
+  `ValueError`, Node's `connect()` rejects with 1004 instead of 2010, and the
+  Rust sync `WebSocketClient` returns the error from `connect()` instead of
+  panicking when created
+  ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
+  ([#459](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/459)).
 - **Rust**: a client's stream now ends once the client is closed for good and
   everything queued has been read: after `disconnect()`,
   `shutdown_with_timeout()` or `force_close()`, a close no reconnect follows,

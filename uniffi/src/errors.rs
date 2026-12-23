@@ -182,6 +182,8 @@ impl From<CoreError> for MarketDataError {
             // Like `AlreadyConnected`: a new variant would change every
             // generated binding, so `info.code` (2012) identifies it (#300).
             CoreError::ConnectionLimit { msg, .. } => MarketDataError::ConnectionError { msg, info },
+            // Likewise a REST request's rejected certificate (2013, #456).
+            CoreError::TlsCertificate { msg, .. } => MarketDataError::ConnectionError { msg, info },
             CoreError::AuthError { msg, .. } => MarketDataError::AuthError { msg, info },
             CoreError::ApiError { status, message, .. } => {
                 // Check if this is a rate limit error (429)
@@ -298,6 +300,19 @@ mod tests {
             MarketDataError::ConnectionError { info, .. } => {
                 assert_eq!(info.code, marketdata_core::error_code::CONNECTION_LIMIT);
                 assert!(matches!(info.source_kind, ErrorSourceKind::Network));
+            }
+            other => panic!("expected ConnectionError, got {other:?}"),
+        }
+    }
+
+    /// A REST request's rejected certificate is the `ConnectionError` variant,
+    /// told apart by `info.code` 2013 (#456).
+    #[test]
+    fn a_certificate_error_is_a_connection_error_with_its_own_code() {
+        match CoreError::tls_certificate("rejected").into() {
+            MarketDataError::ConnectionError { info, .. } => {
+                assert_eq!(info.code, marketdata_core::error_code::TLS_CERTIFICATE);
+                assert!(matches!(info.source_kind, ErrorSourceKind::Auth));
             }
             other => panic!("expected ConnectionError, got {other:?}"),
         }

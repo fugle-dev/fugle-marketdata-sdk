@@ -47,6 +47,8 @@ pub struct WebSocketClient {
     /// concurrent one is refused rather than opening a second connection
     /// (#119).
     connect_gate: ConnectGate,
+    /// Why the TLS settings cannot be used, for `connect()` to return.
+    tls_error: Option<String>,
 }
 
 /// Default drain timeout for [`WebSocketClient::disconnect`] when no
@@ -83,8 +85,20 @@ impl WebSocketClient {
     ) -> Self {
         // Eagerly build the rustls config so connect() reuses an Arc-shared instance
         // and reconnects don't pay the native-certs load cost (~10-50ms).
-        let tls_config = crate::tls::build_rustls_config(&config.tls)
-            .unwrap_or_else(|e| panic!("Failed to build TLS config: {e}"));
+        // A setting it cannot use is reported by `connect()`, as on the async
+        // client (#459); the default config then only fills the slot.
+        let (tls_config, tls_error) = match crate::tls::build_rustls_config(&config.tls) {
+            Ok(tls_config) => (tls_config, None),
+            Err(error) => {
+                let message = match error {
+                    MarketDataError::ConfigError(message) => message,
+                    other => other.to_string(),
+                };
+                let unused = crate::tls::build_rustls_config(&crate::tls::TlsConfig::default())
+                    .unwrap_or_else(|e| panic!("Failed to build TLS config: {e}"));
+                (unused, Some(message))
+            }
+        };
 
         let (messages_dropped, events_dropped) =
             crate::metrics_compat::build_drop_counters(&config);
@@ -131,6 +145,7 @@ impl WebSocketClient {
             stream_receiver: Mutex::new(None),
             supervisor_handle: Mutex::new(None),
             connect_gate: ConnectGate::default(),
+            tls_error,
         }
     }
 
@@ -259,6 +274,11 @@ impl WebSocketClient {
             || self.shared.supervisor_running()
         {
             return Err(MarketDataError::AlreadyConnected);
+        }
+
+        // Before the state leaves its current value, as on the async client.
+        if let Some(message) = &self.tls_error {
+            return Err(MarketDataError::ConfigError(message.clone()));
         }
 
         self.connect_step(ConnectionState::Connecting, Some(ConnectionEvent::Connecting {}))?;

@@ -19,13 +19,14 @@ create_exception!(fugle_marketdata, RateLimitError, ApiError, "Rate limit exceed
 create_exception!(fugle_marketdata, AuthError, MarketDataError, "Authentication failed");
 
 // Configuration errors (core `ConfigError`, code 1004): credentials,
-// `ReconnectConfig`, `HealthCheckConfig`. Not a `ValueError` (#171).
+// `ReconnectConfig`, `HealthCheckConfig`, the TLS root CA. Not a `ValueError` (#171).
 create_exception!(fugle_marketdata, ConfigError, MarketDataError, "Invalid configuration");
 
 // Connection errors (core `ConnectionError`, code 2001): a REST request
 // cannot reach the server, a WebSocket command is sent while not connected,
 // or the WebSocket auth handshake fails for a reason other than rejected
-// credentials; also core `ConnectionLimit` (code 2012, #300). Not a
+// credentials; also core `ConnectionLimit` (code 2012, #300) and a REST
+// request's `TlsCertificate` (code 2013, #456). Not a
 // `WebSocketError` (#219).
 create_exception!(fugle_marketdata, ConnectionError, MarketDataError, "Connection failed");
 create_exception!(fugle_marketdata, TimeoutError, MarketDataError, "Operation timed out");
@@ -94,7 +95,7 @@ pub fn install_str(py: Python<'_>) -> PyResult<()> {
 /// - ConfigError → ConfigError
 /// - ApiError → ApiError (or RateLimitError for 429 status)
 /// - TimeoutError / HeartbeatTimeout → TimeoutError
-/// - ConnectionError / ConnectionLimit → ConnectionError
+/// - ConnectionError / ConnectionLimit / TlsCertificate → ConnectionError
 /// - WebSocketError / ClientClosed / ConnectionAborted / AlreadyConnected / ReconnectFailed → WebSocketError
 /// - Other errors → MarketDataError (base exception)
 ///
@@ -141,8 +142,10 @@ pub fn to_py_err(err: marketdata_core::MarketDataError) -> PyErr {
         }
         // The connection limit is a `ConnectionError` too, so existing
         // `except ConnectionError` blocks still catch it; `code` 2012 tells
-        // it apart (#300).
-        CoreError::ConnectionError { .. } | CoreError::ConnectionLimit { .. } => {
+        // it apart (#300). So is a rejected server certificate, 2013 (#456).
+        CoreError::ConnectionError { .. }
+        | CoreError::ConnectionLimit { .. }
+        | CoreError::TlsCertificate { .. } => {
             ConnectionError::new_err((message.clone(), error_code))
         }
         CoreError::WebSocketError { .. }

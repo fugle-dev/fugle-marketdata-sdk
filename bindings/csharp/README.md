@@ -368,8 +368,9 @@ using var devClient = new RestClient(new RestClientOptions
 
 A malformed certificate in `TlsRootCertPem` is a `MarketDataException` with code
 1004: `RestClient` throws it from its constructor, `WebSocketClient` from
-`ConnectAsync()`. Only PEM is read: bytes without a `BEGIN CERTIFICATE` line,
-such as a DER file, add nothing. The event-style client takes both options through
+`ConnectAsync()`. So are bytes without a PEM certificate, such as a DER file
+(often `.cer`); convert it first:
+`openssl x509 -inform der -in a.cer -out a.pem`. The event-style client takes both options through
 `FugleWebsocketClientFactory.Create(WebSocketClientOptions)`.
 
 ## Proxy
@@ -848,6 +849,7 @@ kinds of failure are not a `MarketDataException`:
 | 2003 | ApiError | API returned error response |
 | 2010 | ClientClosed | Client has been closed |
 | 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `Code` |
+| 2013 | ConnectionError / WebSocketError | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `SourceKind` is `Auth`. Same variant as 2001 (REST) and 3002 (WebSocket), told apart by `Code`; automatic reconnect keeps retrying |
 | 3001 | TimeoutError | Operation timed out |
 | 3002 | WebSocketError | WebSocket connect, read or write failed |
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an error: `OnDisconnected` reports it, and `LastDisconnect` has intent Network, no code and the reason `Heartbeat timeout after …` |

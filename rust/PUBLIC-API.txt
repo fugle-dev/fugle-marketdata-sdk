@@ -548,6 +548,8 @@ pub fugle_marketdata::MarketDataError::ReconnectFailed::attempts: u32
 pub fugle_marketdata::MarketDataError::RuntimeError::msg: alloc::string::String
 #[non_exhaustive] pub fugle_marketdata::MarketDataError::TimeoutError
 pub fugle_marketdata::MarketDataError::TimeoutError::operation: alloc::string::String
+#[non_exhaustive] pub fugle_marketdata::MarketDataError::TlsCertificate
+pub fugle_marketdata::MarketDataError::TlsCertificate::msg: alloc::string::String
 #[non_exhaustive] pub fugle_marketdata::MarketDataError::WebSocketError
 pub fugle_marketdata::MarketDataError::WebSocketError::kind: fugle_marketdata::WebSocketErrorKind
 pub fugle_marketdata::MarketDataError::WebSocketError::msg: alloc::string::String
@@ -898,6 +900,7 @@ pub fugle_marketdata::WebSocketErrorKind::Io
 pub fugle_marketdata::WebSocketErrorKind::Other
 pub fugle_marketdata::WebSocketErrorKind::Protocol
 pub fugle_marketdata::WebSocketErrorKind::Tls
+pub fugle_marketdata::WebSocketErrorKind::TlsCertificate
 pub fugle_marketdata::WebSocketErrorKind::Utf8
 impl core::clone::Clone for fugle_marketdata::WebSocketErrorKind
 pub fn fugle_marketdata::WebSocketErrorKind::clone(&self) -> fugle_marketdata::WebSocketErrorKind
@@ -1070,6 +1073,7 @@ pub const fugle_marketdata::error_code::RECONNECT_FAILED: i32
 pub const fugle_marketdata::error_code::RUNTIME: i32
 pub const fugle_marketdata::error_code::THREAD_PANIC: i32
 pub const fugle_marketdata::error_code::TIMEOUT: i32
+pub const fugle_marketdata::error_code::TLS_CERTIFICATE: i32
 pub const fugle_marketdata::error_code::WEBSOCKET: i32
 
 pub struct fugle_marketdata::rest::CorporateActionsClient<'a>

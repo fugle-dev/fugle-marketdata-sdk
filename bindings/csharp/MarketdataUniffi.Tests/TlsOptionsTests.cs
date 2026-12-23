@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Tasks;
 using FugleMarketData;
@@ -71,7 +72,7 @@ public class TlsOptionsTests
         using var server = new TlsLoopbackServer();
         using var client = new RestClient(Rest("apiKey", server.HttpsUrl));
 
-        AssertCertificateRejected(2001, await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
+        AssertCertificateRejected(typeof(MarketDataException.ConnectionException), await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
     }
 
     [TestMethod]
@@ -82,7 +83,7 @@ public class TlsOptionsTests
         options.TlsRootCertPem = server.CaPem;
         using var client = new RestClient(options);
 
-        AssertCertificateRejected(2001, await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
+        AssertCertificateRejected(typeof(MarketDataException.ConnectionException), await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
     }
 
     [DataTestMethod]
@@ -121,6 +122,23 @@ public class TlsOptionsTests
         Assert.AreEqual(1004, ex.GetInfo().Code);
     }
 
+    /// <summary>A certificate in DER has no PEM block (#459).</summary>
+    private static byte[] Der(TlsLoopbackServer server)
+    {
+        using var ca = X509Certificate2.CreateFromPem(Encoding.ASCII.GetString(server.CaPem));
+        return ca.RawData;
+    }
+
+    [TestMethod]
+    public void Rest_DerCa_ThrowsConfigError()
+    {
+        using var server = new TlsLoopbackServer();
+        var options = Rest("apiKey", null);
+        options.TlsRootCertPem = Der(server);
+
+        AssertBadPem(Assert.ThrowsException<MarketDataException.ConfigException>(() => new RestClient(options)));
+    }
+
     // ========== WebSocket ==========
 
     private static WebSocketClientOptions Ws(string baseUrl) => new()
@@ -149,7 +167,7 @@ public class TlsOptionsTests
         using var server = new TlsLoopbackServer();
         using var client = new WebSocketClient(Ws(server.WssUrl), new TestWebSocketListener());
 
-        AssertCertificateRejected(3002, await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
+        AssertCertificateRejected(typeof(MarketDataException.WebSocketException), await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
         Assert.IsFalse(client.IsConnected);
     }
 
@@ -161,7 +179,7 @@ public class TlsOptionsTests
         options.TlsRootCertPem = server.CaPem;
         using var client = new WebSocketClient(options, new TestWebSocketListener());
 
-        AssertCertificateRejected(3002, await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
+        AssertCertificateRejected(typeof(MarketDataException.WebSocketException), await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
     }
 
     [TestMethod]
@@ -188,6 +206,17 @@ public class TlsOptionsTests
         AssertBadPem(await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
     }
 
+    [TestMethod]
+    public async Task WebSocket_DerCa_ThrowsConfigErrorOnConnect()
+    {
+        using var server = new TlsLoopbackServer();
+        var options = Ws(server.WssUrl);
+        options.TlsRootCertPem = Der(server);
+        using var client = new WebSocketClient(options, new TestWebSocketListener());
+
+        AssertBadPem(await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
+    }
+
     /// <summary>The event-style clients have no TLS setting of their own: they take these options.</summary>
     [TestMethod]
     public async Task EventClient_UsesTheOptionsOfItsFactory()
@@ -202,11 +231,12 @@ public class TlsOptionsTests
         await factory.Stock.Disconnect();
     }
 
-    private static void AssertCertificateRejected(int code, Exception ex)
+    private static void AssertCertificateRejected(Type type, Exception ex)
     {
-        Assert.IsInstanceOfType(ex, typeof(MarketDataException), ex.ToString());
+        Assert.IsInstanceOfType(ex, type, ex.ToString());
         var info = ((MarketDataException)ex).GetInfo();
-        Assert.AreEqual(code, info.Code, info.Message);
+        Assert.AreEqual(2013, info.Code, info.Message);
+        Assert.AreEqual(ErrorSourceKind.Auth, info.SourceKind);
         StringAssert.Contains(info.Message, "invalid peer certificate");
     }
 
