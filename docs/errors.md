@@ -96,8 +96,8 @@ Where the fields live:
   receives an `ErrorInfo`; pull mode's error queue still holds the message
   string.
 - **C++** — each exception variant has an `info` member
-  (`marketdata_uniffi::ErrorInfo`); `on_error` receives a
-  `const ErrorInfo&`.
+  (`marketdata_uniffi::ErrorInfo`), and `what()` is `info.message`;
+  `on_error` receives a `const ErrorInfo&`.
 
 ## `source_kind` values
 

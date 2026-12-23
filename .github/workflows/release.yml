@@ -518,11 +518,11 @@ jobs:
               cat >> "$stage/README.md" <<'EOF'
               c++ -std=c++20 -Iinclude \
                   include/marketdata_uniffi.cpp my_app.cpp \
-                  -Llib -lmarketdata_uniffi \
+                  -Llib -lmarketdata_uniffi -Wl,-rpath,"$PWD/lib" \
                   -o my_app
+              ./my_app
 
-          On macOS: export DYLD_LIBRARY_PATH=$(pwd)/lib:$DYLD_LIBRARY_PATH
-          On Linux: export LD_LIBRARY_PATH=$(pwd)/lib:$LD_LIBRARY_PATH
+          The rpath is where my_app looks for the shared library when it runs.
           EOF
             fi
             tar -czf "cpp-dist/${stage}.tar.gz" -C "$(dirname "$stage")" "$(basename "$stage")"
@@ -582,8 +582,8 @@ jobs:
           }
           CPP
           c++ -std=c++20 -O2 -I"$sdk/include" "$work/smoke.cpp" "$sdk/include/marketdata_uniffi.cpp" \
-              -L"$sdk/lib" -lmarketdata_uniffi -o "$work/smoke"
-          LD_LIBRARY_PATH="$sdk/lib" "$work/smoke"
+              -L"$sdk/lib" -lmarketdata_uniffi -Wl,-rpath,"$sdk/lib" -o "$work/smoke"
+          "$work/smoke"
 
       # Unlike the Linux program this one calls into the library: with /O2 an
       # unused import is dropped, and the DLL would never be loaded.

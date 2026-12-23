@@ -58,6 +58,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only `marketdata_uniffi.dll`, which MSVC cannot link against;
   `lib\marketdata_uniffi.dll.lib` is now next to it, and
   [docs/INSTALL.md](docs/INSTALL.md#c-1) shows the Windows build command.
+- **C++: `what()`, record defaults and the macOS library**
+  ([#442](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/442)).
+  - `what()` of an SDK exception is its `info.message`; it was always empty.
+  - A record declared without braces, such as `ReconnectConfigRecord r;`, has
+    every field set. Fields such as `initial_delay_ms` used to be
+    uninitialized. `MessageQueueConfigRecord::overflow` defaults to
+    `kDropNewest`, the SDK's default, so `MessageQueueConfigRecord{}` now works
+    instead of throwing. Other scalar fields default to zero.
+  - The macOS library can be loaded through an rpath; its install name was a
+    path on the build machine. [docs/INSTALL.md](docs/INSTALL.md#macos-and-linux)
+    now links with an rpath instead of setting `DYLD_LIBRARY_PATH`.
 - C#: blocking on an async method with `.Result` or `.Wait()` no longer hangs
   on a thread with a `SynchronizationContext`, such as the UI thread of WPF or
   WinForms. The thread that runs your callbacks is unchanged, so blocking there

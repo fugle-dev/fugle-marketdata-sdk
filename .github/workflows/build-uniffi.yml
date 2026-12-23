@@ -198,6 +198,54 @@ jobs:
           [[ "$(printf '%s\n' "$max" GLIBC_2.17 | sort -V | tail -1)" == "GLIBC_2.17" ]] \
             || { echo "::error::$lib requires $max, expected <= GLIBC_2.17"; exit 1; }
 
+      # rustc makes the install name the absolute path of its output, which
+      # every program linked against the library then looks for (#442).
+      # Changing it invalidates the ad-hoc signature, without which arm64
+      # macOS refuses to load the library, so sign again.
+      - name: Set install name (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for target in ${{ matrix.target }} ${{ matrix.also_target }}; do
+            lib=target/$target/release/${{ matrix.lib }}
+            install_name_tool -id "@rpath/${{ matrix.lib }}" "$lib"
+            codesign --force --sign - "$lib"
+
+            codesign --verify --strict --verbose=2 "$lib"
+            id=$(otool -D "$lib" | tail -n 1)
+            [[ "$id" == "@rpath/${{ matrix.lib }}" ]] \
+              || { echo "::error::$lib has the install name $id"; exit 1; }
+            # Every path in the load commands: the install name, the
+            # libraries it needs, and any rpath.
+            paths=$(otool -l "$lib" | sed -nE 's/^ +(name|path) (.+) \(offset [0-9]+\)$/\2/p')
+            echo "$target:"
+            echo "$paths"
+            if grep -vE '^(@rpath|/usr/lib|/System/Library)/' <<< "$paths"; then
+              echo "::error::$lib refers to the paths above, which only exist on the build machine"
+              exit 1
+            fi
+          done
+
+      # The same way docs/INSTALL.md links: with an rpath, and without
+      # DYLD_LIBRARY_PATH. The previous step must have checked the install name:
+      # with the original one this passes too, on the machine that built it.
+      - name: Load the library through an rpath (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for target in ${{ matrix.target }} ${{ matrix.also_target }}; do
+            arch=${target%%-*}
+            [[ "$arch" == aarch64 ]] && arch=arm64
+            dir=$PWD/target/$target/release
+            c++ -std=c++20 -O2 -arch "$arch" -Ibindings/cpp \
+              tests/cpp/record_defaults.cpp bindings/cpp/marketdata_uniffi.cpp \
+              -L"$dir" -lmarketdata_uniffi -Wl,-rpath,"$dir" \
+              -o "$RUNNER_TEMP/record-defaults-$arch"
+            if arch "-$arch" /usr/bin/true 2>/dev/null; then
+              arch "-$arch" "$RUNNER_TEMP/record-defaults-$arch"
+            else
+              echo "::notice::This runner cannot run $arch programs; the test is linked but not run"
+            fi
+          done
+
       # if-no-files-found below only fails when no path matches at all.
       - name: Verify import library
         if: matrix.implib
@@ -232,13 +280,15 @@ jobs:
         if: matrix.rid == 'linux-x64'
         run: cargo install uniffi-bindgen-cpp --git https://github.com/NordSecurity/uniffi-bindgen-cpp --tag v0.9.0+v0.29.4
 
+      # Not from the library above: cargo-zigbuild leaves it without the symbol
+      # table the generator reads. A plain debug build has the same interface.
+      # The result must match the committed files, which ci.yml tests.
       - name: Generate C++ bindings
         if: matrix.rid == 'linux-x64'
         run: |
-          mkdir -p bindings/cpp
-          uniffi-bindgen-cpp \
-            --library target/${{ matrix.target }}/release/${{ matrix.lib }} \
-            -o bindings/cpp/
+          cargo build --locked -p marketdata-uniffi --features cpp
+          scripts/gen-cpp-bindings.sh target/debug/${{ matrix.lib }} bindings/cpp
+          scripts/check-cpp-bindings.sh
 
       - name: Upload C++ header artifact
         if: matrix.rid == 'linux-x64'

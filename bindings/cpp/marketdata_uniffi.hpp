@@ -213,11 +213,11 @@ struct ErrorInfo {
      * Numeric code from `marketdata_core::error_code`, stable across
      * languages and releases.
      */
-    int32_t code;
+    int32_t code = 0;
     /**
      * Category of the failure.
      */
-    ErrorSourceKind source_kind;
+    ErrorSourceKind source_kind = {};
     /**
      * Human-readable message.
      */
@@ -261,13 +261,13 @@ struct DisconnectInfo {
     /**
      * Who closed the connection.
      */
-    DisconnectIntent intent;
+    DisconnectIntent intent = {};
     /**
      * The `will_reconnect` of the matching `on_disconnected`: true if a
      * reconnect follows (unless `disconnect()` is called first), false if
      * this connection is over.
      */
-    bool will_reconnect;
+    bool will_reconnect = false;
 };
 
 
@@ -280,18 +280,18 @@ struct MessageQueueConfigRecord {
     /**
      * What happens while `buffer` messages are unread
      */
-    MessageOverflowRecord overflow;
+    MessageOverflowRecord overflow = MessageOverflowRecord::kDropNewest;
     /**
      * Unread messages held (default 4096; 0 means default)
      */
-    uint32_t buffer;
+    uint32_t buffer = 0U;
     /**
      * Unread messages that have waited longer than this many milliseconds
      * are dropped when the next message arrives, whatever `overflow` is
      * (0: no limit). Bindings validate their own setting and pass 0 only
      * when it is unset.
      */
-    uint64_t max_age_ms;
+    uint64_t max_age_ms = 0U;
 };
 
 namespace uniffi {
@@ -1904,7 +1904,7 @@ struct HealthCheckConfigRecord {
      * Pass 0 to use the default. Does not apply when `probe_enabled` is
      * true.
      */
-    uint64_t heartbeat_timeout_ms;
+    uint64_t heartbeat_timeout_ms = 0U;
     /**
      * Confirm a silent connection with a ping before declaring it dead
      * (default: false). After `idle_probe_after_ms` of silence one ping is
@@ -2007,15 +2007,15 @@ struct ReconnectConfigRecord {
     /**
      * Maximum reconnection attempts; 0 means unlimited (the default)
      */
-    uint32_t max_attempts;
+    uint32_t max_attempts = 0U;
     /**
      * Initial reconnection delay in milliseconds (default: 1000, min: 100)
      */
-    uint64_t initial_delay_ms;
+    uint64_t initial_delay_ms = 0U;
     /**
      * Maximum reconnection delay in milliseconds (default: 60000)
      */
-    uint64_t max_delay_ms;
+    uint64_t max_delay_ms = 0U;
 };
 
 
@@ -2253,7 +2253,7 @@ struct TlsConfigRecord {
      * Equivalent to `curl -k` / `wscat --no-check`. Do not use in
      * production.
      */
-    bool accept_invalid_certs;
+    bool accept_invalid_certs = false;
 };
 
 

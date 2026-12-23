@@ -3574,6 +3574,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ConnectionError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::ConnectionError>(var);
     }
     case 2:
@@ -3581,6 +3582,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::AuthError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::AuthError>(var);
     }
     case 3:
@@ -3588,6 +3590,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::RateLimitError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::RateLimitError>(var);
     }
     case 4:
@@ -3595,6 +3598,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::InvalidSymbol var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::InvalidSymbol>(var);
     }
     case 5:
@@ -3602,6 +3606,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ParseError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::ParseError>(var);
     }
     case 6:
@@ -3609,6 +3614,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::TimeoutError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::TimeoutError>(var);
     }
     case 7:
@@ -3616,12 +3622,14 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::WebSocketError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::WebSocketError>(var);
     }
     case 8:
     {
         market_data_error::ClientClosed var;
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::ClientClosed>(var);
     }
     case 9:
@@ -3629,6 +3637,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ConfigError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::ConfigError>(var);
     }
     case 10:
@@ -3636,6 +3645,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::ApiError var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::ApiError>(var);
     }
     case 11:
@@ -3643,6 +3653,7 @@ std::shared_ptr<MarketDataError> FfiConverterMarketDataError::read(RustStream &s
         market_data_error::Other var;
         var.msg = FfiConverterString::read(stream);
         var.info = FfiConverterTypeErrorInfo::read(stream);
+        var.MarketDataError::operator=(MarketDataError(var.info.message));
         return std::make_shared<market_data_error::Other>(var);
     }
     default:
