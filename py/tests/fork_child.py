@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):  # noqa: N802 - name fixed by BaseHTTPRequestHandler
-        time.sleep(random.random() * 0.004)
+        time.sleep(1 if self.path.endswith("slow") else random.random() * 0.004)
         body = json.dumps({
             "symbol": self.path.split("/")[-1],
             "key": self.headers["X-API-KEY"],
@@ -157,7 +157,52 @@ def child_drops_client(client):
     check(client, "after", 5)
 
 
-SCENARIOS = {f.__name__: f for f in (distinct_symbols, busy_parent, child_drops_client)}
+class Interrupted(BaseException):
+    pass
+
+
+def interrupt_a_call(client):
+    """A signal ends a call on the main thread; its request goes on (#439)."""
+
+    def handler(*_):
+        raise Interrupted
+
+    signal.signal(signal.SIGUSR1, handler)
+    timer = threading.Timer(0.05, os.kill, (os.getpid(), signal.SIGUSR1))
+    timer.start()
+    try:
+        client.stock.intraday.quote("slow")
+        time.sleep(5)
+    except Interrupted:
+        pass
+    else:
+        raise AssertionError("not interrupted")
+    timer.join()
+
+
+def interrupted_call(client):
+    """Forks, on the main thread and on another, while the request of an
+    interrupted call is under way. The child's own calls work, and can be
+    interrupted too: the thread that forked is its main thread."""
+
+    def child():
+        check(client, "child", 5)
+        interrupt_a_call(client)
+        check(client, "child-again", 5)
+
+    interrupt_a_call(client)
+    pids = [fork(child)]
+    thread = threading.Thread(target=lambda: pids.append(fork(child)))
+    thread.start()
+    thread.join()
+    check(client, "parent")
+    wait(pids)
+
+
+SCENARIOS = {
+    f.__name__: f
+    for f in (distinct_symbols, busy_parent, child_drops_client, interrupted_call)
+}
 
 
 def main(scenario):

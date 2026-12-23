@@ -76,6 +76,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the delay before the next automatic reconnect, nor more than 5 seconds for
   its unanswered authentication
   ([#426](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/426)).
+- Python: Ctrl+C during a blocking REST call now raises `KeyboardInterrupt`
+  within about 0.1 seconds. It used to raise `ConnectionError` ("Interrupted
+  system call") first, so that `except MarketDataError` caught it, or to wait
+  for the server during a TLS handshake or a response body. A signal handler
+  that does not raise no longer fails the call. The interrupted request is
+  completed in the background and can still count towards API usage. On the
+  main thread each call now runs its request on a short-lived thread. Under
+  `asyncio.run()` on Python 3.11 and later, the first Ctrl+C still waits for a
+  blocking call to return: use the `_async` methods there. Not yet verified on
+  Windows ([#439](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/439)).
 - **C++: the `win-x64` tarball has the MSVC import library** (#401). It held
   only `marketdata_uniffi.dll`, which MSVC cannot link against;
   `lib\marketdata_uniffi.dll.lib` is now next to it, and

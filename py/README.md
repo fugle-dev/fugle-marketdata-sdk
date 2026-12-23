@@ -413,6 +413,22 @@ The call needs a running event loop (`RuntimeError` otherwise), so
 `asyncio.ensure_future()`, or wrap the call in an `async def` of your own. The
 WebSocket `*_async` methods return futures too.
 
+Ctrl+C during a blocking call raises `KeyboardInterrupt` within about 0.1
+seconds, whatever the request is waiting for, and not a `MarketDataError`.
+The same goes for any signal handler that raises; after one that does not, the
+call goes on. An interrupted request is not cancelled: it is completed, or
+times out, in the background and its answer is discarded, so it can still
+count towards your API usage. It does not keep the program from exiting.
+Python handles signals on the main thread only, so a call on another thread is
+not interrupted.
+
+In a coroutine, use the `_async` methods. From Python 3.11 on, the first Ctrl+C
+under `asyncio.run()` raises nothing but cancels the main task, which takes
+effect at its next `await`: a blocking call made there first runs to its end,
+unless Ctrl+C is pressed again.
+
+Ctrl+C during a blocking call is tested on macOS and Linux, not yet on Windows.
+
 The program may exit with `_async` calls still pending. Once it is exiting,
 these never complete:
 
