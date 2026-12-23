@@ -86,12 +86,8 @@ JsonNode movers = mapper.readTree(
 
 // FutOpt (futures/options) data: contract symbols expire, so look up the
 // TAIEX futures (TXF) contracts listed today and take the nearest month.
-// FugleRestClient has no method for the list; the generated client does.
-JsonNode txf;
-try (RestClient generated = MarketdataUniffi.newRestClientWithApiKey("your-api-key")) {
-    txf = mapper.readTree(generated.futopt().intraday().tickersSync("FUTURE",
-        new FutOptTickersParams(null, null, "TXF", null, false)));
-}
+JsonNode txf = mapper.readTree(client.futopt().intraday().getTickers("F",
+    new FutOptTickersParams(null, null, "TXF", null, false)));
 String front = null;
 String nearest = null;
 for (JsonNode contract : txf.get("data")) {
@@ -326,6 +322,11 @@ CompletableFuture<String> getTradesAsync(String symbol, StockTradesParams params
 // Volume by price (params: OddLotParams, or null)
 String getVolumes(String symbol, OddLotParams params)
 CompletableFuture<String> getVolumesAsync(String symbol, OddLotParams params)
+
+// Stock or index listing (type: "EQUITY", "INDEX", ...; params: StockTickersParams -
+// exchange, market, industry, isNormal, isAttention, isDisposition, isHalted)
+String getTickers(String type, StockTickersParams params)
+CompletableFuture<String> getTickersAsync(String type, StockTickersParams params)
 ```
 
 Stock historical/snapshot/technical/corporate-actions/ownership methods are
@@ -352,14 +353,28 @@ CompletableFuture<String> getTickerAsync(String symbol, AfterHoursParams params)
 // params: FutOptProductsParams, or null)
 String getProducts(String type, FutOptProductsParams params)
 CompletableFuture<String> getProductsAsync(String type, FutOptProductsParams params)
+
+// Contract listing (type: "F" for futures, "O" for options;
+// params: FutOptTickersParams - exchange, afterHours, product, contractType, isSpread)
+String getTickers(String type, FutOptTickersParams params)
+CompletableFuture<String> getTickersAsync(String type, FutOptTickersParams params)
+
+// OHLCV candles (params: FutOptCandlesParams - afterHours, timeframe
+// "1"/"5"/"10"/"15"/"30"/"60" minutes)
+String getCandles(String symbol, FutOptCandlesParams params)
+CompletableFuture<String> getCandlesAsync(String symbol, FutOptCandlesParams params)
+
+// Trade history (params: FutOptTradesParams - afterHours, offset, limit, isTrial)
+String getTrades(String symbol, FutOptTradesParams params)
+CompletableFuture<String> getTradesAsync(String symbol, FutOptTradesParams params)
+
+// Volume by price (params: AfterHoursParams, or null for regular hours)
+String getVolumes(String symbol, AfterHoursParams params)
+CompletableFuture<String> getVolumesAsync(String symbol, AfterHoursParams params)
 ```
 
-`FutOptIntradayClientWrapper` currently wraps only the three methods above;
-`getCandles`, `getTrades`, `getVolumes` and the tickers listing exist on the
-generated `FutOptIntradayClient` (e.g.
-`candlesSync(String symbol, FutOptCandlesParams params)`) but are not yet
-exposed through `client.futopt().intraday()` — a pre-existing gap, not
-introduced by the params-record change in this release.
+As for stocks, every method also has an overload without `params`.
+`client.futopt().historical()` is the generated client.
 
 ### FugleWebSocketClient
 
