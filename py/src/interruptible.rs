@@ -70,6 +70,9 @@ fn send_interruptibly<R: Send + 'static>(
     let worker = std::thread::Builder::new().name("fugle-rest".into()).spawn({
         let (send, outcome) = (Arc::clone(&send), Arc::clone(&outcome));
         move || {
+            // Before any I/O, which a signal handled here would interrupt.
+            #[cfg(unix)]
+            leave_signals_to_other_threads();
             let send = take(&send);
             outcome.set(catch_unwind(AssertUnwindSafe(send)));
         }
@@ -87,6 +90,35 @@ fn send_interruptibly<R: Send + 'static>(
             return Ok(result.unwrap_or_else(|panic| resume_unwind(panic)));
         }
         py.check_signals()?;
+    }
+}
+
+/// Block signals on this thread, and on those it starts.
+///
+/// The kernel may give a signal sent to the process to any thread that does
+/// not block it. Linux picks another than the main one while that has yet to
+/// handle the last signal, and the read it interrupts fails the request.
+#[cfg(unix)]
+fn leave_signals_to_other_threads() {
+    // Raised by what the thread itself does; crash handlers need them.
+    const OWN: [libc::c_int; 7] = [
+        libc::SIGSEGV,
+        libc::SIGBUS,
+        libc::SIGFPE,
+        libc::SIGILL,
+        libc::SIGABRT,
+        libc::SIGTRAP,
+        libc::SIGSYS,
+    ];
+    let mut signals = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+    // SAFETY: `sigfillset` initializes the set the other calls use, and only
+    // this thread's mask changes. None of them can fail with these arguments.
+    unsafe {
+        libc::sigfillset(signals.as_mut_ptr());
+        for signal in OWN {
+            libc::sigdelset(signals.as_mut_ptr(), signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, signals.as_ptr(), std::ptr::null_mut());
     }
 }
 

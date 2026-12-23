@@ -147,6 +147,29 @@ def test_handler_that_does_not_raise_leaves_the_call_alone(stage):
     assert first + result[1] == f"handled\nreturned {QUOTE}\n"
 
 
+def test_signals_that_arrive_together_leave_the_call_alone():
+    """Linux gives a signal to another thread while the main one has yet to
+    handle the last, and so interrupted the request itself on its thread."""
+    script = (
+        CLIENT
+        + "signal.signal(signal.SIGWINCH, lambda *_: None)\n"
+        + "signal.signal(signal.SIGCHLD, lambda *_: None)\n"
+        + CALL
+    )
+    with StallingServer("header") as server:
+        proc = start(script, server.url)
+        assert server.reached.wait(CHILD_TIMEOUT_S)
+        time.sleep(0.2)
+        for _ in range(200):
+            proc.send_signal(signal.SIGWINCH)
+            proc.send_signal(signal.SIGCHLD)
+            time.sleep(0.002)
+        server.release.set()
+        result = finish(proc)
+    assert_clean(result)
+    assert result[1] == f"returned {QUOTE}\n"
+
+
 def test_call_on_another_thread_is_not_interrupted():
     """Python handles signals on the main thread only."""
     script = CLIENT + textwrap.dedent("""
