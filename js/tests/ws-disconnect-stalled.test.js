@@ -1,6 +1,7 @@
 /**
- * `disconnect()` while the server has stopped reading and commands wait for
- * room in the outbound queue: it does not wait for them (#465).
+ * `disconnect()` while commands wait for room in the outbound queue: it does
+ * not wait for them if the server has stopped reading (#465), and sends them
+ * first if it reads (#478).
  */
 
 const { spawn } = require('child_process');
@@ -182,20 +183,72 @@ describe('disconnect() while commands wait for a server that does not read (#465
   }, 30000);
 });
 
-/**
- * More commands than the queue holds, to a server that reads: they are sent
- * in order. The last ones may be missing, as the Close frame can overtake
- * what is still in the outbound queue (#478).
- */
-test.each(PRODUCTS)('%s: commands made before disconnect() are sent before it closes', async (product) => {
-  await withClient(product, { deaf: 0 }, async (ws, wss, events) => {
-    const count = 200;
-    subscribe(ws, count);
-    ws.disconnect();
-    await waitFor(() => events.length > 0, 'the disconnect event', SLACK_MS);
-    await waitFor(() => wss.sockets[0].readyState === wss.sockets[0].CLOSED, 'the socket to close', SLACK_MS);
-    expect(wss.symbols.length).toBeGreaterThanOrEqual(count - 65);
-    expect(wss.symbols).toEqual(wss.symbols.map((_, i) => `S${i}`));
-    expect(events).toEqual([['disconnect', CLIENT_CLOSE]]);
-  });
+/** `count` subscribes, then `disconnect()`: all arrive. `rounds` times over. */
+async function expectAllSent(product, count, rounds) {
+  const expected = Array.from({ length: count }, (_, i) => `S${i}`);
+  for (let round = 0; round < rounds; round += 1) {
+    await withClient(product, { deaf: 0 }, async (ws, wss, events) => {
+      subscribe(ws, count);
+      ws.disconnect();
+      await waitFor(() => events.length > 0, 'the disconnect event', TIMEOUT_MS + SLACK_MS);
+      await waitFor(() => wss.sockets[0].readyState === wss.sockets[0].CLOSED, 'the socket to close', SLACK_MS);
+      expect(wss.symbols).toEqual(expected);
+      expect(events).toEqual([['disconnect', CLIENT_CLOSE]]);
+    });
+  }
+}
+
+describe('commands made before disconnect(), more than the queue holds, to a server that reads (#478)', () => {
+  test.each(PRODUCTS)('%s: are all sent before it closes', async (product) => {
+    await expectAllSent(product, 300, 20);
+  }, 60000);
+
+  // Sending them takes longer than a command may wait for a server that does
+  // not read. The server is a process of its own, so that it does not pause
+  // whenever this one is busy.
+  test.each(PRODUCTS)('%s: are all sent however long they take together', async (product) => {
+    const server = spawn(process.execPath, ['-e', `
+      const { WebSocketServer } = require('ws');
+      const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+      wss.on('listening', () => console.log(JSON.stringify({ port: wss.address().port })));
+      wss.on('connection', (socket) => {
+        const symbols = [];
+        let first;
+        socket.on('error', () => {});
+        socket.on('close', () => console.log(JSON.stringify({ symbols, took: Date.now() - first })));
+        socket.on('message', (raw) => {
+          const frame = JSON.parse(raw.toString());
+          if (frame.event === 'auth') return socket.send(JSON.stringify({ event: 'authenticated', data: {} }));
+          first = first || Date.now();
+          if (symbols.push(frame.data.symbol.split('-')[0]) % 10 !== 0) return;
+          socket.pause();
+          setTimeout(() => socket.resume(), 20);
+        });
+      });
+    `], { cwd: PKG, stdio: ['ignore', 'pipe', 'inherit'] });
+    let stdout = '';
+    server.stdout.on('data', (chunk) => { stdout += chunk; });
+    const line = async (n, what) => {
+      await waitFor(() => stdout.split('\n').length > n + 1, what, TIMEOUT_MS + SLACK_MS);
+      return JSON.parse(stdout.split('\n')[n]);
+    };
+    try {
+      const { port } = await line(0, 'the server');
+      const ws = new WebSocketClient({ apiKey: 'test-key', baseUrl: `ws://127.0.0.1:${port}` })[product];
+      const events = [];
+      ws.on('disconnect', (arg) => events.push(arg));
+      await ws.connect();
+      const count = 400;
+      const padding = 'x'.repeat(64 * 1024);
+      for (let i = 0; i < count; i += 1) ws.subscribe({ channel: 'trades', symbol: `S${i}-${padding}` });
+      ws.disconnect();
+      const { symbols, took } = await line(1, 'the socket to close');
+      expect(symbols).toEqual(Array.from({ length: count }, (_, i) => `S${i}`));
+      expect(took).toBeGreaterThan(300);
+      await waitFor(() => events.length > 0, 'the disconnect event', SLACK_MS);
+      expect(events).toEqual([CLIENT_CLOSE]);
+    } finally {
+      server.kill();
+    }
+  }, 30000);
 });

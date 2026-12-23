@@ -16,6 +16,7 @@
 #![allow(dead_code)]
 
 use futures_util::{SinkExt, StreamExt};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Mutex};
@@ -188,27 +189,43 @@ pub struct MockServerHandle {
 
 /// Spawn a local mock WS server on `127.0.0.1:0`.
 ///
-/// The server accepts a single connection, performs the auth
+/// The server serves a single connection, to its own path, performs the auth
 /// handshake (responds `{"event":"authenticated"}` to whatever the
 /// client sends first), then applies `behaviour`.
 pub async fn spawn(behaviour: AfterAuth) -> MockServerHandle {
     spawn_sequence(vec![behaviour]).await
 }
 
-/// Like [`spawn`], but accepts one connection per entry, in order, each
+/// Like [`spawn`], but serves one connection per entry, in order, each
 /// served with its own behaviour (e.g. to follow a client `reconnect()`).
 pub async fn spawn_sequence(behaviours: Vec<AfterAuth>) -> MockServerHandle {
+    static SERVERS: AtomicUsize = AtomicUsize::new(0);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("local_addr").port();
-    let url = format!("ws://127.0.0.1:{}/", port);
+    let path = format!("/{}-{}", std::process::id(), SERVERS.fetch_add(1, Ordering::Relaxed));
+    let url = format!("ws://127.0.0.1:{port}{path}");
     let (done_tx, done_rx) = mpsc::unbounded_channel();
 
     tokio::spawn(async move {
+        // Not in turn, as a connection may never finish its handshake.
+        let (opened_tx, mut opened) = mpsc::unbounded_channel();
         for behaviour in behaviours {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
+            let ws = loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let Ok((stream, from)) = accepted else { return };
+                        let (path, opened) = (path.clone(), opened_tx.clone());
+                        tokio::spawn(async move {
+                            match open(stream, &path).await {
+                                Ok(ws) => drop(opened.send(ws)),
+                                Err(why) => eprintln!("mock server: ignored a connection from {from}: {why}"),
+                            }
+                        });
+                    }
+                    Some(ws) = opened.recv() => break ws,
+                }
             };
-            tokio::spawn(serve(stream, Arc::new(behaviour), done_tx.clone()));
+            tokio::spawn(serve(ws, Arc::new(behaviour), done_tx.clone()));
         }
     });
 
@@ -261,7 +278,7 @@ fn subscribed_ack(frame: &str, id_prefix: &str) -> Option<String> {
 }
 
 /// Read until the client goes: `true` on its Close, `false` on the end of the
-/// stream (a client that drops the socket without one).
+/// stream (a client that drops the socket without one), which is printed.
 async fn until_client_goes<S>(stream: &mut S) -> bool
 where
     S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
@@ -270,23 +287,39 @@ where
         match stream.next().await {
             Some(Ok(Message::Close(_))) => return true,
             Some(Ok(_)) => continue,
-            _ => return false,
+            end => {
+                eprintln!("mock server: the client went without a Close: {end:?}");
+                return false;
+            }
         }
     }
 }
 
+type ServerWs = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+/// The WebSocket handshake, for `path` only. Another process may still be
+/// reconnecting to a server that had this port before; it would take the
+/// place of the test's own client, which is then refused (#479).
+// The size of the error is set by tungstenite's `Callback`.
+#[allow(clippy::result_large_err)]
+async fn open(stream: tokio::net::TcpStream, path: &str) -> Result<ServerWs, String> {
+    use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+    let check = |request: &Request, response: Response| {
+        if request.uri().path() == path {
+            return Ok(response);
+        }
+        let mut refusal = ErrorResponse::new(Some(format!("not this server's path: {}", request.uri())));
+        *refusal.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::NOT_FOUND;
+        Err(refusal)
+    };
+    tokio_tungstenite::accept_hdr_async(stream, check).await.map_err(|e| e.to_string())
+}
+
 async fn serve(
-    stream: tokio::net::TcpStream,
+    ws: ServerWs,
     behaviour: Arc<AfterAuth>,
     done_tx: mpsc::UnboundedSender<()>,
 ) {
-    let ws = match tokio_tungstenite::accept_async(stream).await {
-        Ok(ws) => ws,
-        Err(_) => {
-            let _ = done_tx.send(());
-            return;
-        }
-    };
     let (mut sink, mut stream) = ws.split();
 
     // Auth handshake: read first text frame, send "authenticated".

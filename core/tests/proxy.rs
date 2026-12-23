@@ -1,5 +1,7 @@
 //! WebSocket connections through an HTTP proxy, on the sync and async clients.
 
+#[path = "common/pki.rs"]
+mod pki;
 #[path = "common/proxy.rs"]
 mod proxy_server;
 
@@ -9,6 +11,7 @@ use marketdata_core::websocket::{
     ConnectionConfig, ReconnectionConfig, StreamItem, StreamReceiver, WebSocketClient,
 };
 use marketdata_core::{AuthRequest, MarketDataError, WebSocketErrorKind};
+use pki::pki;
 use proxy_server::{Mode, TestProxy};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -51,28 +54,6 @@ fn ws_server(tls: Option<Arc<rustls::ServerConfig>>, drops: usize) -> u16 {
         }
     });
     port
-}
-
-/// A throwaway CA, as PEM, and a server certificate for `name` it signed.
-fn pki(name: &str) -> (Vec<u8>, Arc<rustls::ServerConfig>) {
-    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
-    let ca_key = KeyPair::generate().unwrap();
-    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
-    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
-    let issuer = rcgen::Issuer::new(ca_params, ca_key);
-    let key = KeyPair::generate().unwrap();
-    let leaf = CertificateParams::new(vec![name.into()]).unwrap().signed_by(&key, &issuer).unwrap();
-    let key = rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![leaf.der().clone()], key)
-    .unwrap();
-    (ca_cert.pem().into_bytes(), Arc::new(config))
 }
 
 fn through(proxy_url: String, no_proxy: Option<&str>) -> ProxyConfig {

@@ -195,9 +195,12 @@ pub(crate) async fn dispatch_messages(
                         probe_send = send_probe(&write_tx).await;
                     }
                     LivenessAction::Dead(elapsed) => {
-                        // A caller-initiated shutdown reports the close itself.
+                        // Not while the caller closes the client: the queue
+                        // may still be on its way to a server that has
+                        // nothing to send, and can no longer be probed. The
+                        // close has its own timeout (#478).
                         if shutdown_requested.load(Ordering::SeqCst) {
-                            return no_code(last_error_code);
+                            break;
                         }
                         report_heartbeat_timeout(
                             &stream,

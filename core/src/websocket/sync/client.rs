@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 /// All operations block the caller. No tokio runtime required. Internally
 /// owns one OS thread per active connection (the supervisor/owner thread).
 pub struct WebSocketClient {
-    shared: Arc<OwnerShared>,
+    pub(super) shared: Arc<OwnerShared>,
     /// Holds the stream's receiver until `stream_receiver()` takes it.
     stream_rx_slot: Mutex<Option<QueueReceiver>>,
     /// Cached `StreamReceiver` returned by `stream_receiver()`.
@@ -402,7 +402,8 @@ impl WebSocketClient {
     /// 3. Wait up to `timeout_dur` for the supervisor thread to signal
     ///    exit (the owner loop polls `should_stop` every
     ///    `READ_POLL_INTERVAL`, drains its write queue, sends Close, then
-    ///    waits up to ~2 s for the peer's Close ack).
+    ///    waits up to ~2 s for the peer's Close ack). `reconnect()` and
+    ///    dropping the client wait for that too.
     /// 4. On signal: best-effort `join` the thread.
     /// 5. On timeout: leave the thread to wind down on its own (it has
     ///    already been instructed to stop and will not resurrect the

@@ -1408,10 +1408,10 @@ fn connect_aborted() -> Failure {
     Failure::Coded(marketdata_core::MarketDataError::ConnectionAborted.info())
 }
 
-/// How long after `disconnect()` a command made before it may still wait for
-/// room in core's outbound queue. Ample for a server that reads, so a burst
-/// of commands is sent before the close; one that has stopped reading never
-/// makes room (#465).
+/// How long, once `disconnect()` was called, each command made before it may
+/// wait for room in core's outbound queue. Ample for a server that reads, so
+/// every one of them is sent before the close; one that has stopped reading
+/// never makes room (#465).
 const CLOSE_GRACE: Duration = Duration::from_millis(100);
 
 /// The worker's end of the notice that `disconnect()` was called, and when.
@@ -1446,10 +1446,14 @@ impl CloseRequest {
         }
     }
 
-    /// Wait until [`CLOSE_GRACE`] after the notice.
-    async fn grace_over(&mut self) {
+    /// Wait until a command that has been waiting since `since` is to be given
+    /// up: [`CLOSE_GRACE`] after the notice or `since`, whichever is later, so
+    /// that the commands before it do not use up its time (#478), but no later
+    /// than the close's own timeout.
+    async fn grace_over(&mut self, since: Instant) {
         let at = self.requested().await;
-        tokio::time::sleep_until((at + CLOSE_GRACE).into()).await;
+        let until = (at.max(since) + CLOSE_GRACE).min(at + marketdata_core::aio::DEFAULT_SHUTDOWN_TIMEOUT);
+        tokio::time::sleep_until(until.into()).await;
     }
 }
 
@@ -1477,9 +1481,9 @@ fn connect_or_abort(
 }
 
 /// Run `command`, the next one in order. `false` once the connection is
-/// closed: by `Disconnect`, or because the command was still waiting for the
-/// server [`CLOSE_GRACE`] after `disconnect()`; the ones behind it are then
-/// not sent either.
+/// closed: by `Disconnect`, or because `disconnect()` was called and the
+/// command waited for the server for longer than [`CLOSE_GRACE`]; the ones
+/// behind it are then not sent either.
 ///
 /// Failures are not reported: the calls returned when they queued it.
 fn run_command(
@@ -1514,12 +1518,13 @@ fn run_command(
         }
         true
     };
+    let since = Instant::now();
     let open = rt.block_on(async {
         tokio::select! {
             // A command that need not wait is sent, however late.
             biased;
             open = send => open,
-            () = close.grace_over() => false,
+            () = close.grace_over(since) => false,
         }
     });
     if !open {
@@ -2939,15 +2944,16 @@ impl StockWebSocketClient {
     ///
     /// Returns at once; the `disconnect` event follows once the connection is
     /// closed. An established connection is closed within 5 seconds, also
-    /// when the server has stopped reading. Commands made just before may not
-    /// be sent; those still waiting for the server 100 ms later are not.
+    /// when the server has stopped reading. Commands made before are sent
+    /// first, as far as that time allows. If the server stops reading for over
+    /// 100 ms while one of them waits, that one and those after it are not.
     ///
     /// A `connect()` that has not finished is aborted at once and rejects
     /// with code `2010` (`Connection aborted`). `disconnect` is emitted then
     /// too, without `connect` before it if the socket had not opened yet. If
     /// an earlier connection is still being closed, that finishes first.
     ///
-    /// If the connection happens to be lost within 100 ms of this call, the
+    /// If the connection happens to be lost before those commands are sent, the
     /// events can be `error`, `disconnect` (`willReconnect: true`),
     /// `reconnect` and `disconnect` (`willReconnect: false`), in that order.
     /// The last one is the end: no connection is restored.
@@ -3584,15 +3590,16 @@ impl FutOptWebSocketClient {
     ///
     /// Returns at once; the `disconnect` event follows once the connection is
     /// closed. An established connection is closed within 5 seconds, also
-    /// when the server has stopped reading. Commands made just before may not
-    /// be sent; those still waiting for the server 100 ms later are not.
+    /// when the server has stopped reading. Commands made before are sent
+    /// first, as far as that time allows. If the server stops reading for over
+    /// 100 ms while one of them waits, that one and those after it are not.
     ///
     /// A `connect()` that has not finished is aborted at once and rejects
     /// with code `2010` (`Connection aborted`). `disconnect` is emitted then
     /// too, without `connect` before it if the socket had not opened yet. If
     /// an earlier connection is still being closed, that finishes first.
     ///
-    /// If the connection happens to be lost within 100 ms of this call, the
+    /// If the connection happens to be lost before those commands are sent, the
     /// events can be `error`, `disconnect` (`willReconnect: true`),
     /// `reconnect` and `disconnect` (`willReconnect: false`), in that order.
     /// The last one is the end: no connection is restored.

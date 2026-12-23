@@ -612,15 +612,23 @@ client.shutdown_with_timeout(Duration::from_millis(100))?;  // tight budget
 
 `Duration::ZERO` is valid — same fire-and-forget shape as 0.3.
 
+The sync client waits for the server to answer the Close frame for at most 2
+seconds, or until the timeout. `reconnect()`, and dropping a client that was not
+disconnected, also wait up to 2 seconds for that answer. Frames the server has
+not read by then may be lost, although they were sent.
+
 On the async client the timeout covers the whole call, also when the server
 has stopped reading; only sending the Close frame may take up to 50 ms of a
 shorter timeout. When it elapses the socket is closed, and frames not yet
-written are lost. A `subscribe()`, `unsubscribe()` or `send()` still waiting
-for room in the outbound queue returns `ConnectionError` (2001). Of several
+written are lost. A `subscribe()`, `unsubscribe()` or `send()` waiting for room
+in the outbound queue is sent too if the server makes room in time; otherwise it
+returns `ConnectionError` (2001). Of several
 closes made at once, the timeout that elapses first closes the connection for
 all of them, and `force_close()` does so at once. Drop the future of a close
 you gave up on, for example one that lost a `select!`: polled and then set
-aside, it may hold up every later close, `force_close()` included.
+aside, it may hold up every later close, `force_close()` included. Drop that of a
+waiting `subscribe()`, `unsubscribe()` or `send()` too: set aside, it makes
+`disconnect()` wait out its timeout.
 
 This relies on the runtime the client connected on running its tasks. If that
 runtime is blocked, for example by synchronous work on its only thread, a close
