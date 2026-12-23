@@ -635,12 +635,31 @@ with ws.stock as client:                   # connect() on entry, disconnect() on
 
 An exception raised in the block, Ctrl+C included, also disconnects, and then
 goes on. If `connect()` raises, so does the `with` statement, and the block does
-not run; Ctrl+C at that point closes the connection too, which a plain
-`connect()` may leave open. With either, Ctrl+C takes effect only once the
-attempt has ended. While the credentials are being checked, that is when the
-server has answered or the check has timed out (`auth_timeout_ms`, 10 seconds by
-default); opening the connection before that may take up to 30 seconds. In
-asyncio code use `async with`, below.
+not run. In asyncio code use `async with`, below.
+
+Ctrl+C during `connect()`, or while `with` connects, raises `KeyboardInterrupt`
+within about 0.1 seconds, whether the connection is being opened, the
+credentials are being checked, or the call waits for an automatic reconnect or
+for your `authenticated` callback. The connection is closed first, as by
+`disconnect()`, also one that was reconnecting, and you can `connect()` again at
+once. The `disconnect` callback may still be running when the exception is
+raised. Ctrl+C takes longer in two cases:
+
+- The connection was already up and the server does not answer the close: up to
+  5 seconds. Pressing Ctrl+C again does not shorten that; the second
+  `KeyboardInterrupt` is raised once the connection is closed.
+- The attempt has just failed by itself: until your `error` or
+  `unauthenticated` callback returns.
+
+The same goes for any signal handler that raises; after one that does not, the
+call goes on. A handler that wants to connect the same client again has to call
+`disconnect()` first: the interrupted `connect()` is still in progress, so
+another one raises `WebSocketError` with code 2011.
+
+As for REST, only a call on the main thread is interrupted, and this is tested
+on macOS and Linux, not yet on Windows. From Python 3.11 on, the first Ctrl+C
+does not interrupt a blocking `connect()` called under `asyncio.run()`, as
+[for REST](#restclient): use `connect_async()` or `async with` there.
 
 As in 2.x, a connection opened with the blocking `connect()` stays up, and
 keeps the program running, whether or not anything still refers to the client:

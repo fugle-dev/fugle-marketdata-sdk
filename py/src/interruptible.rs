@@ -1,10 +1,11 @@
-//! Lets Ctrl+C end a blocking REST call (#439).
+//! Lets Ctrl+C end a blocking REST call (#439) or WebSocket `connect()` (#498).
 
 use marketdata_core::MarketDataError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::{errors, types};
@@ -22,25 +23,14 @@ pub(crate) fn request(
 
 /// Send a blocking REST request with the GIL released.
 ///
-/// On the main thread, where Python handles signals, the request runs on a
-/// thread of its own while this one waits, so that a handler runs within
-/// [`SIGNAL_INTERVAL`] whatever the request is waiting for, on Windows too. If
-/// the handler raises, as the one for Ctrl+C does, that exception is raised at
-/// once, and the request goes on in the background with its result discarded.
-/// That thread never enters Python, so the program may exit meanwhile (#397).
-///
-/// The thread is a new one each time: a forked child does not have the threads
-/// of a pool (#414).
+/// If a signal handler raises, as the one for Ctrl+C does, that exception is
+/// raised at once, and the request goes on in the background with its result
+/// discarded; see [`run`].
 pub(crate) fn send_blocking<T: Send + 'static>(
     py: Python<'_>,
     send: impl FnOnce() -> Result<T, MarketDataError> + Send + 'static,
 ) -> PyResult<T> {
-    let response = if on_main_thread(py)? {
-        send_interruptibly(py, send)?
-    } else {
-        py.detach(send)
-    };
-    match response {
+    match run(py, &REST, send).map_err(|interrupted| interrupted.error)? {
         Ok(data) => Ok(data),
         Err(e) => {
             // A signal that came since the last check goes before the error,
@@ -51,13 +41,61 @@ pub(crate) fn send_blocking<T: Send + 'static>(
     }
 }
 
+/// What [`run`] waits for.
+pub(crate) struct Work {
+    pub(crate) thread_name: &'static str,
+    /// The error in a child process that a signal handler forked meanwhile.
+    pub(crate) forked: &'static str,
+}
+
+const REST: Work = Work {
+    thread_name: "fugle-rest",
+    forked: "a signal handler forked during the request; this child process has to send its own",
+};
+
+/// Why [`run`] stopped waiting: a signal handler raised, or forked and this is
+/// the child.
+pub(crate) struct Interrupted {
+    pub(crate) error: PyErr,
+    /// The thread that goes on with the work, if there is one in this process.
+    /// Dropping it leaves the thread to end by itself.
+    pub(crate) worker: Option<JoinHandle<()>>,
+}
+
+impl From<PyErr> for Interrupted {
+    fn from(error: PyErr) -> Self {
+        Self { error, worker: None }
+    }
+}
+
+/// Run `f`, which blocks and does not enter Python, with the GIL released.
+///
+/// On the main thread, where Python handles signals, `f` runs on a thread of
+/// its own while this one waits, so that a handler runs within
+/// [`SIGNAL_INTERVAL`] whatever `f` is waiting for, on Windows too. As that
+/// thread never enters Python, the program may exit meanwhile (#397).
+///
+/// The thread is a new one each time: a forked child does not have the threads
+/// of a pool (#414).
+pub(crate) fn run<R: Send + 'static>(
+    py: Python<'_>,
+    work: &Work,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, Interrupted> {
+    if on_main_thread(py)? {
+        run_interruptibly(py, work, f)
+    } else {
+        Ok(py.detach(f))
+    }
+}
+
 /// Whether Python handles signals on this thread. `false` once the interpreter
 /// is being finalized, in a `__del__` say: `threading` may be gone by then, and
 /// nothing can be imported.
 ///
 /// An error may be one that a signal handler raised while this ran Python
 /// code, so it is not to be dropped.
-fn on_main_thread(py: Python<'_>) -> PyResult<bool> {
+pub(crate) fn on_main_thread(py: Python<'_>) -> PyResult<bool> {
     // Asked first, and without running Python code, rather than telling an
     // `ImportError` of the import from one that a handler raised.
     // SAFETY: attached, and the borrowed reference is only compared.
@@ -73,28 +111,28 @@ fn on_main_thread(py: Python<'_>) -> PyResult<bool> {
     main.eq(threading.call_method0("get_ident")?)
 }
 
-/// `Err` if a signal handler raised, or forked and this is the child.
-fn send_interruptibly<R: Send + 'static>(
+fn run_interruptibly<R: Send + 'static>(
     py: Python<'_>,
-    send: impl FnOnce() -> R + Send + 'static,
-) -> PyResult<R> {
+    work: &Work,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, Interrupted> {
     // Shared, so that it is still here if no thread can be started.
-    let send = Arc::new(Mutex::new(Some(send)));
+    let f = Arc::new(Mutex::new(Some(f)));
     let pid = std::process::id();
     let outcome = Arc::new(Outcome::new());
-    let worker = std::thread::Builder::new().name("fugle-rest".into()).spawn({
-        let (send, outcome) = (Arc::clone(&send), Arc::clone(&outcome));
+    let worker = std::thread::Builder::new().name(work.thread_name.into()).spawn({
+        let (f, outcome) = (Arc::clone(&f), Arc::clone(&outcome));
         move || {
             // Before any I/O, which a signal handled here would interrupt.
             #[cfg(unix)]
             leave_signals_to_other_threads();
-            let send = take(&send);
-            outcome.set(catch_unwind(AssertUnwindSafe(send)));
+            let f = take(&f);
+            outcome.set(catch_unwind(AssertUnwindSafe(f)));
         }
     });
     let Ok(worker) = worker else {
-        let send = take(&send);
-        return Ok(py.detach(send));
+        let f = take(&f);
+        return Ok(py.detach(f));
     };
 
     loop {
@@ -106,15 +144,15 @@ fn send_interruptibly<R: Send + 'static>(
         }
         let handled = py.check_signals();
         if std::process::id() != pid {
-            // The handler forked, and the request's thread is not in this
+            // The handler forked, and the worker thread is not in this
             // child. Its handle is not to be used here, not even to drop it.
             std::mem::forget(worker);
             handled?;
-            return Err(errors::to_py_err(MarketDataError::connection_error(
-                "a signal handler forked during the request; this child process has to send its own",
-            )));
+            return Err(errors::to_py_err(MarketDataError::connection_error(work.forked)).into());
         }
-        handled?;
+        if let Err(error) = handled {
+            return Err(Interrupted { error, worker: Some(worker) });
+        }
     }
 }
 
@@ -151,7 +189,7 @@ fn take<T>(once: &Mutex<Option<T>>) -> T {
     once.lock().unwrap_or_else(PoisonError::into_inner).take().expect("taken only once")
 }
 
-/// What the request's thread leaves for the one that waits.
+/// What the worker thread leaves for the one that waits.
 ///
 /// Not a channel: waiting on one parks the thread, for which std on macOS
 /// keeps a dispatch semaphore per thread. A forked child inherits that and
@@ -189,8 +227,8 @@ mod tests {
     #[test]
     fn a_panic_reaches_the_caller() {
         Python::attach(|py| {
-            let call = AssertUnwindSafe(|| send_interruptibly(py, || panic!("in the request")));
-            let panic = catch_unwind(call).map(|_: PyResult<()>| ()).unwrap_err();
+            let call = AssertUnwindSafe(|| run_interruptibly(py, &REST, || panic!("in the request")));
+            let panic = catch_unwind(call).map(|_: Result<(), Interrupted>| ()).unwrap_err();
             assert_eq!(panic.downcast_ref(), Some(&"in the request"));
         });
     }
@@ -198,11 +236,11 @@ mod tests {
     #[test]
     fn waits_past_the_signal_interval() {
         Python::attach(|py| {
-            let answer = send_interruptibly(py, || {
+            let answer = run_interruptibly(py, &REST, || {
                 std::thread::sleep(SIGNAL_INTERVAL * 2);
                 42
             });
-            assert_eq!(answer.unwrap(), 42);
+            assert_eq!(answer.ok(), Some(42));
         });
     }
 }

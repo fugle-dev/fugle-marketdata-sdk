@@ -29,6 +29,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3::{PyTraverseError, PyVisit};
 use std::convert::Infallible;
+use std::mem::ManuallyDrop;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -44,6 +45,7 @@ use crate::client_runtime::{
 };
 use crate::exit_gate::{self, coroutine, coroutine_from, future_into_py};
 use crate::handoff::Handoff;
+use crate::interruptible;
 
 // ---------------------------------------------------------------------------
 // Subscribe / unsubscribe parameter helpers
@@ -1431,17 +1433,23 @@ impl KeepaliveWaiter {
 /// `Thread.start()` raising `RuntimeError` — `connect()` called while the
 /// interpreter shuts down, say — is let go: the connection works all the
 /// same, it just does not keep the program running or the client alive. Any
-/// other error, `KeyboardInterrupt` included, is raised.
+/// other error is raised.
+///
+/// Not started on the main thread: a signal handler that raises within
+/// `Thread.start()` can leave a lock of `threading` held, on which the new
+/// thread then waits forever, and the program with it (#498). Handlers run on
+/// the main thread only.
 fn start_keepalive(
     py: Python<'_>,
     signal: &Latch,
-    name: &str,
+    name: &'static str,
     client: Arc<HeldClient>,
 ) -> PyResult<()> {
-    let start = || -> PyResult<()> {
+    let signal = signal.clone();
+    let start = move |py: Python<'_>| -> PyResult<()> {
         let waiter = Py::new(
             py,
-            KeepaliveWaiter { signal: signal.clone(), client },
+            KeepaliveWaiter { signal: signal.clone(), client: Arc::clone(&client) },
         )?;
         let kwargs = PyDict::new(py);
         kwargs.set_item("target", waiter.bind(py).getattr("wait")?)?;
@@ -1453,7 +1461,19 @@ fn start_keepalive(
             .call_method0("start")?;
         Ok(())
     };
-    match start() {
+    let started = if interruptible::on_main_thread(py)? {
+        let start = start.clone();
+        py.detach(move || {
+            let starter = std::thread::Builder::new()
+                .name("fugle-ws-connect".into())
+                .spawn(move || exit_gate::attach(start));
+            starter.ok()?.join().ok()?
+        })
+    } else {
+        None
+    };
+    // Here if no thread could do it: also once the program is exiting.
+    match started.unwrap_or_else(|| start(py)) {
         Err(e) if !e.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py) => Err(e),
         _ => Ok(()),
     }
@@ -1482,19 +1502,32 @@ fn admitted(
     }
 }
 
-/// Core's `admit` for a blocking `connect()`, which waits out a join with
-/// the GIL released.
-fn admit_blocking(
-    py: Python<'_>,
-    gate: &ConnectGate,
-    state: &Arc<Mutex<Option<WebSocketState>>>,
-    runtime: SharedRuntime,
-) -> PyResult<Option<ConnectClaim>> {
-    let gate = gate.clone();
-    let state = Arc::clone(state);
-    admitted(block_on_detached(py, runtime, async move {
-        admit(&gate, || read_stored(&state)).await
-    }))
+const CONNECT: interruptible::Work = interruptible::Work {
+    thread_name: "fugle-ws-connect",
+    forked: "a signal handler forked during connect(); this child process has to connect itself",
+};
+
+/// What a blocking `connect()` holds while signal handlers may run. In a child
+/// process that one of them forked it is leaked: it stands for threads, locks
+/// and sockets of the parent (#424).
+struct OwnProcess<T> {
+    value: ManuallyDrop<T>,
+    pid: u32,
+}
+
+impl<T> OwnProcess<T> {
+    fn new(value: T) -> Self {
+        Self { value: ManuallyDrop::new(value), pid: std::process::id() }
+    }
+}
+
+impl<T> Drop for OwnProcess<T> {
+    fn drop(&mut self) {
+        if std::process::id() == self.pid {
+            // SAFETY: dropped only here, and not used afterwards.
+            unsafe { ManuallyDrop::drop(&mut self.value) };
+        }
+    }
 }
 
 fn runtime_err(e: std::io::Error) -> PyErr {
@@ -1521,6 +1554,9 @@ struct PendingConnect {
     /// `disconnect()` that aborts it can release the claim: the client may
     /// connect again before the aborted connect has returned (#461).
     claim: ConnectClaim,
+    /// Here for the same reason: a `disconnect()` called by a signal handler
+    /// waits for the reader while the connect waits for the handler (#498).
+    release: ReleaseAuthenticated,
 }
 
 type PendingSlot = Arc<Mutex<Option<PendingConnect>>>;
@@ -1569,6 +1605,8 @@ struct CloseTarget {
     /// The claim of the connect in progress; see
     /// [`let_connects_in`](Self::let_connects_in).
     claim: Option<ConnectClaim>,
+    /// Lets that reader go on; dropped with the claim.
+    release: Option<ReleaseAuthenticated>,
 }
 
 impl CloseTarget {
@@ -1583,6 +1621,7 @@ impl CloseTarget {
     /// again, as it may when a stored connection is closed (#461).
     fn let_connects_in(&mut self) {
         drop(self.claim.take());
+        drop(self.release.take());
     }
 
     /// Core's `disconnect()` on each: a connect in progress returns
@@ -1607,15 +1646,20 @@ fn take_close_target(
 ) -> PyResult<(CloseTarget, Option<std::thread::JoinHandle<()>>)> {
     let mut pending = pending.lock().map_err(lock_err)?;
     let mut state = state.lock().map_err(lock_err)?;
-    let (connecting, reader, connecting_stop, claim) = match pending.take() {
-        Some(p) => (Some(p.client), Some(p.reader_thread), Some(p.stop), Some(p.claim)),
-        None => (None, None, None, None),
-    };
     let mut live = state.take();
     if let Some(live) = live.as_mut() {
         live.disarm();
     }
-    Ok((CloseTarget { live, connecting, connecting_stop, claim }, reader))
+    let mut target =
+        CloseTarget { live, connecting: None, connecting_stop: None, claim: None, release: None };
+    let reader = pending.take().map(|entry| {
+        target.connecting = Some(entry.client);
+        target.connecting_stop = Some(entry.stop);
+        target.claim = Some(entry.claim);
+        target.release = Some(entry.release);
+        entry.reader_thread
+    });
+    Ok((target, reader))
 }
 
 /// How a `connect()` ended, once its pending entry is settled.
@@ -1636,6 +1680,7 @@ enum ConnectOutcome {
 /// Settle a finished connect: install the connection if it succeeded and no
 /// `disconnect()` took it meanwhile (#143). Once installed it releases the
 /// connect claim, so before the callbacks run: they may connect again (#452).
+/// Stored or given up, it then lets the reader run them (#405).
 ///
 /// A connection it replaces was lost: its client is dropped here, and its
 /// reader parked for the next `disconnect()` to wait for (#277).
@@ -1667,6 +1712,7 @@ fn settle_connect(
         installed.delivered.connect_succeeded();
     }
     drop(entry.claim);
+    drop(entry.release);
     let mut lost_keepalive = None;
     if let Some(mut lost) = replaced {
         // Not released here: a `connect()` from the lost connection's
@@ -1766,7 +1812,7 @@ fn handoff_capacity(config: &marketdata_core::ConnectionConfig) -> Option<usize>
     }
 }
 
-/// Held by a `connect()` until it has stored its connection or given it up;
+/// Held by a [`PendingConnect`] until its connection is stored or given up;
 /// dropping it lets the stream reader hand `authenticated` to the callbacks,
 /// so those find the connection (#405). Nothing is ever sent: however the
 /// connect is left, a cancellation or a panic included, the drop releases.
@@ -1802,9 +1848,17 @@ const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 /// signal of its own, since the reader goes on once the running callback
 /// returns. A `connect()` from a callback does not wait for itself: the
 /// reader waited for is the new connection's.
-fn wait_for_authenticated(py: Python<'_>, delivered: &Latch) -> PyResult<()> {
+///
+/// `pid`: the process that connected. A child that a signal handler forked
+/// does not have the reader, and gets an error.
+fn wait_for_authenticated(py: Python<'_>, delivered: &Latch, pid: u32) -> PyResult<()> {
     while !py.detach(|| delivered.wait_timeout(SIGNAL_INTERVAL)) {
         py.check_signals()?;
+        if std::process::id() != pid {
+            return Err(errors::to_py_err(marketdata_core::MarketDataError::connection_error(
+                CONNECT.forked,
+            )));
+        }
     }
     Ok(())
 }
@@ -2334,6 +2388,7 @@ impl AsyncConnect {
             reader_thread,
             stop: Arc::clone(&stop),
             claim,
+            release: release_authenticated,
         });
         let _clear_pending = ClearPendingOnDrop::new(&pending, &ws_client);
         let stop_on_drop = Arc::clone(&stop);
@@ -2363,8 +2418,6 @@ impl AsyncConnect {
                 }),
             },
         )?;
-        // Stored or given up; before the join below (#405).
-        drop(release_authenticated);
         inject_test_delay_async(test_panic.as_deref(), "ws_slow_release").await;
         match outcome {
             ConnectOutcome::Installed(lost_keepalive) => {
@@ -2680,19 +2733,6 @@ pub struct ProductClient {
     session: PerProcess<Session>,
 }
 
-/// Why [`ProductClient::open`] raises.
-struct OpenFailed {
-    error: PyErr,
-    /// The connection it made is up all the same.
-    left_open: bool,
-}
-
-impl From<PyErr> for OpenFailed {
-    fn from(error: PyErr) -> Self {
-        Self { error, left_open: false }
-    }
-}
-
 /// What `__exit__` raises, given how the disconnect went. Raising would replace
 /// the block's own exception, so with one a failed disconnect is only reported,
 /// to `sys.unraisablehook`.
@@ -2771,9 +2811,9 @@ impl Session {
 }
 
 /// A blocking connection keeps its client until it ends (#416), so a client
-/// freed while one is still up is one whose `connect()` was interrupted, or
-/// could not start its keepalive thread. Its connection closes with it: the
-/// reader is no longer to wait for a `messages()` iterator to make room.
+/// freed while one is still up is one whose `connect()` could not start its
+/// keepalive thread. Its connection closes with it: the reader is no longer to
+/// wait for a `messages()` iterator to make room.
 /// Only the session of the dropping process is dropped (#424).
 impl Drop for Session {
     fn drop(&mut self) {
@@ -2944,40 +2984,74 @@ impl ProductClient {
         block_on_detached(py, runtime, f(inner)).map_err(errors::to_py_err)
     }
 
-    /// `owner` is the Python object holding this client.
-    fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
-        self.open(py, owner).map_err(|failed| failed.error)
+    /// Close what a `connect()` that a signal handler ended may leave: the
+    /// connection it was making, had just made, or whose reconnect it was
+    /// waiting for.
+    ///
+    /// Without waiting for the callbacks: one of them may be what the handler
+    /// interrupted the wait for.
+    ///
+    /// `pid`: the process that called `connect()`. A child that the handler
+    /// forked has nothing of that connect, and what it may have connected
+    /// itself is not to be closed.
+    fn close_interrupted(&self, py: Python<'_>, pid: u32) {
+        if std::process::id() != pid {
+            return;
+        }
+        if let Err(e) = self.close(py, true) {
+            e.write_unraisable(py, None);
+        }
     }
 
-    /// `__enter__`: [`Self::connect`], but a connection it leaves open when it
-    /// raises is closed, as `__exit__` will not run.
-    fn enter(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
-        self.open(py, owner).map_err(|failed| {
-            if failed.left_open {
-                // Without waiting for the callbacks: one of them may be what
-                // Ctrl+C interrupted the wait for.
-                if let Err(e) = self.close(py, true) {
-                    e.write_unraisable(py, None);
-                }
+    /// Run `fut`, a part of a blocking `connect()`, on `runtime` with the GIL
+    /// released. If a signal handler raises meanwhile, everything is closed
+    /// before this returns: `fut` has ended, its result dropped (#498).
+    fn connect_step<F>(&self, py: Python<'_>, runtime: SharedRuntime, fut: F) -> PyResult<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let pid = std::process::id();
+        // The caller's lease keeps another reference to the runtime, so the
+        // worker does not shut it down.
+        interruptible::run(py, &CONNECT, move || runtime.block_on(fut)).map_err(|interrupted| {
+            self.close_interrupted(py, pid);
+            if let Some(worker) = interrupted.worker {
+                // The close ended what it was waiting for.
+                let _ = py.detach(|| worker.join());
             }
-            failed.error
+            interrupted.error
         })
     }
 
-    fn open(&self, py: Python<'_>, owner: Py<PyAny>) -> Result<(), OpenFailed> {
+    /// The blocking `connect()`, and `__enter__`. `owner` is the Python object
+    /// holding this client.
+    ///
+    /// Raising what a signal handler raised, it leaves no connection (#498).
+    fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
+        let pid = std::process::id();
+        self.open(py, owner)?;
+        // Last of all: a signal that came since the last look would otherwise
+        // be raised just after this returned, connected.
+        py.check_signals().inspect_err(|_| self.close_interrupted(py, pid))
+    }
+
+    fn open(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
+        let pid = std::process::id();
         let session = self.session();
         // Before the admission: it runs on this runtime.
-        let mut lease = self.lease_runtime()?;
-        let admitted = {
-            let runtime = lease.current().map_err(runtime_err)?;
-            admit_blocking(py, &session.connect_gate, &session.state, runtime)?
-        };
-        let Some(claim) = admitted else {
+        let mut lease = OwnProcess::new(self.lease_runtime()?);
+        let runtime = lease.value.current().map_err(runtime_err)?;
+        let (gate, state) = (session.connect_gate.clone(), Arc::clone(&session.state));
+        let admission = self.connect_step(py, runtime, async move {
+            admit(&gate, || read_stored(&state)).await
+        })?;
+        let Some(claim) = admitted(admission)? else {
             return Ok(());
         };
         // Again: the admission ran with the GIL released, where a
         // `disconnect()` may have taken the runtime.
-        let runtime = lease.current().map_err(runtime_err)?;
+        let runtime = lease.value.current().map_err(runtime_err)?;
         let test_panic = test_panic_site();
 
         // Create WebSocket client with full config
@@ -3028,20 +3102,22 @@ impl ProductClient {
             reader_thread,
             stop: Arc::clone(&stop),
             claim,
+            release: release_authenticated,
         });
-        let _clear_pending = ClearPendingOnDrop::new(&session.pending, &ws_client);
+        let _clear_pending =
+            OwnProcess::new(ClearPendingOnDrop::new(&session.pending, &ws_client));
 
         // Handed to the keepalive thread once connected.
         let held: Arc<HeldClient> = Arc::new(Mutex::new(Some(owner)));
 
         // Connect with the GIL released: the handshake and auth ack may come
         // from a server that needs this interpreter to run (#39).
-        let delay = test_panic.clone();
-        let (ws_client, result) = py.detach(move || {
-            let result = runtime.block_on(ws_client.connect());
+        let (connecting, delay) = (Arc::clone(&ws_client), test_panic.clone());
+        let result = self.connect_step(py, runtime, async move {
+            let result = connecting.connect().await;
             inject_test_delay(delay.as_deref(), "ws_slow_settle");
-            (ws_client, result)
-        });
+            result
+        })?;
 
         let outcome = settle_connect(
             &session.pending,
@@ -3061,8 +3137,6 @@ impl ProductClient {
                 close_on_drop: None,
             },
         )?;
-        // Stored or given up; before the join below (#405).
-        drop(release_authenticated);
         #[cfg(debug_assertions)]
         py.detach(|| inject_test_delay(test_panic.as_deref(), "ws_slow_release"));
         match outcome {
@@ -3075,12 +3149,10 @@ impl ProductClient {
                     lost.release();
                 }
                 started
-                    .and_then(|()| wait_for_authenticated(py, &await_authenticated))
-                    .map_err(|error| {
-                        // Interrupted (Ctrl+C): the connection is left open, but
-                        // is not to keep the program from exiting.
+                    .and_then(|()| wait_for_authenticated(py, &await_authenticated, pid))
+                    .inspect_err(|_| {
                         keepalive.release();
-                        OpenFailed { error, left_open: true }
+                        self.close_interrupted(py, pid);
                     })
             }
             ConnectOutcome::Failed(e, reader_thread, _claim) => {
@@ -3089,11 +3161,16 @@ impl ProductClient {
                 // we raise.
                 drop(ws_client);
                 join_reader_thread(py, reader_thread);
-                Err(errors::to_py_err(e).into())
+                // What a signal handler raises goes before the error.
+                py.check_signals()?;
+                Err(errors::to_py_err(e))
             }
             // The `disconnect()` that aborted this connect waits for the
             // reader, whose stream ended when it closed the client (#441).
-            ConnectOutcome::Aborted(e) => Err(errors::to_py_err(e).into()),
+            ConnectOutcome::Aborted(e) => {
+                py.check_signals()?;
+                Err(errors::to_py_err(e))
+            }
         }
     }
 
@@ -3532,6 +3609,8 @@ impl StockWebSocketClient {
     ///         attempts
     ///     AuthError: While waiting on a reconnect, if its credentials are
     ///         rejected
+    ///     KeyboardInterrupt: On Ctrl+C, or whatever a signal handler raises;
+    ///         the connection is then closed
     pub fn connect(slf: &Bound<'_, Self>) -> PyResult<()> {
         let owner = slf.clone().into_any().unbind();
         slf.try_borrow()?.client.connect(slf.py(), owner)
@@ -3952,7 +4031,7 @@ impl StockWebSocketClient {
     ///     ```
     fn __enter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
         let owner = slf.clone().into_any().unbind();
-        slf.try_borrow()?.client.enter(slf.py(), owner)?;
+        slf.try_borrow()?.client.connect(slf.py(), owner)?;
         Ok(slf.clone())
     }
 
@@ -4158,6 +4237,8 @@ impl FutOptWebSocketClient {
     ///         attempts
     ///     AuthError: While waiting on a reconnect, if its credentials are
     ///         rejected
+    ///     KeyboardInterrupt: On Ctrl+C, or whatever a signal handler raises;
+    ///         the connection is then closed
     #[pyo3(signature = ())]
     pub fn connect(slf: &Bound<'_, Self>) -> PyResult<()> {
         let owner = slf.clone().into_any().unbind();
@@ -4562,7 +4643,7 @@ impl FutOptWebSocketClient {
     ///     ```
     fn __enter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
         let owner = slf.clone().into_any().unbind();
-        slf.try_borrow()?.client.enter(slf.py(), owner)?;
+        slf.try_borrow()?.client.connect(slf.py(), owner)?;
         Ok(slf.clone())
     }
 

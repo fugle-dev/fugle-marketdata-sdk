@@ -2251,6 +2251,8 @@ class StockWebSocketClient:
                 attempts
             AuthError: While waiting on a reconnect, if its credentials are
                 rejected
+            KeyboardInterrupt: On Ctrl+C, or whatever a signal handler raises;
+                the connection is then closed
         """
         ...
 
@@ -2733,6 +2735,8 @@ class FutOptWebSocketClient:
                 attempts
             AuthError: While waiting on a reconnect, if its credentials are
                 rejected
+            KeyboardInterrupt: On Ctrl+C, or whatever a signal handler raises;
+                the connection is then closed
         """
         ...
 
