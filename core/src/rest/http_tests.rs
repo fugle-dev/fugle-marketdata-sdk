@@ -794,6 +794,92 @@ fn a_stalled_redirect_body_times_out() {
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
 }
 
+/// A server that keeps its connections open. It answers `/ok` with a quote and
+/// anything else with `response`; the number of connections it was made.
+fn keep_alive_server(response: &'static [u8]) -> (String, Arc<Mutex<usize>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/marketdata", listener.local_addr().unwrap());
+    let connections = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&connections);
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            *count.lock().unwrap() += 1;
+            thread::spawn(move || {
+                let (mut head, mut byte) = (Vec::new(), [0]);
+                while matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        let quote = raw("200 OK", QUOTE);
+                        let answer = if head.starts_with(b"GET /ok ") { &quote } else { response };
+                        if stream.write_all(answer).is_err() {
+                            return;
+                        }
+                        head.clear();
+                    }
+                }
+            });
+        }
+    });
+    (base, connections)
+}
+
+fn client_with_timeout(base: &str, timeout: Duration) -> RestClient {
+    RestClient::with_tls_and_timeout(Auth::ApiKey("k".into()), TlsConfig::default(), timeout)
+        .unwrap()
+        .base_url(base)
+}
+
+/// Without a length a redirect has no body, though the connection stays open:
+/// ureq 3.6 would wait for the server to close it (#464).
+#[test]
+fn a_redirect_without_a_length_is_followed_at_once() {
+    for (response, reused) in [
+        (&b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\n"[..], false),
+        // What follows the header must not answer the next request.
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]", false),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 3\r\n\r\nabc", true),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", true),
+    ] {
+        let shown = String::from_utf8_lossy(response);
+        let (base, connections) = keep_alive_server(response);
+        let c = client_with_timeout(&base, Duration::from_secs(3));
+        let started = Instant::now();
+        for _ in 0..3 {
+            let answer = quote(&c).unwrap_or_else(|e| panic!("{shown}: {e:?}"));
+            assert_eq!(answer["symbol"], "2330", "{shown}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(2), "{shown}: {:?}", started.elapsed());
+        // The connection of a redirect without a length is not used again;
+        // the one that gave the answer is.
+        assert_eq!(*connections.lock().unwrap(), if reused { 1 } else { 4 }, "{shown}");
+    }
+}
+
+/// The same for one that is reported as an error: its body is empty.
+#[test]
+fn an_unfollowed_redirect_without_a_length_has_an_empty_body() {
+    for (status, response, body) in [
+        (300, &b"HTTP/1.1 300 Choices\r\n\r\n"[..], ""),
+        (302, b"HTTP/1.1 302 Found\r\n\r\n", ""),
+        (304, b"HTTP/1.1 304 Not Modified\r\n\r\n", ""),
+        (302, b"HTTP/1.1 302 Found\r\nContent-Length: 3\r\n\r\nabc", "abc"),
+    ] {
+        let (base, _) = keep_alive_server(response);
+        let started = Instant::now();
+        let error = quote(&client_with_timeout(&base, Duration::from_secs(3))).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(2), "{status}: {:?}", started.elapsed());
+        assert!(matches!(error, MarketDataError::ApiError { status: got, .. } if got == status), "{error:?}");
+        assert_eq!(error.info().body.as_deref(), Some(body), "{status}");
+    }
+
+    // ureq hides the length of a gzip body, so it cannot be told from none.
+    let mut gzip = gzip_raw("moved");
+    gzip.splice(..b"HTTP/1.1 200 OK".len(), *b"HTTP/1.1 302 Found");
+    let srv = server(vec![Some(gzip)]);
+    let error = quote(&client(&srv.base)).unwrap_err();
+    assert_eq!(error.info().body.as_deref(), Some(""));
+}
+
 #[test]
 fn a_dropped_credential_is_not_sent_again() {
     let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1181,5 +1267,66 @@ mod signals {
         assert!(matches!(error, MarketDataError::TimeoutError { .. }), "{error:?}");
         assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// A server that reads what it is sent and answers with `drip`, one byte
+    /// every 100 ms, then nothing.
+    fn dripping_server(drip: &'static [u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                thread::spawn(move || {
+                    let _ = stream.read(&mut [0; 4096]);
+                    for byte in drip {
+                        if stream.write_all(&[*byte]).is_err() {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    thread::sleep(Duration::from_secs(5));
+                });
+            }
+        });
+        address
+    }
+
+    fn check_times_out(what: &str, c: RestClient) {
+        let started = Instant::now();
+        let error = interrupted(c).unwrap_err();
+        assert!(matches!(error, MarketDataError::TimeoutError { .. }), "{what}: {error:?}");
+        assert!(started.elapsed() < Duration::from_millis(2500), "{what}: {:?}", started.elapsed());
+    }
+
+    /// The start of a TLS record of 16 KB, which never gets complete.
+    const TLS_DRIP: &[u8] = &{
+        let mut record = [0; 50];
+        record[0] = 0x16;
+        record[1] = 3;
+        record[2] = 3;
+        record[3] = 0x40;
+        record
+    };
+
+    #[test]
+    fn a_tls_handshake_without_an_answer_times_out() {
+        for (what, drip) in [("silent", &[][..]), ("slow", TLS_DRIP)] {
+            let base = format!("https://{}/marketdata", dripping_server(drip));
+            check_times_out(what, client_with_timeout(&base, Duration::from_millis(500)));
+        }
+    }
+
+    #[test]
+    fn a_proxy_without_an_answer_times_out() {
+        const HEAD: &[u8] = b"HTTP/1.1 200 Connection established\r\nX-Slow: yes\r\n";
+        for (what, drip) in [("silent", &[][..]), ("slow", HEAD)] {
+            for base in ["http://proxied.test/marketdata", "https://proxied.test/marketdata"] {
+                let url = Some(format!("http://{}", dripping_server(drip)));
+                let c = client_with_timeout(base, Duration::from_millis(500)).proxy_config(
+                    ProxyConfig::Vars { http: url.clone(), https: url, no_proxy: None },
+                );
+                check_times_out(&format!("{what} {base}"), c);
+            }
+        }
     }
 }
