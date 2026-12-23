@@ -23,9 +23,9 @@ public class TickersRequest : BaseRequest
     public bool? IsSpread { get; init; } = default;
 
     internal FutOptTickersParams ToParams() => new FutOptTickersParams(
-        exchange: QueryValue.Upper(Exchange),
-        afterHours: SessionValue.Flag(Session),
-        product: QueryValue.NonEmpty(Product),
-        contractType: QueryValue.Upper(ContractType),
-        isSpread: IsSpread);
+        Exchange: QueryValue.Upper(Exchange),
+        AfterHours: SessionValue.Flag(Session),
+        Product: QueryValue.NonEmpty(Product),
+        ContractType: QueryValue.Upper(ContractType),
+        IsSpread: IsSpread);
 }

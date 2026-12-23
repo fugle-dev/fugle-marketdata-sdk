@@ -117,6 +117,8 @@ jobs:
       - run: python3 scripts/test_check_ci_coverage.py
       # The script `make gen-go` runs on uniffi-bindgen-go's output (#340).
       - run: python3 scripts/test_patch_go_bindings.py
+      # The script `make gen-csharp` runs on uniffi-bindgen-cs's output (#435).
+      - run: python3 scripts/test_patch_csharp_bindings.py
       # release.yml refuses a tag that is not on main (#301).
       - run: python3 scripts/test_check_tag_on_main.py
       - run: python3 scripts/check-ci-coverage.py
@@ -453,7 +455,7 @@ jobs:
           }
           catch (MarketDataException ex)
           {
-              Console.WriteLine($"REST error lifted: code={ex.GetInfo().code}");
+              Console.WriteLine($"REST error lifted: code={ex.GetInfo().Code}");
           }
 
           // WS: the event client; subscribe before connect is core's "Not connected" (2001).
@@ -467,7 +469,7 @@ jobs:
           }
           catch (MarketDataException ex)
           {
-              var code = ex.GetInfo().code;
+              var code = ex.GetInfo().Code;
               if (code != 2001) throw new Exception($"expected 2001, got {code}");
               Console.WriteLine($"WS error lifted: code={code}");
           }

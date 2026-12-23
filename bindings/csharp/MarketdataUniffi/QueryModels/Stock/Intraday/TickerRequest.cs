@@ -7,5 +7,5 @@ public sealed class TickerRequest : BaseTickerRequest
 {
     public TickerRequest(TickerType? tickerType = default) : base(tickerType) { }
 
-    internal OddLotParams ToParams() => new OddLotParams(oddLot: OddLot);
+    internal OddLotParams ToParams() => new OddLotParams(OddLot: OddLot);
 }

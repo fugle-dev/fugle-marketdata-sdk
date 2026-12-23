@@ -25,8 +25,8 @@ public class CorporateActionsRequest : BaseRequest
     public string? Exchange { get; set; }
 
     internal CorporateActionsParams ToParams() => new CorporateActionsParams(
-        startDate: QueryValue.Date(StartDate),
-        endDate: QueryValue.Date(EndDate),
-        exchange: QueryValue.NonEmpty(Exchange),
-        sort: QueryValue.Lower(Sort));
+        StartDate: QueryValue.Date(StartDate),
+        EndDate: QueryValue.Date(EndDate),
+        Exchange: QueryValue.NonEmpty(Exchange),
+        Sort: QueryValue.Lower(Sort));
 }

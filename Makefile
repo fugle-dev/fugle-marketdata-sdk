@@ -63,9 +63,12 @@ gen-cpp:
 # `access_modifier = "public"` in uniffi/uniffi.toml ensures generated types
 # (records, interfaces, enums, classes, MarketdataUniffiMethods static class)
 # are consumer-visible. See CONFIGURATION.md in NordSecurity/uniffi-bindgen-cs.
+# patch-csharp-bindings.py renames record properties to PascalCase (#435);
+# drop it when the generator is v0.11.0 or later, see its header.
 gen-csharp:
 	cargo build -p marketdata-uniffi --release
 	uniffi-bindgen-cs --library $(UNIFFI_LIB) --config uniffi/uniffi.toml -o bindings/csharp/MarketdataUniffi/
+	python3 scripts/patch-csharp-bindings.py bindings/csharp/MarketdataUniffi
 	@echo "C# bindings generated successfully"
 
 # ============================================================

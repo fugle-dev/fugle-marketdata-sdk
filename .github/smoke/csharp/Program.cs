@@ -135,7 +135,7 @@ static string Describe(Exception ex)
         try
         {
             var info = mde.GetInfo();
-            return $"{ex.GetType().Name} code={info.code}" + (info.status is { } s ? $" status={s}" : "");
+            return $"{ex.GetType().Name} code={info.Code}" + (info.Status is { } s ? $" status={s}" : "");
         }
         catch (ArgumentException) { }
     }
@@ -161,7 +161,7 @@ sealed class Listener : IWebSocketListener
 
     public void OnMessage(StreamMessage message)
     {
-        switch (message.@event)
+        switch (message.Event)
         {
             case "subscribed":
                 SubscribedOrError.Set();
@@ -170,17 +170,17 @@ sealed class Listener : IWebSocketListener
             case "data":
                 if (!Data.IsSet)
                 {
-                    FirstEvent = message.@event;
+                    FirstEvent = message.Event;
                     DataAt = Stopwatch.GetTimestamp();
                     Data.Set();
                 }
                 break;
             case "error":
-                ServerError ??= $"server error code={message.errorCode}";
+                ServerError ??= $"server error code={message.ErrorCode}";
                 SubscribedOrError.Set();
                 break;
         }
     }
 
-    public void OnError(ErrorInfo error) => ClientError ??= $"error code={error.code}";
+    public void OnError(ErrorInfo error) => ClientError ??= $"error code={error.Code}";
 }

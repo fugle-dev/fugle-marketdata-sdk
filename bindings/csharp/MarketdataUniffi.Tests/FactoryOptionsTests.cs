@@ -225,7 +225,7 @@ public class FactoryOptionsTests
     {
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(
             () => FugleWebsocketClientFactory.Create(new WebSocketClientOptions()));
-        Assert.AreEqual(1004, ex.GetInfo().code);
+        Assert.AreEqual(1004, ex.GetInfo().Code);
     }
 
     [TestMethod]

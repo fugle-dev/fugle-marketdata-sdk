@@ -23,7 +23,7 @@ public class WebSocketAlreadyConnectedTests
 
         var error = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.WebSocketException>(
             () => client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.AreEqual(2011, FugleMarketData.MarketDataExceptionExtensions.GetInfo(error).code);
+        Assert.AreEqual(2011, FugleMarketData.MarketDataExceptionExtensions.GetInfo(error).Code);
         Assert.IsTrue(client.IsConnected, "the first connection stays up");
 
         await client.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(10));

@@ -142,16 +142,16 @@ class MyListener : IWebSocketListener
 
     public void OnMessage(StreamMessage message)
     {
-        if (message.@event == "data")
+        if (message.Event == "data")
         {
-            Console.WriteLine($"[{message.channel}] {message.symbol}");
-            // Parse message.dataJson as needed
+            Console.WriteLine($"[{message.Channel}] {message.Symbol}");
+            // Parse message.DataJson as needed
         }
     }
 
     public void OnError(ErrorInfo error)
     {
-        Console.WriteLine($"Error [{error.code}]: {error.message}");
+        Console.WriteLine($"Error [{error.Code}]: {error.Message}");
     }
 
     public void OnReconnecting(uint attempt) { }
@@ -285,13 +285,13 @@ try
 }
 catch (MarketDataException ex)                                   // uniffi.marketdata_uniffi
 {
-    var info = ex.GetInfo();                                     // info.status, info.body, info.code
+    var info = ex.GetInfo();                                     // info.Status, info.Body, info.Code
 }
 ```
 
 - **Return type**: `Task<string>` (the response body) instead of
   `Task<HttpResponseMessage>`. A non-2xx status is a `MarketDataException`;
-  `GetInfo().status` and `.body` carry what the response had.
+  `GetInfo().Status` and `.Body` carry what the response had.
 - **Token**: `RestClient.WithSdkToken(token)` (or `new RestClient(apiKey)`)
   instead of `FugleHttpClientFactory.Create(token)`. There is no
   `HttpMessageHandler` argument; TLS options are on the uniffi factories.
@@ -352,6 +352,23 @@ except for hosts in `NO_PROXY` and loopback addresses. The variables are read
 once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules and limits.
 
 ## API Reference
+
+### Property names on generated types
+
+The properties of the generated records are PascalCase. Release candidates up
+to 3.0.0-rc.20 named them in camelCase.
+
+| Record | Before → now |
+|---|---|
+| `StreamMessage` | `raw` → `Raw`, `event` → `Event`, `channel` → `Channel`, `symbol` → `Symbol`, `id` → `Id`, `dataJson` → `DataJson`, `errorCode` → `ErrorCode`, `errorMessage` → `ErrorMessage` |
+| `ErrorInfo` | `code` → `Code`, `sourceKind` → `SourceKind`, `message` → `Message`, `status` → `Status`, `body` → `Body`, `requestId` → `RequestId`, `headers` → `Headers` |
+| `DisconnectInfo` | `code` → `Code`, `reason` → `Reason`, `intent` → `Intent`, `willReconnect` → `WillReconnect` |
+
+Every other generated record follows the same rule, such as
+`CredentialsRecord.ApiKey`. Named arguments to their constructors change too.
+
+The `msg` and `info` fields of the `MarketDataException` variants keep their
+names; read the error with `ex.GetInfo()` instead.
 
 ### RestClient
 
@@ -480,7 +497,7 @@ public interface IWebSocketListener
 
 An exception thrown by a listener method does not crash the process or stop
 later events. It is reported to `OnError` with code 3004 (`CALLBACK_FAILED`,
-`sourceKind` `Client`) and a message naming the method, the exception type and
+`SourceKind` `Client`) and a message naming the method, the exception type and
 message, and the number of failures, e.g.
 `Listener OnMessage threw System.InvalidOperationException: boom (1 in the last 1s)`.
 The first failure is reported at once, later ones at most once per second,
@@ -546,7 +563,7 @@ Events, from the listener callbacks:
 | `OnConnected()` | `OnConnected("Connected")` — again after every reconnect |
 | `OnAuthenticated(json)` | nothing |
 | `OnUnauthenticated(json)` | `OnError(json ?? "{}")`, then `OnException(MarketDataStreamException "Authenticate Failed!")` (code 2002) |
-| `OnMessage(msg)` | `OnMessage(msg.raw)`; an `error` frame raises `OnError(msg.raw)` first |
+| `OnMessage(msg)` | `OnMessage(msg.Raw)`; an `error` frame raises `OnError(msg.Raw)` first |
 | `OnError(info)` | `OnException(new MarketDataStreamException(info))` |
 | `OnDisconnected(_)` after `Disconnect(msg)` | `OnDisconnected(msg)` |
 | `OnDisconnected(_)` otherwise | `OnClose("Received close message")`, then `OnDisconnected("Server Disconnected")` — with reconnect on, `OnReconnecting` follows |
@@ -702,10 +719,10 @@ using var ws = new WebSocketClient(options, listener);
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `event` | `string` | Event type: "subscribed", "snapshot", "data", "heartbeat" |
-| `channel` | `string?` | Channel name |
-| `symbol` | `string?` | Symbol code |
-| `dataJson` | `string?` | JSON data payload |
+| `Event` | `string` | Event type: "subscribed", "snapshot", "data", "heartbeat" |
+| `Channel` | `string?` | Channel name |
+| `Symbol` | `string?` | Symbol code |
+| `DataJson` | `string?` | JSON data payload |
 
 #### Channels
 
@@ -735,21 +752,21 @@ try
 catch (MarketDataException ex)
 {
     var info = ex.GetInfo();
-    Console.WriteLine($"Error [{info.code}] {info.sourceKind}: {info.message}");
-    if (info.status is not null)
-        Console.WriteLine($"HTTP {info.status}: {info.body}");
+    Console.WriteLine($"Error [{info.Code}] {info.SourceKind}: {info.Message}");
+    if (info.Status is not null)
+        Console.WriteLine($"HTTP {info.Status}: {info.Body}");
 }
 ```
 
 | `ErrorInfo` property | Type | |
 |---|---|---|
-| `code` | `int` | Error code (table below) |
-| `sourceKind` | `ErrorSourceKind` | `Network`, `Protocol`, `Auth`, `RateLimit` or `Client` |
-| `message` | `string` | Human-readable message |
-| `status` | `ushort?` | HTTP status |
-| `body` | `string?` | Raw HTTP response body (REST) |
-| `requestId` | `string?` | `x-request-id` response header |
-| `headers` | `Dictionary<string, string>` | HTTP response headers, lowercase names (REST) |
+| `Code` | `int` | Error code (table below) |
+| `SourceKind` | `ErrorSourceKind` | `Network`, `Protocol`, `Auth`, `RateLimit` or `Client` |
+| `Message` | `string` | Human-readable message |
+| `Status` | `ushort?` | HTTP status |
+| `Body` | `string?` | Raw HTTP response body (REST) |
+| `RequestId` | `string?` | `x-request-id` response header |
+| `Headers` | `Dictionary<string, string>` | HTTP response headers, lowercase names (REST) |
 
 `IWebSocketListener.OnError` receives the same `ErrorInfo`. See the
 [error reference](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/errors.md) for all languages.
@@ -767,7 +784,7 @@ catch (MarketDataException ex)
 | 2002 | AuthError | Authentication failed |
 | 2003 | ApiError | API returned error response |
 | 2010 | ClientClosed | Client has been closed |
-| 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `code` |
+| 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `Code` |
 | 3001 | TimeoutError | Operation timed out |
 | 3002 | WebSocketError | WebSocket connect, read or write failed |
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an error: `OnDisconnected` reports it, and `LastDisconnect` has intent Network, no code and the reason `Heartbeat timeout after …` |
@@ -822,7 +839,7 @@ class Program
         }
         catch (MarketDataException ex)
         {
-            Console.WriteLine($"Error [{ex.GetInfo().code}]: {ex.Message}");
+            Console.WriteLine($"Error [{ex.GetInfo().Code}]: {ex.Message}");
         }
     }
 }
@@ -863,15 +880,15 @@ class MyListener : IWebSocketListener
     public void OnMessage(StreamMessage message)
     {
         MessageCount++;
-        if (message.@event == "data")
+        if (message.Event == "data")
         {
-            Console.WriteLine($"[{MessageCount}] {message.channel}: {message.symbol}");
+            Console.WriteLine($"[{MessageCount}] {message.Channel}: {message.Symbol}");
         }
     }
 
     public void OnError(ErrorInfo error)
     {
-        Console.WriteLine($"Error [{error.code}]: {error.message}");
+        Console.WriteLine($"Error [{error.Code}]: {error.Message}");
     }
 
     public void OnReconnecting(uint attempt) { }
@@ -908,7 +925,7 @@ class Program
         }
         catch (MarketDataException ex)
         {
-            Console.WriteLine($"Error [{ex.GetInfo().code}]: {ex.Message}");
+            Console.WriteLine($"Error [{ex.GetInfo().Code}]: {ex.Message}");
         }
         finally
         {

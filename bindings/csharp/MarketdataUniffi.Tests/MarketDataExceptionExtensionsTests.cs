@@ -63,8 +63,8 @@ public class MarketDataExceptionExtensionsTests
         Assert.IsNotNull(mde, $"expected a MarketDataException, got {ex.GetType()}");
 
         var info = mde!.GetInfo();
-        Assert.AreEqual((ushort)404, info.status);
-        Assert.AreEqual(2003, info.code); // marketdata_core::error_code::API
+        Assert.AreEqual((ushort)404, info.Status);
+        Assert.AreEqual(2003, info.Code); // marketdata_core::error_code::API
     }
 
     [TestMethod]
@@ -83,9 +83,9 @@ public class MarketDataExceptionExtensionsTests
         Assert.IsNotNull(mde, $"expected a MarketDataException, got {ex.GetType()}");
 
         var info = mde!.GetInfo();
-        Assert.AreEqual((ushort)401, info.status);
-        Assert.AreEqual(2002, info.code); // marketdata_core::error_code::AUTH
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Auth, info.sourceKind);
+        Assert.AreEqual((ushort)401, info.Status);
+        Assert.AreEqual(2002, info.Code); // marketdata_core::error_code::AUTH
+        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Auth, info.SourceKind);
     }
 
     [TestMethod]
@@ -108,7 +108,7 @@ public class MarketDataExceptionExtensionsTests
         Assert.IsNotNull(mde, $"expected a MarketDataException, got {ex.GetType()}");
 
         var info = mde!.GetInfo();
-        Assert.AreEqual(2001, info.code); // marketdata_core::error_code::CONNECTION
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Network, info.sourceKind);
+        Assert.AreEqual(2001, info.Code); // marketdata_core::error_code::CONNECTION
+        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Network, info.SourceKind);
     }
 }

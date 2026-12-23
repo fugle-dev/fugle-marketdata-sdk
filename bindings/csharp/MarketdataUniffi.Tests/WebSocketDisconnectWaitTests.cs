@@ -72,7 +72,7 @@ public class WebSocketDisconnectWaitTests
         }
         catch (uniffi.marketdata_uniffi.MarketDataException.ClientClosed error)
         {
-            Assert.AreEqual(2010, FugleMarketData.MarketDataExceptionExtensions.GetInfo(error).code);
+            Assert.AreEqual(2010, FugleMarketData.MarketDataExceptionExtensions.GetInfo(error).Code);
         }
 
         await fromCallback.Task.WaitAsync(TimeSpan.FromSeconds(10));

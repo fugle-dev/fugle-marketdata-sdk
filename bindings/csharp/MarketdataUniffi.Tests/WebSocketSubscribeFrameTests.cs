@@ -86,7 +86,7 @@ public class WebSocketSubscribeFrameTests
     private static async Task AssertInvalidParameter(Func<Task> call)
     {
         var ex = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.ApiException>(call);
-        Assert.AreEqual(1005, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code);
+        Assert.AreEqual(1005, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
     }
 
     [TestMethod]

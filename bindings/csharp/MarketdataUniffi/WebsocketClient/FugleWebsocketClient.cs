@@ -30,7 +30,7 @@ namespace FugleMarketData.WebsocketClient
     /// <list type="bullet">
     /// <item><c>OnConnected()</c> → <see cref="OnConnected"/>("Connected"), again after every reconnect</item>
     /// <item><c>OnAuthenticated</c> → nothing</item>
-    /// <item><c>OnMessage(msg)</c> → <see cref="OnMessage"/>(msg.raw); an <c>error</c> frame first raises <see cref="OnError"/>(msg.raw)</item>
+    /// <item><c>OnMessage(msg)</c> → <see cref="OnMessage"/>(msg.Raw); an <c>error</c> frame first raises <see cref="OnError"/>(msg.Raw)</item>
     /// <item><c>OnError(info)</c> → <see cref="OnException"/>(<see cref="MarketDataStreamException"/>)</item>
     /// <item><c>OnUnauthenticated(json)</c> → <see cref="OnError"/>(json ?? "{}") then <see cref="OnException"/>("Authenticate Failed!")</item>
     /// <item><c>OnDisconnected</c> after <see cref="Disconnect"/>(msg) → <see cref="OnDisconnected"/>(msg);
@@ -224,14 +224,14 @@ namespace FugleMarketData.WebsocketClient
 
             public void OnMessage(uniffi.marketdata_uniffi.StreamMessage message)
             {
-                if (message.@event != "error")
+                if (message.Event != "error")
                 {
-                    Raise(_owner.OnMessage, message.raw);
+                    Raise(_owner.OnMessage, message.Raw);
                     return;
                 }
                 RaiseBoth(
-                    () => Raise(_owner.OnError, message.raw),
-                    () => Raise(_owner.OnMessage, message.raw));
+                    () => Raise(_owner.OnError, message.Raw),
+                    () => Raise(_owner.OnMessage, message.Raw));
             }
 
             public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) =>

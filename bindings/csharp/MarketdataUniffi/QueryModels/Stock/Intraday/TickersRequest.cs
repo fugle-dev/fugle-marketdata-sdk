@@ -31,13 +31,13 @@ public sealed class TickersRequest : BaseRequest
         // isNormal is true (it also overwrote the properties; this does not).
         var normal = IsNormal == true;
         return new StockTickersParams(
-            exchange: QueryValue.Name(Exchange),
-            market: QueryValue.Name(Market),
-            industry: QueryValue.NonEmpty(Industry),
-            isNormal: IsNormal,
-            isAttention: normal ? false : IsAttention,
-            isDisposition: normal ? false : IsDisposition,
-            isHalted: IsHalted);
+            Exchange: QueryValue.Name(Exchange),
+            Market: QueryValue.Name(Market),
+            Industry: QueryValue.NonEmpty(Industry),
+            IsNormal: IsNormal,
+            IsAttention: normal ? false : IsAttention,
+            IsDisposition: normal ? false : IsDisposition,
+            IsHalted: IsHalted);
     }
 }
 

@@ -12,7 +12,7 @@ public abstract class TechnicalRequest : BaseRequest
     public HistoryTimeFrame? TimeFrame { get; set; } = default;
 
     internal TechnicalParams ToParams() => new TechnicalParams(
-        from: QueryValue.Date(From),
-        to: QueryValue.Date(To),
-        timeframe: HistoryTimeFrameValue.Of(TimeFrame));
+        From: QueryValue.Date(From),
+        To: QueryValue.Date(To),
+        Timeframe: HistoryTimeFrameValue.Of(TimeFrame));
 }

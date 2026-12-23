@@ -7,5 +7,5 @@ public sealed class VolumeRequest : BaseTickerRequest
 {
     public VolumeRequest(TickerType? tickerType = default) : base(tickerType) { }
 
-    internal OddLotParams ToParams() => new OddLotParams(oddLot: OddLot);
+    internal OddLotParams ToParams() => new OddLotParams(OddLot: OddLot);
 }

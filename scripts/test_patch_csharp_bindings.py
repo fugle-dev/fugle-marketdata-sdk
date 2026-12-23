@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Tests for scripts/patch-csharp-bindings.py.
+
+Run with either of:
+
+    python3 scripts/test_patch_csharp_bindings.py
+    python3 -m pytest scripts/test_patch_csharp_bindings.py
+
+Every test writes a cut-down copy of the generated marketdata_uniffi.cs to a
+temp directory, so nothing here touches the real tree.
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().with_name("patch-csharp-bindings.py")
+spec = importlib.util.spec_from_file_location("patch_csharp_bindings", SCRIPT)
+pcb = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = pcb
+spec.loader.exec_module(pcb)
+
+RECORD = """\
+/// <summary>
+/// Call `subscribe(@dataJson)`; value.@dataJson in prose stays.
+/// </summary>
+/// <param name="event">
+/// Event type.
+/// </param>
+/// <param name="data_json">
+/// Data.
+/// </param>
+public record StreamMessage(
+    /// <summary>
+    /// Event type.
+    /// </summary>
+    string @event,
+    /// <summary>
+    /// Data.
+    /// </summary>
+    string? @dataJson = null
+) { }
+
+class FfiConverterTypeStreamMessage : FfiConverterRustBuffer<StreamMessage>
+{
+    public override StreamMessage Read(BigEndianStream stream)
+    {
+        return new StreamMessage(
+            @event: FfiConverterString.INSTANCE.Read(stream),
+            @dataJson: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(StreamMessage value)
+    {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.@event)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.@dataJson);
+    }
+
+    public override void Write(StreamMessage value, BigEndianStream stream)
+    {
+        FfiConverterString.INSTANCE.Write(value.@event, stream);
+        FfiConverterOptionalString.INSTANCE.Write(value.@dataJson, stream);
+    }
+}
+"""
+
+# Names outside records that must not change.
+OTHER = """\
+
+public class MarketDataException : UniffiException
+{
+    public class ApiException : MarketDataException
+    {
+        public string @msg;
+        public ErrorInfo @info;
+
+        public ApiException(string @msg, ErrorInfo @info)
+            : base("@msg" + "=" + @msg + ", " + "@info" + "=" + @info)
+        {
+            this.@msg = @msg;
+        }
+    }
+}
+
+public class Client
+{
+    public void Subscribe(string @event, string? @dataJson = null) { }
+}
+"""
+
+
+class PatchTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.path = self.dir / pcb.CS_FILE
+
+    def run_script(self) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = pcb.main([str(SCRIPT), str(self.dir)])
+        return code, out.getvalue()
+
+    def assert_refused(self, source: str, message: str) -> None:
+        self.path.write_text(source, encoding="utf-8")
+        code, out = self.run_script()
+        self.assertEqual(code, 1, out)
+        self.assertIn(message, out)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), source)
+
+    def test_renames_records_only(self) -> None:
+        self.path.write_text(RECORD + OTHER, encoding="utf-8")
+        code, out = self.run_script()
+        self.assertEqual(code, 0, out)
+
+        expected = (
+            RECORD.replace('name="event"', 'name="Event"')
+            .replace('name="data_json"', 'name="DataJson"')
+            .replace("string @event,", "string Event,")
+            .replace("string? @dataJson = null", "string? DataJson = null")
+            .replace("@event: ", "Event: ")
+            .replace("@dataJson: ", "DataJson: ")
+            .replace("AllocationSize(value.@", "AllocationSize(value.@@")
+            .replace("value.@@event", "value.Event")
+            .replace("value.@@dataJson", "value.DataJson")
+            .replace("Write(value.@event", "Write(value.Event")
+            .replace("Write(value.@dataJson", "Write(value.DataJson")
+        )
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected + OTHER)
+        self.assertEqual([p.name for p in self.dir.iterdir()], [pcb.CS_FILE])
+
+    def test_wrapped_header_and_generic_type(self) -> None:
+        source = RECORD.replace(
+            "StreamMessage : FfiConverterRustBuffer", "StreamMessage\n    : FfiConverterRustBuffer"
+        ).replace("string? @dataJson = null", "Dictionary<string, string> @dataJson")
+        self.path.write_text(source, encoding="utf-8")
+        code, out = self.run_script()
+        self.assertEqual(code, 0, out)
+        patched = self.path.read_text(encoding="utf-8")
+        self.assertIn("Dictionary<string, string> DataJson\n", patched)
+        self.assertIn("value.DataJson", patched)
+
+    def test_second_run_is_refused(self) -> None:
+        self.path.write_text(RECORD, encoding="utf-8")
+        self.assertEqual(self.run_script()[0], 0)
+        self.assert_refused(self.path.read_text(encoding="utf-8"), "already patched?")
+
+    def test_converter_count_mismatch_is_refused(self) -> None:
+        source = RECORD.replace("Write(value.@event, stream)", "Write(value.other, stream)")
+        self.assert_refused(source, "expected 2 `value.@event`, found 1")
+
+    def test_missing_converter_is_refused(self) -> None:
+        source = RECORD.replace("class FfiConverterTypeStreamMessage", "class Renamed")
+        self.assert_refused(source, "expected 1 `class FfiConverterTypeStreamMessage")
+
+    def test_unknown_record_shape_is_refused(self) -> None:
+        # What an enum with data would generate.
+        source = RECORD + "\npublic record Shape\n{\n    public record Dot : Shape { }\n}\n"
+        self.assert_refused(source, "read 1 of 3")
+
+    def test_no_records_is_refused(self) -> None:
+        self.assert_refused(OTHER, "read 0 of 0")
+
+    def test_unmatched_param_doc_is_refused(self) -> None:
+        source = RECORD.replace('name="data_json"', 'name="payload"')
+        self.assert_refused(source, "matches no field")
+
+    def test_property_named_like_its_record_is_refused(self) -> None:
+        source = RECORD.replace("StreamMessage", "DataJson")
+        self.assert_refused(source, "`DataJson` is not a legal property name")
+
+
+if __name__ == "__main__":
+    unittest.main()

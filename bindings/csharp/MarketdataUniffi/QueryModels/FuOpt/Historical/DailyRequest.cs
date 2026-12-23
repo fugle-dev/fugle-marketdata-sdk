@@ -29,7 +29,7 @@ public sealed class DailyRequest : BaseRequest
     public string? ContractMonth { get; init; } = default;
 
     internal FutOptDailyParams ToParams() => new FutOptDailyParams(
-        date: QueryValue.Date(Date),
-        afterHours: QueryValue.Flag(AfterHours),
-        contractMonth: QueryValue.NonEmpty(ContractMonth));
+        Date: QueryValue.Date(Date),
+        AfterHours: QueryValue.Flag(AfterHours),
+        ContractMonth: QueryValue.NonEmpty(ContractMonth));
 }

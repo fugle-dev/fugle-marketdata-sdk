@@ -21,9 +21,9 @@ public sealed class TradeRequest : BaseTickerRequest
     public bool? IsTrial { get; init; } = default;
 
     internal StockTradesParams ToParams() => new StockTradesParams(
-        oddLot: OddLot,
-        offset: QueryValue.Count(Offset, nameof(Offset)),
-        limit: QueryValue.Count(Limit, nameof(Limit)),
-        sort: QueryValue.Lower(Sort),
-        isTrial: IsTrial);
+        OddLot: OddLot,
+        Offset: QueryValue.Count(Offset, nameof(Offset)),
+        Limit: QueryValue.Count(Limit, nameof(Limit)),
+        Sort: QueryValue.Lower(Sort),
+        IsTrial: IsTrial);
 }

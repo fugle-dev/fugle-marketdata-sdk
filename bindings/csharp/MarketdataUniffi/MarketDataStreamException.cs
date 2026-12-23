@@ -10,7 +10,7 @@ namespace FugleMarketData
     /// <see cref="WebsocketClient.FugleWebsocketClient.OnException"/>.
     /// Wraps the unified <see cref="uniffi.marketdata_uniffi.ErrorInfo"/>
     /// (code, source kind, message); <see cref="Exception.Message"/> is
-    /// <c>Info.message</c>.
+    /// <c>Info.Message</c>.
     /// </summary>
     public sealed class MarketDataStreamException : Exception
     {
@@ -19,7 +19,7 @@ namespace FugleMarketData
 
         /// <summary>Wrap an error info.</summary>
         public MarketDataStreamException(uniffi.marketdata_uniffi.ErrorInfo info)
-            : base((info ?? throw new ArgumentNullException(nameof(info))).message)
+            : base((info ?? throw new ArgumentNullException(nameof(info))).Message)
         {
             Info = info;
         }
@@ -30,13 +30,13 @@ namespace FugleMarketData
         /// </summary>
         internal static MarketDataStreamException AuthenticateFailed() =>
             new MarketDataStreamException(new uniffi.marketdata_uniffi.ErrorInfo(
-                code: 2002,
-                sourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Auth,
-                message: "Authenticate Failed!",
-                status: null,
-                body: null,
-                requestId: null,
-                headers: new Dictionary<string, string>()
+                Code: 2002,
+                SourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Auth,
+                Message: "Authenticate Failed!",
+                Status: null,
+                Body: null,
+                RequestId: null,
+                Headers: new Dictionary<string, string>()
             ));
     }
 }

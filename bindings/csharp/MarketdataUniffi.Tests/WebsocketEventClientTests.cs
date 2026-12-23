@@ -69,7 +69,7 @@ public class WebsocketEventClientTests
         using var client = new FugleWebsocketStockClient(new WebSocketClientOptions { ApiKey = "the-key" });
         var ex = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.ApiException>(
             () => client.Subscribe(StockChannel.Trades, new StockSubscribeParams()));
-        Assert.AreEqual(1005, ex.GetInfo().code);
+        Assert.AreEqual(1005, ex.GetInfo().Code);
     }
 
     [TestMethod]
@@ -190,7 +190,7 @@ public class WebsocketEventClientTests
         await WaitFor(exceptions, 1);
         var ex = exceptions.Single() as MarketDataStreamException;
         Assert.IsNotNull(ex);
-        Assert.AreEqual(WebSocketListenerAdapter.CallbackFailedCode, ex!.Info.code);
+        Assert.AreEqual(WebSocketListenerAdapter.CallbackFailedCode, ex!.Info.Code);
         StringAssert.Contains(ex.Message, "boom");
         await client.Disconnect().WaitAsync(Timeout);
     }
@@ -213,8 +213,8 @@ public class WebsocketEventClientTests
             events.ToArray(), string.Join(" | ", events));
         var ex = exceptions.Single() as MarketDataStreamException;
         Assert.IsNotNull(ex);
-        Assert.AreEqual(2002, ex!.Info.code);
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Auth, ex.Info.sourceKind);
+        Assert.AreEqual(2002, ex!.Info.Code);
+        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Auth, ex.Info.SourceKind);
     }
 
     [TestMethod]
@@ -259,7 +259,7 @@ public class WebsocketEventClientTests
 
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(
             () => FugleWebsocketClientFactory.Create(" "));
-        Assert.AreEqual(1004, ex.GetInfo().code);
+        Assert.AreEqual(1004, ex.GetInfo().Code);
 
         factory.Dispose();
         Assert.ThrowsException<ObjectDisposedException>(() => factory.FutureOption);

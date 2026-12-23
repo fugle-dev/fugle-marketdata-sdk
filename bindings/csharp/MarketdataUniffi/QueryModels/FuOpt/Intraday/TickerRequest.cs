@@ -15,5 +15,5 @@ public class TickerVolumeRequest : BaseRequest
     }
     public TradeSession? Session { get; init; } = default;
 
-    internal AfterHoursParams ToParams() => new AfterHoursParams(afterHours: SessionValue.Flag(Session));
+    internal AfterHoursParams ToParams() => new AfterHoursParams(AfterHours: SessionValue.Flag(Session));
 }

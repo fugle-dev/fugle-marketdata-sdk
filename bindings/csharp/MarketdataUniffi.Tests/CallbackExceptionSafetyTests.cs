@@ -65,20 +65,20 @@ public class CallbackExceptionSafetyTests
         var adapter = new WebSocketListenerAdapter(listener);
 
         adapter.OnMessage(new uniffi.marketdata_uniffi.StreamMessage(
-            raw: "{}", @event: "data", channel: "trades", symbol: "2330",
-            id: null, dataJson: null, errorCode: null, errorMessage: null));
+            Raw: "{}", Event: "data", Channel: "trades", Symbol: "2330",
+            Id: null, DataJson: null, ErrorCode: null, ErrorMessage: null));
 
         Assert.AreEqual(1, listener.Errors.Count);
         var error = listener.Errors[0];
-        Assert.AreEqual(3004, error.code);
-        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Client, error.sourceKind);
-        StringAssert.Contains(error.message, "OnMessage");
-        StringAssert.Contains(error.message, typeof(InvalidOperationException).FullName);
-        StringAssert.Contains(error.message, "boom");
-        Assert.IsNull(error.status);
-        Assert.IsNull(error.body);
-        Assert.IsNull(error.requestId);
-        Assert.AreEqual(0, error.headers.Count);
+        Assert.AreEqual(3004, error.Code);
+        Assert.AreEqual(uniffi.marketdata_uniffi.ErrorSourceKind.Client, error.SourceKind);
+        StringAssert.Contains(error.Message, "OnMessage");
+        StringAssert.Contains(error.Message, typeof(InvalidOperationException).FullName);
+        StringAssert.Contains(error.Message, "boom");
+        Assert.IsNull(error.Status);
+        Assert.IsNull(error.Body);
+        Assert.IsNull(error.RequestId);
+        Assert.AreEqual(0, error.Headers.Count);
     }
 
     [TestMethod]
@@ -88,8 +88,8 @@ public class CallbackExceptionSafetyTests
         var adapter = new WebSocketListenerAdapter(listener);
 
         adapter.OnMessage(new uniffi.marketdata_uniffi.StreamMessage(
-            raw: "{}", @event: "data", channel: null, symbol: null,
-            id: null, dataJson: null, errorCode: null, errorMessage: null));
+            Raw: "{}", Event: "data", Channel: null, Symbol: null,
+            Id: null, DataJson: null, ErrorCode: null, ErrorMessage: null));
 
         adapter.OnConnected();
         adapter.OnReconnecting(1);
@@ -110,8 +110,8 @@ public class CallbackExceptionSafetyTests
 
         // Must not throw out of the adapter.
         adapter.OnMessage(new uniffi.marketdata_uniffi.StreamMessage(
-            raw: "{}", @event: "data", channel: null, symbol: null,
-            id: null, dataJson: null, errorCode: null, errorMessage: null));
+            Raw: "{}", Event: "data", Channel: null, Symbol: null,
+            Id: null, DataJson: null, ErrorCode: null, ErrorMessage: null));
 
         // OnError was invoked exactly once (the callback-failure report);
         // its own throw must not trigger another report/recursion.
@@ -125,19 +125,19 @@ public class CallbackExceptionSafetyTests
         var adapter = new WebSocketListenerAdapter(listener);
 
         var sdkError = new uniffi.marketdata_uniffi.ErrorInfo(
-            code: 2001,
-            sourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Network,
-            message: "connection reset",
-            status: null,
-            body: null,
-            requestId: null,
-            headers: new Dictionary<string, string>());
+            Code: 2001,
+            SourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Network,
+            Message: "connection reset",
+            Status: null,
+            Body: null,
+            RequestId: null,
+            Headers: new Dictionary<string, string>());
 
         adapter.OnError(sdkError);
 
         Assert.AreEqual(1, listener.Errors.Count);
-        Assert.AreEqual(2001, listener.Errors[0].code);
-        Assert.AreEqual("connection reset", listener.Errors[0].message);
+        Assert.AreEqual(2001, listener.Errors[0].Code);
+        Assert.AreEqual("connection reset", listener.Errors[0].Message);
     }
 
     /// <summary>Listener stub that records calls and can be made to throw.</summary>

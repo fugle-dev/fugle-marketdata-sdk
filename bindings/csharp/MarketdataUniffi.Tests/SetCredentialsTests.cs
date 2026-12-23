@@ -59,7 +59,7 @@ public class SetCredentialsTests
     private static void AssertConfigError(Action action)
     {
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(action);
-        Assert.AreEqual(1004, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code);
+        Assert.AreEqual(1004, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
     }
 
     [TestMethod]

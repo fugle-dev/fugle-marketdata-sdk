@@ -63,13 +63,13 @@ or `Authentication error: <body>` for 401 / 403.
 
 | Core (`ErrorInfo`) | Node.js | Python | C# | Go | Java |
 |---|---|---|---|---|---|
-| `code` | `err.code` | `e.code` | `ex.GetInfo().code` | `info.Code` | `e.getCode()` |
-| `source_kind` | `err.sourceKind` | `e.source_kind` | `ex.GetInfo().sourceKind` | `info.SourceKind` | `e.getSourceKind()` |
-| `message` | `err.message` | `e.message` | `ex.GetInfo().message` | `info.Message` | `e.getMessage()` |
-| `status` | `err.status` | `e.status` | `ex.GetInfo().status` | `info.Status` | `e.getStatus()` |
-| `body` | `err.body` | `e.body` | `ex.GetInfo().body` | `info.Body` | `e.getBody()` |
-| `request_id` | `err.requestId` | `e.request_id` | `ex.GetInfo().requestId` | `info.RequestId` | `e.getRequestId()` |
-| `headers` | `err.headers` | `e.headers` | `ex.GetInfo().headers` | `info.Headers` | `e.getHeaders()` |
+| `code` | `err.code` | `e.code` | `ex.GetInfo().Code` | `info.Code` | `e.getCode()` |
+| `source_kind` | `err.sourceKind` | `e.source_kind` | `ex.GetInfo().SourceKind` | `info.SourceKind` | `e.getSourceKind()` |
+| `message` | `err.message` | `e.message` | `ex.GetInfo().Message` | `info.Message` | `e.getMessage()` |
+| `status` | `err.status` | `e.status` | `ex.GetInfo().Status` | `info.Status` | `e.getStatus()` |
+| `body` | `err.body` | `e.body` | `ex.GetInfo().Body` | `info.Body` | `e.getBody()` |
+| `request_id` | `err.requestId` | `e.request_id` | `ex.GetInfo().RequestId` | `info.RequestId` | `e.getRequestId()` |
+| `headers` | `err.headers` | `e.headers` | `ex.GetInfo().Headers` | `info.Headers` | `e.getHeaders()` |
 
 Where the fields live:
 
@@ -85,9 +85,8 @@ Where the fields live:
   `(message, code)`; one reporting a failed callback (code 3004) also has
   `event`, `count` and `__cause__`.
 - **C#** — `GetInfo()` (namespace `FugleMarketData`) on any
-  `MarketDataException` returns the `ErrorInfo` record, whose properties keep
-  the generated camelCase names; each exception variant also has it as
-  `info`. `IWebSocketListener.OnError` receives an `ErrorInfo`.
+  `MarketDataException` returns the `ErrorInfo` record; each exception variant
+  also has it as `info`. `IWebSocketListener.OnError` receives an `ErrorInfo`.
 - **Go** — `ErrorInfoOf(err)` returns `(ErrorInfo, bool)` for an error
   returned by the SDK or a `*StreamError` read from `StreamingClient.Errors()`.
   Optional fields are pointers (`Status *uint16`, `Body *string`,
@@ -268,7 +267,7 @@ try
 catch (MarketDataException ex)
 {
     var info = ex.GetInfo();
-    Console.WriteLine($"{info.code} {info.sourceKind} {info.status} {info.body}");
+    Console.WriteLine($"{info.Code} {info.SourceKind} {info.Status} {info.Body}");
 }
 ```
 

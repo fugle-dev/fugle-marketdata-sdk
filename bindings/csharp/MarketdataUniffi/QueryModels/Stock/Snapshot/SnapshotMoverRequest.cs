@@ -37,7 +37,7 @@ public class MoverRequest : BaseRequest
                 default: throw new NotImplementedException("Operation not implemented");
             }
         }
-        return new MoversParams(typeFilter: Type, gt: gt, gte: gte, lt: lt, lte: lte, eq: eq);
+        return new MoversParams(TypeFilter: Type, Gt: gt, Gte: gte, Lt: lt, Lte: lte, Eq: eq);
     }
 }
 

@@ -22,7 +22,7 @@ public class OwnershipRequest : BaseRequest
     public SortType? Sort { get; init; } = default;
 
     internal OwnershipParams ToParams() => new OwnershipParams(
-        from: QueryValue.Date(From),
-        to: QueryValue.Date(To),
-        sort: QueryValue.Lower(Sort));
+        From: QueryValue.Date(From),
+        To: QueryValue.Date(To),
+        Sort: QueryValue.Lower(Sort));
 }

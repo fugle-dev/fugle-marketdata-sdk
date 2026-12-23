@@ -197,13 +197,13 @@ namespace FugleMarketData
 
             var message = $"Listener {methodName} threw {ex.GetType().FullName}: {ex.Message} ({count} in the last 1s)";
             var error = new uniffi.marketdata_uniffi.ErrorInfo(
-                code: CallbackFailedCode,
-                sourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Client,
-                message: message,
-                status: null,
-                body: null,
-                requestId: null,
-                headers: new System.Collections.Generic.Dictionary<string, string>()
+                Code: CallbackFailedCode,
+                SourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Client,
+                Message: message,
+                Status: null,
+                Body: null,
+                RequestId: null,
+                Headers: new System.Collections.Generic.Dictionary<string, string>()
             );
 
             InvokeOnError(() => _listener.OnError(error));
@@ -222,8 +222,8 @@ namespace FugleMarketData
     ///     public void OnAuthenticated(string? dataJson) => Console.WriteLine("Authenticated");
     ///     public void OnUnauthenticated(string? dataJson) => Console.WriteLine($"Rejected: {dataJson}");
     ///     public void OnDisconnected(bool willReconnect) => Console.WriteLine($"Disconnected (will reconnect: {willReconnect})");
-    ///     public void OnMessage(uniffi.marketdata_uniffi.StreamMessage msg) => Console.WriteLine($"{msg.channel}: {msg.symbol}");
-    ///     public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) => Console.WriteLine($"Error: {error.message}");
+    ///     public void OnMessage(uniffi.marketdata_uniffi.StreamMessage msg) => Console.WriteLine($"{msg.Channel}: {msg.Symbol}");
+    ///     public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) => Console.WriteLine($"Error: {error.Message}");
     ///     public void OnReconnecting(uint attempt) => Console.WriteLine($"Reconnecting (attempt {attempt})");
     ///     public void OnReconnectFailed(uint attempts) => Console.WriteLine($"Gave up after {attempts} attempts");
     ///     public void OnMessagesDropped(ulong count) => Console.WriteLine($"Dropped {count} messages");
@@ -299,10 +299,10 @@ namespace FugleMarketData
             if (options == null)
                 return null;
             return new uniffi.marketdata_uniffi.ReconnectConfigRecord(
-                enabled: options.Enabled,
-                maxAttempts: options.MaxAttempts ?? 0,
-                initialDelayMs: options.InitialDelayMs ?? 0,
-                maxDelayMs: options.MaxDelayMs ?? 0
+                Enabled: options.Enabled,
+                MaxAttempts: options.MaxAttempts ?? 0,
+                InitialDelayMs: options.InitialDelayMs ?? 0,
+                MaxDelayMs: options.MaxDelayMs ?? 0
             );
         }
 
@@ -317,11 +317,11 @@ namespace FugleMarketData
             if (options == null)
                 return null;
             return new uniffi.marketdata_uniffi.HealthCheckConfigRecord(
-                enabled: options.Enabled,
-                heartbeatTimeoutMs: options.HeartbeatTimeoutMs ?? 0,
-                probeEnabled: options.ProbeEnabled ?? false,
-                idleProbeAfterMs: options.IdleProbeAfterMs ?? 0,
-                probeTimeoutMs: options.ProbeTimeoutMs ?? 0
+                Enabled: options.Enabled,
+                HeartbeatTimeoutMs: options.HeartbeatTimeoutMs ?? 0,
+                ProbeEnabled: options.ProbeEnabled ?? false,
+                IdleProbeAfterMs: options.IdleProbeAfterMs ?? 0,
+                ProbeTimeoutMs: options.ProbeTimeoutMs ?? 0
             );
         }
 
@@ -334,8 +334,8 @@ namespace FugleMarketData
             if (options == null)
                 return null;
             return new uniffi.marketdata_uniffi.StreamingVersionRecord(
-                stock: options.Stock,
-                futopt: options.FutOpt
+                Stock: options.Stock,
+                Futopt: options.FutOpt
             );
         }
 
@@ -349,7 +349,7 @@ namespace FugleMarketData
             if (authTimeoutMs == null)
                 return null;
             return new uniffi.marketdata_uniffi.ConnectionConfigRecord(
-                authTimeoutMs: authTimeoutMs.Value
+                AuthTimeoutMs: authTimeoutMs.Value
             );
         }
 
@@ -422,9 +422,9 @@ namespace FugleMarketData
                 };
 
                 messageQueueRecord = new uniffi.marketdata_uniffi.MessageQueueConfigRecord(
-                    overflow: overflowRecord,
-                    buffer: (uint)(options.MessageBuffer ?? 0),
-                    maxAgeMs: options.MessageMaxAgeMs ?? 0
+                    Overflow: overflowRecord,
+                    Buffer: (uint)(options.MessageBuffer ?? 0),
+                    MaxAgeMs: options.MessageMaxAgeMs ?? 0
                 );
             }
 
@@ -435,9 +435,9 @@ namespace FugleMarketData
             // credential as apikey, token or sdkToken to match its kind.
             _inner = uniffi.marketdata_uniffi.WebSocketClient.NewWithCredentials(
                 new uniffi.marketdata_uniffi.CredentialsRecord(
-                    apiKey: options.ApiKey,
-                    bearerToken: options.BearerToken,
-                    sdkToken: options.SdkToken
+                    ApiKey: options.ApiKey,
+                    BearerToken: options.BearerToken,
+                    SdkToken: options.SdkToken
                 ),
                 adapter,
                 uniffiEndpoint,
@@ -474,9 +474,9 @@ namespace FugleMarketData
         /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
         public void SetCredentials(string? apiKey = null, string? bearerToken = null, string? sdkToken = null) =>
             _inner.SetCredentials(new uniffi.marketdata_uniffi.CredentialsRecord(
-                apiKey: apiKey,
-                bearerToken: bearerToken,
-                sdkToken: sdkToken
+                ApiKey: apiKey,
+                BearerToken: bearerToken,
+                SdkToken: sdkToken
             ));
 
         /// <summary>
@@ -501,8 +501,8 @@ namespace FugleMarketData
             if (options == null)
                 return null;
             return new uniffi.marketdata_uniffi.SubscribeOptions(
-                afterHours: options.AfterHours,
-                intradayOddLot: options.IntradayOddLot
+                AfterHours: options.AfterHours,
+                IntradayOddLot: options.IntradayOddLot
             );
         }
 

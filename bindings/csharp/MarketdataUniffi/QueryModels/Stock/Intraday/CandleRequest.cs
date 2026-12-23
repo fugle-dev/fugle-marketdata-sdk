@@ -17,9 +17,9 @@ public sealed class IntradayCandlesRequest : BaseTickerRequest
     public SortType? Sort { get; init; } = default;
 
     internal StockCandlesParams ToParams() => new StockCandlesParams(
-        timeframe: QueryValue.Minutes(TimeFrame),
-        oddLot: OddLot,
-        sort: QueryValue.Lower(Sort));
+        Timeframe: QueryValue.Minutes(TimeFrame),
+        OddLot: OddLot,
+        Sort: QueryValue.Lower(Sort));
 }
 
 public enum IntradayTimeFrame

@@ -51,6 +51,6 @@ public class WebSocketAuthFrameTests
 
         var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(
             () => new FugleMarketData.WebSocketClient(options, new TestWebSocketListener()));
-        Assert.AreEqual(1004, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).code);
+        Assert.AreEqual(1004, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
     }
 }

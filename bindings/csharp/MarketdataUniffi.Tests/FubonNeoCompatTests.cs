@@ -138,15 +138,15 @@ public class FubonNeoCompatTests
     [TestMethod]
     public void AddedStringProperties_EmptyMeansNotSent()
     {
-        Assert.IsNull(new CorporateActions.CorporateActionsRequest { Exchange = "" }.ToParams().exchange);
-        Assert.IsNull(new HistoricalCandlesRequest { CallPut = "" }.ToParams().callPut);
+        Assert.IsNull(new CorporateActions.CorporateActionsRequest { Exchange = "" }.ToParams().Exchange);
+        Assert.IsNull(new HistoricalCandlesRequest { CallPut = "" }.ToParams().CallPut);
     }
 
     [TestMethod]
     public void HistoryTimeFrame_MinutesAreNumbers_OthersAreInitials()
     {
         string? Of(HistoryTimeFrame tf) =>
-            new HistoryCandlesRequest { TimeFrame = tf }.ToParams().timeframe;
+            new HistoryCandlesRequest { TimeFrame = tf }.ToParams().Timeframe;
 
         Assert.AreEqual("1", Of(HistoryTimeFrame.OneMin));
         Assert.AreEqual("3", Of(HistoryTimeFrame.ThreeMin));
@@ -154,17 +154,17 @@ public class FubonNeoCompatTests
         Assert.AreEqual("D", Of(HistoryTimeFrame.Day));
         Assert.AreEqual("W", Of(HistoryTimeFrame.Week));
         Assert.AreEqual("M", Of(HistoryTimeFrame.Month));
-        Assert.IsNull(new HistoryCandlesRequest().ToParams().timeframe);
+        Assert.IsNull(new HistoryCandlesRequest().ToParams().Timeframe);
 
         // The technical requests share the enum and the rule.
-        Assert.AreEqual("D", new SmaRequest(5, timeFrame: HistoryTimeFrame.Day).ToParams().timeframe);
+        Assert.AreEqual("D", new SmaRequest(5, timeFrame: HistoryTimeFrame.Day).ToParams().Timeframe);
     }
 
     [TestMethod]
     public void HistoricalTimeFrame_FutOpt_MapsBySwitch()
     {
         string? Of(HistoricalTimeFrame tf) =>
-            new HistoricalCandlesRequest { TimeFrame = tf }.ToParams().timeframe;
+            new HistoricalCandlesRequest { TimeFrame = tf }.ToParams().Timeframe;
 
         // The enum values are 0..8, not the minute counts, so this is not `(int)`.
         Assert.AreEqual("D", Of(HistoricalTimeFrame.Day));
@@ -181,36 +181,36 @@ public class FubonNeoCompatTests
     [TestMethod]
     public void IntradayTimeFrames_AreTheMinuteCount()
     {
-        Assert.AreEqual("5", new IntradayCandlesRequest(timeFrame: IntradayTimeFrame.FiveMin).ToParams().timeframe);
-        Assert.AreEqual("3", new IntradayCandlesRequest(timeFrame: IntradayTimeFrame.ThreeMin).ToParams().timeframe);
-        Assert.AreEqual("60", new FuOptIntraday.CandlesRequest(timeFrame: FuOptIntraday.CandlesTimeFrame.SixtyMin).ToParams().timeframe);
-        Assert.IsNull(new IntradayCandlesRequest().ToParams().timeframe);
+        Assert.AreEqual("5", new IntradayCandlesRequest(timeFrame: IntradayTimeFrame.FiveMin).ToParams().Timeframe);
+        Assert.AreEqual("3", new IntradayCandlesRequest(timeFrame: IntradayTimeFrame.ThreeMin).ToParams().Timeframe);
+        Assert.AreEqual("60", new FuOptIntraday.CandlesRequest(timeFrame: FuOptIntraday.CandlesTimeFrame.SixtyMin).ToParams().Timeframe);
+        Assert.IsNull(new IntradayCandlesRequest().ToParams().Timeframe);
     }
 
     [TestMethod]
     public void Fields_AreLowerCaseNamesInNumericOrder_WithoutAll()
     {
         Assert.AreEqual("open,close",
-            new HistoryCandlesRequest { Fields = FieldsType.Open | FieldsType.Close }.ToParams().fields);
+            new HistoryCandlesRequest { Fields = FieldsType.Open | FieldsType.Close }.ToParams().Fields);
         Assert.AreEqual("open,high,low,close,volume,turnover,change,average",
-            new HistoryCandlesRequest { Fields = FieldsType.All }.ToParams().fields);
-        Assert.IsNull(new HistoryCandlesRequest().ToParams().fields);
+            new HistoryCandlesRequest { Fields = FieldsType.All }.ToParams().Fields);
+        Assert.IsNull(new HistoryCandlesRequest().ToParams().Fields);
 
         Assert.AreEqual("open,volume",
-            new HistoricalCandlesRequest { Fields = HistoricalFieldsType.Volume | HistoricalFieldsType.Open }.ToParams().fields);
+            new HistoricalCandlesRequest { Fields = HistoricalFieldsType.Volume | HistoricalFieldsType.Open }.ToParams().Fields);
         Assert.AreEqual("open,high,low,close,volume,average,transaction,change",
-            new HistoricalCandlesRequest { Fields = HistoricalFieldsType.All }.ToParams().fields);
+            new HistoricalCandlesRequest { Fields = HistoricalFieldsType.All }.ToParams().Fields);
     }
 
     [TestMethod]
     public void Sort_IsLowerCase_InEveryNamespace()
     {
-        Assert.AreEqual("desc", new HistoryCandlesRequest { Sort = SortType.Desc }.ToParams().sort);
-        Assert.AreEqual("asc", new CorporateActions.CorporateActionsRequest { Sort = CorporateActions.SortType.Asc }.ToParams().sort);
-        Assert.AreEqual("desc", new HistoricalCandlesRequest { Sort = HistoricalSortType.Desc }.ToParams().sort);
-        Assert.AreEqual("asc", new OwnershipRequest(sort: SortType.Asc).ToParams().sort);
-        Assert.AreEqual("desc", new TradeRequest { Sort = SortType.Desc }.ToParams().sort);
-        Assert.AreEqual("asc", new IntradayCandlesRequest { Sort = SortType.Asc }.ToParams().sort);
+        Assert.AreEqual("desc", new HistoryCandlesRequest { Sort = SortType.Desc }.ToParams().Sort);
+        Assert.AreEqual("asc", new CorporateActions.CorporateActionsRequest { Sort = CorporateActions.SortType.Asc }.ToParams().Sort);
+        Assert.AreEqual("desc", new HistoricalCandlesRequest { Sort = HistoricalSortType.Desc }.ToParams().Sort);
+        Assert.AreEqual("asc", new OwnershipRequest(sort: SortType.Asc).ToParams().Sort);
+        Assert.AreEqual("desc", new TradeRequest { Sort = SortType.Desc }.ToParams().Sort);
+        Assert.AreEqual("asc", new IntradayCandlesRequest { Sort = SortType.Asc }.ToParams().Sort);
     }
 
     [TestMethod]
@@ -219,40 +219,40 @@ public class FubonNeoCompatTests
         var noon = new DateTime(2024, 1, 2, 13, 30, 0);
 
         var history = new HistoryCandlesRequest(noon, new DateTime(2024, 1, 31)).ToParams();
-        Assert.AreEqual("2024-01-02", history.from);
-        Assert.AreEqual("2024-01-31", history.to);
+        Assert.AreEqual("2024-01-02", history.From);
+        Assert.AreEqual("2024-01-31", history.To);
 
         var actions = new CorporateActions.CorporateActionsRequest { StartDate = noon, EndDate = noon }.ToParams();
-        Assert.AreEqual("2024-01-02", actions.startDate);
-        Assert.AreEqual("2024-01-02", actions.endDate);
+        Assert.AreEqual("2024-01-02", actions.StartDate);
+        Assert.AreEqual("2024-01-02", actions.EndDate);
 
-        Assert.AreEqual("2024-01-02", new DailyRequest(noon).ToParams().date);
-        Assert.AreEqual("2024-01-02", new EtfHoldingsRequest(from: noon).ToParams().from);
-        Assert.AreEqual("2024-01-02", new RsiRequest(14, from: noon).ToParams().from);
-        Assert.IsNull(new RsiRequest(14).ToParams().from);
+        Assert.AreEqual("2024-01-02", new DailyRequest(noon).ToParams().Date);
+        Assert.AreEqual("2024-01-02", new EtfHoldingsRequest(from: noon).ToParams().From);
+        Assert.AreEqual("2024-01-02", new RsiRequest(14, from: noon).ToParams().From);
+        Assert.IsNull(new RsiRequest(14).ToParams().From);
     }
 
     [TestMethod]
     public void OddLot_TickerType_MapsToOddLotFlag()
     {
-        Assert.IsTrue(new TickerRequest(TickerType.OddLot).ToParams().oddLot);
-        Assert.IsNull(new TickerRequest().ToParams().oddLot);
-        Assert.IsTrue(new QuoteRequest(TickerType.OddLot).ToParams().oddLot);
-        Assert.IsTrue(new VolumeRequest(TickerType.OddLot).ToParams().oddLot);
-        Assert.IsTrue(new IntradayCandlesRequest(TickerType.OddLot).ToParams().oddLot);
-        Assert.IsTrue(new TradeRequest(TickerType.OddLot).ToParams().oddLot);
+        Assert.IsTrue(new TickerRequest(TickerType.OddLot).ToParams().OddLot);
+        Assert.IsNull(new TickerRequest().ToParams().OddLot);
+        Assert.IsTrue(new QuoteRequest(TickerType.OddLot).ToParams().OddLot);
+        Assert.IsTrue(new VolumeRequest(TickerType.OddLot).ToParams().OddLot);
+        Assert.IsTrue(new IntradayCandlesRequest(TickerType.OddLot).ToParams().OddLot);
+        Assert.IsTrue(new TradeRequest(TickerType.OddLot).ToParams().OddLot);
     }
 
     [TestMethod]
     public void Tickers_EnumsAsIs_EmptyIndustryNotSent()
     {
         var p = new TickersRequest { Market = MarketType.OTC, Exchange = ExchangeType.TPEx }.ToParams();
-        Assert.AreEqual("OTC", p.market);
-        Assert.AreEqual("TPEx", p.exchange); // mixed case, as FubonNeo sent it
-        Assert.IsNull(p.industry);           // "" is the default and means not sent
-        Assert.IsNull(p.isNormal);
+        Assert.AreEqual("OTC", p.Market);
+        Assert.AreEqual("TPEx", p.Exchange); // mixed case, as FubonNeo sent it
+        Assert.IsNull(p.Industry);           // "" is the default and means not sent
+        Assert.IsNull(p.IsNormal);
 
-        Assert.AreEqual("24", new TickersRequest { Industry = "24" }.ToParams().industry);
+        Assert.AreEqual("24", new TickersRequest { Industry = "24" }.ToParams().Industry);
     }
 
     [TestMethod]
@@ -261,37 +261,37 @@ public class FubonNeoCompatTests
         var request = new TickersRequest { IsNormal = true, IsAttention = true, IsDisposition = true, IsHalted = true };
         var p = request.ToParams();
 
-        Assert.IsTrue(p.isNormal);
-        Assert.IsFalse(p.isAttention);
-        Assert.IsFalse(p.isDisposition);
-        Assert.IsTrue(p.isHalted);
+        Assert.IsTrue(p.IsNormal);
+        Assert.IsFalse(p.IsAttention);
+        Assert.IsFalse(p.IsDisposition);
+        Assert.IsTrue(p.IsHalted);
         // FubonNeo overwrote the caller's properties; the object is left alone here.
         Assert.IsTrue(request.IsAttention);
         Assert.IsTrue(request.IsDisposition);
 
         var notNormal = new TickersRequest { IsNormal = false, IsAttention = true }.ToParams();
-        Assert.IsFalse(notNormal.isNormal);
-        Assert.IsTrue(notNormal.isAttention);
-        Assert.IsNull(notNormal.isDisposition);
+        Assert.IsFalse(notNormal.IsNormal);
+        Assert.IsTrue(notNormal.IsAttention);
+        Assert.IsNull(notNormal.IsDisposition);
     }
 
     [TestMethod]
     public void Movers_OperationAndPrice_BothRequired_PriceInvariant()
     {
-        Assert.AreEqual(2380.5, new MoverRequest(OperationType.GreaterThan, 2380.5m).ToParams().gt);
-        Assert.AreEqual(2380.5, new MoverRequest(OperationType.GreaterThanOrEqual, 2380.5m).ToParams().gte);
-        Assert.AreEqual(1.0, new MoverRequest(OperationType.LessThan, 1m).ToParams().lt);
-        Assert.AreEqual(1.0, new MoverRequest(OperationType.LessThanOrEqual, 1m).ToParams().lte);
-        Assert.AreEqual(0.0, new MoverRequest(OperationType.Equal, 0m).ToParams().eq);
+        Assert.AreEqual(2380.5, new MoverRequest(OperationType.GreaterThan, 2380.5m).ToParams().Gt);
+        Assert.AreEqual(2380.5, new MoverRequest(OperationType.GreaterThanOrEqual, 2380.5m).ToParams().Gte);
+        Assert.AreEqual(1.0, new MoverRequest(OperationType.LessThan, 1m).ToParams().Lt);
+        Assert.AreEqual(1.0, new MoverRequest(OperationType.LessThanOrEqual, 1m).ToParams().Lte);
+        Assert.AreEqual(0.0, new MoverRequest(OperationType.Equal, 0m).ToParams().Eq);
 
         var onlyOperation = new MoverRequest { Operation = OperationType.GreaterThan }.ToParams();
-        Assert.IsNull(onlyOperation.gt);
+        Assert.IsNull(onlyOperation.Gt);
         var onlyPrice = new MoverRequest { Price = 1m }.ToParams();
-        Assert.IsNull(onlyPrice.gt);
-        Assert.IsNull(onlyPrice.gte);
+        Assert.IsNull(onlyPrice.Gt);
+        Assert.IsNull(onlyPrice.Gte);
 
-        Assert.AreEqual("COMMONSTOCK", new MoverRequest { Type = "COMMONSTOCK" }.ToParams().typeFilter);
-        Assert.AreEqual("ALLBUT0999", new SnapshotRequest("ALLBUT0999").ToParams().typeFilter);
+        Assert.AreEqual("COMMONSTOCK", new MoverRequest { Type = "COMMONSTOCK" }.ToParams().TypeFilter);
+        Assert.AreEqual("ALLBUT0999", new SnapshotRequest("ALLBUT0999").ToParams().TypeFilter);
 
         // The price is a double on the record; the culture cannot reach the wire
         // (FubonNeo's `decimal.ToString()` sent `2380,5` under de-DE).
@@ -299,7 +299,7 @@ public class FubonNeoCompatTests
         try
         {
             CultureInfo.CurrentCulture = new CultureInfo("de-DE");
-            Assert.AreEqual(2380.5, new MoverRequest(OperationType.GreaterThanOrEqual, 2380.5m).ToParams().gte);
+            Assert.AreEqual(2380.5, new MoverRequest(OperationType.GreaterThanOrEqual, 2380.5m).ToParams().Gte);
         }
         finally
         {
@@ -310,69 +310,69 @@ public class FubonNeoCompatTests
     [TestMethod]
     public void FutOpt_ListSession_AfterHoursOnly_RegularNotSent()
     {
-        Assert.IsTrue(new FuOptIntraday.ProductsRequest { Session = SessionType.AfterHours }.ToParams().afterHours);
-        Assert.IsNull(new FuOptIntraday.ProductsRequest { Session = SessionType.Regular }.ToParams().afterHours);
-        Assert.IsNull(new FuOptIntraday.ProductsRequest().ToParams().afterHours);
-        Assert.IsTrue(new FuOptIntraday.TickersRequest { Session = SessionType.AfterHours }.ToParams().afterHours);
-        Assert.IsNull(new FuOptIntraday.TickersRequest { Session = SessionType.Regular }.ToParams().afterHours);
+        Assert.IsTrue(new FuOptIntraday.ProductsRequest { Session = SessionType.AfterHours }.ToParams().AfterHours);
+        Assert.IsNull(new FuOptIntraday.ProductsRequest { Session = SessionType.Regular }.ToParams().AfterHours);
+        Assert.IsNull(new FuOptIntraday.ProductsRequest().ToParams().AfterHours);
+        Assert.IsTrue(new FuOptIntraday.TickersRequest { Session = SessionType.AfterHours }.ToParams().AfterHours);
+        Assert.IsNull(new FuOptIntraday.TickersRequest { Session = SessionType.Regular }.ToParams().AfterHours);
     }
 
     [TestMethod]
     public void FutOpt_TradeSession_AndEnums()
     {
-        Assert.IsTrue(new FuOptIntraday.TickerVolumeRequest(TradeSession.AfterHours).ToParams().afterHours);
-        Assert.IsNull(new FuOptIntraday.TickerVolumeRequest(null).ToParams().afterHours);
-        Assert.IsTrue(new FuOptIntraday.CandlesRequest(TradeSession.AfterHours).ToParams().afterHours);
-        Assert.IsTrue(new FuOptIntraday.TradesRequest(TradeSession.AfterHours).ToParams().afterHours);
-        Assert.IsTrue(new HistoricalCandlesRequest(session: TradeSession.AfterHours).ToParams().afterHours);
+        Assert.IsTrue(new FuOptIntraday.TickerVolumeRequest(TradeSession.AfterHours).ToParams().AfterHours);
+        Assert.IsNull(new FuOptIntraday.TickerVolumeRequest(null).ToParams().AfterHours);
+        Assert.IsTrue(new FuOptIntraday.CandlesRequest(TradeSession.AfterHours).ToParams().AfterHours);
+        Assert.IsTrue(new FuOptIntraday.TradesRequest(TradeSession.AfterHours).ToParams().AfterHours);
+        Assert.IsTrue(new HistoricalCandlesRequest(session: TradeSession.AfterHours).ToParams().AfterHours);
 
         var products = new FuOptIntraday.ProductsRequest(FutOptExchangeType.TaiFex, null, ContractType.I, FuOptIntraday.ProductStatus.N).ToParams();
-        Assert.AreEqual("TAIFEX", products.exchange);
-        Assert.AreEqual("I", products.contractType);
-        Assert.AreEqual("N", products.status);
+        Assert.AreEqual("TAIFEX", products.Exchange);
+        Assert.AreEqual("I", products.ContractType);
+        Assert.AreEqual("N", products.Status);
 
         var tickers = new FuOptIntraday.TickersRequest(FutOptExchangeType.TaiFex, null, "", ContractType.R) { IsSpread = false }.ToParams();
-        Assert.AreEqual("TAIFEX", tickers.exchange);
-        Assert.IsNull(tickers.product); // "" is not sent
-        Assert.AreEqual("R", tickers.contractType);
-        Assert.IsFalse(tickers.isSpread);
-        Assert.AreEqual("TXF", new FuOptIntraday.TickersRequest { Product = "TXF" }.ToParams().product);
+        Assert.AreEqual("TAIFEX", tickers.Exchange);
+        Assert.IsNull(tickers.Product); // "" is not sent
+        Assert.AreEqual("R", tickers.ContractType);
+        Assert.IsFalse(tickers.IsSpread);
+        Assert.AreEqual("TXF", new FuOptIntraday.TickersRequest { Product = "TXF" }.ToParams().Product);
     }
 
     [TestMethod]
     public void Daily_AfterHours_TrueIsFlag_FalseNotSent()
     {
-        Assert.IsTrue(new DailyRequest(afterHours: true).ToParams().afterHours);
-        Assert.IsNull(new DailyRequest(afterHours: false).ToParams().afterHours);
-        Assert.IsNull(new DailyRequest().ToParams().afterHours);
+        Assert.IsTrue(new DailyRequest(afterHours: true).ToParams().AfterHours);
+        Assert.IsNull(new DailyRequest(afterHours: false).ToParams().AfterHours);
+        Assert.IsNull(new DailyRequest().ToParams().AfterHours);
     }
 
     [TestMethod]
     public void HistoricalCandles_AddedProperties_AndEmptyContractMonth()
     {
         var p = new HistoricalCandlesRequest(contractMonth: "202403") { StrikePrice = 18000.5m, CallPut = "CALL" }.ToParams();
-        Assert.AreEqual("202403", p.contractMonth);
-        Assert.AreEqual(18000.5, p.strikePrice);
-        Assert.AreEqual("CALL", p.callPut);
+        Assert.AreEqual("202403", p.ContractMonth);
+        Assert.AreEqual(18000.5, p.StrikePrice);
+        Assert.AreEqual("CALL", p.CallPut);
 
         var empty = new HistoricalCandlesRequest(contractMonth: "").ToParams();
-        Assert.IsNull(empty.contractMonth);
-        Assert.IsNull(empty.strikePrice);
+        Assert.IsNull(empty.ContractMonth);
+        Assert.IsNull(empty.StrikePrice);
     }
 
     [TestMethod]
     public void Trades_Counts_AndAddedProperties()
     {
         var stock = new TradeRequest(TickerType.OddLot, 10, 5) { IsTrial = true }.ToParams();
-        Assert.AreEqual(10u, stock.offset);
-        Assert.AreEqual(5u, stock.limit);
-        Assert.IsTrue(stock.isTrial);
-        Assert.IsNull(new TradeRequest().ToParams().offset);
+        Assert.AreEqual(10u, stock.Offset);
+        Assert.AreEqual(5u, stock.Limit);
+        Assert.IsTrue(stock.IsTrial);
+        Assert.IsNull(new TradeRequest().ToParams().Offset);
 
         var futopt = new FuOptIntraday.TradesRequest(null, 0, 100) { IsTrial = false }.ToParams();
-        Assert.AreEqual(0u, futopt.offset);
-        Assert.AreEqual(100u, futopt.limit);
-        Assert.IsFalse(futopt.isTrial);
+        Assert.AreEqual(0u, futopt.Offset);
+        Assert.AreEqual(100u, futopt.Limit);
+        Assert.IsFalse(futopt.IsTrial);
     }
 
     [TestMethod]
@@ -399,9 +399,9 @@ public class FubonNeoCompatTests
     {
         OwnershipRequest request = new EtfHoldingsRequest(new DateTime(2024, 1, 1), new DateTime(2024, 1, 31), SortType.Desc);
         var p = request.ToParams();
-        Assert.AreEqual("2024-01-01", p.from);
-        Assert.AreEqual("2024-01-31", p.to);
-        Assert.AreEqual("desc", p.sort);
+        Assert.AreEqual("2024-01-01", p.From);
+        Assert.AreEqual("2024-01-31", p.To);
+        Assert.AreEqual("desc", p.Sort);
     }
 
     // ========== Q4 (pure part): negative counts ==========
@@ -863,7 +863,7 @@ public class FubonNeoCompatTests
         var ex = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.ApiException>(
             () => client.Stock.CorporateActions.CapitalChanges(new CorporateActions.CorporateActionsRequest { Exchange = "TWSE" }));
 
-        Assert.AreEqual(1005, ex.GetInfo().code);
+        Assert.AreEqual(1005, ex.GetInfo().Code);
         Assert.IsFalse(server.Requests.Any());
 
         // Without Exchange the same request type is fine.
