@@ -1430,11 +1430,42 @@ impl CloseRequest {
         *self.at.insert(called.unwrap_or_else(Instant::now))
     }
 
+    /// Wait for `disconnect()` itself. The client being collected does not
+    /// count: its pending `connect()` still settles as the server answers.
+    async fn disconnect_called(&mut self) {
+        if self.called.wait_for(Option::is_some).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
     /// Wait until [`CLOSE_GRACE`] after the notice.
     async fn grace_over(&mut self) {
         let at = self.requested().await;
         tokio::time::sleep_until((at + CLOSE_GRACE).into()).await;
     }
+}
+
+/// Core's `connect()`, aborted by `disconnect()` (#477): core then gives the
+/// connection up with `ConnectionAborted` and emits one `Disconnected`, which
+/// the stream reader settles the `connect()` Promise with.
+fn connect_or_abort(
+    rt: &tokio::runtime::Runtime,
+    client: &marketdata_core::aio::WebSocketClient,
+    close: &mut CloseRequest,
+) -> Result<(), marketdata_core::MarketDataError> {
+    rt.block_on(async {
+        let connect = client.connect();
+        tokio::pin!(connect);
+        tokio::select! {
+            biased;
+            result = connect.as_mut() => return result,
+            () = close.disconnect_called() => {}
+        }
+        // Together: core's disconnect() waits for connect() to let go.
+        // disconnect() first, so that connect() cannot also report a failure.
+        let (_, result) = tokio::join!(biased; client.disconnect(), connect);
+        result
+    })
 }
 
 /// Run `command`, the next one in order. `false` once the connection is
@@ -2705,10 +2736,11 @@ impl StockWebSocketClient {
 
                     // Core's connect().await returns once authenticated. A
                     // failure was already emitted as `Unauthenticated` or
-                    // `Error`, which the forwarder turns into the rejection,
-                    // unless the settings stopped it before it started (#459):
-                    // the forwarder then takes it from `not_started`.
-                    if let Err(error) = rt.block_on(client.connect()) {
+                    // `Error`, or as `Disconnected` when disconnect() aborted
+                    // it, which the forwarder turns into the rejection, unless
+                    // the settings stopped it before it started (#459): the
+                    // forwarder then takes it from `not_started`.
+                    if let Err(error) = connect_or_abort(&rt, &client, &mut close) {
                         if matches!(error, marketdata_core::MarketDataError::ConfigError(_)) {
                             let _ = not_started.set(error.info());
                         }
@@ -2900,6 +2932,16 @@ impl StockWebSocketClient {
     /// closed. An established connection is closed within 5 seconds, also
     /// when the server has stopped reading. Commands made just before may not
     /// be sent; those still waiting for the server 100 ms later are not.
+    ///
+    /// A `connect()` that has not finished is aborted at once and rejects
+    /// with code `2010` (`Connection aborted`). `disconnect` is emitted then
+    /// too, without `connect` before it if the socket had not opened yet. If
+    /// an earlier connection is still being closed, that finishes first.
+    ///
+    /// If the connection happens to be lost within 100 ms of this call, the
+    /// events can be `error`, `disconnect` (`willReconnect: true`),
+    /// `reconnect` and `disconnect` (`willReconnect: false`), in that order.
+    /// The last one is the end: no connection is restored.
     #[napi]
     pub fn disconnect(&self, env: Env) -> napi::Result<()> {
         request_disconnect(&env, &self.worker)
@@ -3341,10 +3383,11 @@ impl FutOptWebSocketClient {
 
                     // Core's connect().await returns once authenticated. A
                     // failure was already emitted as `Unauthenticated` or
-                    // `Error`, which the forwarder turns into the rejection,
-                    // unless the settings stopped it before it started (#459):
-                    // the forwarder then takes it from `not_started`.
-                    if let Err(error) = rt.block_on(client.connect()) {
+                    // `Error`, or as `Disconnected` when disconnect() aborted
+                    // it, which the forwarder turns into the rejection, unless
+                    // the settings stopped it before it started (#459): the
+                    // forwarder then takes it from `not_started`.
+                    if let Err(error) = connect_or_abort(&rt, &client, &mut close) {
                         if matches!(error, marketdata_core::MarketDataError::ConfigError(_)) {
                             let _ = not_started.set(error.info());
                         }
@@ -3533,6 +3576,16 @@ impl FutOptWebSocketClient {
     /// closed. An established connection is closed within 5 seconds, also
     /// when the server has stopped reading. Commands made just before may not
     /// be sent; those still waiting for the server 100 ms later are not.
+    ///
+    /// A `connect()` that has not finished is aborted at once and rejects
+    /// with code `2010` (`Connection aborted`). `disconnect` is emitted then
+    /// too, without `connect` before it if the socket had not opened yet. If
+    /// an earlier connection is still being closed, that finishes first.
+    ///
+    /// If the connection happens to be lost within 100 ms of this call, the
+    /// events can be `error`, `disconnect` (`willReconnect: true`),
+    /// `reconnect` and `disconnect` (`willReconnect: false`), in that order.
+    /// The last one is the end: no connection is restored.
     #[napi]
     pub fn disconnect(&self, env: Env) -> napi::Result<()> {
         request_disconnect(&env, &self.worker)

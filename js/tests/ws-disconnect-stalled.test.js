@@ -18,6 +18,8 @@ const COMMANDS = 80;
 /** `disconnect()`'s timeout, and what a busy machine may add to it. */
 const TIMEOUT_MS = 5000;
 const SLACK_MS = 3000;
+/** When `disconnect()` is called again. */
+const REPEAT_MS = 2000;
 
 const CLIENT_CLOSE = { code: 1000, reason: 'Normal closure', intent: 'client', willReconnect: false };
 
@@ -98,10 +100,14 @@ describe('disconnect() while commands wait for a server that does not read (#465
 
       const at = Date.now();
       expect(ws.disconnect()).toBeUndefined();
-      ws.disconnect();
       expect(() => subscribe(ws, 1)).toThrow(expect.objectContaining({ code: 2001 }));
+      // A repeated call does not start the timeout over.
+      await sleep(REPEAT_MS);
+      ws.disconnect();
       await waitFor(() => events.length > 0, 'the disconnect event', TIMEOUT_MS + SLACK_MS);
-      expect(Date.now() - at).toBeGreaterThanOrEqual(TIMEOUT_MS - 100);
+      const took = Date.now() - at;
+      expect(took).toBeGreaterThanOrEqual(TIMEOUT_MS - 100);
+      expect(took).toBeLessThan(TIMEOUT_MS + REPEAT_MS - 100);
       expect(ws.isClosed).toBe(true);
       expect(await latency).toBe(2010); // never sent
 
