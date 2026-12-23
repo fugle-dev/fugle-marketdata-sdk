@@ -103,6 +103,13 @@ because too many clients share the key, that does not clear by itself; set
 `max_attempts` to give up (`ReconnectFailed`, 3005) instead of retrying at
 `max_delay_ms` until a slot frees, or react to 2012 in your `error` handler.
 
+**When the server's certificate is rejected** (expired, for another host
+name, from an issuer that is not trusted) the reconnect goes on too, although
+the error's `source_kind` is `auth`: the certificate may be replaced while the
+client waits. Each failed attempt reports code 2013 (`TLS_CERTIFICATE`) as an
+`error`. If the certificate or your trust settings have to be fixed first,
+react to 2013 in your `error` handler, or set `max_attempts` to give up.
+
 ### Subscriptions after a reconnect
 
 After an automatic reconnect the SDK restores your subscriptions by itself.

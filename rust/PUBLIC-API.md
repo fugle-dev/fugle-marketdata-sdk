@@ -43,6 +43,18 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — rejected server certificates have their own error (#456, breaking)
+
+- `+` `MarketDataError::TlsCertificate { msg: String }` — a REST request
+  failed because the server's certificate was rejected. Was `ConnectionError`.
+  Additive: the enum is `#[non_exhaustive]`.
+- `+` `WebSocketErrorKind::TlsCertificate` — the same on a WebSocket
+  connection. Was `Io`. Additive: the enum is `#[non_exhaustive]`.
+- `+` `error_code::TLS_CERTIFICATE` (2013; also `errors::error_code`).
+
+The break is in behaviour: matches on the old variants, or on codes 2001 and
+3002, no longer see these errors, and `is_retryable()` is `false` for them.
+
 ### Unreleased — dropping the async client closes its connection (#441)
 
 - `+` `impl Drop for aio::WebSocketClient`. Its fields are private, so no

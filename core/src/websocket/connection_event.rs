@@ -59,7 +59,8 @@
 //!    frames read during that handshake are discarded. If the transport cannot be established the sequence is
 //!    `Connecting` → `Error`, on both clients with code `WEBSOCKET` (3002)
 //!    and the transport error's kind (DNS, TCP, TLS, or the upgrade's HTTP
-//!    status), or `TIMEOUT` (3001) when `connect_timeout` ran out. A successful reconnect goes through the same sequence, and
+//!    status), `TLS_CERTIFICATE` (2013) when the server's certificate is
+//!    rejected (#456), or `TIMEOUT` (3001) when `connect_timeout` ran out. A successful reconnect goes through the same sequence, and
 //!    replays the stored subscriptions only after its `Authenticated`: an
 //!    `Error` for one that could not be replayed (`Failed to resubscribe …`)
 //!    follows that `Authenticated` and is read in the state `Connected`

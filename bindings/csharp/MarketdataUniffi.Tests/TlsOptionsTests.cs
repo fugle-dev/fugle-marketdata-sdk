@@ -71,7 +71,7 @@ public class TlsOptionsTests
         using var server = new TlsLoopbackServer();
         using var client = new RestClient(Rest("apiKey", server.HttpsUrl));
 
-        AssertCertificateRejected(2001, await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
+        AssertCertificateRejected(typeof(MarketDataException.ConnectionException), await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
     }
 
     [TestMethod]
@@ -82,7 +82,7 @@ public class TlsOptionsTests
         options.TlsRootCertPem = server.CaPem;
         using var client = new RestClient(options);
 
-        AssertCertificateRejected(2001, await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
+        AssertCertificateRejected(typeof(MarketDataException.ConnectionException), await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330")));
     }
 
     [DataTestMethod]
@@ -149,7 +149,7 @@ public class TlsOptionsTests
         using var server = new TlsLoopbackServer();
         using var client = new WebSocketClient(Ws(server.WssUrl), new TestWebSocketListener());
 
-        AssertCertificateRejected(3002, await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
+        AssertCertificateRejected(typeof(MarketDataException.WebSocketException), await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
         Assert.IsFalse(client.IsConnected);
     }
 
@@ -161,7 +161,7 @@ public class TlsOptionsTests
         options.TlsRootCertPem = server.CaPem;
         using var client = new WebSocketClient(options, new TestWebSocketListener());
 
-        AssertCertificateRejected(3002, await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
+        AssertCertificateRejected(typeof(MarketDataException.WebSocketException), await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
     }
 
     [TestMethod]
@@ -202,11 +202,12 @@ public class TlsOptionsTests
         await factory.Stock.Disconnect();
     }
 
-    private static void AssertCertificateRejected(int code, Exception ex)
+    private static void AssertCertificateRejected(Type type, Exception ex)
     {
-        Assert.IsInstanceOfType(ex, typeof(MarketDataException), ex.ToString());
+        Assert.IsInstanceOfType(ex, type, ex.ToString());
         var info = ((MarketDataException)ex).GetInfo();
-        Assert.AreEqual(code, info.Code, info.Message);
+        Assert.AreEqual(2013, info.Code, info.Message);
+        Assert.AreEqual(ErrorSourceKind.Auth, info.SourceKind);
         StringAssert.Contains(info.Message, "invalid peer certificate");
     }
 

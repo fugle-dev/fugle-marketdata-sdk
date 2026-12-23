@@ -67,6 +67,25 @@ when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
 
 ---
 
+## TLS certificate errors: from 3.0.0-rc.20 or earlier
+
+**A rejected server certificate has its own code**
+([#456](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/456)):
+2013 (`TLS_CERTIFICATE`), with `source_kind` `auth`.
+
+| | Before | Now |
+|---|---|---|
+| REST | 2001, `network` | 2013, `auth` |
+| WebSocket `connect()` and `error` events | 3002, `network` | 2013, `auth` |
+
+- Code that compares `code` with 2001 or 3002 to catch it needs 2013 as well.
+  `except` / `catch` clauses keep working: the exception classes and variants
+  are the same.
+- A `RetryPolicy` no longer retries it. Automatic reconnect still does.
+- Rust: match `MarketDataError::TlsCertificate { .. }` for REST (was
+  `ConnectionError`) and `WebSocketErrorKind::TlsCertificate` for WebSocket
+  (was `Io`).
+
 ## Migrating from the legacy `fugle-marketdata` SDKs
 
 This SDK aims to be a near drop-in replacement for the original Fugle market

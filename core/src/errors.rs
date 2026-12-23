@@ -34,9 +34,18 @@ pub enum WebSocketErrorKind {
     /// UTF-8 decoding failed on a text frame. Never retryable; the producer
     /// emitted invalid bytes.
     Utf8,
-    /// TLS / certificate failure during the WebSocket handshake. Treated as
+    /// The TLS setup of the WebSocket handshake failed. Treated as
     /// authentication-adjacent — never retryable without operator action.
+    /// A server certificate that is rejected is
+    /// [`TlsCertificate`](Self::TlsCertificate) instead.
     Tls,
+    /// The server's certificate was rejected: expired, for another host, from
+    /// an unknown issuer, and so on (#456). The error's code is
+    /// [`error_code::TLS_CERTIFICATE`]; a REST request reports the same as
+    /// [`MarketDataError::TlsCertificate`]. Not retryable without operator
+    /// action, but automatic reconnect goes on after it: the certificate may
+    /// be replaced meanwhile.
+    TlsCertificate,
     /// Transport IO failure: connection reset, EOF, write error, etc.
     /// Retryable with backoff.
     Io,
@@ -165,9 +174,17 @@ pub mod error_code {
     /// the server refused a WebSocket connection because the account is at
     /// its connection limit (#300).
     pub const CONNECTION_LIMIT: i32 = 2012;
+    /// The server's certificate was rejected (#456):
+    /// [`MarketDataError::TlsCertificate`](super::MarketDataError::TlsCertificate)
+    /// for a REST request, a
+    /// [`MarketDataError::WebSocketError`](super::MarketDataError::WebSocketError)
+    /// of kind [`TlsCertificate`](super::WebSocketErrorKind::TlsCertificate)
+    /// for a WebSocket connection.
+    pub const TLS_CERTIFICATE: i32 = 2013;
     /// [`MarketDataError::TimeoutError`](super::MarketDataError::TimeoutError).
     pub const TIMEOUT: i32 = 3001;
-    /// [`MarketDataError::WebSocketError`](super::MarketDataError::WebSocketError).
+    /// [`MarketDataError::WebSocketError`](super::MarketDataError::WebSocketError),
+    /// except of kind [`TlsCertificate`](super::WebSocketErrorKind::TlsCertificate).
     pub const WEBSOCKET: i32 = 3002;
     /// [`MarketDataError::HeartbeatTimeout`](super::MarketDataError::HeartbeatTimeout).
     pub const HEARTBEAT_TIMEOUT: i32 = 3003;
@@ -382,6 +399,20 @@ pub enum MarketDataError {
         msg: String,
     },
 
+    /// A REST request failed because the server's certificate was rejected:
+    /// expired, for another host, from an unknown issuer, and so on (#456).
+    /// Any other TLS failure is a `ConnectionError`. The WebSocket clients
+    /// report it as a `WebSocketError` of kind
+    /// [`TlsCertificate`](WebSocketErrorKind::TlsCertificate), with the same
+    /// code.
+    #[non_exhaustive]
+    #[error("TLS certificate error: {msg}")]
+    TlsCertificate {
+        /// Diagnostic message, with the URL and why the certificate was
+        /// rejected.
+        msg: String,
+    },
+
     /// Authentication failed
     #[non_exhaustive]
     #[error("Authentication error: {msg}")]
@@ -475,6 +506,16 @@ pub enum MarketDataError {
     ),
 }
 
+/// Whether `error` is rustls turning down the peer's certificate: expired, for
+/// another host, from an unknown issuer, and so on. Any other TLS failure (the
+/// peer does not speak TLS, a broken record) is a failed connection.
+pub(crate) fn is_certificate_error(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+        .is_some_and(|inner| matches!(inner, rustls::Error::InvalidCertificate(_)))
+}
+
 impl MarketDataError {
     /// Classify a `tungstenite` error. Not a `From` impl, so the dependency
     /// stays out of the public API.
@@ -484,6 +525,9 @@ impl MarketDataError {
     /// take an `AuthError` from a connection attempt as "the server rejected the
     /// credentials" and stop (#201). A TLS failure or an HTTP 401/403 upgrade is
     /// a `WebSocketError` whose `kind` classifies it.
+    ///
+    /// rustls reports a certificate it rejects through the socket, so it
+    /// arrives as an `Io` error (#456).
     pub(crate) fn from_tungstenite(err: tungstenite::Error) -> Self {
         use tungstenite::Error as WsError;
 
@@ -494,6 +538,10 @@ impl MarketDataError {
         // fault-source. 0.6.0 retains `WebSocketError` as the single carrier
         // and exposes the source via the `kind` field.
         let (kind, msg) = match err {
+            WsError::Io(ref io) if is_certificate_error(io) => (
+                WebSocketErrorKind::TlsCertificate,
+                format!("TLS certificate error: {}", err),
+            ),
             WsError::ConnectionClosed | WsError::AlreadyClosed | WsError::Io(_) => (
                 WebSocketErrorKind::Io,
                 format!("WebSocket transport error: {}", err),
@@ -553,6 +601,11 @@ impl MarketDataError {
     }
 
     #[doc(hidden)]
+    pub fn tls_certificate(msg: impl Into<String>) -> Self {
+        Self::TlsCertificate { msg: msg.into() }
+    }
+
+    #[doc(hidden)]
     pub fn auth_error(msg: impl Into<String>, http: Option<Box<HttpErrorContext>>) -> Self {
         Self::AuthError { msg: msg.into(), http }
     }
@@ -589,7 +642,7 @@ impl MarketDataError {
     /// |---|---|
     /// | `ConnectionError`, `ConnectionLimit`, `TimeoutError`, `HeartbeatTimeout`, `ReconnectFailed` | `Network` |
     /// | `WebSocketError { kind: Protocol \| Capacity \| Utf8 \| Other }` | `Protocol` |
-    /// | `WebSocketError { kind: Tls }` | `Auth` |
+    /// | `WebSocketError { kind: Tls \| TlsCertificate }`, `TlsCertificate` | `Auth` |
     /// | `WebSocketError { kind: Io }` | `Network` |
     /// | `WebSocketError { kind: Http(_) }` | see [`WebSocketErrorKind::Http`] for the status-code mapping table |
     /// | `AuthError`, `ApiError { status: 401 \| 403 }` | `Auth` |
@@ -611,7 +664,7 @@ impl MarketDataError {
                 | WebSocketErrorKind::Capacity
                 | WebSocketErrorKind::Utf8
                 | WebSocketErrorKind::Other => ErrorKind::Protocol,
-                WebSocketErrorKind::Tls => ErrorKind::Auth,
+                WebSocketErrorKind::Tls | WebSocketErrorKind::TlsCertificate => ErrorKind::Auth,
                 WebSocketErrorKind::Io => ErrorKind::Network,
                 WebSocketErrorKind::Http(status) => match *status {
                     401 | 403 => ErrorKind::Auth,
@@ -620,7 +673,7 @@ impl MarketDataError {
                     _ => ErrorKind::Client,
                 },
             },
-            Self::AuthError { .. } => ErrorKind::Auth,
+            Self::AuthError { .. } | Self::TlsCertificate { .. } => ErrorKind::Auth,
             Self::ApiError { status, .. } => match *status {
                 401 | 403 => ErrorKind::Auth,
                 429 => ErrorKind::RateLimit,
@@ -669,6 +722,10 @@ impl MarketDataError {
             Self::AuthError { .. } => error_code::AUTH,
             Self::ApiError { .. } => error_code::API,
             Self::TimeoutError { .. } => error_code::TIMEOUT,
+            Self::TlsCertificate { .. }
+            | Self::WebSocketError { kind: WebSocketErrorKind::TlsCertificate, .. } => {
+                error_code::TLS_CERTIFICATE
+            }
             Self::WebSocketError { .. } => error_code::WEBSOCKET,
             Self::HeartbeatTimeout { .. } => error_code::HEARTBEAT_TIMEOUT,
             Self::ClientClosed | Self::ConnectionAborted => error_code::CLIENT_CLOSED,
@@ -686,7 +743,7 @@ impl MarketDataError {
     ///
     /// | Kind | Retryable |
     /// |---|---|
-    /// | `Protocol`, `Capacity`, `Utf8`, `Tls` | no |
+    /// | `Protocol`, `Capacity`, `Utf8`, `Tls`, `TlsCertificate` | no |
     /// | `Io`, `Other` | yes |
     /// | `Http(429)`, `Http(500..=599)` | yes |
     /// | `Http(401 \| 403)` | no |
@@ -712,7 +769,8 @@ impl MarketDataError {
                 WebSocketErrorKind::Protocol
                 | WebSocketErrorKind::Capacity
                 | WebSocketErrorKind::Utf8
-                | WebSocketErrorKind::Tls => false,
+                | WebSocketErrorKind::Tls
+                | WebSocketErrorKind::TlsCertificate => false,
             },
             // API errors with 429 or 5xx status codes are retryable
             Self::ApiError { status, .. } => *status == 429 || (500..=599).contains(status),

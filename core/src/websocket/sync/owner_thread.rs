@@ -351,9 +351,10 @@ impl TestPause {
 /// Transport failures — DNS, TCP, TLS and the HTTP upgrade — are reported
 /// through `MarketDataError::from_tungstenite` like the async client's, so both
 /// clients give a refused connection the same `WebSocketError` (code 3002,
-/// kind `Io`), a rejected upgrade the same `Http(status)` and a connect
-/// that runs out of `connect_timeout` the same `TimeoutError` (#201). Only
-/// a URL the client cannot take apart is a `ConnectionError`.
+/// kind `Io`), a rejected server certificate the same `TlsCertificate`
+/// (code 2013, #456), a rejected upgrade the same `Http(status)` and a
+/// connect that runs out of `connect_timeout` the same `TimeoutError` (#201).
+/// Only a URL the client cannot take apart is a `ConnectionError`.
 ///
 /// `connect_timeout` covers the whole connect. Setting `stop` aborts it with
 /// `ConnectionAborted`, except while the TCP connection is being opened.

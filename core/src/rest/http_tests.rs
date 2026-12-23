@@ -495,7 +495,7 @@ fn https_rejects_certificate_from_unknown_ca() {
     let pki = pki();
     let base = https_server(pki.server_config);
     match quote(&https_client(TlsConfig::default(), &base)) {
-        Err(MarketDataError::ConnectionError { .. }) => {}
+        Err(MarketDataError::TlsCertificate { .. }) => {}
         other => panic!("expected a TLS verification failure, got {other:?}"),
     }
 }

@@ -99,14 +99,16 @@ class ConnectionError(MarketDataError):
     """Network connection failed (code 2001, ``source_kind == "network"``).
 
     Raised when a REST request cannot reach the server (DNS resolution,
-    connection refused, TLS), when a WebSocket command is sent while the
-    connection is down (not before ``connect()`` or after ``disconnect()``:
+    connection refused, a TLS failure), when a WebSocket command is sent while
+    the connection is down (not before ``connect()`` or after ``disconnect()``:
     that is a ``RuntimeError``), or when the WebSocket auth handshake fails for a
     reason other than rejected credentials. When the server refuses the
     connection because the account is at its connection limit, ``code`` is
-    2012 instead (#300). Not a ``WebSocketError`` (#219);
+    2012 instead (#300). When a REST request rejects the server's certificate,
+    ``code`` is 2013 and ``source_kind`` is ``"auth"`` (#456).
+    Not a ``WebSocketError`` (#219);
     a WebSocket *connect* that cannot reach the server is ``WebSocketError``
-    code 3002.
+    code 3002, or 2013 when the server's certificate is rejected.
     """
     ...
 
