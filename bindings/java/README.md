@@ -322,7 +322,9 @@ once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules a
 All the REST methods below come in two forms: `getXxx()` blocks and returns the
 JSON, `getXxxAsync()` returns a `CompletableFuture`. Both fail with a
 `FugleException`; from the future, `join()` wraps it in a `CompletionException`
-and `get()` in an `ExecutionException`. A method that takes `params` also has an
+and `get()` in an `ExecutionException`. `handle()`, `exceptionally()` and
+`whenComplete()` receive a `CompletionException` too: pass it to
+`FugleException.unwrap(e)` to get the `FugleException`. A method that takes `params` also has an
 overload without it, equivalent to passing `null`.
 
 ```java
@@ -750,7 +752,7 @@ public class RestExample {
             client.stock().intraday().getQuoteAsync("2317")
                 .thenAccept(q -> System.out.printf("Async quote: %s%n", q))  // raw JSON
                 .exceptionally(e -> {
-                    System.err.println("Async error: " + e.getMessage());
+                    System.err.println("Async error: " + FugleException.unwrap(e).getMessage());
                     return null;
                 })
                 .join();

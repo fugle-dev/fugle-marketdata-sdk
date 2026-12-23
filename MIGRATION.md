@@ -1926,9 +1926,46 @@ ones, `xxxSync` to `getXxx`; in the other order the two get mixed up.
   these. It still compiles, and so does a `catch (MarketDataException e)` around
   it, but that no longer catches anything: a `FugleException` goes past it.
   Remove the `throws`, and the compiler points out the `catch` clauses to change.
-- **`instanceof MarketDataException`** in a `catch (Exception e)`, or on the cause
-  in `exceptionally()` / `handle()`. It is now always false; test for
-  `FugleException`, or `AuthException`, `RateLimitException` and `ApiException`.
+- **A `try` that also contains another call throwing `MarketDataException`**, such
+  as one on a generated `RestClient`. Its `catch (MarketDataException e)` still
+  compiles, but only catches the error of that other call. Add a
+  `catch (FugleException e)`.
+- **`catch (RuntimeException e)` before `catch (Exception e)`**. The error used to
+  reach the second, as `MarketDataException` is checked; `FugleException` is a
+  `RuntimeException`, so it now ends up in the first.
+- **`instanceof MarketDataException`** in a `catch (Exception e)`. It is now always
+  false; test for `FugleException`, or `AuthException`, `RateLimitException` and
+  `ApiException`.
+- **`handle()`, `exceptionally()` or `whenComplete()` directly on the future**. They
+  used to receive the `MarketDataException` itself. From `getXxxAsync()` they
+  receive a `CompletionException` whose cause is the `FugleException`, so
+  `e instanceof FugleException` is always false there, and `e.getMessage()` starts
+  with the class name of the cause. Use `FugleException.unwrap(e)`, or
+  `e.getCause()`:
+
+  ```java
+  // Before
+  client.stock().historical().getCandles("2330", null)
+      .exceptionally(e -> {
+          if (e instanceof MarketDataException) {
+              System.err.println(e.getMessage()); // API error (status 404): …
+          }
+          return null;
+      });
+  ```
+
+  ```java
+  // After
+  client.stock().historical().getCandlesAsync("2330")
+      .exceptionally(e -> {
+          FugleException error = FugleException.unwrap(e);
+          System.err.println(error.getCode() + " " + error.getMessage()); // 2003 API error (status 404): …
+          return null;
+      });
+  ```
+
+  `join()` and `get()` wrap the error once, as before: only the class of the cause
+  changes, from `MarketDataException` to `FugleException`.
 - **A `null` period** passed to a `technical()` method. It used to be sent as 0;
   now it is error 1005, and no request is sent.
 

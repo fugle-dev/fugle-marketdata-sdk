@@ -540,12 +540,6 @@ jobs:
           javac -cp bindings/java/build/classes/java/main:"$JNA_JAR" \
             -d "$RUNNER_TEMP/java-bench" benchmarks/ws/java/WebSocketBenchmark.java
 
-      # An error in a doc comment, such as a heading out of sequence, fails
-      # javadoc but not the compile (#505).
-      - name: Javadoc
-        working-directory: bindings/java
-        run: ./gradlew javadoc --no-daemon
-
       # build.gradle.kts points jna.library.path at target/release. Without
       # the library every test that builds a client skipped (about a third of
       # the suite), so JNA call failures never showed up; -PrequireNative makes a library
@@ -558,6 +552,13 @@ jobs:
       - name: Java test counts
         if: always() && steps.java-tests.outcome != 'skipped'
         run: scripts/check-java-test-results.sh
+
+      # An error in a doc comment, such as a heading out of sequence, fails
+      # javadoc but not the compile (#505). After the tests, so that
+      # it does not hide their results.
+      - name: Javadoc
+        working-directory: bindings/java
+        run: ./gradlew javadoc --no-daemon
 
   # Same Java tests against the macOS arm64 library. JNA calls can depend on
   # the platform calling convention: a constructor with ten by-value
