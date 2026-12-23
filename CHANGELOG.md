@@ -126,6 +126,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listener method now waits for no connection's listener, so two of them can
   no longer wait on each other forever.
   ([#411](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/411))
+- **Node.js**: `disconnect()` during a `connect()` that is still connecting or
+  authenticating now aborts it at once, and that `connect()` rejects with 2010.
+  When the server did not answer the authentication, it used to take effect
+  only after the timeout, 10 seconds by default, and `connect()` rejected with
+  3001. If an earlier connection is still being closed, that finishes first.
+  A connection aborted this way may get `disconnect` without `connect`
+  ([#477](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/477)).
 - C#, Go and Java: after `disconnect()` aborts a `connect()` that is still
   connecting or authenticating, the client can connect again at once. It often
   failed with `Already connected` (2011) until the aborted `connect()` had

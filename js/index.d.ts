@@ -2479,6 +2479,16 @@ export declare class FutOptWebSocketClient {
    * closed. An established connection is closed within 5 seconds, also
    * when the server has stopped reading. Commands made just before may not
    * be sent; those still waiting for the server 100 ms later are not.
+   *
+   * A `connect()` that has not finished is aborted at once and rejects
+   * with code `2010` (`Connection aborted`). `disconnect` is emitted then
+   * too, without `connect` before it if the socket had not opened yet. If
+   * an earlier connection is still being closed, that finishes first.
+   *
+   * If the connection happens to be lost within 100 ms of this call, the
+   * events can be `error`, `disconnect` (`willReconnect: true`),
+   * `reconnect` and `disconnect` (`willReconnect: false`), in that order.
+   * The last one is the end: no connection is restored.
    */
   disconnect(): void
   /**
@@ -3066,6 +3076,16 @@ export declare class StockWebSocketClient {
    * closed. An established connection is closed within 5 seconds, also
    * when the server has stopped reading. Commands made just before may not
    * be sent; those still waiting for the server 100 ms later are not.
+   *
+   * A `connect()` that has not finished is aborted at once and rejects
+   * with code `2010` (`Connection aborted`). `disconnect` is emitted then
+   * too, without `connect` before it if the socket had not opened yet. If
+   * an earlier connection is still being closed, that finishes first.
+   *
+   * If the connection happens to be lost within 100 ms of this call, the
+   * events can be `error`, `disconnect` (`willReconnect: true`),
+   * `reconnect` and `disconnect` (`willReconnect: false`), in that order.
+   * The last one is the end: no connection is restored.
    */
   disconnect(): void
   /**

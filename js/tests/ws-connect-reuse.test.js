@@ -257,6 +257,8 @@ describe.each(PRODUCTS)('%s connect() reuse (#44)', (product, subscription, othe
     });
 
     const abandoned = ws.connect();
+    // Aborted at once (#477), so make sure it got as far as the server.
+    await waitFor(() => wss.accepted === 1, 'the first connection');
     ws.disconnect();
     const current = ws.connect();
 
