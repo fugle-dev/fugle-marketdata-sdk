@@ -21,12 +21,13 @@ name: Smoke (real API)
 # Market hours: REST asks for the 2330 ticker and quote, which answer at any
 # hour. WebSocket passes once connected, authenticated and subscribed;
 # whether a snapshot/data frame arrived within 20 s is reported on top, since
-# after hours or on a holiday there may be none.
+# after hours or on a holiday there may be none. In C# and Go a frame that
+# arrives must carry the symbol subscribed to (#437), or the check fails.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version, e.g. 3.0.0-rc.18 (empty: the newer of npm `latest` and `next`)'
+        description: 'Release version, e.g. 3.0.0-rc.21 (empty: the newer of npm `latest` and `next`)'
         required: false
         type: string
         default: ''
@@ -355,7 +356,7 @@ jobs:
             echo "- 執行時間：$(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M') (Asia/Taipei)"
             echo "- 執行紀錄：$RUN_URL"
             echo "- 版本：Python \`fugle-marketdata==${PY_VERSION:-?}\`、Node.js \`@fugle/marketdata@${VERSION:-?}\`、C# \`Fugle.MarketData ${UNIFFI_VERSION:-?}\`、Go \`fugle-marketdata-go v${UNIFFI_VERSION:-?}\`"
-            echo "- REST：2330 \`intraday/ticker\` 與 \`intraday/quote\`。WebSocket：連線、認證、訂閱 2330 \`aggregates\` 即通過；20 秒內收到 snapshot／data 另外標示（盤後或非交易日可能收不到）。"
+            echo "- REST：2330 \`intraday/ticker\` 與 \`intraday/quote\`。WebSocket：連線、認證、訂閱 2330 \`aggregates\` 即通過；20 秒內收到 snapshot／data 另外標示（盤後或非交易日可能收不到）；C#、Go 收到時代號必須是 2330。"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -383,7 +384,7 @@ jobs:
               + (if .quote_ok then (if .quote_close then "（有成交價）" else "（無成交價）" end) else "" end)
               + err(.rest_error)
               + " | \(mark(.ws_ok)) 認證 \(mark(.ws_auth))、訂閱 \(mark(.ws_subscribed))" + err(.ws_error)
-              + " | " + (if .ws_data then "✅ \(.ws_first_event)（訂閱後 \(.ws_data_ms) ms）" else "— 未收到" end)
+              + " | " + (if .ws_data then "\(mark(.ws_symbol != false)) \(.ws_first_event)（訂閱後 \(.ws_data_ms) ms）" else "— 未收到" end)
               + " |"' <<<"$json" >> "$GITHUB_STEP_SUMMARY"
             if [[ "$(jq -r '.rest_ok and .ws_ok' <<<"$json")" != true ]]; then failed=1; fi
           }

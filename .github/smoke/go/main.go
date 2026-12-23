@@ -12,6 +12,7 @@
 // WebSocket: connect and authenticate, subscribe to 2330 aggregates, then wait
 // a little for the first snapshot/data frame. Outside trading hours the server
 // may send none, so "subscribed" is the pass line and data is reported on top.
+// A data frame that does arrive must carry the subscribed symbol (#437).
 package main
 
 import (
@@ -95,7 +96,10 @@ func rest(key string, r map[string]any) {
 func ws(key string, r map[string]any) {
 	r["ws_ok"], r["ws_auth"], r["ws_subscribed"], r["ws_data"] = false, false, false, false
 	r["ws_first_event"], r["ws_data_ms"], r["ws_error"] = nil, nil, nil
-	defer func() { r["ws_ok"] = r["ws_auth"] == true && r["ws_subscribed"] == true }()
+	r["ws_symbol"] = nil // stays null without data
+	defer func() {
+		r["ws_ok"] = r["ws_auth"] == true && r["ws_subscribed"] == true && r["ws_symbol"] != false
+	}()
 
 	client, err := marketdata.NewFugleWebSocketClient(
 		marketdata.WithApiKey(key),
@@ -144,6 +148,10 @@ func ws(key string, r map[string]any) {
 					r["ws_data"] = true
 					r["ws_first_event"] = msg.Event
 					r["ws_data_ms"] = time.Since(started).Milliseconds()
+					r["ws_symbol"] = msg.Symbol != nil && *msg.Symbol == symbol
+					if r["ws_symbol"] != true {
+						r["ws_error"] = "data frame without the subscribed symbol"
+					}
 					return
 				}
 			case "error":

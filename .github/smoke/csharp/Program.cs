@@ -11,6 +11,7 @@
 // WebSocket: connect and authenticate, subscribe to 2330 aggregates, then wait
 // a little for the first snapshot/data frame. Outside trading hours the server
 // may send none, so "subscribed" is the pass line and data is reported on top.
+// A data frame that does arrive must carry the subscribed symbol (#437).
 
 using System;
 using System.Collections.Generic;
@@ -71,6 +72,7 @@ result["ws_subscribed"] = false;
 result["ws_data"] = false;
 result["ws_first_event"] = null;
 result["ws_data_ms"] = null;
+result["ws_symbol"] = null; // stays null without data
 result["ws_error"] = null;
 var listener = new Listener();
 WebSocketClient? ws = null;
@@ -100,6 +102,11 @@ try
             result["ws_data"] = true;
             result["ws_first_event"] = listener.FirstEvent;
             result["ws_data_ms"] = Math.Max(0L, (listener.DataAt - started) * 1000 / Stopwatch.Frequency);
+            result["ws_symbol"] = listener.FirstSymbol == Symbol;
+            if (listener.FirstSymbol != Symbol)
+            {
+                result["ws_error"] = "data frame without the subscribed symbol";
+            }
         }
     }
 }
@@ -115,7 +122,7 @@ finally
         ws.Dispose();
     }
 }
-result["ws_ok"] = (bool)result["ws_auth"]! && (bool)result["ws_subscribed"]!;
+result["ws_ok"] = (bool)result["ws_auth"]! && (bool)result["ws_subscribed"]! && result["ws_symbol"] is not false;
 
 Console.WriteLine("SMOKE_RESULT " + JsonSerializer.Serialize(result));
 return (bool)result["rest_ok"]! && (bool)result["ws_ok"]! ? 0 : 1;
@@ -146,6 +153,7 @@ sealed class Listener : IWebSocketListener
     public volatile string? ServerError;
     public volatile string? ClientError;
     public string? FirstEvent;
+    public string? FirstSymbol;
     public long DataAt;
 
     public void OnConnected() { }
@@ -168,6 +176,7 @@ sealed class Listener : IWebSocketListener
                 if (!Data.IsSet)
                 {
                     FirstEvent = message.Event;
+                    FirstSymbol = message.Symbol;
                     DataAt = Stopwatch.GetTimestamp();
                     Data.Set();
                 }

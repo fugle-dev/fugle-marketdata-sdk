@@ -339,11 +339,14 @@ has no effect on a tag push.
 
    ```bash
    gh workflow run smoke-real-api.yml                     # newer of `latest` / `next`
-   gh workflow run smoke-real-api.yml -f version=3.0.0-rc.18
+   gh workflow run smoke-real-api.yml -f version=3.0.0-rc.21
    ```
 
    Outside trading hours the WebSocket check may receive no market data; it
-   passes once subscribed, and the summary says whether data arrived.
+   passes once subscribed, and the summary says whether data arrived. When
+   data does arrive, C# and Go also require its symbol to be 2330. Expect
+   3.0.0-rc.20 and earlier to fail: Go on that check (#437), and C# because
+   its type names have changed since (#435, #443).
 
 ## Releasing a stable version
 
