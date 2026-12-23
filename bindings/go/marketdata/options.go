@@ -230,7 +230,8 @@ func WithMessageMaxAge(d time.Duration) Option {
 //
 // To end the connection from a handler use Disconnect(). Close() works too,
 // but afterwards the same handler may still receive that connection's final
-// OnDisconnected, where only LastDisconnect() and Close() may be used.
+// OnDisconnected, where methods returning an error return ClientClosed (code
+// 2010).
 //
 // A panic in a handler is recovered by the SDK and reported to OnError as
 // code 3004 CALLBACK_FAILED, at most once a second (an OnError that panics is

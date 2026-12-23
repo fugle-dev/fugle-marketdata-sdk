@@ -38,9 +38,48 @@ func (c FfiConverterWebSocketListener) Read(reader io.Reader) WebSocketListener 
 """
 
 
+def method(type_: str, signature: str, label: str | None = None) -> str:
+    return (
+        f"func (_self *{type_}) {signature} {{\n"
+        f'\t_pointer := _self.ffiObject.incrementPointer("{label or "*" + type_}")\n'
+        "\tdefer _self.ffiObject.decrementPointer()\n"
+        "\tcall(_pointer)\n}\n"
+    )
+
+
+def object_type(name: str) -> str:
+    return f"type {name} struct {{\n\tffiObject FfiObject\n}}\n"
+
+
+OBJECT_LOWER = """\
+func (c FfiConverterStockClient) Lower(value *StockClient) unsafe.Pointer {
+	pointer := value.ffiObject.incrementPointer("*StockClient")
+	defer value.ffiObject.decrementPointer()
+	return pointer
+}
+"""
+
+# One method per result type the generator emits, and one `Lower`.
+METHODS = (
+    "".join(object_type(n) for n in ("StockClient", "WebSocketClient", "WebSocketListenerImpl"))
+    + method("StockClient", "BaseUrl() string")
+    + method("StockClient", "Intraday() *StockClient")
+    + method("StockClient", "Quote(symbol string, params *OddLotParams) (string, error)")
+    + method("WebSocketClient", "Connect() error")
+    + method("WebSocketClient", "Disconnect()")
+    + method("WebSocketClient", "IsClosed() bool")
+    + method("WebSocketClient", "IsConnected() bool")
+    + method("WebSocketClient", "LastDisconnect() *DisconnectInfo")
+    + method("WebSocketClient", "MeasureLatency(timeoutMs *uint64) (float64, error)")
+    + method("WebSocketClient", "MessagesDroppedTotal() uint64")
+    + method("WebSocketListenerImpl", "OnMessage(message StreamMessage)", "WebSocketListener")
+    + OBJECT_LOWER
+)
+
+
 def go_source(calls: int) -> str:
     call = "\treturn C.uniffi_fn_new_%d(FfiConverterWebSocketListenerINSTANCE.Lower(listener), _uniffiStatus)\n"
-    return "package marketdata_uniffi\n\n" + "".join(call % i for i in range(calls)) + "\n" + LOWER_DEF
+    return "package marketdata_uniffi\n\n" + "".join(call % i for i in range(calls)) + "\n" + LOWER_DEF + METHODS
 
 
 def h_source(sites: int) -> str:
@@ -106,6 +145,67 @@ class PatchTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(message, err)
                 self.assertEqual(self.read(), (go, h))
+
+    def test_methods_return_once_released(self) -> None:
+        self.write(go_source(1), h_source(1))
+        code, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        go, _ = self.read()
+
+        cases = {
+            "BaseUrl() string": 'return ""',
+            "Intraday() *StockClient": (
+                "_released := &StockClient{}\n\t\t_released.ffiObject.markReleased()\n\t\treturn _released"
+            ),
+            "Quote(symbol string, params *OddLotParams) (string, error)": 'return "", releasedError()',
+            "Connect() error": "return releasedError()",
+            "Disconnect()": "return",
+            # A released client is closed: not the zero value.
+            "IsClosed() bool": "return true",
+            "IsConnected() bool": "return false",
+            "LastDisconnect() *DisconnectInfo": "return nil",
+            "MeasureLatency(timeoutMs *uint64) (float64, error)": "return 0, releasedError()",
+            "MessagesDroppedTotal() uint64": "return 0",
+            "OnMessage(message StreamMessage)": "return",
+        }
+        for signature, released in cases.items():
+            with self.subTest(signature):
+                body = go.split(f") {signature} {{\n", 1)[1]
+                self.assertRegex(body, r'\A\t_pointer, _ok := _self\.ffiObject\.tryIncrementPointer\("\*?\w+"\)\n')
+                self.assertEqual(
+                    body.split("\n", 1)[1].split("\tcall(_pointer)")[0],
+                    f"\tif !_ok {{\n\t\t{released}\n\t}}\n\tdefer _self.ffiObject.decrementPointer()\n",
+                )
+        self.assertNotIn("_self.ffiObject.incrementPointer(", go)
+        self.assertIn(OBJECT_LOWER, go)
+
+    def test_unknown_method_shape_fails_and_writes_nothing(self) -> None:
+        stock = "func (_self *StockClient) "
+        cases = {
+            "unknown result type": (method("StockClient", "Count() int32"), "`StockClient.Count` returns `int32`"),
+            "unknown type in a pair": (method("StockClient", "Count() (int32, error)"), "returns `(int32, error)`"),
+            "pointer to a type that is not an object": (method("StockClient", "Info() *Info"), "returns `*Info`"),
+            "function parameter": (method("StockClient", "Each(f func(int)) error"), "expected 12 methods"),
+            "first line changed": (stock + "New() {\n\tlock()\n}\n", "expected 12 methods"),
+            "label names another type": (method("StockClient", "New()", "*Other"), "expected 12 methods"),
+            "incrementPointer elsewhere": ('\tp := x.ffiObject.incrementPointer("*X")\n', "expected 12 `ffiObject"),
+        }
+        for name, (extra, message) in cases.items():
+            with self.subTest(name):
+                go, h = go_source(1) + extra, h_source(1)
+                self.write(go, h)
+                code, err = self.run_main()
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+                self.assertEqual(self.read(), (go, h))
+
+        with self.subTest("IsClosed renamed"):
+            go, h = go_source(1).replace("IsClosed()", "Closed()"), h_source(1)
+            self.write(go, h)
+            code, err = self.run_main()
+            self.assertEqual(code, 1)
+            self.assertIn("expected method `WebSocketClient.IsClosed`, found none", err)
+            self.assertEqual(self.read(), (go, h))
 
     def test_write_failure_replaces_nothing(self) -> None:
         go, h = go_source(2), h_source(2)

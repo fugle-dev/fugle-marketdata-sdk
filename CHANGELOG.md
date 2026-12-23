@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listener method now waits for no connection's listener, so two of them can
   no longer wait on each other forever.
   ([#411](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/411))
+- Go: calling a client after `Close()` or `Destroy()`, or while another
+  goroutine closes it, no longer panics. Methods returning an error return
+  `ClientClosed` (2010). On a closed `StreamingClient`, `IsConnected()` is
+  false, `IsClosed()` is true, and `MessagesDroppedTotal()` and
+  `LastDisconnect()` keep their last values. On a destroyed `RestClient`,
+  `Stock()` and `Futopt()` return a client whose requests return 2010.
+  `Connect()` and `Close()` may now run at the same time
+  ([details](bindings/go/README.md#calls-after-close-or-destroy))
+  ([#440](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/440)).
 - Rust (sync `WebSocketClient`): a server that stops reading no longer hangs
   the client. `reconnect()` gives the old connection 5 seconds, then drops it
   and opens the new one. A `subscribe()`, `unsubscribe()` or `send()` waiting
