@@ -50,6 +50,11 @@ pub(crate) struct ConnectWaiters {
     /// reads whether to send them. Blocks the calling thread.
     #[cfg(test)]
     pub(crate) recorded: crate::websocket::sync::owner_thread::TestPause,
+    /// Test hook: a `subscribe()` or `unsubscribe()` that has read the state
+    /// and the sender, before it checks whether the client is closing.
+    /// Blocks the calling thread.
+    #[cfg(test)]
+    pub(crate) sender_read: crate::websocket::sync::owner_thread::TestPause,
     /// Test hook: an automatic reconnect that authenticated, before it
     /// hands the stored subscriptions over to its new connection.
     #[cfg(test)]

@@ -421,11 +421,17 @@ fn assert_refused(name: &str, client: &WebSocketClient, result: Result<(), Marke
 
 /// A client closed while a call waits for its turn refuses it, instead of
 /// taking the client for one not connected yet (#502). The close itself does
-/// not wait for `handoff`.
+/// not wait for `handoff`. The last one is not the caller's, such as the
+/// server's: only the state tells.
 #[test]
 fn a_call_waiting_while_the_client_is_closed_is_refused() {
     for (name, call) in CALLS {
-        for force in [false, true] {
+        let closes: [fn(&WebSocketClient); 3] = [
+            |c| c.disconnect().expect("disconnect"),
+            |c| c.force_close().expect("force_close"),
+            |c| c.shared.stream.client_closed(&c.shared.state, 1000, "bye".into()),
+        ];
+        for close in closes {
             let server = Server::start();
             let client = connected(&server);
             subscribe(&client, "2330");
@@ -437,8 +443,37 @@ fn a_call_waiting_while_the_client_is_closed_is_refused() {
             };
             // Time to get past the first check and wait for `handoff`.
             thread::sleep(Duration::from_millis(200));
-            if force { client.force_close() } else { client.disconnect() }.expect("close");
+            close(&client);
             drop(handoff);
+
+            let result = calling.join().expect("thread");
+            assert_refused(name, &client, result);
+        }
+    }
+}
+
+/// A close between reading the sender and the check after it: the check has
+/// to come last, or the sender, or its absence, is taken for a usable one.
+#[test]
+fn a_client_closed_after_the_sender_was_read_refuses_the_call() {
+    let server = Server::start();
+    for (name, call) in CALLS {
+        for connect in [false, true] {
+            let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+            let client = Arc::new(WebSocketClient::new(config));
+            subscribe(&client, "2330");
+            if connect {
+                client.connect().expect("connect");
+            }
+
+            let (reached, resume) = client.shared.sender_read.arm();
+            let calling = {
+                let client = Arc::clone(&client);
+                thread::spawn(move || call(&client))
+            };
+            reached.recv_timeout(WAIT).expect("read");
+            client.disconnect().expect("disconnect");
+            resume.send(()).expect("resume");
 
             let result = calling.join().expect("thread");
             assert_refused(name, &client, result);

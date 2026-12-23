@@ -1208,7 +1208,8 @@ impl WebSocketClient {
     /// `intraday_odd_lot`.
     ///
     /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
+    /// Returns `ClientClosed` if the client has been closed or is being closed,
+    /// and [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     pub async fn subscribe_futopt(
         &self,
@@ -1288,6 +1289,8 @@ impl WebSocketClient {
     ) -> Result<Option<Option<tokio_mpsc::Sender<String>>>, MarketDataError> {
         let sender =
             matches!(*read_state(&self.state), ConnectionState::Connected).then(|| slot.clone());
+        #[cfg(test)]
+        self.waiters.sender_read.reached();
         if self.stopping() || self.is_closed_sync() {
             return Err(MarketDataError::ClientClosed);
         }

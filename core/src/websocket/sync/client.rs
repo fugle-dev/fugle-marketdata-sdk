@@ -137,6 +137,8 @@ impl WebSocketClient {
             leaving_connected: Default::default(),
             #[cfg(test)]
             before_supervisor: Default::default(),
+            #[cfg(test)]
+            sender_read: Default::default(),
         });
 
         Self {
@@ -531,7 +533,8 @@ impl WebSocketClient {
     /// sent once the connection is up. It is also re-sent after a reconnect.
     ///
     /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
+    /// Returns `ClientClosed` if the client has been closed or is being closed,
+    /// and [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     #[cfg_attr(
         feature = "tracing",
@@ -555,7 +558,8 @@ impl WebSocketClient {
     /// sent once the connection is up. It is also re-sent after a reconnect.
     ///
     /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
+    /// Returns `ClientClosed` if the client has been closed or is being closed,
+    /// and [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     pub fn subscribe_futopt(
         &self,
@@ -637,6 +641,8 @@ impl WebSocketClient {
         let sender = self.is_connected().then(|| {
             self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned").clone()
         });
+        #[cfg(test)]
+        self.shared.sender_read.reached();
         if self.shared.closing.load(Ordering::SeqCst) || self.is_closed() {
             return Err(MarketDataError::ClientClosed);
         }
@@ -650,7 +656,8 @@ impl WebSocketClient {
     /// unsubscribed when the ACK brings its server id (#136).
     ///
     /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
+    /// Returns `ClientClosed` if the client has been closed or is being closed,
+    /// and [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     #[cfg_attr(
         feature = "tracing",

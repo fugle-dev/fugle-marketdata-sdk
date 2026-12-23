@@ -393,10 +393,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sync and async, one made once the client is closing fails with
   `ClientClosed` (2010) and leaves the stored subscriptions as they were; it
   could also fail with `ConnectionError` (2001) and store the subscription.
-  Python, C#, Go, Java and C++ give 2010 (Python: `WebSocketError`) only if
-  the close begins during the call. A call made after `disconnect()` still
-  gets their "not connected" error, as it does in Node.js. One already waiting
-  for room in the outbound queue is still sent, or fails with 2001
+  With `disconnect()`, Python, C#, Go, Java and C++ give 2010 (Python:
+  `WebSocketError`) only if it begins during the call. A call made after it
+  still gets their "not connected" error, as it does in Node.js. One already
+  waiting for room in the outbound queue is still sent, or fails with 2001
   ([#502](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/502)).
 
 ## [3.0.0] - Unreleased

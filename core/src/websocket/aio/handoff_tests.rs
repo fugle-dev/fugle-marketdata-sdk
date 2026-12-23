@@ -320,6 +320,46 @@ async fn a_call_waiting_while_the_client_is_closed_is_refused() {
     }
 }
 
+/// A close between reading the sender and the check after it: the check has
+/// to come last, or the sender, or its absence, is taken for a usable one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_closed_after_the_sender_was_read_refuses_the_call() {
+    let server = Server::start().await;
+    for name in CALLS {
+        for connect in [false, true] {
+            let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+            let client = Arc::new(WebSocketClient::new(config));
+            subscribe(&client, "2330").await;
+            if connect {
+                client.connect().await.expect("connect");
+            }
+
+            let (reached, resume) = client.waiters.sender_read.arm();
+            let calling = {
+                let (client, runtime) = (Arc::clone(&client), tokio::runtime::Handle::current());
+                // Its own thread: the hook blocks.
+                std::thread::spawn(move || runtime.block_on(call(&client, name)))
+            };
+            reached.recv_timeout(WAIT).expect("read");
+            let closing = {
+                let client = Arc::clone(&client);
+                tokio::spawn(async move { client.disconnect().await })
+            };
+            // It then waits for `write_tx`, which the call holds.
+            let deadline = std::time::Instant::now() + WAIT;
+            while !client.stopping() {
+                assert!(std::time::Instant::now() < deadline, "disconnect() has not started");
+                tokio::task::yield_now().await;
+            }
+            resume.send(()).expect("resume");
+
+            let result = calling.join().expect("thread");
+            assert_refused(name, &client, result);
+            closing.await.expect("task").expect("disconnect");
+        }
+    }
+}
+
 /// `disconnect()` has begun and the state does not read `Closed` yet, with
 /// the connection up or being replaced.
 #[tokio::test]
