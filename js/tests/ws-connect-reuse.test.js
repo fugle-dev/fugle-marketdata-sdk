@@ -278,7 +278,7 @@ describe.each(PRODUCTS)('%s connect() reuse (#44)', (product, subscription, othe
   test('connect() retried after an auth failure is not rejected as already connected', async () => {
     await setup({ failAuth: 1 });
 
-    await expect(ws.connect()).rejects.toEqual({ message: 'Invalid API key' });
+    await expect(ws.connect()).rejects.toMatchObject({ code: 2002, message: 'Invalid API key', data: { message: 'Invalid API key' } });
     await ws.connect();
 
     expect(ws.isConnected).toBe(true);
@@ -508,7 +508,7 @@ describe.each(PRODUCTS)('%s connect() during an auto-reconnect (#230)', (product
     await expect(joined).rejects.toMatchObject({ code: 3005, sourceKind: 'network' });
   });
 
-  test('rejects with the server\'s data when the reconnect is refused', async () => {
+  test('rejects with 2002 and the server\'s data when the reconnect is refused (#445)', async () => {
     await setup();
     let joined;
     await connectThenDrop(
@@ -520,7 +520,18 @@ describe.each(PRODUCTS)('%s connect() during an auto-reconnect (#230)', (product
       },
     );
 
-    await expect(joined).rejects.toEqual({ message: 'Invalid API key' });
+    const rejection = await joined.catch((e) => e);
+    expect(Object.prototype.toString.call(rejection)).toBe('[object Error]');
+    expect(rejection.message).toBe('Invalid API key');
+    expect({ ...rejection }).toEqual({
+      code: 2002,
+      sourceKind: 'auth',
+      status: null,
+      body: null,
+      requestId: null,
+      headers: {},
+      data: { message: 'Invalid API key' },
+    });
   });
 
   // The reconnect authenticates, then its connection ends before the joined
@@ -537,7 +548,7 @@ describe.each(PRODUCTS)('%s connect() during an auto-reconnect (#230)', (product
     ['closes with 1001 and the next attempt fails',
       { closes: { 2: [1001, 'refuse'] }, hold: 'closed', expected: { error: 3005, closedAtSettle: true } }],
     ['closes with 1001 and the next attempt is rejected',
-      { closes: { 2: [1001, 'reject'] }, hold: 'closed', expected: { rejection: { message: 'Invalid API key' }, closedAtSettle: true } }],
+      { closes: { 2: [1001, 'reject'] }, hold: 'closed', expected: { error: 2002, message: 'Invalid API key', data: { message: 'Invalid API key' }, closedAtSettle: true } }],
     ['closes with 1000, so no reconnect follows',
       { closes: { 2: [1000, 'refuse'] }, hold: 'closed', expected: { error: 2010, closedAtSettle: true } }],
     // The next reconnect authenticates too, and its `authenticated` is still
@@ -589,7 +600,7 @@ describe.each(PRODUCTS)('%s connect() during an auto-reconnect (#230)', (product
         if (joined) return;
         joined = ws.connect().then(
           (data) => report({ data }),
-          (e) => report(e instanceof Error ? { error: e.code } : { rejection: e }),
+          (e) => report(e instanceof Error ? { error: e.code, ...(e.code === 2002 && { message: e.message, data: e.data }) } : { rejection: e }),
         );
       });
       ws.on('authenticated', () => {

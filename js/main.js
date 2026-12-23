@@ -42,11 +42,16 @@ const { StockWebSocketClient, FutOptWebSocketClient } = module.exports
 //      connect() rejects: the `error` event comes first. In 1.x an `error`
 //      with no listener threw from the EventEmitter, so a program without one
 //      did not survive the failure either.
-//   4. It is an `Error`, and not `2011`. Rejected credentials reject with
-//      the server's `data` object, as in 1.x, which did not catch that
-//      rejection either. `2011` (already connected) means connect() was
-//      called on a connection that is open or being opened: a mistake in the
-//      caller's code, not a connection that failed, so it is left to surface.
+//   4. It is an `Error`, and neither `2002` nor `2011`. `2002` is rejected
+//      credentials: 1.x rejected the Promise for those and did not catch it
+//      either, and no `error` event reports them, only `unauthenticated` (an
+//      automatic reconnect adds a `3005`, that it gave up), so swallowed they
+//      could go unnoticed (#445). Checked by `code`, not by
+//      `sourceKind`: an HTTP 401 answer to the WebSocket upgrade is `'auth'`
+//      too, but it is a connection that failed, and `error` reports it.
+//      `2011` (already connected) means connect() was called on a
+//      connection that is open or being opened: a mistake in the caller's
+//      code, not a connection that failed, so it is left to surface.
 //
 // What is deliberately not swallowed:
 //   - an error thrown by `f` in `.then(f)`: a different value, the caller's
@@ -74,8 +79,8 @@ const noop = () => {}
 // Marks `promise` handled without passing it through ConnectPromise#then.
 const markHandled = (promise) => Promise.prototype.then.call(promise, undefined, noop)
 const isError = (value) => Object.prototype.toString.call(value) === '[object Error]'
-/** `Already connected` (rule 4). */
-const ALREADY_CONNECTED = 2011
+/** Rejected credentials and `Already connected` (rule 4). */
+const NOT_SWALLOWED = new Set([2002, 2011])
 /** Marks a connect() already wrapped, so loading this twice wraps it once. */
 const WRAPPED = Symbol.for('@fugle/marketdata.connectPromise')
 
@@ -111,7 +116,7 @@ for (const Client of [StockWebSocketClient, FutOptWebSocketClient]) {
         // Rules 3 and 4.
         if (
           isError(reason) &&
-          reason.code !== ALREADY_CONNECTED &&
+          !NOT_SWALLOWED.has(reason.code) &&
           (hadErrorListener || client.listenerCount('error') > 0)
         ) {
           swallowed.add(reason)

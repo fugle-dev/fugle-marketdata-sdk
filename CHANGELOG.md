@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **Node.js**: when the server rejects the credentials, WebSocket `connect()`
+  now rejects with an `Error` instead of the server's `data` object, also
+  when it waits for an automatic reconnect. It has the fields of a REST error
+  (`code` 2002, `sourceKind` `'auth'`), and the server's object is in
+  `e.data`. `e.message` is the same text, but `JSON.stringify(e)` and
+  `Object.keys(e)` give different results. The `unauthenticated` event is
+  unchanged ([before and after](MIGRATION.md#12-node-websocket-events-match-1x))
+  ([#445](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/445)).
 - **C#**: the properties of the generated records are now PascalCase, for
   example `message.DataJson`, `error.Code` and `disconnect.WillReconnect`.
   Rename property accesses and named constructor arguments; `ToString()` of a

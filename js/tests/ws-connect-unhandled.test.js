@@ -11,8 +11,10 @@
  */
 
 const { spawn } = require('child_process');
+const http = require('http');
 const net = require('net');
 const path = require('path');
+const tls = require('tls');
 const { WebSocketServer } = require('ws');
 
 const PKG = path.resolve(__dirname, '..');
@@ -79,7 +81,8 @@ function runChild(product, url, body, nodeArgs = []) {
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     const timer = setTimeout(() => child.kill('SIGKILL'), 15000);
-    child.on('exit', (code, signal) => {
+    // `close`, not `exit`: stdout and stderr have been read to the end.
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
       resolve({ code, signal, lines: stdout.split('\n').filter(Boolean), stderr });
     });
@@ -161,7 +164,9 @@ describe('stock: rejections that are not a connect failure stay unhandled', () =
     expect(result.stderr).toContain('thrown by f');
   });
 
-  test('rejected credentials: connect() rejects with the server data, as in 1.x', async () => {
+  // An Error since #445, so main.js must tell it from a connect failure: no
+  // `error` event reports it, and swallowed it would go unnoticed.
+  test('rejected credentials: unhandled even with an error listener, as in 1.x', async () => {
     wss = await startServer({ rejectAuth: true });
     const result = await runChild('stock', `ws://127.0.0.1:${wss.address().port}`, `
       ${ON_ERROR}
@@ -171,8 +176,57 @@ describe('stock: rejections that are not a connect failure stay unhandled', () =
     expect(result.code).toBe(1);
     expect(result.lines).toContain('UNAUTHENTICATED');
     expect(result.lines).not.toContain('F');
-    // Not an Error: Node reports the plain `data` object as an unhandled rejection.
-    expect(result.stderr).toContain('UnhandledPromiseRejection');
+    expect(result.lines).not.toContain('ERROR EVENT');
+    // Node prints the Error itself.
+    expect(result.stderr).toContain('Error: Invalid authentication credentials');
+    expect(result.stderr).toContain('code: 2002');
+  });
+
+  test('rejected credentials: the caller gets an instanceof Error (#445)', async () => {
+    wss = await startServer({ rejectAuth: true });
+    const result = await runChild('stock', `ws://127.0.0.1:${wss.address().port}`, `
+      ${ON_ERROR}
+      ws.connect().catch((e) => console.log(e instanceof Error, e.code, e.message, JSON.stringify(e.data)));
+    `);
+    expect(result).toMatchObject({
+      code: 0,
+      lines: ['true 2002 Invalid authentication credentials {"message":"Invalid authentication credentials"}'],
+    });
+  });
+});
+
+/**
+ * Failures that look like authentication ones, or have `sourceKind` `auth`,
+ * but are not `code` 2002: still swallowed, since `error` reports them (#445).
+ */
+describe('stock: TLS and HTTP 401 connect failures are swallowed', () => {
+  let server;
+  afterEach(() => new Promise((resolve) => server.close(resolve)));
+
+  const listen = () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+  const REPORT = "ws.on('error', (e) => console.log('ERROR EVENT', e.code, e.sourceKind));";
+
+  test('a TLS failure', async () => {
+    // No certificate: the handshake fails with a TLS alert.
+    server = tls.createServer({}, (socket) => socket.destroy());
+    server.on('tlsClientError', () => {});
+    const port = await listen();
+    const result = await runChild('stock', `wss://127.0.0.1:${port}`, `
+      ${REPORT}
+      ws.connect().then(() => console.log('F'));
+    `);
+    expect(result).toMatchObject({ code: 0, lines: [expect.stringMatching(/^ERROR EVENT 3002 /)] });
+  });
+
+  test('an HTTP 401 answer to the upgrade', async () => {
+    server = http.createServer();
+    server.on('upgrade', (_, socket) => socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'));
+    const port = await listen();
+    const result = await runChild('stock', `ws://127.0.0.1:${port}`, `
+      ${REPORT}
+      ws.connect().then(() => console.log('F'));
+    `);
+    expect(result).toMatchObject({ code: 0, lines: ['ERROR EVENT 3002 auth'] });
   });
 });
 

@@ -13,8 +13,10 @@
 
 import { RestClient, WebSocketClient } from '../index';
 import type {
+  MarketDataError,
   RestClientOptions,
   StockWebSocketClient,
+  WebSocketAuthData,
   WebSocketClientOptions,
   WebSocketDisconnectEvent,
   WebSocketDisconnectIntent,
@@ -272,6 +274,18 @@ describe('TypeScript type inference', () => {
     expect(event.intent).toBe('network');
     expect(seen).toEqual([]);
     void bad;
+  });
+
+  it('MarketDataError has the server data of rejected credentials (#445)', () => {
+    const read = (err: MarketDataError): string | undefined => {
+      const data: WebSocketAuthData | undefined = err.data;
+      return data?.message;
+    };
+    const err: MarketDataError = Object.assign(new Error('no'), {
+      code: 2002, sourceKind: 'auth' as const, status: null, body: null, requestId: null, headers: {},
+    });
+    expect(read(err)).toBeUndefined();
+    expect(read({ ...err, name: 'Error', message: 'no', data: { message: 'no' } })).toBe('no');
   });
 
   it('the EventEmitter methods are typed like on() (#307)', () => {

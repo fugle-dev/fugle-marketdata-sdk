@@ -66,8 +66,8 @@ emits `ReconnectFailed` (Node/Python: `error` code 3005; C#/Go/Java/C++:
 A `connect()` waiting on the reconnect (#230) — `connect()` made during an
 automatic reconnect waits for it instead of opening another connection —
 fails at the same time: with code 3005 after the last attempt, and after a
-rejection with `AuthError` (2002; Node rejects with the server's `data`
-object instead). `disconnect()` during the reconnect ends that wait with
+rejection with `AuthError` (2002; Node rejects with an `Error` with that
+`code`). `disconnect()` during the reconnect ends that wait with
 code 2010. A token that expires is replaced with `set_credentials` /
 `setCredentials` before it does, so the next reconnect sends the new one; see
 [Changing credentials](#changing-credentials).
