@@ -21,22 +21,29 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.exit_child import CHILD_TIMEOUT_S, PY_DIR, assert_clean, run_child
+from tests.exit_child import (
+    CHILD_TIMEOUT_S,
+    HEED_CTRL_C,
+    OWN_CONSOLE,
+    PY_DIR,
+    Keyboard,
+    assert_clean,
+    run_child,
+)
 from tests.rest_loopback import RestLoopbackServer
 
-pytestmark = [
-    pytest.mark.skipif(sys.platform == "win32", reason="no SIGINT to a child"),
-    pytest.mark.timeout(120, method="thread"),
-]
+pytestmark = pytest.mark.timeout(120, method="thread")
+
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="no fork, setitimer, SIGWINCH or SIGCHLD"
+)
 
 QUOTE = {"symbol": "2330"}
 BODY = json.dumps(QUOTE).encode()
 HEADER = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(BODY)
 
-# The tests may run where SIGINT is ignored, which a child inherits.
-CLIENT = textwrap.dedent("""
+CLIENT = HEED_CTRL_C + textwrap.dedent("""
     import signal, sys, threading, time
-    signal.signal(signal.SIGINT, signal.default_int_handler)
     from fugle_marketdata import MarketDataError, RestClient
     client = RestClient(api_key="k", base_url=sys.argv[1])
 """)
@@ -96,6 +103,7 @@ def start(script, url):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        **OWN_CONSOLE,
     )
 
 
@@ -113,7 +121,9 @@ def interrupt(proc, server):
     """Ctrl+C once the call waits at the server's stage."""
     assert server.reached.wait(CHILD_TIMEOUT_S)
     time.sleep(0.2)  # from the server's side to the client's next read
-    proc.send_signal(signal.SIGINT)
+    keyboard = Keyboard(proc)
+    keyboard.ctrl_c()
+    keyboard.close()
 
 
 @pytest.mark.parametrize("stage", ["header", "body", "tls"])
@@ -147,6 +157,7 @@ def test_handler_that_does_not_raise_leaves_the_call_alone(stage):
     assert first + result[1] == f"handled\nreturned {QUOTE}\n"
 
 
+@posix_only
 def test_signals_that_arrive_together_leave_the_call_alone():
     """Linux gives a signal to another thread while the main one has yet to
     handle the last, and so interrupted the request itself on its thread."""
@@ -198,6 +209,7 @@ def test_call_on_another_thread_is_not_interrupted():
     assert first + result[1] == f"interrupted\n[{QUOTE}]\n"
 
 
+@posix_only
 @pytest.mark.parametrize("child_raises", [False, True], ids=["returns", "raises"])
 def test_handler_that_forks(child_raises):
     """The thread that sends the request is not in the child, whose call used
@@ -279,21 +291,23 @@ EVERY_METHOD = CLIENT + textwrap.dedent("""
 def test_every_blocking_method():
     done = threading.Event()
     ready = threading.Event()
-    child = []
+    keyboard = []
 
     def before_reply(_path):
         ready.wait(CHILD_TIMEOUT_S)
         time.sleep(0.02)
-        child[0].send_signal(signal.SIGINT)
+        keyboard[0].ctrl_c()
         done.wait(CHILD_TIMEOUT_S * 2)
 
     with RestLoopbackServer(200, QUOTE, before_reply=before_reply) as server:
-        child.append(start(EVERY_METHOD, server.url))
+        child = start(EVERY_METHOD, server.url)
+        keyboard.append(Keyboard(child))
         ready.set()
         try:
-            result = finish(child[0])
+            result = finish(child)
         finally:
             done.set()
+            keyboard[0].close()
     assert_clean(result)
     outcomes = dict(line.split(" ", 1) for line in result[1].splitlines())
     assert len(outcomes) == 32, sorted(outcomes)
@@ -320,6 +334,7 @@ IN_EXIT_HANDLER = (
 )
 
 
+@posix_only
 @pytest.mark.parametrize(
     "script, count",
     [
