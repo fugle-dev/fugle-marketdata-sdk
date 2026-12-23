@@ -198,6 +198,53 @@ def test_call_on_another_thread_is_not_interrupted():
     assert first + result[1] == f"interrupted\n[{QUOTE}]\n"
 
 
+@pytest.mark.parametrize("child_raises", [False, True], ids=["returns", "raises"])
+def test_handler_that_forks(child_raises):
+    """The thread that sends the request is not in the child, whose call used
+    to wait for it forever. Its later calls work, and so does the parent's."""
+    script = CLIENT + textwrap.dedent("""
+        import os
+        forked = []
+        class Raised(Exception):
+            pass
+        def handler(*_):
+            forked.append(os.fork())
+            if not forked[0]:
+                signal.alarm(10)
+                if CHILD_RAISES:
+                    raise Raised
+        signal.signal(signal.SIGINT, handler)
+        try:
+            outcome = client.stock.intraday.quote("held")
+        except Exception as e:
+            outcome = type(e).__name__
+        if not forked[0]:
+            again = client.stock.intraday.quote("child")
+            print("child", outcome, again, flush=True)
+            os._exit(0)
+        print("parent", outcome, os.waitpid(forked[0], 0)[1])
+    """).replace("CHILD_RAISES", str(child_raises))
+    reached = threading.Event()
+    release = threading.Event()
+
+    def before_reply(path):
+        if path.endswith("child"):
+            release.set()
+        else:
+            reached.set()
+            release.wait(15)
+
+    with RestLoopbackServer(200, QUOTE, before_reply=before_reply) as server:
+        proc = start(script, server.url)
+        assert reached.wait(CHILD_TIMEOUT_S)
+        time.sleep(0.2)
+        proc.send_signal(signal.SIGINT)
+        result = finish(proc)
+    assert_clean(result)
+    outcome = "Raised" if child_raises else "ConnectionError"
+    assert result[1].splitlines() == [f"child {outcome} {QUOTE}", f"parent {QUOTE} 0"]
+
+
 # Calls every blocking REST method, found through the client's properties.
 EVERY_METHOD = CLIENT + textwrap.dedent("""
     import builtins, inspect

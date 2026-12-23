@@ -73,13 +73,14 @@ fn on_main_thread(py: Python<'_>) -> PyResult<bool> {
     main.eq(threading.call_method0("get_ident")?)
 }
 
-/// `Err` if a signal handler raised.
+/// `Err` if a signal handler raised, or forked and this is the child.
 fn send_interruptibly<R: Send + 'static>(
     py: Python<'_>,
     send: impl FnOnce() -> R + Send + 'static,
 ) -> PyResult<R> {
     // Shared, so that it is still here if no thread can be started.
     let send = Arc::new(Mutex::new(Some(send)));
+    let pid = std::process::id();
     let outcome = Arc::new(Outcome::new());
     let worker = std::thread::Builder::new().name("fugle-rest".into()).spawn({
         let (send, outcome) = (Arc::clone(&send), Arc::clone(&outcome));
@@ -103,7 +104,17 @@ fn send_interruptibly<R: Send + 'static>(
             let _ = py.detach(|| worker.join());
             return Ok(result.unwrap_or_else(|panic| resume_unwind(panic)));
         }
-        py.check_signals()?;
+        let handled = py.check_signals();
+        if std::process::id() != pid {
+            // The handler forked, and the request's thread is not in this
+            // child. Its handle is not to be used here, not even to drop it.
+            std::mem::forget(worker);
+            handled?;
+            return Err(errors::to_py_err(MarketDataError::connection_error(
+                "a signal handler forked during the request; this child process has to send its own",
+            )));
+        }
+        handled?;
     }
 }
 
