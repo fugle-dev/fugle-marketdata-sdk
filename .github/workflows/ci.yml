@@ -121,6 +121,8 @@ jobs:
       - run: python3 scripts/test_patch_csharp_bindings.py
       # The script run on uniffi-bindgen-cpp's output (#442).
       - run: python3 scripts/test_patch_cpp_bindings.py
+      # A generator that writes nothing must not pass for one that did (#442).
+      - run: python3 scripts/test_gen_cpp_bindings.py
       # release.yml refuses a tag that is not on main (#301).
       - run: python3 scripts/test_check_tag_on_main.py
       - run: python3 scripts/check-ci-coverage.py
@@ -355,15 +357,13 @@ jobs:
             exit 1
           fi
 
-      # Calls the generator directly: `make gen-cpp` would rebuild with the
+      # Calls the script directly: `make gen-cpp` would rebuild with the
       # cpp feature into target/release, replacing the library the C# and Go
       # tests below load.
       - name: Generated C++ bindings are up to date
         run: |
           rm -rf bindings/cpp
-          mkdir -p bindings/cpp
-          uniffi-bindgen-cpp --library "$RUNNER_TEMP/cpp/libmarketdata_uniffi.so" -o bindings/cpp/
-          python3 scripts/patch-cpp-bindings.py bindings/cpp
+          scripts/gen-cpp-bindings.sh "$RUNNER_TEMP/cpp/libmarketdata_uniffi.so" bindings/cpp
           # The generator orders some declarations in marketdata_uniffi.hpp
           # differently between runs; the script ignores that order only.
           scripts/check-cpp-bindings.sh \

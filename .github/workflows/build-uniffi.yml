@@ -280,14 +280,15 @@ jobs:
         if: matrix.rid == 'linux-x64'
         run: cargo install uniffi-bindgen-cpp --git https://github.com/NordSecurity/uniffi-bindgen-cpp --tag v0.9.0+v0.29.4
 
+      # Not from the library above: cargo-zigbuild leaves it without the symbol
+      # table the generator reads. A plain debug build has the same interface.
+      # The result must match the committed files, which ci.yml tests.
       - name: Generate C++ bindings
         if: matrix.rid == 'linux-x64'
         run: |
-          mkdir -p bindings/cpp
-          uniffi-bindgen-cpp \
-            --library target/${{ matrix.target }}/release/${{ matrix.lib }} \
-            -o bindings/cpp/
-          python3 scripts/patch-cpp-bindings.py bindings/cpp
+          cargo build --locked -p marketdata-uniffi --features cpp
+          scripts/gen-cpp-bindings.sh target/debug/${{ matrix.lib }} bindings/cpp
+          scripts/check-cpp-bindings.sh
 
       - name: Upload C++ header artifact
         if: matrix.rid == 'linux-x64'

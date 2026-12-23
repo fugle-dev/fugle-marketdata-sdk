@@ -3,10 +3,8 @@
 
     python3 scripts/patch-cpp-bindings.py [DIR]   # DIR defaults to bindings/cpp
 
-Runs right after uniffi-bindgen-cpp, in each place that calls it: the
-Makefile's `gen-cpp`, ci.yml and build-uniffi.yml (whose output is what the
-release ships). Do not run it by hand on committed files: it refuses files
-that are already patched.
+gen-cpp-bindings.sh runs this right after uniffi-bindgen-cpp. Do not run it by
+hand on committed files: it refuses files that are already patched.
 
 Why
 ---
@@ -28,7 +26,7 @@ so everything is looked up by name, never by position.
 When to delete
 --------------
 When uniffi-bindgen-cpp does both itself. The checks below then fail, since
-they find nothing to patch. Delete this script, its test and its three calls.
+they find nothing to patch. Delete this script, its test and its call.
 
 Everything the script expects is checked. If the generator's output changes
 shape, a field has a type or an enum it does not know, or the files are
