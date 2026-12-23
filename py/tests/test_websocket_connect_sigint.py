@@ -283,10 +283,15 @@ def test_ctrl_c_while_the_connection_opens(product, how):
 @pytest.mark.parametrize("how", HOWS)
 def test_connects_right_after_ctrl_c(server, product, how):
     script = CLIENT + textwrap.dedent("""
-        ws.on("disconnect", lambda *_: say("disconnect"))
+        called = threading.Event()
+        def disconnected(*_):
+            say("disconnect")
+            called.set()
+        ws.on("disconnect", disconnected)
         say(attempt(ws))
         client.set_credentials(api_key="good")
         ws.connect()
+        called.wait(10)  # or it may be removed before it has run
         ws.off("disconnect")
         check("connected", ws.is_connected())
         ws.disconnect()
