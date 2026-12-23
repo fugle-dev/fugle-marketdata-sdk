@@ -10,10 +10,9 @@ use std::time::Duration;
 /// Configuration for WebSocket connection.
 ///
 /// `Debug` is implemented manually so embedded credentials cannot leak.
-/// The `auth` field is rendered as `<redacted>` and any query-string
-/// parameter on `url` whose name case-insensitively matches a known
-/// secret key (`token`, `key`, `apikey`, `api_key`, `secret`, `password`)
-/// has its value replaced with `***`.
+/// The `auth` field is rendered as `<redacted>`. In `url`, `***` replaces the
+/// user name and password, and the value of any query-string parameter with
+/// the name of a secret, such as `token`, `apikey` or `password`.
 #[non_exhaustive]
 #[derive(Clone)]
 pub struct ConnectionConfig {
@@ -187,49 +186,10 @@ pub const DEFAULT_EVENT_BUFFER: usize = 1024;
 /// to bound metric-label cardinality and Prometheus storage cost.
 pub const CLIENT_ID_MAX_LEN: usize = 64;
 
-/// Names whose value should be redacted when seen as a URL query parameter.
-/// Matched case-insensitively.
-const SENSITIVE_QUERY_KEYS: &[&str] =
-    &["token", "key", "apikey", "api_key", "secret", "password"];
-
-/// Return a copy of `url` with sensitive query-parameter values masked as
-/// `***`. Falls back to the original string if `url` is not parseable.
-fn redact_url_query(url: &str) -> String {
-    let mut parsed = match url::Url::parse(url) {
-        Ok(u) => u,
-        Err(_) => return url.to_string(),
-    };
-
-    let original_pairs: Vec<(String, String)> = parsed
-        .query_pairs()
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect();
-
-    if original_pairs.is_empty() {
-        return parsed.to_string();
-    }
-
-    let mut serializer = parsed.query_pairs_mut();
-    serializer.clear();
-    for (k, v) in &original_pairs {
-        let redacted = SENSITIVE_QUERY_KEYS
-            .iter()
-            .any(|s| k.eq_ignore_ascii_case(s));
-        if redacted {
-            serializer.append_pair(k, "***");
-        } else {
-            serializer.append_pair(k, v);
-        }
-    }
-    drop(serializer);
-
-    parsed.to_string()
-}
-
 impl fmt::Debug for ConnectionConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConnectionConfig")
-            .field("url", &redact_url_query(&self.url))
+            .field("url", &crate::urls::redact(&self.url))
             .field("auth", &"<redacted>")
             .field("connect_timeout", &self.connect_timeout)
             .field("auth_timeout", &self.auth_timeout)
@@ -657,6 +617,29 @@ mod tests {
         assert!(rendered.contains("safe=CCC"));
         assert!(!rendered.contains("AAA"));
         assert!(!rendered.contains("BBB"));
+    }
+
+    #[test]
+    fn test_debug_redacts_url_userinfo() {
+        for url in [
+            "wss://zed:sekret@example.com/stream",
+            "wss://zed:sekret@example.com:99999/stream",
+            "zed:sekret@example.com/stream",
+        ] {
+            let config = ConnectionConfig::new(url, AuthRequest::with_api_key("k"));
+            let rendered = format!("{config:?}");
+            assert!(rendered.contains("***@example.com"), "{rendered}");
+            assert!(!rendered.contains("sekret") && !rendered.contains("zed"), "{rendered}");
+        }
+    }
+
+    #[test]
+    fn test_debug_redacts_the_query_of_an_unparseable_url() {
+        let auth = AuthRequest::with_api_key("k");
+        let config = ConnectionConfig::new("wss://example.com:99999/s?token=sekret&v=1", auth);
+        let rendered = format!("{config:?}");
+        assert!(rendered.contains("token=***&v=1"), "{rendered}");
+        assert!(!rendered.contains("sekret"), "{rendered}");
     }
 
     #[test]

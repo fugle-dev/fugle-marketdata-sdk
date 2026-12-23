@@ -395,10 +395,13 @@ impl RestClient {
             outcome => outcome,
         };
         // Where a failure says the request went: the URL asked for, never a
-        // `Location`.
-        let sent_to = |proxy: &Option<Arc<ProxyEndpoint>>| match proxy {
-            Some(endpoint) => format!("{url} via proxy {}", endpoint.display()),
-            None => url.to_string(),
+        // `Location`, and without the credentials it may carry (#494).
+        let sent_to = |proxy: &Option<Arc<ProxyEndpoint>>| {
+            let url = crate::urls::redact(url);
+            match proxy {
+                Some(endpoint) => format!("{url} via proxy {}", endpoint.display()),
+                None => url,
+            }
         };
         let (mut response, proxy) = outcome.map_err(|failure| match failure {
             Failure::Transport(e, proxy) => transport_error(&sent_to(&proxy), e),

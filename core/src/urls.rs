@@ -89,6 +89,66 @@ fn trailing_version_segment(s: &str) -> Option<&str> {
     (numeric(major) && numeric(minor)).then_some(segment)
 }
 
+/// Query parameters whose value may be a credential, in any case.
+const SENSITIVE_QUERY_KEYS: &[&str] = &[
+    "token",
+    "key",
+    "apikey",
+    "api_key",
+    "secret",
+    "password",
+    "access_token",
+    "bearer_token",
+    "sdk_token",
+    "sdktoken",
+];
+
+/// `url` as shown in messages and `Debug` output: `***` in place of the user
+/// name and password, and of the value of each [`SENSITIVE_QUERY_KEYS`]
+/// parameter. The rest is unchanged.
+///
+/// Works on the text, so a URL that does not parse is redacted too. A password
+/// with an unescaped `/`, `?` or `#` looks like the end of the host, so
+/// everything up to the last `@` is taken for credentials; a URL with an `@`
+/// in its path or query loses its host this way.
+///
+/// Hidden from the docs like [`BaseUrlWording`]: it serves the bindings.
+#[doc(hidden)]
+#[must_use]
+pub fn redact(url: &str) -> String {
+    let is_scheme = |s: &str| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+    };
+    let (mut shown, rest) = match url.rsplit_once('@') {
+        None => (String::new(), url),
+        Some((before, rest)) => match before.split_once("://") {
+            Some((scheme, _)) if is_scheme(scheme) => (format!("{scheme}://***@"), rest),
+            _ => ("***@".to_string(), rest),
+        },
+    };
+    let (rest, fragment) = rest.find('#').map_or((rest, ""), |at| rest.split_at(at));
+    let Some((path, query)) = rest.split_once('?') else {
+        return shown + rest + fragment;
+    };
+    shown.push_str(path);
+    for (index, pair) in query.split('&').enumerate() {
+        shown.push(if index == 0 { '?' } else { '&' });
+        match pair.split_once('=') {
+            Some((key, _)) if is_sensitive(key) => {
+                shown.push_str(key);
+                shown.push_str("=***");
+            }
+            _ => shown.push_str(pair),
+        }
+    }
+    shown + fragment
+}
+
+fn is_sensitive(key: &str) -> bool {
+    let key = percent_encoding::percent_decode_str(key).decode_utf8_lossy();
+    SENSITIVE_QUERY_KEYS.iter().any(|name| key.eq_ignore_ascii_case(name))
+}
+
 /// Join a caller-supplied `base` with the version the SDK resolved.
 ///
 /// `base` carries the host and path prefix and nothing else; the version
@@ -145,7 +205,7 @@ pub(crate) fn with_version_worded(
     let trimmed = base.trim_end_matches('/');
 
     if let Some(existing) = trailing_version_segment(trimmed) {
-        let prefix = &trimmed[..trimmed.len() - existing.len()];
+        let prefix = redact(&trimmed[..trimmed.len() - existing.len()]);
         let BaseUrlWording { option, version_hint } = wording;
         return Err(MarketDataError::ConfigError(format!(
             "{option} must not include a version segment (found '{existing}'). \
@@ -262,6 +322,51 @@ mod tests {
         assert!(msg.contains("baseUrl must not include a version segment"), "{msg}");
         assert!(!msg.contains("base_url"), "{msg}");
         assert!(msg.ends_with("'wss://example.com/md'. Use version: { futopt: 'v1.1' }."), "{msg}");
+    }
+
+    #[test]
+    fn redact_hides_credentials_only() {
+        for (url, shown) in [
+            ("https://api.fugle.tw/marketdata/v1.0?type=oddlot#x", "https://api.fugle.tw/marketdata/v1.0?type=oddlot#x"),
+            ("http://[::1]:80/a", "http://[::1]:80/a"),
+            ("not a url", "not a url"),
+            ("", ""),
+            ("http://u:p@h:1/a?b=c", "http://***@h:1/a?b=c"),
+            ("http://token@h", "http://***@h"),
+            ("http://u:p%40x@h", "http://***@h"),
+            // Not valid, or not what was meant.
+            ("http://u:p@x@h", "http://***@h"),
+            ("http://u:p/x@h/a", "http://***@h/a"),
+            ("http://u:p?x@h/a", "http://***@h/a"),
+            ("http://u:p#x@h/a", "http://***@h/a"),
+            ("http://u:p@h:99999/a", "http://***@h:99999/a"),
+            ("http:/u:p@h", "***@h"),
+            ("//u:p@h/a", "***@h/a"),
+            ("u:p@h", "***@h"),
+            ("u:p://x@h", "***@h"),
+            // The query.
+            ("ws://h/?ToKen=a&v=1&sdkToken=b", "ws://h/?ToKen=***&v=1&sdkToken=***"),
+            ("ws://h:x/?api%5Fkey=a%20b#f", "ws://h:x/?api%5Fkey=***#f"),
+            ("ws://h/?token&monkey=1&=2", "ws://h/?token&monkey=1&=2"),
+        ] {
+            assert_eq!(redact(url), shown, "{url}");
+        }
+    }
+
+    /// The prefix the message suggests has no user name or password (#494).
+    #[test]
+    fn test_with_version_rejection_hides_credentials() {
+        for (base, prefix) in [
+            ("wss://zed:sekret@example.com/md/v1.0", "'wss://***@example.com/md'"),
+            // Not a URL: no scheme, and a port that is out of range.
+            ("zed:sekret@example.com:99999/md/v1.0", "'***@example.com:99999/md'"),
+            ("wss://example.com/md?token=sekret/v1.0", "'wss://example.com/md?token=***'"),
+        ] {
+            let err = with_version(base, "v1.0", "").expect_err(base);
+            let text = format!("{err} {err:?}");
+            assert!(text.contains(prefix), "{text}");
+            assert!(!text.contains("sekret") && !text.contains("zed"), "{text}");
+        }
     }
 
     #[test]

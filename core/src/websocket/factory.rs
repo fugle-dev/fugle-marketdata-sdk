@@ -89,12 +89,25 @@ pub struct WithAuth(AuthRequest);
 /// The factory is generic over a typestate marker (`Unset` / `WithAuth`)
 /// so the compiler enforces that `.auth(...)` is called before `.stock()`
 /// / `.futopt()`.
-#[derive(Clone, Debug)]
+///
+/// `Debug` shows `***` for a user name and password in the base URL.
+#[derive(Clone)]
 pub struct WebSocketFactory<S = Unset> {
     state: S,
     base_url: Option<String>,
     stock_version: StockVersion,
     futopt_version: FutOptVersion,
+}
+
+impl<S: std::fmt::Debug> std::fmt::Debug for WebSocketFactory<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebSocketFactory")
+            .field("state", &self.state)
+            .field("base_url", &self.base_url.as_deref().map(urls::redact))
+            .field("stock_version", &self.stock_version)
+            .field("futopt_version", &self.futopt_version)
+            .finish()
+    }
 }
 
 impl Default for WebSocketFactory<Unset> {
@@ -347,6 +360,14 @@ mod tests {
             StockVersion::default(),
             FutOptVersion::default(),
         )
+    }
+
+    #[test]
+    fn test_debug_hides_the_base_url_credentials() {
+        let factory = WebSocketFactory::new().base_url("wss://zed:sekret@example.com/md");
+        let rendered = format!("{factory:?} {:?}", factory.clone().auth(AuthRequest::with_api_key("sekret")));
+        assert!(rendered.contains("***@example.com/md"), "{rendered}");
+        assert!(!rendered.contains("sekret") && !rendered.contains("zed"), "{rendered}");
     }
 
     #[test]
