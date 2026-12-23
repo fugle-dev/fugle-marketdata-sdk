@@ -563,8 +563,12 @@ pub struct WebSocketClient {
     /// `connect()` that joins a reconnect does not take it (#268).
     connect_gate: ConnectGate,
     /// Tokio runtime for sync wrappers (C++ feature). Kept alive for background tasks.
+    ///
+    /// A call clones it out rather than hold the lock while it waits (#465).
+    /// Whoever drops the last clone shuts the runtime down, which must not
+    /// happen on one of its own workers: give no task a clone, or this client.
     #[cfg(feature = "cpp")]
-    sync_runtime: std::sync::Mutex<Option<tokio::runtime::Runtime>>,
+    sync_runtime: std::sync::Mutex<Option<Arc<tokio::runtime::Runtime>>>,
 }
 
 /// The [`WebSocketClient::id`] of the next client. 0 is no client.
@@ -1634,7 +1638,7 @@ impl WebSocketClient {
                 .as_ref()
                 .is_some_and(|current| std::ptr::eq(Arc::as_ptr(&current.ws), opened.ws.as_ptr()));
             if ours {
-                *guard = Some(rt);
+                *guard = Some(Arc::new(rt));
                 // Only now, so `on_authenticated` can call the `*_sync`
                 // methods (#405).
                 drop(opened.release);
@@ -1669,8 +1673,7 @@ impl WebSocketClient {
     ) -> Result<(), MarketDataError> {
         // Before the runtime check, as in `subscribe`.
         let sub = self.subscription(&channel, symbols, opts)?;
-        let guard = self.sync_runtime.lock().unwrap();
-        if let Some(ref rt) = *guard {
+        if let Some(rt) = self.sync_runtime() {
             rt.block_on(self.subscribe_impl(sub))
         } else {
             Err(crate::errors::not_connected_error("Not connected (call connect_sync first)"))
@@ -1688,8 +1691,7 @@ impl WebSocketClient {
         opts: Option<SubscribeOptions>,
     ) -> Result<(), MarketDataError> {
         let sub = self.subscription(&channel, symbols, opts)?;
-        let guard = self.sync_runtime.lock().unwrap();
-        if let Some(ref rt) = *guard {
+        if let Some(rt) = self.sync_runtime() {
             rt.block_on(self.unsubscribe_impl(sub))
         } else {
             Err(crate::errors::not_connected_error("Not connected"))
@@ -1701,8 +1703,7 @@ impl WebSocketClient {
     /// An empty list is 1005 `INVALID_PARAMETER`.
     pub fn unsubscribe_ids_sync(&self, ids: Vec<String>) -> Result<(), MarketDataError> {
         let ids = non_empty_ids(ids)?;
-        let guard = self.sync_runtime.lock().unwrap();
-        if let Some(ref rt) = *guard {
+        if let Some(rt) = self.sync_runtime() {
             rt.block_on(self.unsubscribe_ids_impl(ids))
         } else {
             Err(crate::errors::not_connected_error("Not connected"))
@@ -1711,8 +1712,7 @@ impl WebSocketClient {
 
     /// Send a ping message (blocking).
     pub fn ping_sync(&self, state: Option<String>) -> Result<(), MarketDataError> {
-        let guard = self.sync_runtime.lock().unwrap();
-        if let Some(ref rt) = *guard {
+        if let Some(rt) = self.sync_runtime() {
             rt.block_on(self.ping_impl(state))
         } else {
             Err(crate::errors::not_connected_error("Not connected"))
@@ -1721,8 +1721,7 @@ impl WebSocketClient {
 
     /// Measure the round trip to the server in milliseconds (blocking).
     pub fn measure_latency_sync(&self, timeout_ms: Option<u64>) -> Result<f64, MarketDataError> {
-        let guard = self.sync_runtime.lock().unwrap();
-        if let Some(ref rt) = *guard {
+        if let Some(rt) = self.sync_runtime() {
             rt.block_on(self.measure_latency_impl(timeout_ms))
         } else {
             Err(marketdata_core::MarketDataError::ClientClosed.into())
@@ -1731,8 +1730,7 @@ impl WebSocketClient {
 
     /// Query server subscriptions (blocking).
     pub fn query_subscriptions_sync(&self) -> Result<(), MarketDataError> {
-        let guard = self.sync_runtime.lock().unwrap();
-        if let Some(ref rt) = *guard {
+        if let Some(rt) = self.sync_runtime() {
             rt.block_on(self.query_subscriptions_impl())
         } else {
             Err(crate::errors::not_connected_error("Not connected"))
@@ -1767,14 +1765,26 @@ impl WebSocketClient {
         };
         // While `connect_sync()` runs, its runtime is not stored yet (#411).
         let rt = rt.map_or_else(
-            || tokio::runtime::Builder::new_current_thread().enable_all().build(),
+            || tokio::runtime::Builder::new_current_thread().enable_all().build().map(Arc::new),
             Ok,
         );
         // Without one, `connect_sync()` still gives its connection up.
         if let Ok(rt) = rt {
             rt.block_on(self.finish_disconnect(disconnect, in_listener));
-            // Dropped to clean up
+            // Dropped to clean up, once no other call is using it.
         }
+    }
+}
+
+#[cfg(feature = "cpp")]
+impl WebSocketClient {
+    /// The connection's runtime, cloned out so no lock is held while a
+    /// `*_sync` method waits: `disconnect_sync()` takes that lock (#465).
+    fn sync_runtime(&self) -> Option<Arc<tokio::runtime::Runtime>> {
+        self.sync_runtime
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -5637,6 +5647,120 @@ mod tests {
             );
             assert_eq!(Arc::strong_count(&listener), 2, "the stream reader is still running");
         }
+    }
+
+    /// A `subscribe_sync()` waiting on a full queue, on a thread of its own:
+    /// the server has stopped reading.
+    #[cfg(feature = "cpp")]
+    struct WaitingSubscribe {
+        /// Lets the server read again when dropped. First, so that a failed
+        /// test does too: dropping `server_rt` waits for its worker.
+        stalled: std::sync::mpsc::Sender<()>,
+        server_rt: tokio::runtime::Runtime,
+        _server: MockWsServer,
+        listener: Arc<TestListener>,
+        client: Arc<WebSocketClient>,
+        /// Set, the thread ends with the call it is in.
+        last: Arc<AtomicBool>,
+        /// Returns what its last call did.
+        subscribing: std::thread::JoinHandle<Result<(), MarketDataError>>,
+    }
+
+    /// What the thread's last call did, failing if it does not end in time.
+    #[cfg(feature = "cpp")]
+    fn subscribed(
+        subscribing: std::thread::JoinHandle<Result<(), MarketDataError>>,
+    ) -> Result<(), MarketDataError> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !subscribing.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "subscribe_sync() is still waiting");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        subscribing.join().expect("subscribe_sync() panicked")
+    }
+
+    #[cfg(feature = "cpp")]
+    fn waiting_subscribe_sync() -> WaitingSubscribe {
+        // Its one worker is blocked below, and the server with it.
+        let server_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let server = server_rt.block_on(MockWsServer::start());
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        client.connect_sync().expect("connect_sync");
+
+        let (stalled, resumed) = std::sync::mpsc::channel::<()>();
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        server_rt.spawn(async move {
+            let _ = entered_tx.send(());
+            let _ = resumed.recv();
+        });
+        entered.recv_timeout(std::time::Duration::from_secs(5)).expect("the server stalled");
+
+        let last = Arc::new(AtomicBool::new(false));
+        let sent = Arc::new(AtomicUsize::new(0));
+        let subscribing = std::thread::spawn({
+            let (client, last, sent) = (Arc::clone(&client), Arc::clone(&last), Arc::clone(&sent));
+            move || loop {
+                // Large, to fill the socket's buffers and then the queue.
+                let symbol = format!("{}-{}", sent.load(Ordering::SeqCst), "x".repeat(256 * 1024));
+                let result = client.subscribe_sync("trades".to_string(), vec![symbol], None);
+                if result.is_err() || last.load(Ordering::SeqCst) {
+                    return result;
+                }
+                sent.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut before = 0;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = sent.load(Ordering::SeqCst);
+            if now > 0 && now == before {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the queue never filled");
+            before = now;
+        }
+        assert!(!subscribing.is_finished(), "subscribe_sync() is not waiting");
+        WaitingSubscribe { stalled, server_rt, _server: server, listener, client, last, subscribing }
+    }
+
+    /// #465: it waited for the `subscribe_sync()`, and so for the server.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn disconnect_sync_returns_while_a_subscribe_sync_waits_on_a_full_queue() {
+        let waiting = waiting_subscribe_sync();
+        let runtime = Arc::downgrade(&waiting.client.sync_runtime().expect("a runtime"));
+        // Its own timeout is 5 s.
+        disconnect_sync_within(&waiting.client, std::time::Duration::from_secs(8));
+
+        let error = subscribed(waiting.subscribing).expect_err("subscribe_sync() failed");
+        assert_eq!(error_code(&error), 2001, "{error}");
+        assert_nothing_left(&waiting.client);
+        until("the runtime is still held", || runtime.strong_count() == 0);
+        assert_eq!(waiting.listener.disconnected_count.load(Ordering::SeqCst), 1);
+        assert_eq!(Arc::strong_count(&waiting.listener), 2, "the stream reader is still running");
+    }
+
+    /// The thread in the call then holds the client, and drops it, runtime
+    /// included, once the call returns.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn destroying_a_client_while_a_subscribe_sync_waits_is_safe() {
+        let waiting = waiting_subscribe_sync();
+        let core = core_client(&waiting.client);
+        waiting.last.store(true, Ordering::SeqCst);
+        drop(waiting.client);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waiting.subscribing.is_finished(), "subscribe_sync() is not waiting");
+
+        drop(waiting.stalled);
+        subscribed(waiting.subscribing).expect("sent once the server reads");
+        waiting.server_rt.block_on(wait_released(&core, &waiting.listener));
     }
 
     #[cfg(feature = "cpp")]
