@@ -183,6 +183,8 @@ impl OwnerShared {
     pub(crate) fn shutdown_socket(&self) {
         if let Some(socket) = self.socket.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
             let _ = socket.shutdown(Shutdown::Both);
+            #[cfg(windows)]
+            cancel_pending_io(socket);
         }
     }
 
@@ -216,6 +218,19 @@ impl OwnerShared {
             self.shutdown_socket();
             wait = READ_POLL_INTERVAL;
         }
+    }
+}
+
+/// End a read or write another thread is blocked in. On Windows `shutdown`
+/// fails the ones that follow but leaves a blocked `send` waiting. Call it
+/// after `shutdown`, so that a write begun in between fails too.
+#[cfg(windows)]
+fn cancel_pending_io(socket: &TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    // SAFETY: `socket` is open for the whole call, and a null `OVERLAPPED`
+    // asks for every operation pending on it; nothing is dereferenced.
+    unsafe {
+        windows_sys::Win32::System::IO::CancelIoEx(socket.as_raw_socket() as _, std::ptr::null());
     }
 }
 

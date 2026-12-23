@@ -89,6 +89,11 @@ tracing = { version = "0.1", optional = true }
 # core's 1.88.
 metrics = { version = "0.24", optional = true }
 
+# `CancelIoEx`, to end a socket write blocked in another thread. Already in the
+# graph via `tokio`, so this adds no new crate.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO"] }
+
 [dev-dependencies]
 flate2 = "1"
 # Test-only CA and server certificates for the HTTPS transport tests.
