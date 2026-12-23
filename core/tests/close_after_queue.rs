@@ -4,9 +4,13 @@
 
 #![cfg(feature = "tokio-comp")]
 
+#[path = "common/pki.rs"]
+mod pki;
+
 use marketdata_core::websocket::channels::StockSubscription;
-use marketdata_core::{aio, AuthRequest, Channel, ConnectionConfig, WebSocketClient};
-use std::io::{ErrorKind, Write};
+use marketdata_core::websocket::{HealthCheckConfig, ReconnectionConfig};
+use marketdata_core::{aio, AuthRequest, Channel, ConnectionConfig, TlsConfig, WebSocketClient};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -88,6 +92,8 @@ fn serve(tcp: TcpStream, behaviour: Behaviour, hold: Option<mpsc::Receiver<()>>,
     let mut symbols = Vec::new();
     let end = loop {
         match ws.read() {
+            // The health check's probe, left unanswered.
+            Ok(Message::Text(text)) if text.contains(r#""event":"ping""#) => {}
             Ok(Message::Text(text)) => {
                 symbols.push(symbol_of(&text));
                 thread::sleep(behaviour.per_frame);
@@ -229,6 +235,31 @@ mod aio_client {
         assert_ne!(received.end, "Close");
         assert!(received.symbols.is_empty(), "the whole frame arrived");
         client.disconnect().await.expect("disconnect");
+    }
+
+    /// The server sends nothing while it reads the queue. The health check
+    /// cannot probe it any more, and does not take it for dead.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_health_check_does_not_cut_the_queue_off() {
+        let mut probe = HealthCheckConfig::default();
+        probe.probe_enabled = true;
+        probe.idle_probe_after = Some(Duration::from_millis(600));
+        probe.probe_timeout = Some(Duration::from_millis(200));
+        let mut passive = HealthCheckConfig::default();
+        passive.heartbeat_timeout = Duration::from_millis(800);
+        for health in [probe, passive] {
+            let (url, received) = server(Behaviour { per_frame: Duration::from_millis(30), ..QUIET }, None);
+            let client =
+                aio::WebSocketClient::with_full_config(config(&url), ReconnectionConfig::disabled(), health);
+            client.connect().await.expect("connect");
+            let padding = "x".repeat(300 * 1024);
+            for i in 0..FRAMES {
+                client.subscribe(trades(format!("s{i}-{padding}"))).await.expect("subscribe");
+            }
+            client.disconnect().await.expect("disconnect");
+            let received = received.recv_timeout(WAIT).expect("the connection ended");
+            assert_eq!((received.symbols.len(), received.end.as_str()), (FRAMES, "Close"));
+        }
     }
 
     /// The server reads, but not fast enough: the timeout still ends it.
@@ -378,6 +409,82 @@ mod sync_client {
         for case in running {
             case.join().expect("a close");
         }
+    }
+
+    /// Authenticates each connection, then sends one large frame a byte at a
+    /// time: from the start, or once it has the client's Close.
+    fn trickling_server(tls: Option<Arc<rustls::ServerConfig>>, from_the_start: bool) -> u16 {
+        fn trickle(stream: impl Read + Write, from_the_start: bool) {
+            let mut ws = tungstenite::accept(stream).expect("handshake");
+            let _ = ws.read(); // auth
+            ws.send(Message::Text(r#"{"event":"authenticated"}"#.into())).expect("authenticated");
+            while !from_the_start && !matches!(ws.read(), Ok(Message::Close(_)) | Err(_)) {}
+            let stream = ws.get_mut();
+            let mut frame = vec![0x81, 127];
+            frame.extend_from_slice(&10_000_000_u64.to_be_bytes());
+            while stream.write_all(&frame).and_then(|()| stream.flush()).is_ok() {
+                frame = vec![b'x'];
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for tcp in listener.incoming() {
+                let (tcp, tls) = (tcp.expect("accept"), tls.clone());
+                thread::spawn(move || match tls {
+                    Some(tls) => {
+                        let session = rustls::ServerConnection::new(tls).expect("session");
+                        trickle(rustls::StreamOwned::new(session, tcp), from_the_start);
+                    }
+                    None => trickle(tcp, from_the_start),
+                });
+            }
+        });
+        port
+    }
+
+    /// [`ACK`] holds in the middle of a frame too, one that would take the
+    /// server a day to send.
+    #[test]
+    fn closing_during_an_endless_frame_is_bounded() {
+        type Close = fn(WebSocketClient);
+        let closes: [(&str, Close); 3] = [
+            ("disconnect()", |client| client.disconnect().expect("disconnect")),
+            ("reconnect()", |client| {
+                client.reconnect().expect("reconnect");
+                client.force_close().expect("force_close");
+            }),
+            ("drop", drop),
+        ];
+        let (ca, tls) = pki::pki("127.0.0.1");
+        let mut running = Vec::new();
+        for secure in [false, true] {
+            for from_the_start in [false, true] {
+                let port = trickling_server(secure.then(|| Arc::clone(&tls)), from_the_start);
+                for (what, close) in closes {
+                    let ca = ca.clone();
+                    running.push(thread::spawn(move || {
+                        let scheme = if secure { "wss" } else { "ws" };
+                        let mut trust = TlsConfig::default();
+                        trust.root_cert_pem = Some(ca);
+                        let auth = AuthRequest::with_api_key("test-key");
+                        let client = WebSocketClient::new(
+                            ConnectionConfig::builder(format!("{scheme}://127.0.0.1:{port}"), auth)
+                                .tls(trust)
+                                .build(),
+                        );
+                        client.connect().expect("connect");
+                        thread::sleep(Duration::from_millis(50));
+                        let what = format!("{what} ({scheme}, from the start: {from_the_start})");
+                        let took = within(WAIT, &what, move || close(client));
+                        (what, took)
+                    }));
+                }
+            }
+        }
+        let took: Vec<_> = running.into_iter().map(|case| case.join().expect("a close")).collect();
+        assert!(took.iter().all(|(_, took)| *took < ACK + SLACK), "{took:#?}");
     }
 
     #[test]

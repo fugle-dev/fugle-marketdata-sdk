@@ -351,9 +351,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection at that moment: it fails with code 2010. It could open a new
   connection after the `disconnect()`, which then stayed open
   ([#451](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/451)).
-- All languages: `disconnect()` sends everything queued before it, then closes.
-  The Close frame could overtake the last messages, so that a `subscribe()` or
-  `unsubscribe()` made just before was lost although the server was reading.
+- All languages: `disconnect()` sends what was queued before it, and only then
+  its Close frame, as far as its timeout allows. The Close frame could overtake
+  the last messages, so that a `subscribe()` or `unsubscribe()` made just before
+  was lost although the server was reading.
   With a server that reads slowly, `disconnect()` takes as long as sending them
   does, up to its timeout as before; what is left then is lost. A `subscribe()`
   or other call waiting for room in the outbound queue is now sent, and
@@ -365,8 +366,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   In Rust, the sync `WebSocketClient` lost messages on Linux when the server was
   sending data at that moment, as it closed the socket without waiting for the
   server to answer its Close frame. It now waits, for at most 2 seconds, as
-  documented; `reconnect()` and dropping the client do so too.
-  `force_close()` is unchanged
+  documented; `reconnect()` and dropping the client do so too. Messages the
+  server has not read by then may still be lost.
+  The health check no longer ends a connection that is being closed, which cut
+  off the messages still being sent. `force_close()` is unchanged
   ([#478](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/478)).
 - Java: an async call no longer occupies a thread of
   `ForkJoinPool.commonPool()`, and a CPU core, until it completes. With as

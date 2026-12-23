@@ -614,7 +614,8 @@ client.shutdown_with_timeout(Duration::from_millis(100))?;  // tight budget
 
 The sync client waits for the server to answer the Close frame for at most 2
 seconds, or until the timeout. `reconnect()`, and dropping a client that was not
-disconnected, also wait up to 2 seconds for that answer.
+disconnected, also wait up to 2 seconds for that answer. Frames the server has
+not read by then may be lost, although they were sent.
 
 On the async client the timeout covers the whole call, also when the server
 has stopped reading; only sending the Close frame may take up to 50 ms of a

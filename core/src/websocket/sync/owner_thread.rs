@@ -26,7 +26,7 @@ use crate::websocket::credentials::CredentialsSlot;
 use crate::MarketDataError;
 use crate::tracing_compat::{debug, warn};
 use std::collections::VecDeque;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, IoSlice, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock, PoisonError};
@@ -65,7 +65,54 @@ const CLOSE_ACK_DEADLINE: Duration = Duration::from_secs(2);
 /// frame before its socket is shut down under it (#426).
 const WRITE_STALL_LIMIT: Duration = Duration::from_secs(5);
 
-pub(crate) type SyncWs = WebSocket<MaybeTlsStream<TcpStream>>;
+pub(crate) type SyncWs = WebSocket<MaybeTlsStream<Socket>>;
+
+/// The TCP connection under a [`SyncWs`], whose reads can be made to stop.
+///
+/// `ws.read()` returns only with a whole frame, or when one read of the socket
+/// times out. A peer sending a large frame a few bytes at a time never lets
+/// one time out, so a limit on the whole call has to be checked down here,
+/// below TLS (#478). Past it, a read fails like one that timed out; what
+/// arrived of the frame is kept for the next.
+#[derive(Debug)]
+pub(crate) struct Socket {
+    tcp: TcpStream,
+    /// Reads fail from this instant on.
+    read_until: Option<Instant>,
+    /// Reads fail while this is set.
+    interrupt: Option<Arc<AtomicBool>>,
+}
+
+impl Socket {
+    pub(crate) fn new(tcp: TcpStream) -> Self {
+        Self { tcp, read_until: None, interrupt: None }
+    }
+}
+
+impl Read for Socket {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.read_until.is_some_and(|until| Instant::now() >= until)
+            || self.interrupt.as_ref().is_some_and(|flag| flag.load(Ordering::SeqCst))
+        {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Socket {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.tcp.write(buf)
+    }
+
+    fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+        self.tcp.write_vectored(bufs)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
+}
 
 /// How long the queue may stay empty while a caller still holds a sender:
 /// one that waited for room and is about to use it. Ample for its thread to
@@ -92,12 +139,18 @@ fn drain_write_queue(ws: &mut SyncWs, write_rx: mpsc::Receiver<String>, shared: 
 ///
 /// After we issue our Close frame, RFC 6455 requires reading until the
 /// peer also closes (manifesting as `Message::Close` or
-/// `tungstenite::Error::ConnectionClosed`/`AlreadyClosed`). This loop
-/// short-circuits within `deadline` so a wedged peer cannot block
-/// `disconnect()` indefinitely.
+/// `tungstenite::Error::ConnectionClosed`/`AlreadyClosed`). This gives up
+/// after `deadline`, in the middle of a frame too, so a wedged peer cannot
+/// block `disconnect()` for longer.
 fn await_close_ack(ws: &mut SyncWs, deadline: Duration) {
     let stop_at = Instant::now() + deadline;
+    if let Some(socket) = socket(ws) {
+        socket.interrupt = None;
+        socket.read_until = Some(stop_at);
+    }
+    // A read may also write: what is left of our Close.
     set_read_timeout(ws, Some(Duration::from_millis(50)));
+    set_write_timeout(ws, Some(Duration::from_millis(50)));
     while Instant::now() < stop_at {
         match ws.read() {
             Ok(Message::Close(_)) => return,
@@ -429,7 +482,7 @@ pub(crate) fn do_blocking_connect(
     tcp.set_nonblocking(true).map_err(socket_error)?;
     let connector = Connector::Rustls(tls_config);
     let mut attempt =
-        tungstenite::client_tls_with_config(config.url.as_str(), tcp, None, Some(connector));
+        tungstenite::client_tls_with_config(config.url.as_str(), Socket::new(tcp), None, Some(connector));
     let mut pause = Duration::from_millis(1);
     let mut ws = loop {
         match attempt {
@@ -469,6 +522,10 @@ fn set_write_timeout(ws: &mut SyncWs, t: Option<Duration>) {
 }
 
 fn tcp_stream(ws: &mut SyncWs) -> Option<&mut TcpStream> {
+    socket(ws).map(|socket| &mut socket.tcp)
+}
+
+fn socket(ws: &mut SyncWs) -> Option<&mut Socket> {
     match ws.get_mut() {
         MaybeTlsStream::Plain(s) => Some(s),
         MaybeTlsStream::Rustls(s) => Some(&mut s.sock),
@@ -659,6 +716,10 @@ fn owner_loop(
     // Before `should_stop` and `abort` are first read: whoever sets them and
     // finds no socket to shut down is seen here.
     let _socket = RegisteredSocket::new(&mut ws, shared);
+    // Told to stop, the loop leaves a frame that is still arriving.
+    if let Some(socket) = socket(&mut ws) {
+        socket.interrupt = Some(Arc::clone(&shared.should_stop));
+    }
     let mut liveness = Liveness::new(&shared.health, Instant::now());
     if liveness.as_ref().is_some_and(Liveness::probes) {
         set_write_timeout(&mut ws, Some(PROBE_MODE_WRITE_TIMEOUT));
@@ -829,9 +890,11 @@ fn owner_loop(
         }
 
         // 2. Liveness check: send the probe when it is due, or declare the
-        // connection dead. A caller-initiated shutdown reports the close
-        // itself, and a `force_close()` sends nothing further.
-        if let Some(liveness) = liveness.as_mut() {
+        // connection dead. Not once told to stop: the queue is still to be
+        // sent, and the wait for the server has its own limit (#478). A
+        // `force_close()` sends nothing further.
+        let stopping = || shared.should_stop.load(Ordering::SeqCst);
+        if let Some(liveness) = liveness.as_mut().filter(|_| !stopping()) {
             loop {
                 match liveness.poll(Instant::now()) {
                     LivenessAction::Wait(_) => break,
@@ -845,8 +908,8 @@ fn owner_loop(
                         match write_probe(&mut ws, deadline) {
                             ProbeWrite::Sent => {}
                             ProbeWrite::TimedOut => {
-                                if shared.should_stop.load(Ordering::SeqCst) {
-                                    return no_code(last_error_code);
+                                if stopping() {
+                                    break;
                                 }
                                 report_heartbeat_timeout(shared, liveness.window(), last_error_code);
                                 return no_code(last_error_code);
@@ -858,8 +921,8 @@ fn owner_loop(
                         }
                     }
                     LivenessAction::Dead(elapsed) => {
-                        if shared.should_stop.load(Ordering::SeqCst) {
-                            return no_code(last_error_code);
+                        if stopping() {
+                            break;
                         }
                         report_heartbeat_timeout(shared, elapsed, last_error_code);
                         return no_code(last_error_code);
@@ -1342,7 +1405,7 @@ mod tests {
             frames
         });
         let mut ws = WebSocket::from_raw_socket(
-            MaybeTlsStream::Plain(tcp),
+            MaybeTlsStream::Plain(Socket::new(tcp)),
             tungstenite::protocol::Role::Client,
             None,
         );
@@ -1648,7 +1711,7 @@ mod tests {
         let tcp = TcpStream::connect(addr).expect("connect");
         let (ws, _) = tungstenite::client(
             format!("ws://{addr}/"),
-            MaybeTlsStream::Plain(tcp),
+            MaybeTlsStream::Plain(Socket::new(tcp)),
         )
         .expect("client handshake");
         ws
@@ -1658,7 +1721,6 @@ mod tests {
     /// never reads, its send buffers filled so the next write blocks. The
     /// returned sender releases the peer.
     fn stuck_socket() -> (SyncWs, mpsc::Sender<()>) {
-        use std::io::Write;
         let (release, released) = mpsc::channel::<()>();
         let mut ws = socket_to(move |_peer| {
             let _ = released.recv();
@@ -1727,6 +1789,39 @@ mod tests {
             ),
             "{events:?}"
         );
+    }
+
+    /// Told to stop during the read that ends in the health check's verdict:
+    /// the queue is sent all the same, and then the Close (#478).
+    #[test]
+    fn the_health_check_does_not_cut_off_a_client_told_to_stop() {
+        const TIMEOUT: Duration = Duration::from_millis(150);
+        let (stream, rx) = event_stream();
+        let health =
+            HealthCheckConfig { heartbeat_timeout: TIMEOUT, ..HealthCheckConfig::default() };
+        let shared = owner_shared(stream, health);
+        let (tx, received) = mpsc::channel();
+        let ws = socket_to(move |mut peer| {
+            while let Ok(message) = peer.read() {
+                let _ = tx.send(message);
+            }
+        });
+        let (write_tx, write_rx) = mpsc::sync_channel(1);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(TIMEOUT / 3);
+                write_tx.send("queued".to_string()).expect("queued");
+                shared.should_stop.store(true, Ordering::SeqCst);
+                drop(write_tx);
+            });
+            assert_eq!(owner_loop(ws, write_rx, &shared).code, Some(1000));
+        });
+        let received: Vec<_> = received.iter().collect();
+        assert!(
+            matches!(received.as_slice(), [Message::Text(text), Message::Close(_)] if text.as_str() == "queued"),
+            "{received:?}"
+        );
+        assert!(rx.try_recv().is_err(), "the close is the caller's to report");
     }
 
     /// `force_close()` sets `should_stop` and then reports the client's
