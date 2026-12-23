@@ -1487,19 +1487,44 @@ struct PendingConnect {
     reader_thread: std::thread::JoinHandle<()>,
     /// The reader's stop flag, for a `disconnect()` that aborts the connect.
     stop: Arc<AtomicBool>,
+    /// Keeps other connects out. Here rather than with the connect, so a
+    /// `disconnect()` that aborts it releases the claim once the connection is
+    /// closed: the client may connect again before the aborted connect has
+    /// returned (#461). Last, to be dropped last.
+    claim: ConnectClaim,
 }
 
 type PendingSlot = Arc<Mutex<Option<PendingConnect>>>;
 
-/// Clears the pending entry of a `connect_async()` cancelled before it
-/// settles, so its client and stream reader do not outlive it. Created after
-/// the connect claim and dropped before it, while the claim still keeps others
-/// out: the entry, if any, is this connect's.
-struct ClearPendingOnDrop(PendingSlot);
+/// Take the pending entry of the connect establishing `client`. The entry may
+/// be that of a later connect, once a `disconnect()` has aborted this one.
+fn take_own_pending(
+    slot: &mut Option<PendingConnect>,
+    client: *const marketdata_core::aio::WebSocketClient,
+) -> Option<PendingConnect> {
+    slot.take_if(|entry| std::ptr::eq(Arc::as_ptr(&entry.client), client))
+}
+
+/// Clears the pending entry of a connect that ends without settling — a
+/// `connect_async()` cancelled, a panic — so its client, stream reader and
+/// claim do not outlive it.
+struct ClearPendingOnDrop {
+    slot: PendingSlot,
+    /// Weak: the client's stream is to close when the connect drops it.
+    client: std::sync::Weak<marketdata_core::aio::WebSocketClient>,
+}
+
+impl ClearPendingOnDrop {
+    fn new(slot: &PendingSlot, client: &Arc<marketdata_core::aio::WebSocketClient>) -> Self {
+        Self { slot: Arc::clone(slot), client: Arc::downgrade(client) }
+    }
+}
 
 impl Drop for ClearPendingOnDrop {
     fn drop(&mut self) {
-        let entry = self.0.lock().ok().and_then(|mut slot| slot.take());
+        let entry =
+            self.slot.lock().ok().and_then(|mut slot| take_own_pending(&mut slot, self.client.as_ptr()));
+        // After the lock is released.
         drop(entry);
     }
 }
@@ -1512,6 +1537,9 @@ struct CloseTarget {
     connecting: Option<Arc<marketdata_core::aio::WebSocketClient>>,
     /// The stop flag of the connect in progress's reader.
     connecting_stop: Option<Arc<AtomicBool>>,
+    /// The claim of the connect in progress, released with this: once both
+    /// are closed (#461).
+    _claim: Option<ConnectClaim>,
 }
 
 impl CloseTarget {
@@ -1541,15 +1569,15 @@ fn take_close_target(
 ) -> PyResult<(CloseTarget, Option<std::thread::JoinHandle<()>>)> {
     let mut pending = pending.lock().map_err(lock_err)?;
     let mut state = state.lock().map_err(lock_err)?;
-    let (connecting, reader, connecting_stop) = match pending.take() {
-        Some(p) => (Some(p.client), Some(p.reader_thread), Some(p.stop)),
-        None => (None, None, None),
+    let (connecting, reader, connecting_stop, claim) = match pending.take() {
+        Some(p) => (Some(p.client), Some(p.reader_thread), Some(p.stop), Some(p.claim)),
+        None => (None, None, None, None),
     };
     let mut live = state.take();
     if let Some(live) = live.as_mut() {
         live.disarm();
     }
-    Ok((CloseTarget { live, connecting, connecting_stop }, reader))
+    Ok((CloseTarget { live, connecting, connecting_stop, _claim: claim }, reader))
 }
 
 /// How a `connect()` ended, once its pending entry is settled.
@@ -1558,20 +1586,23 @@ enum ConnectOutcome {
     /// keepalive of the lost connection it replaced, for the caller to
     /// release once its own keepalive runs (#383).
     Installed(Option<Latch>),
-    /// The connect failed on its own; the caller joins the reader.
-    Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>),
+    /// The connect failed on its own; the caller joins the reader, holding
+    /// the claim until then.
+    Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>, ConnectClaim),
     /// A `disconnect()` took the pending entry and closes the connection;
     /// it also joins the reader.
     Aborted(marketdata_core::MarketDataError),
 }
 
 /// Settle a finished connect: install the connection if it succeeded and no
-/// `disconnect()` took it meanwhile (#143).
+/// `disconnect()` took it meanwhile (#143). Once installed it releases the
+/// connect claim, so before the callbacks run: they may connect again (#452).
 ///
 /// A connection it replaces was lost: its client is dropped here, and its
 /// reader parked for the next `disconnect()` to wait for (#277).
 fn settle_connect(
     pending: &PendingSlot,
+    client: *const marketdata_core::aio::WebSocketClient,
     state: &Mutex<Option<WebSocketState>>,
     parked: &ParkedReaders,
     closed: &AtomicBool,
@@ -1579,7 +1610,7 @@ fn settle_connect(
     make_state: impl FnOnce(std::thread::JoinHandle<()>) -> WebSocketState,
 ) -> PyResult<ConnectOutcome> {
     let mut pending = pending.lock().map_err(lock_err)?;
-    let Some(entry) = pending.take() else {
+    let Some(entry) = take_own_pending(&mut pending, client) else {
         // Core returns `ConnectionAborted` when the disconnect reached it
         // during the handshake. One that came just after core succeeded has
         // closed the connection all the same, so it is reported alike.
@@ -1587,7 +1618,7 @@ fn settle_connect(
         return Ok(ConnectOutcome::Aborted(err));
     };
     if let Err(e) = result {
-        return Ok(ConnectOutcome::Failed(e, entry.reader_thread));
+        return Ok(ConnectOutcome::Failed(e, entry.reader_thread, entry.claim));
     }
     let mut state = state.lock().map_err(lock_err)?;
     closed.store(false, Ordering::SeqCst);
@@ -1596,6 +1627,7 @@ fn settle_connect(
         // Under the `state` lock, so a `connect()` sees it with the connection.
         installed.delivered.connect_succeeded();
     }
+    drop(entry.claim);
     let mut lost_keepalive = None;
     if let Some(mut lost) = replaced {
         // Not released here: a `connect()` from the lost connection's
@@ -2276,8 +2308,9 @@ impl AsyncConnect {
             client: Arc::clone(&ws_client),
             reader_thread,
             stop: Arc::clone(&stop),
+            claim,
         });
-        let clear_pending = ClearPendingOnDrop(Arc::clone(&pending));
+        let _clear_pending = ClearPendingOnDrop::new(&pending, &ws_client);
         let stop_on_drop = Arc::clone(&stop);
 
         // Connect without holding GIL
@@ -2285,6 +2318,7 @@ impl AsyncConnect {
         inject_test_delay(test_panic.as_deref(), "ws_slow_settle");
         let outcome = settle_connect(
             &pending,
+            Arc::as_ptr(&ws_client),
             &state,
             &parked_readers,
             &closed,
@@ -2304,16 +2338,6 @@ impl AsyncConnect {
                 }),
             },
         )?;
-        // First: later it could clear the entry of a `connect()` admitted below.
-        drop(clear_pending);
-        // Stored: the callbacks may connect again, so before they run (#452).
-        let _claim = match &outcome {
-            ConnectOutcome::Installed(_) => {
-                drop(claim);
-                None
-            }
-            _ => Some(claim),
-        };
         // Stored or given up; before the join below (#405).
         drop(release_authenticated);
         inject_test_delay_async(test_panic.as_deref(), "ws_slow_release").await;
@@ -2325,7 +2349,7 @@ impl AsyncConnect {
                 }
                 Ok(())
             }
-            ConnectOutcome::Failed(e, reader_thread) => {
+            ConnectOutcome::Failed(e, reader_thread, _claim) => {
                 // See `connect`: callbacks for the failure fire before we raise.
                 drop(ws_client);
                 join_reader_thread_async(Some(reader_thread)).await;
@@ -2928,7 +2952,9 @@ impl ProductClient {
             client: Arc::clone(&ws_client),
             reader_thread,
             stop: Arc::clone(&stop),
+            claim,
         });
+        let _clear_pending = ClearPendingOnDrop::new(&session.pending, &ws_client);
 
         // Handed to the keepalive thread once connected.
         let held: Arc<HeldClient> = Arc::new(Mutex::new(Some(owner)));
@@ -2944,6 +2970,7 @@ impl ProductClient {
 
         let outcome = settle_connect(
             &session.pending,
+            Arc::as_ptr(&ws_client),
             &session.state,
             &session.parked_readers,
             &session.closed,
@@ -2959,14 +2986,6 @@ impl ProductClient {
                 close_on_drop: None,
             },
         )?;
-        // Stored: the callbacks may connect again, so before they run (#452).
-        let _claim = match &outcome {
-            ConnectOutcome::Installed(_) => {
-                drop(claim);
-                None
-            }
-            _ => Some(claim),
-        };
         // Stored or given up; before the join below (#405).
         drop(release_authenticated);
         #[cfg(debug_assertions)]
@@ -2988,7 +3007,7 @@ impl ProductClient {
                     keepalive.release();
                 })
             }
-            ConnectOutcome::Failed(e, reader_thread) => {
+            ConnectOutcome::Failed(e, reader_thread, _claim) => {
                 // Dropping the client closes the stream; the reader first
                 // delivers `unauthenticated` / `error`, so they fire before
                 // we raise.
