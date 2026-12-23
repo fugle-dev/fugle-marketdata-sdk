@@ -218,8 +218,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and closes the socket; frames not yet written are lost. A `subscribe()` or
   other call still waiting for room in the outbound queue fails with
   `ConnectionError` (2001). Node.js and C++ `disconnect_sync()` have the fix
-  too, except that `disconnect_sync()` still waits for such a call while the
-  queue is full (for Node.js and Java, see the entries below).
+  too (for calls waiting on a full queue in Node.js, C++ and Java, see the
+  entries below).
   In Rust, a close with a shorter timeout, or a `force_close()`, made during
   another close now ends both; it used to wait for the first one. When the
   server reads but does not answer the Close frame, `disconnect()` now waits
@@ -232,6 +232,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection stayed open with no `disconnect` event, and a `connect()` made
   after it did not settle. Calls still waiting 100 ms after `disconnect()` are
   not sent; a `measureLatency()` among them rejects
+  ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
+- **C++**: `disconnect_sync()` no longer waits for another thread's
+  `subscribe_sync()` or other `*_sync` call to finish. With the server no
+  longer reading and the outbound queue full, it returned only once the server
+  read again or closed the connection. It now closes the connection within 5
+  seconds, and the waiting call fails with `ConnectionError` (2001)
   ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
 - Rust (async `aio::WebSocketClient`): giving up on a `disconnect()` or
   `shutdown_with_timeout()` that waits for the server to answer its Close
