@@ -393,6 +393,41 @@ func TestUseAfterClose_RestClientConcurrentWithDestroy(t *testing.T) {
 	}
 }
 
+// A closed client is reported before an invalid option: retrying with valid
+// options would not help.
+func TestUseAfterClose_SetCredentialsWithInvalidOptions(t *testing.T) {
+	rest := newUnusedRestClient(t)
+	streaming, err := NewFugleWebSocketClient(WithApiKey("the-key"))
+	if err != nil {
+		t.Fatalf("NewFugleWebSocketClient: %v", err)
+	}
+	set := map[string]func(...Option) error{
+		"RestClient":      rest.SetCredentialsWith,
+		"StreamingClient": streaming.SetCredentialsWith,
+	}
+	invalid := map[string][]Option{
+		"no option":       nil,
+		"other option":    {WithApiKey("k"), WithBaseUrl("ws://elsewhere")},
+		"two credentials": {WithApiKey("k"), WithSdkToken("t")},
+	}
+	check := func(state string, ok func(error) bool, want string) {
+		for client, call := range set {
+			for name, opts := range invalid {
+				if err := call(opts...); !ok(err) {
+					t.Errorf("%s %s, %s: got %v, want %s", state, client, name, err, want)
+				}
+			}
+		}
+	}
+	check("open", func(err error) bool {
+		info, ok := ErrorInfoOf(err)
+		return ok && info.Code == 1004
+	}, "ConfigError 1004")
+	rest.Destroy()
+	_ = streaming.Close()
+	check("closed", isClientClosed, "ClientClosed 2010")
+}
+
 // Only "already released" became an error: other panics still surface.
 func TestUseAfterClose_OtherPanicsStillSurface(t *testing.T) {
 	client := newUnusedRestClient(t)

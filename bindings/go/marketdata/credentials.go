@@ -44,6 +44,9 @@ func credentialsFrom(opts []Option) (CredentialsRecord, error) {
 // Stock().Intraday(), ...) send it too. After Destroy() it returns
 // ClientClosed (code 2010).
 func (_self *RestClient) SetCredentialsWith(opts ...Option) error {
+	if _self.ffiObject.destroyed.Load() {
+		return releasedError()
+	}
 	record, err := credentialsFrom(opts)
 	if err != nil {
 		return err
@@ -76,6 +79,9 @@ func (sc *StreamingClient) SetCredentials(credentials CredentialsRecord) error {
 //
 //	err := client.SetCredentialsWith(marketdata.WithSdkToken(newToken))
 func (sc *StreamingClient) SetCredentialsWith(opts ...Option) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	record, err := credentialsFrom(opts)
 	if err != nil {
 		return err
