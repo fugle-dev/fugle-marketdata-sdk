@@ -236,6 +236,26 @@ fn assert_reconnect_reports_limit(events: &[ConnectionEvent], expected: &str) {
     assert_eq!(reported, 2, "{events:?}");
 }
 
+/// Connections that are not the test's own client do not use up the mock
+/// server's one connection (#479).
+#[tokio::test]
+async fn the_mock_server_ignores_other_clients() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let server = common::spawn(limit_close(Some(tx))).await;
+    let (base, _path) = server.url.rsplit_once('/').expect("a path");
+    let address = base.trim_start_matches("ws://");
+    let _silent = tokio::net::TcpStream::connect(address).await.expect("connect");
+    drop(tokio::net::TcpStream::connect(address).await.expect("connect"));
+    tokio_tungstenite::connect_async(format!("{base}/another")).await.expect_err("another path");
+
+    let client = marketdata_core::aio::WebSocketClient::with_reconnection_config(
+        config(&server.url),
+        ReconnectionConfig::disabled(),
+    );
+    assert_connection_limit(&client.connect().await, WITH_REASON);
+    assert_eq!(rx.recv().await, Some(true));
+}
+
 mod aio {
     use super::*;
     use marketdata_core::aio::WebSocketClient;
