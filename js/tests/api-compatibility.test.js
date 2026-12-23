@@ -2,9 +2,11 @@
  * API Compatibility Tests
  *
  * Verifies that the SDK structure matches the official @fugle/marketdata SDK.
- * These tests do NOT require network access or a valid API key - they only test
- * that the expected methods and properties exist with the correct types.
+ * These tests do NOT require network access or a valid API key: they test that
+ * the expected methods and properties exist with the correct types, and the
+ * REST calls go to a loopback server that answers every request with 401.
  */
+const http = require('http');
 const { RestClient, WebSocketClient } = require('../');
 
 /**
@@ -18,11 +20,37 @@ function isPromiseLike(value) {
 
 describe('API Compatibility', () => {
   describe('RestClient structure', () => {
+    let server;
+    let requests;
     let client;
 
-    beforeAll(() => {
-      client = new RestClient({ apiKey: 'test-api-key' });
+    beforeAll(async () => {
+      server = http.createServer((req, res) => {
+        requests.push(`${req.method} ${req.url}`);
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end('{"message":"Unauthorized","statusCode":401}');
+      });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      client = new RestClient({ apiKey: 'test-api-key', baseUrl: `http://127.0.0.1:${server.address().port}` });
     });
+
+    beforeEach(() => {
+      requests = [];
+    });
+
+    afterAll(async () => {
+      // The Rust client pools keep-alive connections; close them or jest hangs.
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    /** The call is Promise-like, sends one GET to `path` and rejects with the 401. */
+    async function expectRejectedRequest(result, path) {
+      expect(isPromiseLike(result)).toBe(true);
+      // Wait for rejection and suppress it
+      await expect(result).rejects.toThrow('Unauthorized');
+      expect(requests).toEqual([`GET /v1.0${path}`]);
+    }
 
     test('RestClient constructor accepts options object', () => {
       expect(() => new RestClient({ apiKey: 'any-key' })).not.toThrow();
@@ -38,9 +66,10 @@ describe('API Compatibility', () => {
 
     // 1.x: the product client's baseUrl carries the product segment (#307).
     test('stock.baseUrl and futopt.baseUrl match 1.x', () => {
-      expect(client.baseUrl).toBe('https://api.fugle.tw/marketdata/v1.0');
-      expect(client.stock.baseUrl).toBe('https://api.fugle.tw/marketdata/v1.0/stock');
-      expect(client.futopt.baseUrl).toBe('https://api.fugle.tw/marketdata/v1.0/futopt');
+      const standard = new RestClient({ apiKey: 'k' });
+      expect(standard.baseUrl).toBe('https://api.fugle.tw/marketdata/v1.0');
+      expect(standard.stock.baseUrl).toBe('https://api.fugle.tw/marketdata/v1.0/stock');
+      expect(standard.futopt.baseUrl).toBe('https://api.fugle.tw/marketdata/v1.0/futopt');
 
       const custom = new RestClient({ apiKey: 'k', baseUrl: 'https://h.example/p/' });
       expect(custom.stock.baseUrl).toBe('https://h.example/p/v1.0/stock');
@@ -79,34 +108,23 @@ describe('API Compatibility', () => {
       });
 
       test('quote returns a Promise-like object', async () => {
-        const result = intraday.quote('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        // Wait for rejection and suppress it
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(intraday.quote('2330'), '/stock/intraday/quote/2330');
       });
 
       test('ticker returns a Promise-like object', async () => {
-        const result = intraday.ticker('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(intraday.ticker('2330'), '/stock/intraday/ticker/2330');
       });
 
       test('candles returns a Promise-like object', async () => {
-        const result = intraday.candles('2330', '5');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(intraday.candles('2330', '5'), '/stock/intraday/candles/2330?timeframe=5');
       });
 
       test('trades returns a Promise-like object', async () => {
-        const result = intraday.trades('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(intraday.trades('2330'), '/stock/intraday/trades/2330');
       });
 
       test('volumes returns a Promise-like object', async () => {
-        const result = intraday.volumes('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(intraday.volumes('2330'), '/stock/intraday/volumes/2330');
       });
     });
 
@@ -146,9 +164,7 @@ describe('API Compatibility', () => {
       });
 
       test('products returns a Promise-like object', async () => {
-        const result = intraday.products('FUTURE');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(intraday.products('FUTURE'), '/futopt/intraday/products?type=FUTURE');
       });
     });
 
@@ -170,9 +186,7 @@ describe('API Compatibility', () => {
       });
 
       test('candles returns a Promise-like object', async () => {
-        const result = historical.candles('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(historical.candles('2330'), '/stock/historical/candles/2330');
       });
 
       test('stats method exists and is a function', () => {
@@ -180,9 +194,7 @@ describe('API Compatibility', () => {
       });
 
       test('stats returns a Promise-like object', async () => {
-        const result = historical.stats('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(historical.stats('2330'), '/stock/historical/stats/2330');
       });
     });
 
@@ -202,9 +214,7 @@ describe('API Compatibility', () => {
       });
 
       test('quotes returns a Promise-like object', async () => {
-        const result = snapshot.quotes('TSE');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(snapshot.quotes('TSE'), '/stock/snapshot/quotes/TSE');
       });
 
       test('movers method exists and is a function', () => {
@@ -212,9 +222,7 @@ describe('API Compatibility', () => {
       });
 
       test('movers returns a Promise-like object', async () => {
-        const result = snapshot.movers('TSE');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(snapshot.movers('TSE'), '/stock/snapshot/movers/TSE');
       });
 
       test('actives method exists and is a function', () => {
@@ -222,9 +230,7 @@ describe('API Compatibility', () => {
       });
 
       test('actives returns a Promise-like object', async () => {
-        const result = snapshot.actives('TSE');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(snapshot.actives('TSE'), '/stock/snapshot/actives/TSE');
       });
     });
 
@@ -244,9 +250,7 @@ describe('API Compatibility', () => {
       });
 
       test('sma returns a Promise-like object', async () => {
-        const result = technical.sma('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(technical.sma('2330'), '/stock/technical/sma/2330');
       });
 
       test('rsi method exists and is a function', () => {
@@ -254,9 +258,7 @@ describe('API Compatibility', () => {
       });
 
       test('rsi returns a Promise-like object', async () => {
-        const result = technical.rsi('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(technical.rsi('2330'), '/stock/technical/rsi/2330');
       });
 
       test('kdj method exists and is a function', () => {
@@ -264,9 +266,7 @@ describe('API Compatibility', () => {
       });
 
       test('kdj returns a Promise-like object', async () => {
-        const result = technical.kdj('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(technical.kdj('2330'), '/stock/technical/kdj/2330');
       });
 
       test('macd method exists and is a function', () => {
@@ -274,9 +274,7 @@ describe('API Compatibility', () => {
       });
 
       test('macd returns a Promise-like object', async () => {
-        const result = technical.macd('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(technical.macd('2330'), '/stock/technical/macd/2330');
       });
 
       test('bb method exists and is a function', () => {
@@ -284,9 +282,7 @@ describe('API Compatibility', () => {
       });
 
       test('bb returns a Promise-like object', async () => {
-        const result = technical.bb('2330');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(technical.bb('2330'), '/stock/technical/bb/2330');
       });
     });
 
@@ -306,9 +302,7 @@ describe('API Compatibility', () => {
       });
 
       test('capitalChanges returns a Promise-like object', async () => {
-        const result = corporateActions.capitalChanges();
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(corporateActions.capitalChanges(), '/stock/corporate-actions/capital-changes');
       });
 
       test('dividends method exists and is a function', () => {
@@ -316,9 +310,7 @@ describe('API Compatibility', () => {
       });
 
       test('dividends returns a Promise-like object', async () => {
-        const result = corporateActions.dividends();
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(corporateActions.dividends(), '/stock/corporate-actions/dividends');
       });
 
       test('listingApplicants method exists and is a function', () => {
@@ -326,9 +318,7 @@ describe('API Compatibility', () => {
       });
 
       test('listingApplicants returns a Promise-like object', async () => {
-        const result = corporateActions.listingApplicants();
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(corporateActions.listingApplicants(), '/stock/corporate-actions/listing-applicants');
       });
     });
 
@@ -348,9 +338,7 @@ describe('API Compatibility', () => {
       });
 
       test('candles returns a Promise-like object', async () => {
-        const result = historical.candles('TXFC4');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(historical.candles('TXFC4'), '/futopt/historical/candles/TXFC4');
       });
 
       test('daily method exists and is a function', () => {
@@ -358,9 +346,7 @@ describe('API Compatibility', () => {
       });
 
       test('daily returns a Promise-like object', async () => {
-        const result = historical.daily('TXFC4');
-        expect(isPromiseLike(result)).toBe(true);
-        await expect(result).rejects.toThrow();
+        await expectRejectedRequest(historical.daily('TXFC4'), '/futopt/historical/daily/TXFC4');
       });
     });
   });

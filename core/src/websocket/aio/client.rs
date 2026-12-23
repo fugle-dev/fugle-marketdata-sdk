@@ -2073,8 +2073,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_manual_reconnect_resets_attempts() {
+        // Nothing listens on port 1.
         let config =
-            ConnectionConfig::fugle_stock(AuthRequest::with_api_key("test-key"));
+            ConnectionConfig::new("ws://127.0.0.1:1/", AuthRequest::with_api_key("test-key"));
         let client = WebSocketClient::new(config);
 
         // Simulate failed reconnection attempts
@@ -2087,7 +2088,7 @@ mod tests {
 
         // Manual reconnect should reset
         // Note: This will fail without actual server, but should reset attempts
-        let _ = client.reconnect().await;
+        assert!(client.reconnect().await.is_err());
 
         // Attempts should be reset
         {
