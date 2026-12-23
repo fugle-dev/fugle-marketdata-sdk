@@ -196,6 +196,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after it did not settle. Calls still waiting 100 ms after `disconnect()` are
   not sent; a `measureLatency()` among them rejects
   ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
+- Rust (async `aio::WebSocketClient`): giving up on a `disconnect()` or
+  `shutdown_with_timeout()` that waits for the server to answer its Close
+  frame, for example with `tokio::time::timeout()`, closes the socket. It used
+  to stay open for as long as the client existed or until another close
+  ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
 
 ## [3.0.0] - Unreleased
 

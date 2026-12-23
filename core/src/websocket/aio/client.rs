@@ -1643,6 +1643,11 @@ struct StopTasksOnDrop<'a>(&'a WebSocketClient);
 
 impl Drop for StopTasksOnDrop<'_> {
     fn drop(&mut self) {
+        // The client keeps the write half, and with it the socket, however
+        // its tasks end. Nobody is writing: the Close frame was the last.
+        if let Ok(mut sink) = self.0.ws_sink.try_lock() {
+            *sink = None;
+        }
         for slot in [&self.0.dispatch_handle, &self.0.writer_handle] {
             // Locked otherwise only for an instant: by another close, which
             // stops the task itself, or to see whether it runs.
