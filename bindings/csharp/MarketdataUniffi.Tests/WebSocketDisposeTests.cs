@@ -168,6 +168,81 @@ public class WebSocketDisposeTests
         foreach (var reconnect in reconnects) await AssertNotConnectedAgain(server, reconnect, connections: 2);
     }
 
+    /// <summary>The same while other threads are inside calls on the client.</summary>
+    [TestMethod]
+    public async Task NoCallGoesThroughAfterDispose_WhileOtherThreadsUseTheClient()
+    {
+        using var server = new SocketServer();
+        WebSocketClient? current = null;
+        var stop = false;
+        for (var i = 0; i < 4; i++)
+        {
+            new Thread(() =>
+            {
+                while (!Volatile.Read(ref stop))
+                {
+                    try { _ = Volatile.Read(ref current)?.IsConnected; }
+                    catch (ObjectDisposedException) { }
+                }
+            })
+            { IsBackground = true }.Start();
+        }
+        try
+        {
+            for (var round = 0; round < 25; round++)
+            {
+                var calls = new ConcurrentQueue<(string Name, Task Call)>();
+                var listener = new Recorder
+                {
+                    Disconnected = () =>
+                    {
+                        var client = current!;
+                        calls.Enqueue(("connect", client.ConnectAsync()));
+                        calls.Enqueue(("disconnect", client.DisconnectAsync()));
+                        calls.Enqueue(("subscribe", client.SubscribeAsync("trades", "2330")));
+                        calls.Enqueue(("unsubscribe", client.UnsubscribeAsync("trades", "2330")));
+                        calls.Enqueue(("ping", client.PingAsync()));
+                    },
+                };
+                var client = await Connected(server, listener);
+                Volatile.Write(ref current, client);
+                client.Dispose();
+                Assert.IsTrue(listener.Ended.Wait(Limit));
+                Assert.AreEqual(5, calls.Count, string.Join(", ", listener.Events));
+                foreach (var (name, call) in calls)
+                {
+                    await Assert.ThrowsExceptionAsync<ObjectDisposedException>(() => call.WaitAsync(Limit), $"{name}, round {round}");
+                }
+            }
+            await Task.Delay(500);
+            Assert.AreEqual(25, server.Accepted, "connected again after Dispose");
+            Assert.IsTrue(server.WaitClientsGone(), "a connection is still open");
+        }
+        finally { Volatile.Write(ref stop, true); }
+    }
+
+    /// <summary>A call refused after Dispose does not change what the event says.</summary>
+    [DataTestMethod]
+    [DataRow(null, "Disconnect")]
+    [DataRow("bye", "bye")]
+    public async Task EventStyleCalls_AfterDispose_LeaveTheDisconnectMessage(string? disconnect, string expected)
+    {
+        // Slow to close, so the calls below come before the event.
+        using var server = new SocketServer { AnswerClose = false };
+        var client = FugleWebsocketClientFactory.Create(new WebSocketClientOptions { ApiKey = "the-key", BaseUrl = server.Url }).Stock;
+        var message = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.OnDisconnected = msg => message.TrySetResult(msg);
+        await client.Connect().WaitAsync(Limit);
+        if (disconnect != null) _ = client.Disconnect(disconnect);
+
+        client.Dispose();
+
+        await Assert.ThrowsExceptionAsync<ObjectDisposedException>(() => client.Connect());
+        if (disconnect == null) await Assert.ThrowsExceptionAsync<ObjectDisposedException>(() => client.Disconnect("late"));
+        Assert.IsFalse(message.Task.IsCompleted, "the event came first");
+        Assert.AreEqual(expected, await message.Task.WaitAsync(Limit));
+    }
+
     private static async void Report(Func<Task> connect, TaskCompletionSource<Exception?> outcome)
     {
         try { await connect(); outcome.SetResult(null); }

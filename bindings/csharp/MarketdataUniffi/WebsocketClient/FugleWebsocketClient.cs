@@ -109,8 +109,9 @@ namespace FugleMarketData.WebsocketClient
         public Task Connect()
         {
             // A message left by a Disconnect that produced no event must not
-            // label a later server-side close.
-            Interlocked.Exchange(ref _disconnectMessage, null);
+            // label a later server-side close. After Dispose, whose event may
+            // still come, the call is refused and changes nothing.
+            if (!_disposed) Interlocked.Exchange(ref _disconnectMessage, null);
             return Inner.ConnectAsync();
         }
 
@@ -123,7 +124,7 @@ namespace FugleMarketData.WebsocketClient
         /// </summary>
         public Task Disconnect(string msg = DefaultDisconnectMessage)
         {
-            Interlocked.Exchange(ref _disconnectMessage, msg ?? DefaultDisconnectMessage);
+            if (!_disposed) Interlocked.Exchange(ref _disconnectMessage, msg ?? DefaultDisconnectMessage);
             return Inner.DisconnectAsync();
         }
 

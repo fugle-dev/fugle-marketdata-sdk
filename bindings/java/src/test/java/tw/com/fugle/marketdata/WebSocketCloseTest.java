@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -17,6 +18,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** {@code close()} ends the connection, without waiting for it to end (#451). */
@@ -170,6 +172,63 @@ public class WebSocketCloseTest {
             Thread.sleep(500);
             assertEquals(1, server.accepted(), "connected again after close()");
             assertTrue(server.awaitClientsGone(5000), "the connection is still open");
+        }
+    }
+
+    /** The same while other threads are inside calls on the client. */
+    @Test
+    void noCallGoesThroughAfterCloseWhileOtherThreadsUseTheClient() throws Exception {
+        AtomicReference<FugleWebSocketClient> current = new AtomicReference<>();
+        AtomicBoolean stop = new AtomicBoolean();
+        try (LoopbackWsServer server = authAckingServer()) {
+            for (int i = 0; i < 4; i++) {
+                Thread poller = new Thread(() -> {
+                    while (!stop.get()) {
+                        FugleWebSocketClient client = current.get();
+                        try {
+                            if (client != null) client.isConnected();
+                        } catch (FugleException e) {
+                            // closed
+                        }
+                    }
+                });
+                poller.setDaemon(true);
+                poller.start();
+            }
+            for (int round = 0; round < 25; round++) {
+                List<String> wentThrough = new CopyOnWriteArrayList<>();
+                Recorder listener = new Recorder() {
+                    @Override
+                    public void onDisconnected(Boolean willReconnect) {
+                        FugleWebSocketClient client = current.get();
+                        Map<String, Runnable> calls = Map.of(
+                                "connect", client::connect,
+                                "disconnect", client::disconnect,
+                                "subscribe", () -> client.subscribe("trades", "2330"),
+                                "unsubscribe", () -> client.unsubscribe("trades", "2330"),
+                                "ping", () -> client.ping("state"));
+                        calls.forEach((name, call) -> {
+                            try {
+                                call.run();
+                                wentThrough.add(name);
+                            } catch (IllegalStateException e) {
+                                // closed
+                            }
+                        });
+                        super.onDisconnected(willReconnect);
+                    }
+                };
+                FugleWebSocketClient client = connected(server, listener);
+                current.set(client);
+                client.close();
+                assertTrue(listener.ended.await(5, TimeUnit.SECONDS));
+                assertEquals(List.of(), wentThrough, "went through after close(), round " + round);
+            }
+            Thread.sleep(500);
+            assertEquals(25, server.accepted(), "connected again after close()");
+            assertTrue(server.awaitClientsGone(5000), "a connection is still open");
+        } finally {
+            stop.set(true);
         }
     }
 
