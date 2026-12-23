@@ -235,6 +235,10 @@ pub(crate) struct OwnerShared {
     /// Test hook: a `connect()` authenticated, its supervisor not started.
     #[cfg(test)]
     pub before_supervisor: TestPause,
+    /// Test hook: a `subscribe()` or `unsubscribe()` that has read the state
+    /// and the sender, before it checks whether the client is closing.
+    #[cfg(test)]
+    pub sender_read: TestPause,
 }
 
 impl OwnerShared {
@@ -1596,6 +1600,7 @@ mod tests {
             leaving_connected: TestPause::default(),
             replay_hold: TestPause::default(),
             before_supervisor: TestPause::default(),
+            sender_read: TestPause::default(),
         }
     }
 

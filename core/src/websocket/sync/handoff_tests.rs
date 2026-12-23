@@ -2,7 +2,8 @@
 //! subscriptions over to its new connection (#409).
 
 use super::*;
-use crate::websocket::channels::StockSubscription;
+use crate::models::futopt::FutOptChannel;
+use crate::websocket::channels::{FutOptSubscription, StockSubscription};
 use crate::websocket::StreamItem;
 use crate::AuthRequest;
 use std::collections::HashMap;
@@ -388,34 +389,114 @@ fn reconnect_does_not_overwrite_a_close_recorded_meanwhile() {
     client.force_close().expect("force_close");
 }
 
-/// A frame that cannot be sent while `disconnect()` is under way is an
-/// error, reconnection enabled or not.
+/// The frame of a sender picked before `disconnect()`, whose connection has
+/// ended by the time it is used, is an error, reconnection enabled or not.
 #[test]
 fn a_send_failing_during_disconnect_is_an_error() {
     let server = Server::start();
     let client = connected(&server);
-    let (resume, held) = mpsc::channel();
-    *server.read_hold.lock().unwrap() = Some(held);
-    subscribe(&client, "2330");
-    server.wait_subscribed(0, "2330");
-
-    let disconnecting = {
-        let client = Arc::clone(&client);
-        thread::spawn(move || client.disconnect())
-    };
-    let deadline = Instant::now() + WAIT;
-    while client.shared.write_tx_slot.lock().unwrap().is_some() {
-        assert!(Instant::now() < deadline, "disconnect() has not started");
-        thread::sleep(Duration::from_millis(1));
-    }
-    // As picked before `disconnect()`, its receiver gone by now.
+    client.shared.closing.store(true, Ordering::SeqCst);
     let (dead, _) = mpsc::sync_channel(1);
-    *client.shared.write_tx_slot.lock().unwrap() = Some(dead);
-    let sent = client.subscribe(StockSubscription::new(Channel::Trades, "2317"));
-    resume.send(()).expect("resume");
-    disconnecting.join().expect("thread").expect("disconnect");
 
-    assert!(sent.is_err(), "{sent:?}");
+    let sent = client.send_recorded(Some(dead), "{}".to_string());
+
+    assert!(matches!(sent, Err(MarketDataError::ConnectionError { .. })), "{sent:?}");
+    client.force_close().expect("force_close");
+}
+
+type Call = fn(&WebSocketClient) -> Result<(), MarketDataError>;
+
+/// Every call that changes the stored subscriptions; `trades:2330` is stored.
+const CALLS: [(&str, Call); 4] = [
+    ("subscribe", |c| c.subscribe(StockSubscription::new(Channel::Trades, "2317"))),
+    ("batch", |c| c.subscribe(StockSubscription::new(Channel::Trades, ["2317", "2454"]))),
+    ("futopt", |c| c.subscribe_futopt(FutOptSubscription::new(FutOptChannel::Trades, "TXFA4"))),
+    ("unsubscribe", |c| c.unsubscribe(["trades:2330"])),
+];
+
+fn assert_refused(name: &str, client: &WebSocketClient, result: Result<(), MarketDataError>) {
+    assert!(matches!(result, Err(MarketDataError::ClientClosed)), "{name}: {result:?}");
+    assert_eq!(client.subscription_keys(), ["trades:2330"], "{name}");
+}
+
+/// A client closed while a call waits for its turn refuses it, instead of
+/// taking the client for one not connected yet (#502). The close itself does
+/// not wait for `handoff`. The last one is not the caller's, such as the
+/// server's: only the state tells.
+#[test]
+fn a_call_waiting_while_the_client_is_closed_is_refused() {
+    for (name, call) in CALLS {
+        let closes: [fn(&WebSocketClient); 3] = [
+            |c| c.disconnect().expect("disconnect"),
+            |c| c.force_close().expect("force_close"),
+            |c| c.shared.stream.client_closed(&c.shared.state, 1000, "bye".into()),
+        ];
+        for close in closes {
+            let server = Server::start();
+            let client = connected(&server);
+            subscribe(&client, "2330");
+
+            let handoff = client.shared.handoff.lock().unwrap();
+            let calling = {
+                let client = Arc::clone(&client);
+                thread::spawn(move || call(&client))
+            };
+            // Time to get past the first check and wait for `handoff`.
+            thread::sleep(Duration::from_millis(200));
+            close(&client);
+            drop(handoff);
+
+            let result = calling.join().expect("thread");
+            assert_refused(name, &client, result);
+        }
+    }
+}
+
+/// A close between reading the sender and the check after it: the check has
+/// to come last, or the sender, or its absence, is taken for a usable one.
+#[test]
+fn a_client_closed_after_the_sender_was_read_refuses_the_call() {
+    let server = Server::start();
+    for (name, call) in CALLS {
+        for connect in [false, true] {
+            let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+            let client = Arc::new(WebSocketClient::new(config));
+            subscribe(&client, "2330");
+            if connect {
+                client.connect().expect("connect");
+            }
+
+            let (reached, resume) = client.shared.sender_read.arm();
+            let calling = {
+                let client = Arc::clone(&client);
+                thread::spawn(move || call(&client))
+            };
+            reached.recv_timeout(WAIT).expect("read");
+            client.disconnect().expect("disconnect");
+            resume.send(()).expect("resume");
+
+            let result = calling.join().expect("thread");
+            assert_refused(name, &client, result);
+        }
+    }
+}
+
+/// `disconnect()` has begun and the state does not read `Closed` yet, with
+/// the connection up or being replaced.
+#[test]
+fn a_call_made_while_the_client_is_closing_is_refused() {
+    let server = Server::start();
+    for (name, call) in CALLS {
+        for state in [ConnectionState::Connected, ConnectionState::Reconnecting { attempt: 1 }] {
+            let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+            let client = WebSocketClient::new(config);
+            subscribe(&client, "2330");
+            *client.shared.state.write().unwrap() = state;
+            client.shared.closing.store(true, Ordering::SeqCst);
+
+            assert_refused(name, &client, call(&client));
+        }
+    }
 }
 
 /// Subscribing without pause across several reconnects: none fails, and each
