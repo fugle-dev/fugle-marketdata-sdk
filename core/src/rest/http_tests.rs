@@ -805,7 +805,10 @@ fn a_redirect_without_a_length_is_followed_at_once() {
         (&b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\n"[..], false),
         // What follows the header must not answer the next request.
         (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]", false),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: identity\r\n\r\n", false),
+        (b"HTTP/1.0 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: chunked\r\n\r\n", false),
         (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 3\r\n\r\nabc", true),
+        (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: gzip, Chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", true),
         (b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", true),
     ] {
         let shown = String::from_utf8_lossy(response);
@@ -846,6 +849,7 @@ fn an_unfollowed_redirect_without_a_length_has_an_empty_body() {
         (300, &b"HTTP/1.1 300 Choices\r\n\r\n"[..], ""),
         (302, b"HTTP/1.1 302 Found\r\n\r\n", ""),
         (304, b"HTTP/1.1 304 Not Modified\r\n\r\n", ""),
+        (302, b"HTTP/1.1 302 Found\r\nTransfer-Encoding: identity\r\n\r\n", ""),
         (302, b"HTTP/1.1 302 Found\r\nContent-Length: 3\r\n\r\nabc", "abc"),
     ] {
         let (base, _) = keep_alive_server(response);

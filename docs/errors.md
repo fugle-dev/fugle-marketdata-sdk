@@ -23,7 +23,7 @@ casing.
 | `source_kind` | string / enum | always | Category of the failure, see [`source_kind` values](#source_kind-values). |
 | `message` | string | always | Human-readable message. Meant for logs, not for branching — branch on `code` / `source_kind`. |
 | `status` | integer or null | HTTP errors | HTTP status of a REST response, or of a rejected WebSocket upgrade. |
-| `body` | string or null | REST HTTP errors | Response body exactly as the server sent it; null if it could not be read as text. |
+| `body` | string or null | REST HTTP errors | Response body exactly as the server sent it; null if it could not be read as text. For a redirect (3xx) the SDK did not follow, it may be an empty string although the server sent one. |
 | `request_id` | string or null | REST HTTP errors | Value of the `x-request-id` response header. The Fugle API does not send one today, so this is null until it does; use `headers` for tracing. |
 | `headers` | string map | REST HTTP errors (empty otherwise) | Response headers, names lowercased, except `set-cookie`; a repeated header is joined with `", "`. Useful ones include `retry-after` and `x-ratelimit-*`. |
 

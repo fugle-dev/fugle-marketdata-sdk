@@ -158,8 +158,8 @@ enum Failure {
     Refused(MarketDataError),
 }
 
-/// Whether this is a 3xx response that says nothing of a body: neither
-/// `Content-Length` nor `Transfer-Encoding`. ureq reads such a body until the
+/// Whether this is a 3xx response that does not say where a body would end:
+/// it has no `Content-Length` and is not chunked. ureq reads such a body until the
 /// server closes the connection, so with a server that keeps it open the
 /// request would wait out its timeout for a body that is not there (#464).
 ///
@@ -167,9 +167,17 @@ enum Failure {
 /// the response, so it looks the same as a missing one, and losing the text of
 /// such an error is better than waiting for nothing.
 fn redirect_without_body(response: &ureq::http::Response<ureq::Body>) -> bool {
+    let chunked = response.version() != ureq::http::Version::HTTP_10
+        && response
+            .headers()
+            .get_all(ureq::http::header::TRANSFER_ENCODING)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|coding| coding.trim().eq_ignore_ascii_case("chunked"));
     response.status().is_redirection()
         && !response.headers().contains_key(ureq::http::header::CONTENT_LENGTH)
-        && !response.headers().contains_key(ureq::http::header::TRANSFER_ENCODING)
+        && !chunked
 }
 
 /// Where `response` to a request for `current` redirects to, if the SDK
