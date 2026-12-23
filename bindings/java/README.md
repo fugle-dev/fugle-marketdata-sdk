@@ -417,6 +417,7 @@ there instead: counted in `messagesDroppedTotal()` and reported through
 // Connection management
 CompletableFuture<Void> connect()             // Connect to server
 CompletableFuture<Void> disconnect()          // Disconnect from server
+void close()                                  // Disconnect and release, without waiting for either (see below)
 boolean isConnected()                         // Check connection status
 boolean isClosed()                            // Check if client is closed
 String url()                                  // Resolved endpoint; throws code 1004 on an invalid baseUrl
@@ -472,6 +473,38 @@ public class StreamMessage {
 | `books` | Order book (5 levels) |
 | `aggregates` | Aggregated market data |
 | `indices` | Index values (stock only) |
+
+#### Closing a client
+
+`close()`, and so try-with-resources, disconnects. It returns at once: the
+connection closes in the background, within about 5 seconds if the server does
+not answer. To know it is closed, call `disconnect().join()` first.
+
+- `onDisconnected` still comes, once, possibly after `close()` has returned. Use
+  only what the callback is given there: the methods of a closed client throw,
+  which `onError` would get as code 3004.
+- A `connect()` in progress fails with code 2010, and an automatic reconnect
+  stops.
+- It may be called in a callback, on a UI thread, more than once, and after
+  `disconnect()`.
+- A client you drop without closing keeps its connection, and your listener goes
+  on receiving.
+- The generated `WebSocketClient.close()` only releases the object: use
+  `FugleWebSocketClient`.
+
+### Threads
+
+A `CompletableFuture` from the SDK holds no thread while it waits, and the SDK
+does not use `ForkJoinPool.commonPool()`. It completes on a daemon thread named
+`fugle-marketdata-async-*`, so what you chain with `thenApply()` and the like
+runs there (or on the calling thread, if the call has already completed).
+
+- A slow or blocked continuation holds up no other call. Each one running takes
+  a thread, though, with no limit on how many: pass your own executor to
+  `thenApplyAsync()` for long work.
+- These threads do not keep the JVM running.
+- `cancel()` only cancels the future you hold: the request or call itself goes
+  on. Only `disconnect()` is given up with it.
 
 ## Error Handling
 

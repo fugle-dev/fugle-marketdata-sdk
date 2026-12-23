@@ -69,7 +69,9 @@ namespace FugleMarketData
         void OnUnauthenticated(string? dataJson);
 
         /// <summary>
-        /// Called when the connection is closed, at most once per connection.
+        /// Called when the connection is closed, at most once per connection. After
+        /// <see cref="WebSocketClient.Dispose"/> it may come once that has returned:
+        /// do not use the client here then, it throws <see cref="ObjectDisposedException"/>.
         /// </summary>
         /// <param name="willReconnect">True when the client will try to reconnect
         /// (<see cref="OnReconnecting"/> follows); false when the connection's lifecycle has ended</param>
@@ -238,7 +240,12 @@ namespace FugleMarketData
     public sealed class WebSocketClient : IDisposable
     {
         private readonly uniffi.marketdata_uniffi.WebSocketClient _inner;
-        private bool _disposed;
+        private volatile bool _disposed;
+        /// <summary>
+        /// Held while a connect starts and while <see cref="Dispose"/> starts the
+        /// disconnect and releases the client, so no connect starts in between.
+        /// </summary>
+        private readonly object _lifecycle = new();
         private readonly ReconnectOptions? _reconnectOptions;
         private readonly HealthCheckOptions? _healthCheckOptions;
 
@@ -457,7 +464,12 @@ namespace FugleMarketData
         /// Connect to the WebSocket server.
         /// </summary>
         /// <returns>Task that completes when connection is established</returns>
-        public Task ConnectAsync() => _inner.Connect();
+        public Task ConnectAsync()
+        {
+            // Started, not awaited, under the lock.
+            lock (_lifecycle)
+                return Call(inner => inner.Connect());
+        }
 
         /// <summary>
         /// Replace the credential this client authenticates with from its next
@@ -472,7 +484,7 @@ namespace FugleMarketData
         /// <param name="sdkToken">Fugle SDK token</param>
         /// <exception cref="MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
         public void SetCredentials(string? apiKey = null, string? bearerToken = null, string? sdkToken = null) =>
-            _inner.SetCredentials(new uniffi.marketdata_uniffi.CredentialsRecord(
+            Inner.SetCredentials(new uniffi.marketdata_uniffi.CredentialsRecord(
                 ApiKey: apiKey,
                 BearerToken: bearerToken,
                 SdkToken: sdkToken
@@ -489,7 +501,7 @@ namespace FugleMarketData
         /// listener method, it completes without that wait: those events are delivered on
         /// the thread running the method, after it returns.
         /// </returns>
-        public Task DisconnectAsync() => _inner.Disconnect();
+        public Task DisconnectAsync() => Call(inner => inner.Disconnect());
 
         /// <summary>
         /// Map the wrapper's <see cref="SubscribeOptions"/> to the generated
@@ -530,7 +542,7 @@ namespace FugleMarketData
         {
             if (symbols == null)
                 throw new ArgumentNullException(nameof(symbols));
-            return _inner.Subscribe(channel, symbols.ToArray(), ToInnerOptions(options));
+            return Call(inner => inner.Subscribe(channel, symbols.ToArray(), ToInnerOptions(options)));
         }
 
         /// <summary>
@@ -554,7 +566,7 @@ namespace FugleMarketData
         {
             if (symbols == null)
                 throw new ArgumentNullException(nameof(symbols));
-            return _inner.Unsubscribe(channel, symbols.ToArray(), ToInnerOptions(options));
+            return Call(inner => inner.Unsubscribe(channel, symbols.ToArray(), ToInnerOptions(options)));
         }
 
         /// <summary>
@@ -567,19 +579,19 @@ namespace FugleMarketData
         {
             if (ids == null)
                 throw new ArgumentNullException(nameof(ids));
-            return _inner.UnsubscribeIds(ids.ToArray());
+            return Call(inner => inner.UnsubscribeIds(ids.ToArray()));
         }
 
         /// <summary>
         /// Whether the client is currently connected to the server.
         /// </summary>
-        public bool IsConnected => _inner.IsConnected();
+        public bool IsConnected => Inner.IsConnected();
 
         /// <summary>
         /// Whether the connection has ended: after <see cref="DisconnectAsync"/>, or after the
         /// server closed it with no reconnect to follow. False while reconnecting.
         /// </summary>
-        public bool IsClosed => _inner.IsClosed();
+        public bool IsClosed => Inner.IsClosed();
 
         /// <summary>
         /// The endpoint this client connects to, e.g.
@@ -588,7 +600,7 @@ namespace FugleMarketData
         /// version option, then the product path. Readable before connecting.
         /// </summary>
         /// <exception cref="MarketDataException">Code 1004 if the base URL or version is invalid, as connecting would report</exception>
-        public string Url => _inner.Url();
+        public string Url => Inner.Url();
 
         /// <summary>
         /// Messages dropped because the message queue was full
@@ -599,7 +611,7 @@ namespace FugleMarketData
         /// reconnect restarts it); after <see cref="DisconnectAsync"/> it still
         /// reads the last connection's count. 0 before the first connect.
         /// </summary>
-        public ulong MessagesDroppedTotal => _inner.MessagesDroppedTotal();
+        public ulong MessagesDroppedTotal => Inner.MessagesDroppedTotal();
 
         /// <summary>
         /// The last disconnect: who closed the connection
@@ -614,7 +626,7 @@ namespace FugleMarketData
         /// <see cref="ObjectDisposedException"/>: to read a disconnect you made, call
         /// <see cref="DisconnectAsync"/> and read it before disposing.
         /// </summary>
-        public DisconnectInfo? LastDisconnect => _inner.LastDisconnect();
+        public DisconnectInfo? LastDisconnect => Inner.LastDisconnect();
 
         /// <summary>
         /// Send a ping message to the server. Fire-and-forget: the task
@@ -624,7 +636,7 @@ namespace FugleMarketData
         /// </summary>
         /// <param name="state">Optional state string echoed back in the pong response</param>
         /// <returns>Task that completes when the ping is sent</returns>
-        public Task PingAsync(string? state = null) => _inner.Ping(state);
+        public Task PingAsync(string? state = null) => Call(inner => inner.Ping(state));
 
         /// <summary>
         /// Send a ping and await the matching pong, returning the round-trip
@@ -632,27 +644,54 @@ namespace FugleMarketData
         /// </summary>
         /// <param name="timeoutMs">Timeout in milliseconds (default: 5000)</param>
         /// <returns>Task that completes with the round-trip time in milliseconds</returns>
-        public Task<double> MeasureLatencyAsync(ulong? timeoutMs = null) => _inner.MeasureLatency(timeoutMs);
+        public Task<double> MeasureLatencyAsync(ulong? timeoutMs = null) => Call(inner => inner.MeasureLatency(timeoutMs));
 
         /// <summary>
         /// Query the server for current subscriptions.
         /// The response arrives via the OnMessage callback.
         /// </summary>
         /// <returns>Task that completes when the query is sent</returns>
-        public Task QuerySubscriptionsAsync() => _inner.QuerySubscriptions();
+        public Task QuerySubscriptionsAsync() => Call(inner => inner.QuerySubscriptions());
 
-        private void ThrowIfDisposed()
-        {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(WebSocketClient));
-        }
+        /// <summary>
+        /// The native client, for every member. Its own check is not enough: it
+        /// lets calls through after <see cref="Dispose"/> for as long as another
+        /// thread is inside one.
+        /// </summary>
+        private uniffi.marketdata_uniffi.WebSocketClient Inner =>
+            _disposed ? throw new ObjectDisposedException(nameof(WebSocketClient)) : _inner;
 
-        /// <inheritdoc/>
+        /// <summary>Make a call on <see cref="Inner"/>; the task carries its exception.</summary>
+        private async Task Call(Func<uniffi.marketdata_uniffi.WebSocketClient, Task> call) =>
+            await call(Inner).ConfigureAwait(false);
+
+        private async Task<T> Call<T>(Func<uniffi.marketdata_uniffi.WebSocketClient, Task<T>> call) =>
+            await call(Inner).ConfigureAwait(false);
+
+        /// <summary>
+        /// Disconnect and release the client. A <see cref="ConnectAsync"/> in progress
+        /// and an automatic reconnect are given up. It returns at once: the connection
+        /// closes in the background, within about 5 seconds if the server does not
+        /// answer. To know it is closed, await <see cref="DisconnectAsync"/> first.
+        /// <para>
+        /// The listener still gets the connection's
+        /// <see cref="IWebSocketListener.OnDisconnected"/>, possibly after this has
+        /// returned. Do not use the client there: every member then throws
+        /// <see cref="ObjectDisposedException"/>. Calling this again does nothing. A
+        /// client that is only garbage collected keeps its connection.
+        /// </para>
+        /// </summary>
         public void Dispose()
         {
-            if (_disposed) return;
-            _inner?.Dispose();
-            _disposed = true;
+            lock (_lifecycle)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                // Not awaited: it waits for the listener, which may be waiting for
+                // this thread. The call keeps the native client until it ends.
+                _ = _inner.Disconnect();
+                _inner.Dispose();
+            }
         }
     }
 }

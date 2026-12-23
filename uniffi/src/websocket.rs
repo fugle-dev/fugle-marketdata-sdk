@@ -1055,7 +1055,8 @@ impl WebSocketClient {
     /// A wait that ends with nothing left to wait for — the client closed
     /// without the reconnect giving up, or core has no reconnect under way
     /// (`ConnectionError`) — claims the gate and opens a new connection in
-    /// place of that one.
+    /// place of that one. Unless a `disconnect()` has run since this was
+    /// called: then it is 2010, as for a connect under way (#451).
     ///
     /// The `Ok` of an opened connection carries what holds its
     /// `on_authenticated` back, for the caller to drop once the listener may
@@ -1064,9 +1065,10 @@ impl WebSocketClient {
         use marketdata_core::MarketDataError as CoreError;
         // Read before the first await, as in `disconnect_impl`.
         let in_listener = self.in_listener_method();
+        let disconnects = lock_connection(&self.connection).disconnects;
         match admit(&self.connect_gate, || self.current_stored()).await {
             Ok(Admission::Open(claim)) => {
-                let result = self.open_connection(claim, in_listener).await;
+                let result = self.open_connection(claim, in_listener, disconnects).await;
                 (ConnectPath::Opened, result.map(Some))
             }
             Ok(Admission::Joined) => (ConnectPath::Joined, Ok(None)),
@@ -1108,11 +1110,13 @@ impl WebSocketClient {
 
     /// Open, authenticate and store a new connection, for a `connect()` that
     /// holds the connect gate with `claim`; `in_listener` is
-    /// [`in_listener_method`](Self::in_listener_method) as it was called.
+    /// [`in_listener_method`](Self::in_listener_method) and `disconnects`
+    /// [`ConnectionSlot::disconnects`] as it was called.
     async fn open_connection(
         &self,
         claim: ConnectClaim,
         in_listener: bool,
+        disconnects: u64,
     ) -> Result<Opened, MarketDataError> {
         let mut config = self.endpoint_config()?;
         // Apply TLS customization if provided (custom CA / accept_invalid_certs).
@@ -1186,12 +1190,28 @@ impl WebSocketClient {
             released,
             kept.clone(),
         );
-        // A `disconnect()` from here on is for this connection.
-        lock_connection(&self.connection).handshaking = Some(Handshake {
-            ws: Arc::downgrade(&core_ws),
-            reader: reader.clone(),
-            claim,
-        });
+        #[cfg(test)]
+        run_before_handshake();
+        // A `disconnect()` from here on is for this connection. One since the
+        // `connect()` was called, as while it waited on a reconnect, found
+        // nothing of it to abort (#451).
+        let disconnected = {
+            let mut slot = lock_connection(&self.connection);
+            let disconnected = slot.disconnects != disconnects;
+            if !disconnected {
+                slot.handshaking = Some(Handshake {
+                    ws: Arc::downgrade(&core_ws),
+                    reader: reader.clone(),
+                    claim,
+                });
+            }
+            disconnected
+        };
+        if disconnected {
+            // Closed as an aborted one is, so `is_closed()` stays true.
+            let _ = core_ws.disconnect().await;
+            return Err(marketdata_core::MarketDataError::ConnectionAborted.into());
+        }
         let _abandoned = AbandonHandshake {
             connection: &self.connection,
             ws: Arc::downgrade(&core_ws),
@@ -1440,6 +1460,7 @@ impl WebSocketClient {
     /// is not taken for one it has to wait on (#278).
     fn begin_disconnect(&self) -> Disconnect {
         let mut slot = lock_connection(&self.connection);
+        slot.disconnects += 1;
         let taken = slot.current.take();
         // Of a `connect()` still running: it gives up its connection instead
         // of storing it (#121). It may run beside a stored connection the
@@ -1890,6 +1911,10 @@ struct ConnectionSlot {
     /// takes it out, and that `connect()` then closes its connection instead
     /// of storing it (#121).
     handshaking: Option<Handshake>,
+    /// How many `disconnect()`s there have been. A `connect()` that has no
+    /// entry in `handshaking` yet, as while it waits on a reconnect, sees
+    /// from it that there was one (#451).
+    disconnects: u64,
     /// Readers of what was last given up, which is closed or closing, so
     /// waiting for them always ends. A connection still in use never lands
     /// here.
@@ -2161,6 +2186,21 @@ thread_local! {
 #[cfg(test)]
 fn run_after_nothing_to_close() {
     if let Some(hook) = AFTER_NOTHING_TO_CLOSE.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Run once by a `connect()` polled on this thread, right before a
+    /// `disconnect()` can find its connection.
+    static BEFORE_HANDSHAKE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+fn run_before_handshake() {
+    if let Some(hook) = BEFORE_HANDSHAKE.with(|hook| hook.borrow_mut().take()) {
         hook();
     }
 }
@@ -3903,6 +3943,74 @@ mod tests {
         let first = connecting.recv_timeout(ABORT_LIMIT).expect("connect_sync() returned");
         assert_client_closed(first.expect_err("the first connect_sync() was aborted"));
         client.measure_latency_sync(Some(2000)).expect("the new connection is working");
+        client.disconnect_sync();
+    }
+
+    /// #451: a `connect()` waiting on the reconnect, which came up and was
+    /// closed by the server before a `disconnect()`. The wait ends with
+    /// nothing left to wait for, and must not open a new connection.
+    #[tokio::test]
+    async fn disconnect_ends_a_connect_whose_reconnect_the_server_closed() {
+        let server = MockWsServer::start_with_capacity(3).await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), reconnect_every(0, 1000));
+        client.connect_impl().await.expect("connect");
+        server.drop_transport_for(0).await;
+        listener.wait_for("disconnected(true)").await;
+
+        // Its first poll starts the wait; the next one is after the disconnect.
+        let mut joining = Box::pin(client.connect_impl());
+        let polled = poll_once(&mut joining).await;
+        assert!(polled.is_none(), "did not wait: {polled:?}");
+        wait_connected(&client, true).await;
+        server.close_for(1, 1000, "bye").await;
+        wait_closed(&client, true).await;
+        let disconnect = client.begin_disconnect();
+
+        assert_client_closed(joining.await.expect_err("the client was disconnected"));
+        client.finish_disconnect(disconnect, false).await;
+        assert!(!client.is_connected(), "connected after disconnect()");
+        assert!(client.is_closed());
+        assert_eq!(listener.connected_count.load(Ordering::SeqCst), 2);
+
+        client.connect_impl().await.expect("connect after disconnect()");
+        client.disconnect_impl().await;
+    }
+
+    /// Poll `future` once.
+    async fn poll_once<F: std::future::Future + Unpin>(future: &mut F) -> Option<F::Output> {
+        std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(match std::pin::Pin::new(&mut *future).poll(cx) {
+                std::task::Poll::Ready(output) => Some(output),
+                std::task::Poll::Pending => None,
+            })
+        })
+        .await
+    }
+
+    /// The same for `connect_sync()`, disconnected as it is about to open its
+    /// connection.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn disconnect_as_connect_sync_opens_its_connection_ends_it() {
+        let server_rt = tokio::runtime::Runtime::new().unwrap();
+        let server = server_rt.block_on(MockWsServer::start_with_capacity(2));
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), None);
+        let hook = Arc::clone(&client);
+        BEFORE_HANDSHAKE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                // Nothing to wait for yet.
+                drop(hook.begin_disconnect());
+            }));
+        });
+
+        assert_client_closed(client.connect_sync().expect_err("the client was disconnected"));
+        assert!(!client.is_connected(), "connected after the disconnect");
+        assert!(client.is_closed());
+        assert_eq!(listener.connected_count.load(Ordering::SeqCst), 0);
+
+        client.connect_sync().expect("connect_sync after the disconnect");
         client.disconnect_sync();
     }
 

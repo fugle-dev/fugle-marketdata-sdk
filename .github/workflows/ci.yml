@@ -119,6 +119,8 @@ jobs:
       - run: python3 scripts/test_patch_go_bindings.py
       # The script `make gen-csharp` runs on uniffi-bindgen-cs's output (#435).
       - run: python3 scripts/test_patch_csharp_bindings.py
+      # The script `make gen-java` runs on uniffi-bindgen-java's output (#468).
+      - run: python3 scripts/test_patch_java_bindings.py
       # The script run on uniffi-bindgen-cpp's output (#442).
       - run: python3 scripts/test_patch_cpp_bindings.py
       # A generator that writes nothing must not pass for one that did (#442).

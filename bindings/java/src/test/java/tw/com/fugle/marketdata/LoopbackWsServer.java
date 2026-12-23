@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -25,7 +26,8 @@ import java.util.regex.Pattern;
  * result is sent back as text frames in order; pings are answered and a
  * Close is echoed. {@link #dropConnections()} cuts the open connections
  * without a Close frame; {@link #closeConnections(int, String)} closes them
- * with one.
+ * with one. {@link #awaitClientsGone} tells whether the clients closed their
+ * sockets.
  */
 final class LoopbackWsServer implements AutoCloseable {
     private final ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
@@ -33,6 +35,9 @@ final class LoopbackWsServer implements AutoCloseable {
     /** Connections {@link #closeConnections} sent a Close on: their client's Close is not answered. */
     private final Set<Socket> serverClosed = ConcurrentHashMap.newKeySet();
     private final Function<String, List<String>> replies;
+    private final AtomicInteger accepted = new AtomicInteger();
+    private final AtomicInteger gone = new AtomicInteger();
+    private volatile boolean answerClose = true;
 
     LoopbackWsServer(Function<String, List<String>> replies) throws IOException {
         this.replies = replies;
@@ -45,11 +50,34 @@ final class LoopbackWsServer implements AutoCloseable {
         return "ws://127.0.0.1:" + socket.getLocalPort();
     }
 
+    /** Leave the clients' Close frames unanswered. */
+    void ignoreClose() {
+        answerClose = false;
+    }
+
+    /** Connections accepted so far. */
+    int accepted() {
+        return accepted.get();
+    }
+
+    /** Whether every accepted connection's socket is closed by its client, or cut, within {@code ms}. */
+    boolean awaitClientsGone(long ms) throws InterruptedException {
+        long deadline = System.nanoTime() + ms * 1_000_000;
+        while (gone.get() < accepted.get()) {
+            if (System.nanoTime() > deadline) {
+                return false;
+            }
+            Thread.sleep(2);
+        }
+        return true;
+    }
+
     private void acceptLoop() {
         while (!socket.isClosed()) {
             try {
                 Socket client = socket.accept();
                 clients.add(client);
+                accepted.incrementAndGet();
                 Thread t = new Thread(() -> serve(client), "loopback-ws-server-conn");
                 t.setDaemon(true);
                 t.start();
@@ -84,8 +112,11 @@ final class LoopbackWsServer implements AutoCloseable {
                 }
                 int opcode = b0 & 0x0f;
                 if (opcode == 0x8) {
-                    if (!serverClosed.contains(client)) {
+                    if (answerClose && !serverClosed.contains(client)) {
                         writeFrame(out, 0x8, payload);
+                    }
+                    while (in.read() >= 0) {
+                        // until the client closes its socket
                     }
                     return;
                 }
@@ -102,6 +133,8 @@ final class LoopbackWsServer implements AutoCloseable {
             }
         } catch (Exception e) {
             // connection gone
+        } finally {
+            gone.incrementAndGet();
         }
     }
 

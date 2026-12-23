@@ -45,12 +45,18 @@ jobs:
       - name: Build UniFFI library
         run: cargo build -p marketdata-uniffi --release
 
+      # For scripts/patch-java-bindings.py, which `make gen-java` runs too (#468).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Generate Java bindings
         shell: bash
         run: |
           uniffi-bindgen-java generate --library target/release/${{ matrix.lib-name }} \
             --out-dir bindings/java/src/main/java \
             --crate marketdata_uniffi --config uniffi/uniffi.toml
+          python scripts/patch-java-bindings.py bindings/java/src/main/java/tw/com/fugle/marketdata/generated
 
       - name: Build Java bindings
         shell: bash
@@ -83,11 +89,17 @@ jobs:
       - name: Install uniffi-bindgen-java
         run: cargo install uniffi-bindgen-java --git https://github.com/IronCoreLabs/uniffi-bindgen-java --tag 0.2.1 --locked
 
+      # For scripts/patch-java-bindings.py, which `make gen-java` runs too (#468).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Generate Java bindings
         run: |
           uniffi-bindgen-java generate --library target/release/libmarketdata_uniffi.so \
             --out-dir generated/java/ \
             --crate marketdata_uniffi --config uniffi/uniffi.toml
+          python scripts/patch-java-bindings.py generated/java/tw/com/fugle/marketdata/generated
 
       - name: Verify generated files exist
         run: |

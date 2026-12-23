@@ -50,6 +50,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `TlsConfigRecord` | New options `TlsRootCertPem` and `TlsAcceptInvalidCerts` on `RestClientOptions` and `WebSocketClientOptions` |
   | `UniffiException`, `PanicException` and the generator's other exceptions | Not public; `MarketDataException` now derives from `System.Exception` |
 
+- **C#, Java**: `WebSocketClient.Dispose()` and `FugleWebSocketClient.close()`,
+  and so `using` and try-with-resources, now disconnect. The connection used to
+  stay open, and the listener went on receiving with nothing left to close it.
+  This covers C#'s factory and event-style clients too. Both return at once, and
+  the listener gets one more `OnDisconnected`, possibly after that; do not use
+  the client there, as it throws. To keep receiving, keep the client; a client
+  only garbage collected still keeps its connection
+  ([C#](bindings/csharp/README.md#disposing-a-websocket-client),
+  [Java](bindings/java/README.md#closing-a-client),
+  [upgrade steps](MIGRATION.md#c-and-java-from-300-rc20-or-earlier-dispose-and-close-disconnect))
+  ([#451](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/451)).
 - **All languages: a rejected server certificate is error code 2013
   (`TLS_CERTIFICATE`) instead of 2001 (REST) or 3002 (WebSocket)**, and its
   `source_kind` is `auth` instead of `network`. That is a certificate that is
@@ -201,9 +212,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other call still waiting for room in the outbound queue fails with
   `ConnectionError` (2001). Node.js and C++ `disconnect_sync()` have the fix
   too, except that `disconnect_sync()` still waits for such a call while the
-  queue is full (for Node.js, see the next entry). Java's does so when such
-  calls occupy every thread of `ForkJoinPool.commonPool()`, about one per CPU
-  core.
+  queue is full (for Node.js and Java, see the entries below).
   In Rust, a close with a shorter timeout, or a `force_close()`, made during
   another close now ends both; it used to wait for the first one. When the
   server reads but does not answer the Close frame, `disconnect()` now waits
@@ -222,6 +231,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frame, for example with `tokio::time::timeout()`, closes the socket. It used
   to stay open for as long as the client existed or until another close
   ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
+- C#, C++, Go, Java: a `disconnect()` now also ends a `connect()` that was
+  waiting on an automatic reconnect when the server closed the reconnected
+  connection at that moment: it fails with code 2010. It could open a new
+  connection after the `disconnect()`, which then stayed open
+  ([#451](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/451)).
+- Java: an async call no longer occupies a thread of
+  `ForkJoinPool.commonPool()`, and a CPU core, until it completes. With as
+  many calls waiting as that pool has threads (about one per CPU core), later
+  ones did not start, `disconnect()` included, and neither did your own tasks
+  on that pool. Cancelling `disconnect()`, or a call on a generated client,
+  as it completes no longer crashes the JVM.
+  What you chain with `thenApply()` and the like now runs on an SDK thread
+  (`fugle-marketdata-async-*`, a daemon thread) instead of the common pool;
+  a slow one holds up no other call
+  ([threads](bindings/java/README.md#threads))
+  ([#468](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/468)).
 
 ## [3.0.0] - Unreleased
 

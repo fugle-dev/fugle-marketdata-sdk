@@ -89,6 +89,12 @@ public class FugleWebSocketClient implements AutoCloseable {
     private final InternalListener pullListener;
     /** The wrapped callback-mode listener, or null in pull mode. */
     private final SafeListener callbackListener;
+    /**
+     * Held while a connect starts and while {@link #close()} starts the
+     * disconnect and releases the client, so no connect starts in between.
+     */
+    private final Object lifecycle = new Object();
+    private volatile boolean closed;
 
     private FugleWebSocketClient(WebSocketClient webSocketClient,
                                   BlockingQueue<StreamMessage> messageQueue,
@@ -110,11 +116,16 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @throws AuthException if authentication fails
      */
     public CompletableFuture<Void> connect() {
-        if (pullListener != null) {
-            pullListener.resume();
+        CompletableFuture<Void> connected;
+        // Started, not waited for, under the lock.
+        synchronized (lifecycle) {
+            WebSocketClient open = open();
+            if (pullListener != null) {
+                pullListener.resume();
+            }
+            connected = open.connect();
         }
-        return webSocketClient.connect()
-                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        return connected.exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
     /**
@@ -137,7 +148,7 @@ public class FugleWebSocketClient implements AutoCloseable {
     public void setCredentials(Credentials credentials) {
         java.util.Objects.requireNonNull(credentials, "credentials");
         try {
-            webSocketClient.setCredentials(credentials.toRecord());
+            open().setCredentials(credentials.toRecord());
         } catch (Exception e) {
             throw FugleException.unwrap(e);
         }
@@ -149,12 +160,9 @@ public class FugleWebSocketClient implements AutoCloseable {
      * <p>The future completes once the listener has handled the connection's
      * remaining events, {@code onDisconnected} included. There is no timeout on
      * that wait: a listener method that blocks keeps it waiting for as long as
-     * it does. Called from a
-     * listener method, it completes at once instead: those events are
-     * delivered on the thread running that method, after it returns. The
-     * generated {@code WebSocketClient.disconnect()} has no such check: its
-     * future completes on another thread, so blocking on it from a listener
-     * method never returns.
+     * it does. Called from a listener method, it completes at once instead:
+     * those events are delivered on the thread running that method, after it
+     * returns.
      *
      * @return CompletableFuture that completes when disconnected
      */
@@ -162,9 +170,9 @@ public class FugleWebSocketClient implements AutoCloseable {
         if (pullListener != null) {
             pullListener.stop();
         }
-        CompletableFuture<Void> disconnected = webSocketClient.disconnect();
-        // Waiting there would never end (#126): the SDK's own wait skips a
-        // caller on the listener thread, but this future polls elsewhere.
+        CompletableFuture<Void> disconnected = open().disconnect();
+        // From a listener method the SDK does not wait for the listener (#126),
+        // but still for the connection to close, up to 5 seconds. Skip that too.
         if (callbackListener != null && callbackListener.isRunningOnCurrentThread()) {
             return CompletableFuture.completedFuture(null);
         }
@@ -176,7 +184,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      */
     public boolean isConnected() {
         try {
-            return webSocketClient.isConnected();
+            return open().isConnected();
         } catch (Exception e) {
             throw FugleException.unwrap(e);
         }
@@ -188,7 +196,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      */
     public boolean isClosed() {
         try {
-            return webSocketClient.isClosed();
+            return open().isClosed();
         } catch (Exception e) {
             throw FugleException.unwrap(e);
         }
@@ -205,7 +213,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      */
     public String url() {
         try {
-            return webSocketClient.url();
+            return open().url();
         } catch (Exception e) {
             throw FugleException.unwrap(e);
         }
@@ -223,7 +231,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      */
     public long messagesDroppedTotal() {
         try {
-            return webSocketClient.messagesDroppedTotal();
+            return open().messagesDroppedTotal();
         } catch (Exception e) {
             throw FugleException.unwrap(e);
         }
@@ -244,7 +252,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      */
     public DisconnectInfo lastDisconnect() {
         try {
-            return webSocketClient.lastDisconnect();
+            return open().lastDisconnect();
         } catch (Exception e) {
             throw FugleException.unwrap(e);
         }
@@ -260,7 +268,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @return CompletableFuture that completes when the ping is sent
      */
     public CompletableFuture<Void> ping(String state) {
-        return webSocketClient.ping(state)
+        return open().ping(state)
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -272,7 +280,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @return CompletableFuture that completes with the round-trip time in milliseconds
      */
     public CompletableFuture<Double> measureLatency(Long timeoutMs) {
-        return webSocketClient.measureLatency(timeoutMs)
+        return open().measureLatency(timeoutMs)
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -292,7 +300,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @return CompletableFuture that completes when the query is sent
      */
     public CompletableFuture<Void> querySubscriptions() {
-        return webSocketClient.querySubscriptions()
+        return open().querySubscriptions()
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -327,7 +335,7 @@ public class FugleWebSocketClient implements AutoCloseable {
 
     private CompletableFuture<Void> subscribeSession(String channel, String symbol, Boolean afterHours) {
         SubscribeOptions opts = afterHours == null ? null : new SubscribeOptions(afterHours, null);
-        return webSocketClient.subscribe(channel, Collections.singletonList(symbol), opts)
+        return open().subscribe(channel, Collections.singletonList(symbol), opts)
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -360,7 +368,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @throws ApiException if subscription fails
      */
     public CompletableFuture<Void> subscribe(String channel, List<String> symbols, SubscribeOptions opts) {
-        return webSocketClient.subscribe(channel, symbols, opts)
+        return open().subscribe(channel, symbols, opts)
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -393,7 +401,7 @@ public class FugleWebSocketClient implements AutoCloseable {
 
     private CompletableFuture<Void> unsubscribeSession(String channel, String symbol, Boolean afterHours) {
         SubscribeOptions opts = afterHours == null ? null : new SubscribeOptions(afterHours, null);
-        return webSocketClient.unsubscribe(channel, Collections.singletonList(symbol), opts)
+        return open().unsubscribe(channel, Collections.singletonList(symbol), opts)
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -420,7 +428,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @return CompletableFuture that completes when unsubscribed
      */
     public CompletableFuture<Void> unsubscribe(String channel, List<String> symbols, SubscribeOptions opts) {
-        return webSocketClient.unsubscribe(channel, symbols, opts)
+        return open().unsubscribe(channel, symbols, opts)
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -434,7 +442,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @return CompletableFuture that completes when the unsubscribe is sent
      */
     public CompletableFuture<Void> unsubscribe(List<String> ids) {
-        return webSocketClient.unsubscribeIds(ids)
+        return open().unsubscribeIds(ids)
                 .exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
@@ -526,12 +534,44 @@ public class FugleWebSocketClient implements AutoCloseable {
         return errorQueue.poll();
     }
 
+    /**
+     * The generated client, for every method. Its own check is not enough: it
+     * lets calls through after {@link #close()} for as long as another thread
+     * is inside one.
+     */
+    private WebSocketClient open() {
+        if (closed) {
+            throw new IllegalStateException("FugleWebSocketClient is closed");
+        }
+        return webSocketClient;
+    }
+
+    /**
+     * Disconnect and release the client. A {@link #connect()} in progress and
+     * an automatic reconnect are given up. It returns at once: the connection
+     * closes in the background, within about 5 seconds if the server does not
+     * answer. To know it is closed, call {@code disconnect().join()} first.
+     *
+     * <p>The listener still gets the connection's {@code onDisconnected},
+     * possibly after this has returned. Do not use the client there: its
+     * methods then throw. Calling this again does nothing. A client that is
+     * only garbage collected keeps its connection.
+     */
     @Override
     public void close() {
-        if (pullListener != null) {
-            pullListener.stop();
+        synchronized (lifecycle) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (pullListener != null) {
+                pullListener.stop();
+            }
+            // Not waited for: it waits for the listener, which may be waiting
+            // for this thread. The call keeps the native client until it ends.
+            webSocketClient.disconnect();
+            webSocketClient.close();
         }
-        webSocketClient.close();
     }
 
     /**

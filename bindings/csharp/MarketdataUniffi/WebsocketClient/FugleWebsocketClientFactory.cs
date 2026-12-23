@@ -6,7 +6,7 @@ namespace FugleMarketData.WebsocketClient
     /// <summary>
     /// Holds one lazily built <see cref="FugleWebsocketStockClient"/> and
     /// one <see cref="FugleWebsocketFutOptClient"/> over the same
-    /// credentials. Dispose it to dispose the clients it built.
+    /// credentials. Dispose it to disconnect and dispose the clients it built.
     /// </summary>
     /// <example>
     /// <code>
@@ -185,7 +185,7 @@ namespace FugleMarketData.WebsocketClient
             return o;
         }
 
-        /// <summary>Dispose the clients built so far.</summary>
+        /// <summary>Disconnect and dispose the clients built so far; see <see cref="FugleWebsocketClient.Dispose"/>.</summary>
         public void Dispose()
         {
             // Under the lock, so a SetCredentials never reaches a disposed client.
@@ -193,8 +193,10 @@ namespace FugleMarketData.WebsocketClient
             {
                 if (_disposed) return;
                 _disposed = true;
-                if (_stock.IsValueCreated) _stock.Value.Dispose();
-                if (_futOpt.IsValueCreated) _futOpt.Value.Dispose();
+                // Not the Lazys' IsValueCreated: it turns true only after a
+                // client being built has let go of the lock.
+                _builtStock?.Dispose();
+                _builtFutOpt?.Dispose();
             }
         }
     }
