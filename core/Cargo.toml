@@ -67,7 +67,9 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"], 
 futures-util = { workspace = true, optional = true }
 
 # Core-only dependencies (always)
-ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "gzip"] }
+# `~`, not `^`: a minor release may change behaviour the SDK relies on (signals,
+# `CONNECT` and TLS deadlines need 3.6).
+ureq = { version = "~3.6", default-features = false, features = ["rustls-no-provider", "gzip"] }
 # Uses aws-lc-rs: the ring provider is deprecated since rustls 0.23.48 and has no
 # post-quantum key exchange (X25519MLKEM768). default-features is off and the
 # provider is named explicitly so feature unification cannot pull in a second backend.
@@ -107,6 +109,10 @@ futures-util.workspace = true
 # `metrics-util::debugging::DebuggingRecorder` powers the metrics smoke test
 # in `core/tests/metrics_smoke.rs`. Pinned to match the `metrics` major.
 metrics-util = "0.19"
+
+# Signals sent to a thread waiting on a REST request.
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

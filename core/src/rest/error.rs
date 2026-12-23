@@ -74,16 +74,13 @@ pub(crate) fn body_error(url: &str, error: ureq::Error) -> MarketDataError {
 /// part of the header had arrived, so the check is on the failure alone.
 /// `ConnectionAborted` is how Windows reports the same close.
 ///
-/// `InvalidInput` is on the list for macOS. ureq sets the socket's write
-/// timeout before writing the request and its read timeout before reading
-/// the response (`maybe_update_timeout` in ureq's
-/// `unversioned/transport/tcp.rs`), and macOS answers that `setsockopt`
-/// with `EINVAL` when the peer has already reset the socket. Depending on
-/// which call fails, the request may or may not have been written. Either
-/// way resending is safe: GET is idempotent and it is resent only once —
-/// do not rely on the request being unsent. The kind is broad, but in a
-/// loopback stress run it only appeared on reused connections, never when
-/// the server closed each connection itself.
+/// `InvalidInput` is on the list for macOS, which answers a call on a socket
+/// that the peer has already reset with `EINVAL`. ureq passed that on from
+/// setting the socket's timeouts until 3.5.1; it now goes on to the write or
+/// read, which reports one of the other kinds. The kind stays here in case
+/// another call returns it. The request may or may not have been written.
+/// Either way resending is safe: GET is idempotent and it is resent only
+/// once — do not rely on the request being unsent.
 ///
 /// `ConnectionFailed` and `ConnectionRefused` mean no connection was made at
 /// all; sending again would not help, so they are excluded.

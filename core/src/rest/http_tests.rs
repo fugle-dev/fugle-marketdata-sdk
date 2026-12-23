@@ -1035,3 +1035,147 @@ fn https_through_the_proxy_resumes_the_tls_session() {
     assert_eq!(proxy.lines().len(), 3);
     assert_eq!(kinds[1..], [Some(rustls::HandshakeKind::Resumed); 2], "{kinds:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Signals (#464).
+
+#[cfg(unix)]
+mod signals {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Pause {
+        BeforeHeader,
+        InBody,
+        Forever,
+    }
+
+    trait Stream: Read + Write {}
+    impl<T: Read + Write> Stream for T {}
+
+    /// A server that pauses at one point of its response, and how many
+    /// requests it was sent.
+    fn pausing_server(
+        tls: Option<Arc<rustls::ServerConfig>>,
+        response: Vec<u8>,
+        pause: Pause,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let scheme = if tls.is_some() { "https" } else { "http" };
+        let base = format!("{scheme}://{}/marketdata", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&requests);
+        let body = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        thread::spawn(move || {
+            for tcp in listener.incoming().flatten() {
+                let (tls, response, count) = (tls.clone(), response.clone(), Arc::clone(&count));
+                thread::spawn(move || {
+                    let mut stream: Box<dyn Stream> = match tls {
+                        Some(config) => {
+                            let conn = rustls::ServerConnection::new(config).unwrap();
+                            Box::new(rustls::StreamOwned::new(conn, tcp))
+                        }
+                        None => Box::new(tcp),
+                    };
+                    if !matches!(stream.read(&mut [0; 4096]), Ok(n) if n > 0) {
+                        return;
+                    }
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let sent = match pause {
+                        Pause::BeforeHeader => 0,
+                        Pause::InBody => body + 5,
+                        Pause::Forever => {
+                            thread::sleep(Duration::from_secs(5));
+                            return;
+                        }
+                    };
+                    let _ = stream.write_all(&response[..sent]).and_then(|()| stream.flush());
+                    thread::sleep(Duration::from_millis(600));
+                    let _ = stream.write_all(&response[sent..]).and_then(|()| stream.flush());
+                });
+            }
+        });
+        (base, requests)
+    }
+
+    /// Make a request on a thread that a handled signal interrupts every
+    /// 50 ms, once it has had 200 ms to send the request.
+    fn interrupted(c: RestClient) -> Result<serde_json::Value, MarketDataError> {
+        extern "C" fn ignore(_: libc::c_int) {}
+        // SAFETY: the handler does nothing, and nothing else here uses SIGUSR1.
+        // No SA_RESTART, so that macOS interrupts the read as Linux does.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = ignore as *const () as usize;
+            assert_eq!(libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut()), 0);
+        }
+        let (send_id, id) = std::sync::mpsc::channel();
+        let (send_result, result) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let caller = thread::spawn(move || {
+            // SAFETY: no preconditions.
+            send_id.send(unsafe { libc::pthread_self() } as usize).unwrap();
+            send_result.send(quote(&c)).unwrap();
+            // Alive until no more signals are sent to it.
+            let _ = released.recv();
+        });
+        let id = id.recv().unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let outcome = loop {
+            // SAFETY: the thread is alive, as it waits for `release`.
+            unsafe { libc::pthread_kill(id as libc::pthread_t, libc::SIGUSR1) };
+            match result.recv_timeout(Duration::from_millis(50)) {
+                Ok(outcome) => break outcome,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(e) => panic!("{e}"),
+            }
+        };
+        drop(release);
+        caller.join().unwrap();
+        outcome
+    }
+
+    fn check(pause: Pause) {
+        for https in [false, true] {
+            for response in [raw("200 OK", QUOTE), gzip_raw(QUOTE)] {
+                let pki = pki();
+                let (base, requests) =
+                    pausing_server(https.then_some(pki.server_config), response, pause);
+                let tls =
+                    TlsConfig { root_cert_pem: Some(pki.ca_pem.into_bytes()), ..Default::default() };
+                let q = interrupted(https_client(tls, &base))
+                    .unwrap_or_else(|e| panic!("https={https} {pause:?}: {e:?}"));
+                assert_eq!(q["symbol"], "2330");
+                assert_eq!(requests.load(Ordering::SeqCst), 1, "https={https}: sent once");
+            }
+        }
+    }
+
+    #[test]
+    fn a_signal_while_waiting_for_the_header_does_not_fail_the_request() {
+        check(Pause::BeforeHeader);
+    }
+
+    #[test]
+    fn a_signal_while_reading_the_body_does_not_fail_the_request() {
+        check(Pause::InBody);
+    }
+
+    #[test]
+    fn signals_do_not_extend_the_timeout() {
+        let (base, requests) = pausing_server(None, raw("200 OK", QUOTE), Pause::Forever);
+        let c = RestClient::with_tls_and_timeout(
+            Auth::ApiKey("k".into()),
+            TlsConfig::default(),
+            Duration::from_millis(500),
+        )
+        .unwrap()
+        .base_url(&base);
+        let started = Instant::now();
+        let error = interrupted(c).unwrap_err();
+        assert!(matches!(error, MarketDataError::TimeoutError { .. }), "{error:?}");
+        assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+}
