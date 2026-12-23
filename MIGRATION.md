@@ -66,6 +66,38 @@ when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
   `Ok`. A `connect()` waiting for authentication returns once the server
   answers or `auth_timeout` elapses, and its socket stays open until then.
 
+### Rust 0.9 to 3.0: `RetryPolicy` is removed
+
+`RetryPolicy` and `RestClient::with_retry` are gone
+([#472](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/472)); no
+other language had them. Without them the client behaves as it did with no
+policy installed. To keep retrying, wrap the request yourself and let
+`MarketDataError::is_retryable()` decide, as `RetryPolicy` did:
+
+```rust
+fn retry<T>(
+    attempts: u32,
+    mut request: impl FnMut() -> Result<T, MarketDataError>,
+) -> Result<T, MarketDataError> {
+    let mut delay = Duration::from_millis(100);
+    for _ in 1..attempts {
+        match request() {
+            Err(e) if e.is_retryable() => std::thread::sleep(delay),
+            done => return done,
+        }
+        delay = (delay * 2).min(Duration::from_secs(2));
+    }
+    request()
+}
+
+// Before: RestClient::new(auth).with_retry(RetryPolicy::conservative())
+let quote = retry(3, || client.stock().intraday().quote().symbol("2330").send())?;
+```
+
+`RetryPolicy::aggressive()` was 5 attempts, starting at 250 ms, at most 10 s
+apart. It also added a random delay to each wait; add one if many clients
+retry at the same time.
+
 ---
 
 ## TLS certificate errors: from 3.0.0-rc.20 or earlier
@@ -82,7 +114,7 @@ when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
 - Code that compares `code` with 2001 or 3002 to catch it needs 2013 as well.
   `except` / `catch` clauses keep working: the exception classes and variants
   are the same.
-- A `RetryPolicy` no longer retries it. Automatic reconnect still does.
+- Rust `is_retryable()` is false for it. Automatic reconnect still retries.
 - Rust: match `MarketDataError::TlsCertificate { .. }` for REST (was
   `ConnectionError`) and `WebSocketErrorKind::TlsCertificate` for WebSocket
   (was `Io`).

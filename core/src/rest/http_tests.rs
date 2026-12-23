@@ -2,7 +2,7 @@
 //!
 //! These pin down what callers observe for each kind of HTTP outcome, so the
 //! underlying HTTP client can change without silently changing error variants,
-//! retry behaviour, headers or proxy handling.
+//! resend behaviour, headers or proxy handling.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::errors::MarketDataError;
-use crate::rest::{Auth, RestClient, RetryPolicy};
+use crate::rest::{Auth, RestClient};
 use crate::tls::TlsConfig;
 
 const QUOTE: &str = r#"{"date":"2026-01-30","type":"EQUITY","exchange":"TWSE","market":"TSE","symbol":"2330","name":"台積電"}"#;
@@ -312,7 +312,7 @@ fn connection_lost_in_the_body_is_connection_error() {
         let err = quote(&client(&base)).unwrap_err();
         assert!(matches!(err, MarketDataError::ConnectionError { .. }), "got {err:?}");
         assert!(err.to_string().contains("/stock/intraday/quote/2330"), "{err}");
-        assert_eq!(*count.lock().unwrap(), 1, "not resent without a retry policy");
+        assert_eq!(*count.lock().unwrap(), 1, "resent");
     }
 }
 
@@ -330,15 +330,6 @@ fn body_that_stops_arriving_times_out() {
         let err = quote(&c).unwrap_err();
         assert!(matches!(err, MarketDataError::TimeoutError { .. }), "got {err:?}");
     }
-}
-
-#[test]
-fn retry_policy_resends_after_connection_lost_in_the_body() {
-    let (base, count) = cut_server(cut_body(gzip_raw(QUOTE)), Duration::ZERO);
-    let policy = RetryPolicy::new(2, Duration::from_millis(1), Duration::from_millis(2));
-    let q = quote(&client(&base).with_retry(policy)).expect("second attempt should succeed");
-    assert_eq!(q["symbol"], "2330");
-    assert_eq!(*count.lock().unwrap(), 2);
 }
 
 #[test]
@@ -379,28 +370,9 @@ fn unanswered_request_times_out() {
 }
 
 #[test]
-fn retry_policy_resends_after_server_error() {
-    let srv = server(vec![Some(raw("503 Service Unavailable", "busy")), Some(raw("200 OK", QUOTE))]);
-    let policy = RetryPolicy::new(3, Duration::from_millis(1), Duration::from_millis(5));
-    let c = client(&srv.base).with_retry(policy);
-    let q = quote(&c).expect("second attempt should succeed");
-    assert_eq!(q["symbol"], "2330");
-    assert_eq!(srv.heads.lock().unwrap().len(), 2);
-}
-
-#[test]
 fn connection_closed_before_response_is_resent_once() {
     let srv = server(vec![hang_up(), Some(raw("200 OK", QUOTE))]);
     let q = quote(&client(&srv.base)).expect("resend should succeed");
-    assert_eq!(q["symbol"], "2330");
-    assert_eq!(srv.heads.lock().unwrap().len(), 2);
-}
-
-#[test]
-fn resend_after_early_close_does_not_count_toward_retry_policy() {
-    let srv = server(vec![hang_up(), Some(raw("200 OK", QUOTE))]);
-    let policy = RetryPolicy::new(1, Duration::from_millis(1), Duration::from_millis(5));
-    let q = quote(&client(&srv.base).with_retry(policy)).expect("resend should succeed");
     assert_eq!(q["symbol"], "2330");
     assert_eq!(srv.heads.lock().unwrap().len(), 2);
 }
@@ -416,7 +388,7 @@ fn connection_closed_again_after_resend_is_connection_error() {
 }
 
 #[test]
-fn server_error_is_not_resent_without_retry_policy() {
+fn server_error_is_not_resent() {
     let srv = server(vec![Some(raw("503 Service Unavailable", "busy")), Some(raw("200 OK", QUOTE))]);
     assert!(matches!(quote(&client(&srv.base)), Err(MarketDataError::ApiError { status: 503, .. })));
     assert_eq!(srv.heads.lock().unwrap().len(), 1);

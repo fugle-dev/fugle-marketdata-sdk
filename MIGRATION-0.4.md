@@ -183,6 +183,9 @@ failure, `debug!` on every received frame (`bytes`, `kind`), and
 
 ### `RestClient::with_retry(RetryPolicy)`
 
+> **Removed in 3.0** ([#472](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/472)).
+> See [MIGRATION.md](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed).
+
 ```rust
 use fugle_marketdata::{RestClient, RetryPolicy, Auth};
 

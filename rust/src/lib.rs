@@ -15,7 +15,7 @@ pub use marketdata_core::{
 };
 
 #[doc(inline)]
-pub use marketdata_core::{Auth, RestClient, RetryPolicy};
+pub use marketdata_core::{Auth, RestClient};
 
 #[doc(inline)]
 pub use marketdata_core::{WebSocketClient, WebSocketFactory};
@@ -56,7 +56,7 @@ pub use marketdata_core::{
 /// REST client, its per-product sub-clients and the request builders.
 pub mod rest {
     #[doc(inline)]
-    pub use marketdata_core::rest::{Auth, RestClient, RetryPolicy};
+    pub use marketdata_core::rest::{Auth, RestClient};
 
     #[doc(inline)]
     pub use marketdata_core::rest::stock::technical::TechnicalClient;

@@ -26,7 +26,7 @@ mod tracing_compat;
 // disabled — the wrapper compiles to a single-Arc allocation.
 mod metrics_compat;
 
-// Internal: std-only backoff jitter shared by REST retry and WebSocket
+// Internal: std-only backoff jitter used by WebSocket
 // reconnection.
 mod jitter;
 
@@ -37,7 +37,7 @@ pub use errors::{error_code, ErrorInfo, ErrorKind, HttpErrorContext, MarketDataE
 pub use tls::TlsConfig;
 
 // Re-export REST client types
-pub use rest::{Auth, RestClient, RetryPolicy};
+pub use rest::{Auth, RestClient};
 
 // Re-export WebSocket types
 pub use websocket::{

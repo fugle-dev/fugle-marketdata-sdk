@@ -43,6 +43,14 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — `RetryPolicy` removed (#472, breaking)
+
+- `-` `RetryPolicy` (also `rest::RetryPolicy`), with `new`, `conservative`,
+  `aggressive` and its fields.
+- `-` `RestClient::with_retry`.
+
+`MarketDataError::is_retryable()` stays, for callers that retry themselves.
+
 ### Unreleased — rejected server certificates have their own error (#456, breaking)
 
 - `+` `MarketDataError::TlsCertificate { msg: String }` — a REST request

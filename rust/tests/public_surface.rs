@@ -32,7 +32,6 @@ paths!(
     fugle_marketdata::WebSocketErrorKind,
     fugle_marketdata::Auth,
     fugle_marketdata::RestClient,
-    fugle_marketdata::RetryPolicy,
     fugle_marketdata::WebSocketClient,
     fugle_marketdata::WebSocketFactory,
     fugle_marketdata::ConnectionConfig,
@@ -78,7 +77,6 @@ paths!(
 paths!(
     fugle_marketdata::rest::RestClient,
     fugle_marketdata::rest::Auth,
-    fugle_marketdata::rest::RetryPolicy,
     fugle_marketdata::rest::StockClient,
     fugle_marketdata::rest::IntradayClient,
     fugle_marketdata::rest::HistoricalClient,
@@ -229,11 +227,10 @@ fn rest_chains(client: &fugle_marketdata::RestClient) {
 }
 
 fn rest_client() {
-    use fugle_marketdata::{Auth, MarketDataError, RestClient, RetryPolicy, TlsConfig};
+    use fugle_marketdata::{Auth, MarketDataError, RestClient, TlsConfig};
 
     let _: fn(Auth) -> RestClient = RestClient::new;
     let _: fn(Auth, TlsConfig) -> Result<RestClient, MarketDataError> = RestClient::with_tls;
-    let _: fn(RestClient, RetryPolicy) -> RestClient = RestClient::with_retry;
     let _: fn(RestClient, &str) -> RestClient = RestClient::base_url;
     let _: fn(RestClient, &str) -> Result<RestClient, MarketDataError> = RestClient::try_base_url;
     let _: fn(&RestClient) -> &str = RestClient::resolved_base_url;
@@ -333,8 +330,8 @@ async fn async_client(client: fugle_marketdata::aio::WebSocketClient) {
 fn configuration_types_are_constructible() {
     use fugle_marketdata::{
         AuthRequest, Channel, ConnectionConfig, FutOptChannel, FutOptSubscription,
-        HealthCheckConfig, MessageOverflow, ReconnectionConfig, RetryPolicy, StockSubscription,
-        SubscribeRequest, Symbols, TlsConfig, UnsubscribeRequest, WebSocketFactory,
+        HealthCheckConfig, MessageOverflow, ReconnectionConfig, StockSubscription, SubscribeRequest, Symbols,
+        TlsConfig, UnsubscribeRequest, WebSocketFactory,
         WebSocketRequest,
     };
 
@@ -382,11 +379,6 @@ fn configuration_types_are_constructible() {
     let _ = HealthCheckConfig::with_timeout(second);
     let _ = HealthCheckConfig::with_probe(second, second);
     let _ = HealthCheckConfig::disabled();
-
-    let mut retry = RetryPolicy::new(1, second, second);
-    retry.max_attempts = 1u32;
-    retry.initial_backoff = second;
-    retry.max_backoff = second;
 
     let mut stock = StockSubscription::new(Channel::Trades, "2330").with_odd_lot(true);
     stock.channel = Channel::Books;

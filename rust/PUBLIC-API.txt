@@ -649,7 +649,6 @@ pub fn fugle_marketdata::RestClient::resolved_base_url(&self) -> &str
 pub fn fugle_marketdata::RestClient::set_credentials(&self, fugle_marketdata::Auth) -> core::result::Result<(), fugle_marketdata::MarketDataError>
 pub fn fugle_marketdata::RestClient::stock(&self) -> fugle_marketdata::rest::StockClient<'_>
 pub fn fugle_marketdata::RestClient::try_base_url(self, &str) -> core::result::Result<Self, fugle_marketdata::MarketDataError>
-pub fn fugle_marketdata::RestClient::with_retry(self, fugle_marketdata::RetryPolicy) -> Self
 pub fn fugle_marketdata::RestClient::with_tls(fugle_marketdata::Auth, fugle_marketdata::TlsConfig) -> core::result::Result<Self, fugle_marketdata::MarketDataError>
 impl core::clone::Clone for fugle_marketdata::RestClient
 pub fn fugle_marketdata::RestClient::clone(&self) -> Self
@@ -660,28 +659,6 @@ impl core::marker::Unpin for fugle_marketdata::RestClient
 impl core::marker::UnsafeUnpin for fugle_marketdata::RestClient
 impl !core::panic::unwind_safe::RefUnwindSafe for fugle_marketdata::RestClient
 impl !core::panic::unwind_safe::UnwindSafe for fugle_marketdata::RestClient
-
-pub use fugle_marketdata::rest::RetryPolicy = fugle_marketdata::RetryPolicy
-#[non_exhaustive] pub struct fugle_marketdata::RetryPolicy
-pub fugle_marketdata::RetryPolicy::initial_backoff: core::time::Duration
-pub fugle_marketdata::RetryPolicy::max_attempts: u32
-pub fugle_marketdata::RetryPolicy::max_backoff: core::time::Duration
-impl fugle_marketdata::RetryPolicy
-pub fn fugle_marketdata::RetryPolicy::aggressive() -> Self
-pub fn fugle_marketdata::RetryPolicy::conservative() -> Self
-pub fn fugle_marketdata::RetryPolicy::new(u32, core::time::Duration, core::time::Duration) -> Self
-impl core::clone::Clone for fugle_marketdata::RetryPolicy
-pub fn fugle_marketdata::RetryPolicy::clone(&self) -> fugle_marketdata::RetryPolicy
-impl core::fmt::Debug for fugle_marketdata::RetryPolicy
-pub fn fugle_marketdata::RetryPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for fugle_marketdata::RetryPolicy
-impl core::marker::Freeze for fugle_marketdata::RetryPolicy
-impl core::marker::Send for fugle_marketdata::RetryPolicy
-impl core::marker::Sync for fugle_marketdata::RetryPolicy
-impl core::marker::Unpin for fugle_marketdata::RetryPolicy
-impl core::marker::UnsafeUnpin for fugle_marketdata::RetryPolicy
-impl core::panic::unwind_safe::RefUnwindSafe for fugle_marketdata::RetryPolicy
-impl core::panic::unwind_safe::UnwindSafe for fugle_marketdata::RetryPolicy
 
 pub use fugle_marketdata::websocket::StockSubscription = fugle_marketdata::StockSubscription
 #[non_exhaustive] pub struct fugle_marketdata::StockSubscription

@@ -37,8 +37,7 @@ One case is handled before you see it: when the server closes the
 connection of a REST GET before a full response header arrives — typically
 a reused keep-alive connection that hit the server's idle timeout — the SDK
 sends the GET once more. If that fails too, you get its `ConnectionError`.
-This resend is not configurable and is separate from the Rust
-`RetryPolicy`; no other error is resent.
+This resend is not configurable; no other error is resent.
 
 The SDK recognises that close by the I/O error it produces: unexpected EOF,
 connection reset, connection aborted (how Windows reports it), broken pipe,
@@ -48,8 +47,7 @@ is safe either way because GET is idempotent and is resent only once.
 
 A connection that times out or is lost while the body of a successful
 response is being read is a `TimeoutError` or `ConnectionError` too. The SDK
-does not resend that request on its own; in Rust, an installed `RetryPolicy`
-does. A gzip body that ends early counts as a lost connection. Only a body
+does not resend that request. A gzip body that ends early counts as a lost connection. Only a body
 that arrived but is corrupt gzip or not valid JSON is `Other` (9999). For an
 HTTP error status you still get the HTTP error, with `body` null.
 
@@ -131,7 +129,7 @@ Rust constants live in `fugle_marketdata::error_code`.
 | 2010 | `CLIENT_CLOSED` | `ClientClosed`, `ConnectionAborted` | `client` | `ClientClosed`: the client was already closed. `ConnectionAborted` (message `Connection aborted: …`): `connect()` given up because `disconnect()` was called before the connection was established, or a `connect()` waiting on an automatic reconnect (see 2011) when `disconnect()` is called — in the Rust async client (also `wait_connected()`, and `force_close()`), Node, Python, and the C#, Go, Java and C++ bindings, which report it as the `ClientClosed` variant. Rust async client: a waiting `connect()` / `wait_connected()` also gets `ClientClosed` when the client closed without the reconnect giving up. Node: a waiting `connect()` also gets 2010 when the connection ends without reconnecting. |
 | 2011 | `ALREADY_CONNECTED` | `AlreadyConnected` | `client` | WebSocket `connect()` called while connected or while another `connect()` is in progress. During an automatic reconnect `connect()` waits for the reconnect instead (#230), in the Rust async client and in every language (Node, Python, C#, Go, Java, C++): it resolves once the reconnect succeeds and the subscriptions have been re-sent (Node: with the reconnect's `authenticated` data), or fails with 2010, 3005 or 2002. Node counts the connection as connected once its `authenticated` event has been delivered to the listeners; Python and the C#, Go, Java and C++ bindings once `connect()` has returned or that event has been delivered. So a `connect()` from a `disconnect` handler waits even if core has already reconnected. Only the Rust sync client still returns 2011 during a reconnect. The message (`Already connected; connect() is not needed while the connection is open or being opened`) does not suggest `disconnect()` first, because after an automatic reconnect, calling `disconnect()` closes the connection it restored (see 3006). |
 | 2012 | `CONNECTION_LIMIT` | `ConnectionLimit` | `network` | The server refused a WebSocket connection during authentication because the account is at its connection limit: a Close 1013, or an auth-phase `error` 1003 or Close 1001 whose message / reason is exactly `Maximum number of connections reached` (#300; a 1003 or 1001 with another message is 2001). The message names the close or error code and the reason. Automatic reconnect keeps retrying, and each failed attempt is reported with this code (see [configuration](configuration.md#reconnectconfig--reconnectoptions)). Python `connect()` raises `ConnectionError` and the `error` callback receives `WebSocketError`; C#, Go, Java and C++ raise their `ConnectionError` variant (C# / Java `ConnectionException`), told apart from 2001 by `code`. |
-| 2013 | `TLS_CERTIFICATE` | `TlsCertificate` (REST), `WebSocketError` of kind `TlsCertificate` | `auth` | The server's certificate was rejected: expired, for another host name, from an issuer that is not trusted, and so on (#456). REST and WebSocket alike, directly or through a proxy; the message has the reason (`invalid peer certificate: …`). Any other TLS failure (the server does not speak TLS, the handshake is cut off) is still 2001 for REST and 3002 for WebSocket, with `network`. A `RetryPolicy` does not retry it; automatic reconnect does, and reports each failed attempt with this code (see [configuration](configuration.md#reconnectconfig--reconnectoptions)). The exception class or variant is the one of 2001 for REST and of 3002 for WebSocket: Python `ConnectionError` / `WebSocketError`; C#, Go, Java and C++ the `ConnectionError` / `WebSocketError` variant (C# / Java `ConnectionException` / `WebSocketException`). |
+| 2013 | `TLS_CERTIFICATE` | `TlsCertificate` (REST), `WebSocketError` of kind `TlsCertificate` | `auth` | The server's certificate was rejected: expired, for another host name, from an issuer that is not trusted, and so on (#456). REST and WebSocket alike, directly or through a proxy; the message has the reason (`invalid peer certificate: …`). Any other TLS failure (the server does not speak TLS, the handshake is cut off) is still 2001 for REST and 3002 for WebSocket, with `network`. Rust `is_retryable()` is false for it; automatic reconnect still retries, and reports each failed attempt with this code (see [configuration](configuration.md#reconnectconfig--reconnectoptions)). The exception class or variant is the one of 2001 for REST and of 3002 for WebSocket: Python `ConnectionError` / `WebSocketError`; C#, Go, Java and C++ the `ConnectionError` / `WebSocketError` variant (C# / Java `ConnectionException` / `WebSocketException`). |
 | 3001 | `TIMEOUT` | `TimeoutError` | `network` | A request, the WebSocket connect (`connect_timeout`, on both Rust clients) or its auth handshake (`auth_timeout_ms`, default 10 s) timed out. |
 | 3002 | `WEBSOCKET` | `WebSocketError` | by kind: I/O `network`, TLS setup `auth`, upgrade HTTP status as for 2003 (401/403 `auth`), else `protocol` | A WebSocket connect (DNS, TCP, TLS or the HTTP upgrade; the same on the Rust sync and async clients), read or write fails. A rejected server certificate is 2013. |
 | 3003 | `HEARTBEAT_TIMEOUT` | `HeartbeatTimeout` | `network` | No inbound WebSocket frame within the heartbeat window. Not emitted as an `error` event: the timeout is reported by `disconnect` (Node `intent: 'network'`; Python / UniFFI `last_disconnect` with intent `network`), with no code and the reason `Heartbeat timeout after …`. |
@@ -154,8 +152,7 @@ With a [proxy](configuration.md#proxy) in the environment:
 | Invalid proxy URL or unsupported scheme | 1004 | 1004 |
 
 Messages name the proxy as `http://host:port`, without credentials.
-Automatic reconnect treats a refusal like any other failed attempt, and a
-`RetryPolicy` retries the REST 2001.
+Automatic reconnect treats a refusal like any other failed attempt.
 
 ## Arguments of the wrong shape
 

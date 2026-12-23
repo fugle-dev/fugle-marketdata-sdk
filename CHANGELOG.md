@@ -67,8 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expired, for another host name, or from an issuer that is not trusted. Code
   that checks for 2001 or 3002 to catch it needs to check 2013. The exception
   classes and variants are unchanged, other TLS failures keep their code, and
-  automatic reconnect still retries. `is_retryable()` is now false, so a
-  `RetryPolicy` no longer retries it. Rust reports it as the new
+  automatic reconnect still retries. Rust's `is_retryable()` is
+  now false for it, and Rust reports it as the new
   `MarketDataError::TlsCertificate` (REST) and
   `WebSocketErrorKind::TlsCertificate` (was `ConnectionError` and `Io`)
   ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   panicking when created
   ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
   ([#459](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/459)).
+- **Rust**: `RetryPolicy` and `RestClient::with_retry` are removed. No other
+  language had them, and they were off by default. `is_retryable()` stays, so
+  you can retry around the request
+  ([example](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed))
+  ([#472](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/472)).
 - **Rust**: a client's stream now ends once the client is closed for good and
   everything queued has been read: after `disconnect()`,
   `shutdown_with_timeout()` or `force_close()`, a close no reconnect follows,

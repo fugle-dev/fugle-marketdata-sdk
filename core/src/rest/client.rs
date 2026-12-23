@@ -2,7 +2,6 @@
 
 use super::auth::Auth;
 use super::fork_safe::{PerProcess, Swap};
-use super::retry::{self, RetryPolicy};
 use crate::errors::{HttpErrorContext, MarketDataError};
 use crate::proxy::{ProxyConfig, ProxyEndpoint};
 use super::error::{body_error, dropped_before_response, status_error, transport_error};
@@ -55,9 +54,9 @@ const MAX_REDIRECTS: u32 = 10;
 ///
 /// A GET whose connection the server closes before a full response header
 /// arrives — typically a pooled connection that timed out on the server side
-/// — is sent once more automatically. This happens with or without a
-/// [`RetryPolicy`] and does not count toward its `max_attempts`; if the
-/// second send fails too, that error is returned.
+/// — is sent once more automatically; if the second send fails too, that
+/// error is returned. Nothing else is retried: decide with
+/// [`MarketDataError::is_retryable`].
 pub struct RestClient {
     /// The connection pool, shared by clones and built anew by a forked
     /// child (#414).
@@ -71,10 +70,6 @@ pub struct RestClient {
     /// forever (#414).
     auth_header: Arc<Swap<AuthHeader>>,
     base_url: String,
-    /// Optional retry policy. `None` (default) means each request is
-    /// attempted once and its error propagates to the caller, apart from
-    /// the resend in `send_get` after an early connection close.
-    retry_policy: Option<RetryPolicy>,
     /// Rejection message from [`RestClient::base_url`], held until the first
     /// request so the builder chain stays infallible.
     ///
@@ -287,7 +282,6 @@ impl RestClient {
             agent: Arc::new(PerProcess::new(config.into())),
             auth_header: Arc::new(Swap::new(auth_header(&auth))),
             base_url: crate::urls::REST_BASE.to_string(),
-            retry_policy: None,
             config_error: None,
             proxy: ProxyConfig::default(),
             proxied: empty_pools(),
@@ -311,32 +305,6 @@ impl RestClient {
         Ok(())
     }
 
-    /// Enable transparent retry of failed requests.
-    ///
-    /// By default the client does not retry failed requests — observability
-    /// use cases need real failures visible. With a [`RetryPolicy`] installed,
-    /// errors for which [`MarketDataError::is_retryable`] returns `true`
-    /// (HTTP 429, HTTP 5xx, transport timeouts and connection errors)
-    /// are retried with exponential backoff plus jitter, up to
-    /// `max_attempts` total attempts. Other errors propagate immediately.
-    ///
-    /// Independent of any policy, a request whose connection the server
-    /// closes before a full response header arrives is resent once inside
-    /// each attempt (see [`RestClient`]); that resend is not an attempt.
-    ///
-    /// # Example
-    /// ```
-    /// # extern crate marketdata_core as fugle_marketdata;
-    /// use fugle_marketdata::{Auth, RestClient, RetryPolicy};
-    ///
-    /// let client = RestClient::new(Auth::SdkToken("t".into()))
-    ///     .with_retry(RetryPolicy::conservative());
-    /// ```
-    pub fn with_retry(mut self, policy: RetryPolicy) -> Self {
-        self.retry_policy = Some(policy);
-        self
-    }
-
     /// Replace where the proxy settings come from. For tests; clients read
     /// the environment.
     #[doc(hidden)]
@@ -348,13 +316,13 @@ impl RestClient {
     }
 
     /// Send an authenticated GET and return the whole (already decompressed)
-    /// response body, applying any installed [`RetryPolicy`].
+    /// response body.
     ///
-    /// Every endpoint builder routes its request through here, so retry,
+    /// Every endpoint builder routes its request through here, so
     /// status handling and error mapping stay in one place. Error statuses
     /// (4xx/5xx) are returned as `Err` with the response body as message.
     /// The body is read here so that a connection lost or timed out halfway
-    /// through it is a transport error like any other, and is retried (#400).
+    /// through it is a transport error like any other (#400).
     pub(crate) fn get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // `base_url` is an infallible builder setter, so a rejected prefix is
         // parked until here — the first point on the path that can report it.
@@ -364,20 +332,11 @@ impl RestClient {
             return Err(MarketDataError::ConfigError(message.clone()));
         }
 
-        match self.retry_policy {
-            Some(policy) => retry::run(&policy, || self.send_get(url)),
-            None => self.send_get(url),
-        }
-    }
-
-    /// One GET attempt: a fresh request per call, so retries resend it.
-    fn send_get(&self, url: &str) -> Result<Vec<u8>, MarketDataError> {
         // Read once per send, so a resend carries the header of its first try.
         let (name, value) = self.auth_header.load().map_err(MarketDataError::ConfigError)?;
         // A pooled connection the server has just closed fails before a full
         // response header arrives. GET is idempotent, so send it once more
-        // on its own, whether or not a retry policy is installed and without
-        // counting against it. See `dropped_before_response` for the scope.
+        // on its own. See `dropped_before_response` for the scope.
         let outcome = match self.follow(url, name, &value) {
             Err(Failure::Transport(e, _)) if dropped_before_response(&e) => {
                 self.follow(url, name, &value)
@@ -650,7 +609,7 @@ impl RestClient {
     ///
     /// Each `path` element is one URL path segment and each query key and
     /// value is percent-encoded, so a spread symbol such as `TXFC4/TXFD4`
-    /// stays a single segment. Auth, retry and status handling are the same
+    /// stays a single segment. Auth and status handling are the same
     /// as for the typed builders.
     ///
     /// # Example
@@ -755,7 +714,6 @@ impl Clone for RestClient {
             agent: Arc::clone(&self.agent),
             auth_header: Arc::clone(&self.auth_header),
             base_url: self.base_url.clone(),
-            retry_policy: self.retry_policy,
             config_error: self.config_error.clone(),
             proxy: self.proxy.clone(),
             proxied: Arc::clone(&self.proxied),

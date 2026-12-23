@@ -281,17 +281,14 @@ The SDK exposes four distinct construction paths. They look similar; this sectio
 **1. Default, then assign fields** — no validation. The config structs are `#[non_exhaustive]`, so struct literals do not compile outside this crate. Use for:
 
 - `ReconnectionConfig::default()`, `HealthCheckConfig::default()`, `TlsConfig::default()`, `SubscribeRequest::default()`
-- `RetryPolicy::new(max_attempts, initial_backoff, max_backoff)` (it has no `Default`)
 
 ```rust,ignore
-use marketdata_core::{ReconnectionConfig, RetryPolicy};
+use marketdata_core::ReconnectionConfig;
 use std::time::Duration;
 
 let mut reconnect = ReconnectionConfig::default();
 reconnect.max_attempts = 10;
 reconnect.initial_delay = Duration::from_secs(2);
-
-let retry = RetryPolicy::new(5, Duration::from_millis(250), Duration::from_secs(10));
 ```
 
 **2. Validating positional constructors** — return `Result<Self, MarketDataError>` and reject bad inputs at construction. Use when validation matters:
@@ -325,7 +322,6 @@ let cfg = WebSocketFactory::new()
 
 - `ConnectionConfig::fugle_stock(auth)`
 - `ConnectionConfig::fugle_futopt(auth)`
-- `RetryPolicy::conservative()` / `RetryPolicy::aggressive()`
 - `ReconnectionConfig::default()` / `ReconnectionConfig::disabled()`
 
 ```rust,ignore
