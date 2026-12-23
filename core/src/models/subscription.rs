@@ -5,6 +5,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -274,7 +275,9 @@ pub struct WebSocketMessage {
     /// Channel (for data events)
     pub channel: Option<String>,
 
-    /// Symbol (for data events)
+    /// Symbol, for `snapshot` and `data` events: the frame's top-level
+    /// `symbol`, or `data.symbol` (where the server puts it) without one.
+    /// `None` when the frame has neither, for example when `data` is an array.
     pub symbol: Option<String>,
 
     /// Subscription ID (for subscribed events)
@@ -348,6 +351,11 @@ fn none<D>() -> Option<D> {
 }
 
 impl<D> Fields<D> {
+    /// Whether `symbol` has to come from `data` (#437).
+    fn needs_data_symbol(&self) -> bool {
+        self.symbol.is_none() && matches!(self.event.as_str(), "data" | "snapshot")
+    }
+
     fn into_message(self, data: DataSlot, raw: String) -> WebSocketMessage {
         WebSocketMessage {
             event: self.event,
@@ -362,8 +370,53 @@ impl<D> Fields<D> {
     }
 }
 
+/// The string `symbol` of a JSON object, `None` for any other JSON.
+///
+/// Runs on every market-data frame, so it stops at `symbol` instead of
+/// reading the rest, which can be hundreds of candles.
+fn symbol_in(data: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(field_identifier, rename_all = "lowercase")]
+    enum Key {
+        Symbol,
+        #[serde(other)]
+        Other,
+    }
+
+    struct FindSymbol<'a>(&'a mut Option<String>);
+    impl<'de> Visitor<'de> for FindSymbol<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key()? {
+                match key {
+                    Key::Symbol => {
+                        *self.0 = Some(map.next_value()?);
+                        break;
+                    }
+                    Key::Other => {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let mut symbol = None;
+    // Stopping early makes serde_json report the unread rest as an error, so
+    // the result says nothing; `symbol` is set only if it was found.
+    let _ = serde_json::Deserializer::from_str(data).deserialize_map(FindSymbol(&mut symbol));
+    symbol
+}
+
 impl WebSocketMessage {
-    /// Parse a frame. `raw` is `text`; `data` is located but not parsed.
+    /// Parse a frame. `raw` is `text`; `data` is located but not parsed,
+    /// except to find [`symbol`](Self::symbol) in it.
     ///
     /// # Errors
     ///
@@ -375,6 +428,9 @@ impl WebSocketMessage {
         let data = match frame.data.take() {
             None => DataSlot::default(),
             Some(raw) => {
+                if frame.needs_data_symbol() {
+                    frame.symbol = symbol_in(raw.get());
+                }
                 // `raw` borrows from `text`, so its offset is its position there.
                 let start = raw.get().as_ptr() as usize - text.as_ptr() as usize;
                 let end = start + raw.get().len();
@@ -539,7 +595,12 @@ impl Serialize for WebSocketMessage {
 impl<'de> Deserialize<'de> for WebSocketMessage {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut fields = Fields::<Value>::deserialize(deserializer)?;
-        let data = DataSlot::parsed(fields.data.take());
+        let data = fields.data.take();
+        if fields.needs_data_symbol() {
+            fields.symbol =
+                data.as_ref().and_then(|data| data.get("symbol")?.as_str()).map(String::from);
+        }
+        let data = DataSlot::parsed(data);
         Ok(fields.into_message(data, String::new()))
     }
 }
@@ -1104,6 +1165,78 @@ mod tests {
         assert!(msg.data.value.get().is_none(), "Debug parsed data");
         msg.data();
         assert!(format!("{msg:?}").contains("data: Some(Object"), "parsed value shown once present");
+    }
+
+    /// `symbol` of `frame`, checked to be the same from both constructors.
+    fn symbol_of(frame: &str) -> Option<String> {
+        let parsed = WebSocketMessage::parse(frame).unwrap();
+        let deserialized: WebSocketMessage = serde_json::from_str(frame).unwrap();
+        assert_eq!(parsed.symbol, deserialized.symbol, "{frame}");
+        parsed.symbol
+    }
+
+    #[test]
+    fn symbol_comes_from_data_on_market_data_frames() {
+        // The server's shape (#437): no top-level `symbol`.
+        for frame in [
+            r#"{"event":"data","data":{"symbol":"2330","price":2085},"id":"x","channel":"trades"}"#,
+            r#"{"event":"snapshot","data":{"symbol":"2330","data":[{"close":2085}]},"id":"x","channel":"candles"}"#,
+            // Wherever it sits in `data`, past a nested `symbol` too.
+            r#"{"event":"data","data":{"nested":{"symbol":"no"},"list":[1,{"a":2}],"symbol":"2330"}}"#,
+            r#"{"event":"data","data": { "symbol" : "2330" } }"#,
+            r#"{"event":"data","data":{"\u0073ymbol":"\u0032330"}}"#,
+            r#"{"event":"data","symbol":null,"data":{"symbol":"2330"}}"#,
+        ] {
+            assert_eq!(symbol_of(frame).as_deref(), Some("2330"), "{frame}");
+        }
+    }
+
+    #[test]
+    fn top_level_symbol_wins_over_data() {
+        let frame = r#"{"event":"data","symbol":"2330","data":{"symbol":"2317"}}"#;
+        assert_eq!(symbol_of(frame).as_deref(), Some("2330"));
+    }
+
+    #[test]
+    fn symbol_is_none_when_data_has_none() {
+        for data in [
+            r#"[{"symbol":"2330"}]"#,
+            r#"{"price":1}"#,
+            "{}",
+            r#"{"symbol":null}"#,
+            r#"{"symbol":2330}"#,
+            r#""2330""#,
+            "1",
+            "null",
+        ] {
+            let frame = format!(r#"{{"event":"data","data":{data}}}"#);
+            assert_eq!(symbol_of(&frame), None, "{frame}");
+        }
+        assert_eq!(symbol_of(r#"{"event":"data"}"#), None);
+    }
+
+    #[test]
+    fn symbol_is_not_read_from_data_of_other_events() {
+        let frame = r#"{"event":"subscribed","data":{"id":"x","channel":"trades","symbol":"2330"}}"#;
+        assert_eq!(symbol_of(frame), None);
+    }
+
+    #[test]
+    fn reading_the_symbol_leaves_data_unparsed() {
+        let frame = r#"{"event":"data","data":{"symbol":"2330","price":2085}}"#;
+        let msg = WebSocketMessage::parse(frame).unwrap();
+        assert_eq!(msg.symbol.as_deref(), Some("2330"));
+        assert!(msg.data.value.get().is_none(), "parse() built the data value");
+        assert_eq!(msg.data_json().as_deref(), Some(r#"{"symbol":"2330","price":2085}"#));
+    }
+
+    #[test]
+    fn serialize_includes_the_symbol_from_data() {
+        let msg = WebSocketMessage::parse(r#"{"event":"data","data":{"symbol":"2330"}}"#).unwrap();
+        assert_eq!(
+            serde_json::to_string(&msg).unwrap(),
+            r#"{"event":"data","data":{"symbol":"2330"},"channel":null,"symbol":"2330","id":null}"#
+        );
     }
 
     #[test]

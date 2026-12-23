@@ -118,6 +118,22 @@ mod tests {
     }
 
     #[test]
+    fn market_data_symbol_comes_from_data() {
+        // The server's shape (#437): `symbol` only under `data`.
+        for event in ["snapshot", "data"] {
+            let json = format!(
+                r#"{{"event":"{event}","data":{{"symbol":"2330","price":2085}},"id":"x","channel":"trades"}}"#
+            );
+            let msg = frame(&json);
+            assert_eq!(msg.symbol.as_deref(), Some("2330"), "{event}");
+            assert_eq!(msg.channel.as_deref(), Some("trades"));
+            assert_eq!(msg.id.as_deref(), Some("x"));
+            assert_eq!(msg.data_json.as_deref(), Some(r#"{"symbol":"2330","price":2085}"#));
+            assert_eq!(msg.raw, json);
+        }
+    }
+
+    #[test]
     fn data_json_is_the_frame_slice_as_sent() {
         // Re-serializing a `Value` would print `1e21` and drop the spaces.
         let msg = frame(r#"{"event":"data","data":{"price": 583.0, "n": 1e+21}}"#);
