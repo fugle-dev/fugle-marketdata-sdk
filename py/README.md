@@ -422,6 +422,13 @@ count towards your API usage. It does not keep the program from exiting.
 Python handles signals on the main thread only, so a call on another thread is
 not interrupted.
 
+In a coroutine, use the `_async` methods. From Python 3.11 on, the first Ctrl+C
+under `asyncio.run()` raises nothing but cancels the main task, which takes
+effect at its next `await`: a blocking call made there first runs to its end,
+unless Ctrl+C is pressed again.
+
+Ctrl+C during a blocking call is tested on macOS and Linux, not yet on Windows.
+
 The program may exit with `_async` calls still pending. Once it is exiting,
 these never complete:
 
