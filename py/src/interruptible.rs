@@ -51,9 +51,23 @@ pub(crate) fn send_blocking<T: Send + 'static>(
     }
 }
 
-/// Whether Python handles signals on this thread. An error is one raised by a
-/// signal handler that ran in here, so it is not to be dropped.
+/// Whether Python handles signals on this thread. `false` once the interpreter
+/// is being finalized, in a `__del__` say: `threading` may be gone by then, and
+/// nothing can be imported.
+///
+/// An error may be one that a signal handler raised while this ran Python
+/// code, so it is not to be dropped.
 fn on_main_thread(py: Python<'_>) -> PyResult<bool> {
+    // Asked first, and without running Python code, rather than telling an
+    // `ImportError` of the import from one that a handler raised.
+    // SAFETY: attached, and the borrowed reference is only compared.
+    let finalizing = unsafe {
+        let meta_path = pyo3::ffi::PySys_GetObject(c"meta_path".as_ptr());
+        meta_path.is_null() || meta_path == pyo3::ffi::Py_None()
+    };
+    if finalizing {
+        return Ok(false);
+    }
     let threading = py.import("threading")?;
     let main = threading.call_method0("main_thread")?.getattr("ident")?;
     main.eq(threading.call_method0("get_ident")?)

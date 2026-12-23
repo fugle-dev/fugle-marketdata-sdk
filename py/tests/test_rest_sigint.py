@@ -292,3 +292,23 @@ def test_exit_with_an_interrupted_request_under_way(script, count):
     for result in results:
         assert_clean(result)
         assert result[1] == "interrupted\n" * count
+
+
+def test_call_while_the_interpreter_is_finalized():
+    """Nothing can be imported any more by the time ``__del__`` runs here."""
+    script = CLIENT + textwrap.dedent("""
+        import os
+        class AtTheEnd:
+            def __del__(self, quote=client.stock.intraday.quote, sys=sys, write=os.write):
+                assert sys.meta_path is None
+                try:
+                    outcome = quote("2330")
+                except BaseException as e:
+                    outcome = repr(e)
+                write(1, str(outcome).encode())
+        at_the_end = AtTheEnd()
+    """)
+    with RestLoopbackServer(200, QUOTE) as server:
+        result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1] == str(QUOTE)
