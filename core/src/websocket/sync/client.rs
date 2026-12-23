@@ -241,7 +241,10 @@ impl WebSocketClient {
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures, code 2011 while already
     /// connected, connecting or reconnecting, and `ConnectionAborted` (2010)
-    /// if `disconnect()` or `force_close()` is called meanwhile.
+    /// if `disconnect()` or `force_close()` is called meanwhile. While it
+    /// waits for the server to authenticate it, it returns that only once the
+    /// server answers or `auth_timeout` elapses, and the socket stays open
+    /// until then.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.sync.connect", skip(self))

@@ -20,6 +20,10 @@ use std::time::{Duration, Instant};
 use tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
 use tungstenite::Message;
 
+#[path = "common/socket.rs"]
+mod socket;
+use socket::socket_open;
+
 const WAIT: Duration = Duration::from_secs(5);
 
 /// What the server does with a connection once it has read the auth frame.
@@ -35,6 +39,8 @@ enum Conn {
     AnswerLater,
     /// Refuse its credentials.
     Reject,
+    /// Drop the socket instead of answering the auth frame.
+    HangUp,
     /// Authenticate it, then drop the socket.
     Lose,
     /// Authenticate it, then close it with code 1000, which is final.
@@ -71,6 +77,7 @@ impl Server {
                     let _ = ws.read(); // auth
                     let _ = seen.send(client);
                     match conn {
+                        Conn::HangUp => return,
                         Conn::Unanswered => {}
                         Conn::Reject => {
                             let _ = ws.send(Message::Text(
@@ -132,30 +139,6 @@ fn retry(attempts: u32, delay: Duration) -> ReconnectionConfig {
 
 fn quick() -> ReconnectionConfig {
     retry(5, Duration::from_millis(100))
-}
-
-/// Whether this process holds a socket bound to `addr`: the client's end of
-/// a connection, as the server's end is bound to the server's port.
-#[cfg(unix)]
-fn socket_open(addr: SocketAddr) -> bool {
-    use std::os::fd::BorrowedFd;
-    let fds: Vec<i32> = std::fs::read_dir("/dev/fd")
-        .expect("/dev/fd")
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .collect();
-    fds.into_iter().any(|fd| {
-        // SAFETY: only duplicated, which fails if it was closed meanwhile.
-        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
-        fd.try_clone_to_owned()
-            .is_ok_and(|fd| std::net::TcpStream::from(fd).local_addr().is_ok_and(|a| a == addr))
-    })
-}
-
-/// Windows cannot list a process's sockets this way; the address can be
-/// bound again only once the socket is gone.
-#[cfg(not(unix))]
-fn socket_open(addr: SocketAddr) -> bool {
-    TcpListener::bind(addr).is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
 }
 
 fn until(what: &str, done: impl Fn() -> bool) {
@@ -384,23 +367,18 @@ async fn a_close_no_reconnect_follows_ends_the_stream() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconnect_given_up_ends_the_stream() {
     // Out of attempts, then rejected credentials.
-    for (second, auth_timeout) in
-        [(Conn::Unanswered, Duration::from_millis(200)), (Conn::Reject, WAIT)]
-    {
+    for second in [Conn::HangUp, Conn::Reject] {
         let plan = [Conn::Lose, second, Conn::Lose, second];
         let server = Server::start(&plan);
-        let config = ConnectionConfig::builder(server.url.clone(), AuthRequest::with_api_key("k"))
-            .auth_timeout(auth_timeout)
-            .build();
         let once = retry(1, Duration::from_millis(100));
 
-        let client = aio::WebSocketClient::with_reconnection_config(config.clone(), once.clone());
+        let client = server.aio(once.clone());
         let mut stream = client.stream();
         client.connect().await.expect("connect");
         assert_eq!(last(&read_to_end(&mut stream).await), "ReconnectFailed");
         assert_over(&client).await;
 
-        let client = WebSocketClient::with_reconnection_config(config, once);
+        let client = server.sync(once);
         let stream = client.stream_receiver();
         client.connect().expect("connect");
         assert_eq!(last(&receive_to_end(&stream)), "ReconnectFailed");

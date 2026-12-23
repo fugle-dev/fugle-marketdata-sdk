@@ -63,7 +63,8 @@ when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
   dropping it.
 - **The sync `connect()` returns `ConnectionAborted` (2010)** when another
   thread calls `disconnect()` or `force_close()` meanwhile. It could return
-  `Ok`.
+  `Ok`. A `connect()` waiting for authentication returns once the server
+  answers or `auth_timeout` elapses, and its socket stays open until then.
 
 ---
 
