@@ -59,6 +59,10 @@ public class FfiBoundaryTests
         }
     }
 
+    /// <summary>What the API answers to a fake key, without calling it.</summary>
+    private static LoopbackServer Unauthorized() =>
+        new("""{"message":"Unauthorized","statusCode":401}""", statusCode: 401);
+
     // ========== Error Propagation Tests ==========
 
     [TestMethod]
@@ -79,19 +83,16 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("mock-api-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
-        try
-        {
-            await client.Stock.Intraday.GetQuoteAsync("2330");
-        }
-        catch (Exception ex)
-        {
-            // Error should have readable message (no memory corruption)
-            Assert.IsNotNull(ex.Message);
-            Assert.IsTrue(ex.Message.Length > 0);
-            Assert.IsFalse(ex.Message.Contains("\0"));
-        }
+        var ex = await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330"));
+
+        Assert.IsInstanceOfType(ex, typeof(MarketDataException.AuthException));
+        // Error should have readable message (no memory corruption)
+        Assert.IsNotNull(ex.Message);
+        Assert.IsTrue(ex.Message.Length > 0);
+        Assert.IsFalse(ex.Message.Contains("\0"));
     }
 
     [TestMethod]
@@ -99,19 +100,16 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
-        try
-        {
-            await client.Stock.Intraday.GetQuoteAsync("2330");
-        }
-        catch (Exception ex)
-        {
-            // Error message should be valid UTF-8 string
-            Assert.IsNotNull(ex.Message);
-            Assert.IsTrue(ex.Message.Length > 0);
-            Assert.IsFalse(string.IsNullOrWhiteSpace(ex.Message));
-        }
+        var ex = await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync("2330"));
+
+        // Error message should be valid UTF-8 string
+        Assert.IsNotNull(ex.Message);
+        Assert.IsTrue(ex.Message.Length > 0);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(ex.Message));
+        StringAssert.Contains(ex.Message, "Unauthorized");
     }
 
     [TestMethod]
@@ -119,17 +117,14 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
-        try
-        {
-            var quote = client.Stock.Intraday.GetQuote("INVALID");
-        }
-        catch (Exception ex)
-        {
-            // Exception should have stack trace
-            Assert.IsNotNull(ex.StackTrace);
-        }
+        var ex = Assert.ThrowsException<MarketDataException.AuthException>(() =>
+            client.Stock.Intraday.GetQuote("INVALID"));
+
+        // Exception should have stack trace
+        Assert.IsNotNull(ex.StackTrace);
     }
 
     // ========== Panic Recovery Tests ==========
@@ -178,7 +173,8 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
         var unicodeSymbols = new[]
         {
@@ -190,16 +186,11 @@ public class FfiBoundaryTests
 
         foreach (var symbol in unicodeSymbols)
         {
-            try
-            {
-                await client.Stock.Intraday.GetQuoteAsync(symbol);
-            }
-            catch (Exception ex)
-            {
-                // Should get exception with valid message
-                Assert.IsNotNull(ex.Message);
-                Assert.IsTrue(ex.Message.Length > 0);
-            }
+            var ex = await AssertEx.ThrowsAnyAsync(() => client.Stock.Intraday.GetQuoteAsync(symbol));
+
+            // Should get exception with valid message
+            Assert.IsNotNull(ex.Message);
+            Assert.IsTrue(ex.Message.Length > 0);
         }
     }
 
@@ -248,7 +239,8 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
         // Multiple concurrent calls on same client
         var tasks = new List<Task>();
@@ -269,6 +261,7 @@ public class FfiBoundaryTests
 
         // All should complete without crash
         await Task.WhenAll(tasks);
+        Assert.AreEqual(5, server.Requests.Count);
     }
 
     [TestMethod]
@@ -316,7 +309,8 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
         var otherTaskCompleted = false;
 
@@ -344,6 +338,7 @@ public class FfiBoundaryTests
         await Task.WhenAll(apiCall, otherTask);
 
         Assert.IsTrue(otherTaskCompleted);
+        Assert.AreEqual(1, server.Requests.Count);
     }
 
     [TestMethod]
@@ -351,7 +346,8 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
         var results = new List<int>();
 
@@ -383,6 +379,7 @@ public class FfiBoundaryTests
 
         // All should complete
         Assert.AreEqual(5, results.Count);
+        Assert.AreEqual(5, server.Requests.Count);
     }
 
     [TestMethod]
@@ -390,7 +387,8 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        using var server = Unauthorized();
+        using var client = server.NewClient();
 
         // Sync method should not deadlock
         try
@@ -401,6 +399,8 @@ public class FfiBoundaryTests
         {
             // Expected error, but should not deadlock
         }
+
+        Assert.AreEqual(1, server.Requests.Count);
     }
 
     [TestMethod]
@@ -425,19 +425,14 @@ public class FfiBoundaryTests
     {
         SkipIfNativeLibraryUnavailable();
 
-        using var client = new FugleMarketData.RestClient("test-key");
+        const string body = """{"symbol":"2330","name":"台積電"}""";
+        using var server = new LoopbackServer(body);
+        using var client = server.NewClient();
 
-        try
-        {
-            var quote = await client.Stock.Intraday.GetQuoteAsync("2330");
+        var quote = await client.Stock.Intraday.GetQuoteAsync("2330");
 
-            // If successful, should be valid object
-            Assert.IsNotNull(quote);
-        }
-        catch
-        {
-            // Error is expected with test key
-        }
+        Assert.IsNotNull(quote);
+        Assert.AreEqual(body, quote);
     }
 
     [TestMethod]

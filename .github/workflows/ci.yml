@@ -20,6 +20,13 @@ env:
 permissions:
   contents: read
 
+# On Linux the tests run under scripts/loopback-only.py, which fails them if
+# they try to reach anything but this machine (#488); the `coverage` job checks
+# that none is left out. Whatever a test command downloads is therefore fetched
+# in a step or command before it. Ubuntu restricts the user namespaces the
+# script needs, so each job that uses it has an "Allow user namespaces" step.
+# The macOS and Windows jobs run without it, and so do java.yml and
+# benchmark.yml, which are started by hand.
 jobs:
   versions:
     name: Version tracks
@@ -48,16 +55,21 @@ jobs:
           -p fugle-marketdata-core -p fugle-marketdata -p marketdata-uniffi -p marketdata-py -p marketdata-js
           -- -D warnings
 
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+
       - name: Test core and facade
         run: |
-          cargo test --locked --all-features -p fugle-marketdata-core
-          cargo test --locked -p fugle-marketdata
-          cargo test --locked --all-features -p fugle-marketdata
+          scripts/loopback-only.py cargo test --locked --all-features -p fugle-marketdata-core
+          scripts/loopback-only.py cargo test --locked -p fugle-marketdata
+          scripts/loopback-only.py cargo test --locked --all-features -p fugle-marketdata
 
       - name: Test UniFFI crate
         run: |
-          cargo test --locked -p marketdata-uniffi
-          cargo test --locked -p marketdata-uniffi --features cpp
+          scripts/loopback-only.py cargo test --locked -p marketdata-uniffi
+          scripts/loopback-only.py cargo test --locked -p marketdata-uniffi --features cpp
 
       # The binding crates' own #[test]s (GIL handoff, callback registry,
       # option parsing) are not reachable from pytest or jest, and until #181
@@ -71,8 +83,8 @@ jobs:
           PYO3_PYTHON="$(command -v python3)"
           LD_LIBRARY_PATH="$("$PYO3_PYTHON" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export PYO3_PYTHON LD_LIBRARY_PATH
-          cargo test --locked -p marketdata-py --no-default-features
-          cargo test --locked -p marketdata-js
+          scripts/loopback-only.py cargo test --locked -p marketdata-py --no-default-features
+          scripts/loopback-only.py cargo test --locked -p marketdata-js
 
       # Packages and verifies both crates together, so the facade resolves
       # the unpublished core version from the local package.
@@ -131,6 +143,10 @@ jobs:
       # Docs, comments and examples cite only public information (#370).
       - run: python3 scripts/test_check_public_info.py
       - run: python3 scripts/check-public-info.py
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # What fails a test that reaches another machine (#488).
+      - run: python3 scripts/test_loopback_only.py
       # Builds the Rust public-API snapshot; public-api.yml compares it.
       - run: python3 scripts/test_rust_public_api.py
       # Each published package ships copies of the root license files: crates
@@ -210,6 +226,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build and test
         working-directory: py
         run: |
@@ -217,7 +235,7 @@ jobs:
           source .venv/bin/activate
           pip install maturin pytest pytest-asyncio pytest-timeout
           maturin develop
-          pytest -q -k "not integration" tests --ignore=tests/benchmarks --ignore=tests/test_performance.py
+          ../scripts/loopback-only.py pytest -q -k "not integration" tests --ignore=tests/benchmarks --ignore=tests/test_performance.py
 
   nodejs:
     name: Node.js binding
@@ -231,12 +249,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build and test
         working-directory: js
         run: |
           npm ci
           npm run build:debug
-          npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
+          ../scripts/loopback-only.py npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
       - name: Type declarations match the wire format
         working-directory: js
         run: npm run check:dts
@@ -257,7 +277,7 @@ jobs:
         working-directory: js
         run: |
           node --version
-          npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
+          ../scripts/loopback-only.py npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
       # Runs even when Node 18 failed, so both results are in the log.
       - uses: actions/setup-node@v4
         if: success() || failure()
@@ -268,13 +288,21 @@ jobs:
         working-directory: js
         run: |
           node --version
-          npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
+          ../scripts/loopback-only.py npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks
 
   # Also checks the Java and C++ generated sources and runs the Java tests.
   # The job name stays as-is because it is a required status check on main.
   uniffi:
     name: UniFFI bindings (C#, Go)
     runs-on: ubuntu-latest
+    env:
+      # Or `dotnet test` and `dotnet run` may go online from under
+      # scripts/loopback-only.py.
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true'
+      # Or they may hand work to a build process left by an earlier step, which
+      # runs outside the script.
+      MSBUILDDISABLENODEREUSE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -298,6 +326,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
           cache: gradle
+
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # uniffi-bindgen-cpp needs the library built with the `cpp` feature
       # (async methods stripped). Build it first and move it aside: the plain
@@ -391,7 +422,7 @@ jobs:
             tests/cpp/record_defaults.cpp bindings/cpp/marketdata_uniffi.cpp \
             -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi -Wl,-rpath,"$RUNNER_TEMP/cpp" \
             -o "$RUNNER_TEMP/cpp/record-defaults"
-          "$RUNNER_TEMP/cpp/record-defaults"
+          scripts/loopback-only.py "$RUNNER_TEMP/cpp/record-defaults"
 
       # What the README points users at. Compiled and linked only: they connect
       # to the real API.
@@ -412,7 +443,7 @@ jobs:
             tests/cpp/rest_timeout.cpp bindings/cpp/marketdata_uniffi.cpp \
             -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi -Wl,-rpath,"$RUNNER_TEMP/cpp" \
             -o "$RUNNER_TEMP/cpp/rest-timeout"
-          "$RUNNER_TEMP/cpp/rest-timeout"
+          scripts/loopback-only.py "$RUNNER_TEMP/cpp/rest-timeout"
 
       # A null or throwing listener, and `info` of the base class (#490).
       - name: C++ listener and error handling
@@ -421,7 +452,7 @@ jobs:
             tests/cpp/listener_errors.cpp bindings/cpp/marketdata_uniffi.cpp \
             -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi -Wl,-rpath,"$RUNNER_TEMP/cpp" \
             -o "$RUNNER_TEMP/cpp/listener-errors"
-          "$RUNNER_TEMP/cpp/listener-errors"
+          scripts/loopback-only.py "$RUNNER_TEMP/cpp/listener-errors"
 
       # Same for the Go and C# benchmarks: they implement the listener
       # interfaces directly. Built only; they need a mock server to run.
@@ -439,7 +470,9 @@ jobs:
         working-directory: bindings/csharp
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-        run: dotnet test MarketdataUniffi.Tests --filter "Category!=Integration&TestCategory!=Integration"
+        run: |
+          dotnet build MarketdataUniffi.Tests
+          ../../scripts/loopback-only.py dotnet test MarketdataUniffi.Tests --no-build --filter "Category!=Integration&TestCategory!=Integration"
 
       # Most C# tests skip when the native library is absent, so load it for
       # real once.
@@ -453,7 +486,8 @@ jobs:
           if (client.Stock == null || client.FutOpt == null) throw new System.Exception("missing REST accessors");
           System.Console.WriteLine("OK");
           CS
-          LD_LIBRARY_PATH="$PWD/target/release" dotnet run --project /tmp/cs-smoke
+          dotnet build /tmp/cs-smoke
+          LD_LIBRARY_PATH="$PWD/target/release" scripts/loopback-only.py dotnet run --no-build --project /tmp/cs-smoke
 
       # FubonNeo users mostly run .NET 6, which consumes the netstandard2.0
       # assets; nothing else loads those at runtime (#204). One REST call and
@@ -511,13 +545,16 @@ jobs:
           Console.WriteLine($"Runtime: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
           Console.WriteLine("OK");
           CS
-          LD_LIBRARY_PATH="$PWD/target/release" dotnet run --project /tmp/cs-net6-smoke
+          dotnet build /tmp/cs-net6-smoke
+          LD_LIBRARY_PATH="$PWD/target/release" scripts/loopback-only.py dotnet run --no-build --project /tmp/cs-net6-smoke
 
       - name: Go tests
         working-directory: bindings/go/marketdata
         env:
           CGO_ENABLED: '1'
-        run: go test -short ./...
+        run: |
+          go mod download
+          ../../../scripts/loopback-only.py go test -short ./...
 
       # checkptr rejects a non-pointer value held in a pointer type, the way
       # the WebSocketListener handle used to be passed (#340). Without it
@@ -526,7 +563,7 @@ jobs:
         working-directory: bindings/go/marketdata
         env:
           CGO_ENABLED: '1'
-        run: go test -short -gcflags=-d=checkptr ./...
+        run: ../../../scripts/loopback-only.py go test -short -gcflags=-d=checkptr ./...
 
       # The benchmark implements WebSocketListener directly, so an interface
       # change breaks it; nothing else compiles it. It needs the compiled SDK
@@ -547,7 +584,13 @@ jobs:
       - name: Java tests
         id: java-tests
         working-directory: bindings/java
-        run: ./gradlew test -PexcludeTags=integration -PrequireNative --no-daemon
+        run: |
+          # compileTestJava above does not download what only running needs.
+          cat > "$RUNNER_TEMP/resolve.gradle" <<'GRADLE'
+          allprojects { tasks.register('resolveTestRuntime') { doLast { configurations.testRuntimeClasspath.files } } }
+          GRADLE
+          ./gradlew -I "$RUNNER_TEMP/resolve.gradle" resolveTestRuntime --no-daemon
+          ../../scripts/loopback-only.py ./gradlew test -PexcludeTags=integration -PrequireNative --no-daemon --offline
       # Also runs when the tests failed, so the counts are in the log.
       - name: Java test counts
         if: always() && steps.java-tests.outcome != 'skipped'

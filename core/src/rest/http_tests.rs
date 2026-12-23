@@ -1543,18 +1543,19 @@ fn errors_do_not_show_the_base_url_userinfo() {
 }
 
 /// URLs that cannot be requested at all, some repeated by ureq in its error.
+/// Some are read as a request to the user name, hence `.invalid` there too.
 #[test]
 fn errors_about_an_unusable_base_url_do_not_show_its_userinfo() {
     for base in [
-        "//proxyuser:sekret@host/marketdata",
-        "proxyuser:sekret@host/marketdata",
-        "ftp://proxyuser:sekret@host/marketdata",
-        "http://proxyuser:sekret@host:99999/marketdata",
-        "http://proxyuser:sekret@/marketdata",
-        "http://proxyuser:se kret/sekret@host/marketdata",
-        "http://proxyuser:pa#sekret@host/marketdata",
-        "http://proxyuser:pa?sekret@host/marketdata",
-        "http://proxyuser:pa@sekret@/marketdata",
+        "//proxyuser.invalid:sekret@host.invalid/marketdata",
+        "proxyuser.invalid:sekret@host.invalid/marketdata",
+        "ftp://proxyuser.invalid:sekret@host.invalid/marketdata",
+        "http://proxyuser.invalid:sekret@host.invalid:99999/marketdata",
+        "http://proxyuser.invalid:sekret@/marketdata",
+        "http://proxyuser.invalid:se kret/sekret@host.invalid/marketdata",
+        "http://proxyuser.invalid:pa#sekret@host.invalid/marketdata",
+        "http://proxyuser.invalid:pa?sekret@host.invalid/marketdata",
+        "http://proxyuser.invalid:pa@sekret@/marketdata",
     ] {
         let error = quote(&RestClient::new(Auth::ApiKey("k".into())).base_url(base)).expect_err(base);
         assert_no_secret(&shown(&error));

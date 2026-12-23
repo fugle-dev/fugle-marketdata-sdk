@@ -101,6 +101,18 @@ cargo build --release -p marketdata-uniffi
 Integration tests call the live API and need an API key; CI does not run
 them.
 
+Every other test may only contact this machine: use a server on `127.0.0.1`,
+even when the test expects an error. The Linux jobs of `ci.yml` run them under
+`scripts/loopback-only.py`, which fails the command if it looked up a host
+name or sent a packet to another address, and lists where to. Names under
+`.invalid` are allowed. `scripts/check-ci-coverage.py` fails if a test command
+in those jobs does not go through it. To check locally (Linux only; build and
+download dependencies first):
+
+```sh
+cd js && ../scripts/loopback-only.py node_modules/.bin/jest --ci api-compatibility
+```
+
 CI also runs the binding crates' own Rust tests: `cargo test -p marketdata-py
 --no-default-features` and `cargo test -p marketdata-js`. `marketdata-py`
 links libpython for its tests, so it needs `PYO3_PYTHON` and the

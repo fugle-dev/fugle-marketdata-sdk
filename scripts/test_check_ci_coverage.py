@@ -191,6 +191,84 @@ class TestPytest(Case):
         self.assertEqual(cc.check_pytest(self.workflows()), [])
 
 
+class TestNetwork(Case):
+    """#488: tests that could reach the production API without CI noticing."""
+
+    def check(self, run: str, runs_on: str = "ubuntu-latest", on: str = "pull_request:") -> list[str]:
+        files = workflow(on, run)
+        self.write({p: text.replace("ubuntu-latest", runs_on) for p, text in files.items()})
+        return cc.check_network(self.workflows())
+
+    def test_every_kind_of_test_command_needs_the_guard(self):
+        for command in (
+            "cargo test --locked -p x",
+            "cargo +stable test --workspace",
+            "pytest -q tests",
+            "python -m pytest tests",
+            "npx jest --ci",
+            "node_modules/.bin/jest",
+            "npm test",
+            "npm run test:ci",
+            "dotnet test X.Tests --no-build",
+            "dotnet run --project /tmp/smoke",
+            "go test -short ./...",
+            "./gradlew test --no-daemon",
+            "./gradlew :sdk:test",
+            "./gradlew build",
+            "ctest --test-dir build",
+        ):
+            with self.subTest(command):
+                self.assertEqual(len(self.check(command)), 1)
+                self.assertEqual(len(self.check(f"cd dir && A=1 {command}")), 1)
+                self.assertEqual(self.check(f"A=1 ../scripts/loopback-only.py {command}"), [])
+
+    def test_a_guard_on_another_command_does_not_count(self):
+        self.assertEqual(len(self.check("scripts/loopback-only.py true && go test ./...")), 1)
+        self.assertEqual(len(self.check("scripts/loopback-only.py go test ./a\ngo test ./b")), 1)
+
+    def test_a_program_the_job_compiled_needs_the_guard(self):
+        build = 'c++ tests/a.cpp \\\n  -o "$RUNNER_TEMP/a"\n'
+        self.assertEqual(self.check(build), [])
+        self.assertEqual(len(self.check(build + '"$RUNNER_TEMP/a"')), 1)
+        self.assertEqual(self.check(build + 'scripts/loopback-only.py "$RUNNER_TEMP/a"'), [])
+
+    def test_commands_that_run_no_tests_are_left_alone(self):
+        for command in (
+            "pip install maturin pytest",
+            "cargo test --no-run -p x",
+            "cargo build --release",
+            "dotnet build X.Tests",
+            "go mod download",
+            "./gradlew compileJava compileTestJava",
+            "./gradlew build -x test",
+            "./gradlew javadoc",
+            "python3 scripts/test_tool.py",
+            "dotnet new console -o /tmp/smoke\ndotnet build /tmp/smoke",
+        ):
+            with self.subTest(command):
+                self.assertEqual(self.check(command), [])
+
+    def test_only_linux_jobs_of_pull_request_workflows(self):
+        for runs_on, errors in (
+            ("windows-latest", 0),
+            ("macos-latest", 0),
+            ("${{ matrix.v == '3.8' && 'ubuntu-24.04' || 'ubuntu-latest' }}", 1),
+            ("${{ matrix.os }}", 1),
+        ):
+            with self.subTest(runs_on):
+                self.assertEqual(len(self.check("pytest", runs_on)), errors)
+        self.assertEqual(self.check("pytest", on="workflow_dispatch:"), [])
+
+    def test_exceptions_are_explicit_and_must_match(self):
+        self.addCleanup(setattr, cc, "UNGUARDED", cc.UNGUARDED)
+        cc.UNGUARDED = {(".github/workflows/ci.yml", "job", "go test ./live"): "reason"}
+        self.assertEqual(self.check("go test ./live"), [])
+        self.assertEqual(len(self.check("go test ./live\ngo test ./other")), 1)
+        errors = self.check("true")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("matches no command", errors[0])
+
+
 class TestScriptsTests(Case):
     """scripts/test_release_versions.py existed for months and no workflow ran it."""
 

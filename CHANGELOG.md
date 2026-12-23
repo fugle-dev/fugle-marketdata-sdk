@@ -41,6 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `querySubscriptions()`. `./gradlew javadoc` no longer fails
   ([#505](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/505)).
 
+### Internal
+
+- Tests no longer call the production API with fake keys: those in C#,
+  Node.js and Rust that did now use a server on `127.0.0.1`. The Node.js
+  benchmarks that need the live API moved to `performance-integration.test.js`
+  and are skipped without `FUGLE_API_KEY`. On Linux, CI runs the tests under
+  `scripts/loopback-only.py`, which fails them if they try to reach another
+  machine ([#488](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/488)).
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
