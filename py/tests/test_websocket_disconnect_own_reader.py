@@ -17,7 +17,8 @@ connection's reader for the next ``disconnect()`` to wait for, and its
 disconnecting from callbacks never wait for each other. Neither does a
 ``disconnect_async()`` created in a callback and waited for there, with
 ``asyncio.run()`` say: it used to wait, on a runtime thread, for the very
-reader waiting for it (#280).
+reader waiting for it (#280). Nor does one created in a callback and run on
+another thread's event loop (#446).
 """
 import asyncio
 import threading
@@ -471,3 +472,65 @@ def test_disconnect_async_waited_for_from_callback_waits_for_no_reader(server, p
         closing.join(TIMEOUT_S)
     assert not closing.is_alive()
     assert disconnects(recorder) == 1
+
+
+@pytest.fixture
+def other_loop():
+    """An event loop running on a thread of its own."""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    yield loop
+    loop.call_soon_threadsafe(loop.stop)
+    thread.join(TIMEOUT_S)
+    loop.close()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_async_created_in_callback_and_run_on_another_loop(server, other_loop, product):
+    # A coroutine can be handed to another thread's loop (#446), where it is
+    # not seen to come from the callback waiting for it: where it was created
+    # decides, or each would wait for the other.
+    ws = product_ws(server.url, product)
+    recorder = Recorder(ws)
+    errors = []
+    returned = threading.Event()
+
+    def on_authenticated(frame):
+        call = asyncio.run_coroutine_threadsafe(ws.disconnect_async(), other_loop)
+        try:
+            call.result(TIMEOUT_S / 2)
+        except BaseException as e:
+            errors.append(e)
+        returned.set()
+
+    ws.on("authenticated", on_authenticated)
+    ws.connect()
+    assert returned.wait(TIMEOUT_S)
+    assert errors == []
+    assert not ws.is_connected()
+    ws.disconnect()
+    assert disconnects(recorder) == 1
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+@pytest.mark.parametrize("where", ["own-loop", "other-loop"])
+def test_disconnect_async_created_outside_a_callback_waits_for_callbacks(
+    server, other_loop, product, where
+):
+    ws = product_ws(server.url, product)
+    done = []
+
+    def on_disconnect(*args):
+        time.sleep(0.3)
+        done.append("disconnect")
+
+    ws.on("disconnect", on_disconnect)
+    ws.connect()
+    if where == "own-loop":
+        asyncio.run(ws.disconnect_async())
+    else:
+        asyncio.run_coroutine_threadsafe(ws.disconnect_async(), other_loop).result(TIMEOUT_S)
+    assert done == ["disconnect"]

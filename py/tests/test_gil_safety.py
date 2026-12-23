@@ -63,7 +63,7 @@ class TestGilSafety:
             loop = asyncio.get_running_loop()
 
             # Mix of async and sync tasks
-            async_request = client.stock.intraday.quote_async("2330")
+            async_request = asyncio.ensure_future(client.stock.intraday.quote_async("2330"))
             thread_future = loop.run_in_executor(executor, sync_work)
 
             results = await asyncio.gather(async_request, thread_future, return_exceptions=True)

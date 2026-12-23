@@ -42,7 +42,7 @@ use crate::client_runtime::{
     current_thread_runtime, IdleRuntime, RuntimeCell, RuntimeHold, RuntimeLease, RuntimeSlot,
     SharedRuntime, Stored,
 };
-use crate::exit_gate::{self, future_into_py};
+use crate::exit_gate::{self, coroutine, coroutine_from, future_into_py};
 use crate::handoff::Handoff;
 
 // ---------------------------------------------------------------------------
@@ -2178,7 +2178,7 @@ async fn join_parked_reader_threads_async(parked: &ParkedReaders) {
 // ---------------------------------------------------------------------------
 // Async methods shared by the stock and futopt clients (#272)
 //
-// Each client's `*_async` method only gathers its own handles; the awaitable
+// Each client's `*_async` method only gathers its own handles; what it awaits
 // is built here, so both products join a reconnect (#230), admit concurrent
 // connects together (#268), wait only for their own reader (#277) and admit
 // through core (#271) in the same code.
@@ -2353,11 +2353,6 @@ fn connection_handoff(
     )
 }
 
-/// The awaitable of `connect_async()`.
-fn connect_async_awaitable<'py>(py: Python<'py>, connect: AsyncConnect) -> PyResult<Bound<'py, PyAny>> {
-    future_into_py(py, connect.run())
-}
-
 /// The awaitable of `__aenter__`: connects, then resolves to the client, so
 /// `async with ws.stock as client` binds the client rather than `None`.
 fn aenter_awaitable<'py>(
@@ -2371,7 +2366,9 @@ fn aenter_awaitable<'py>(
     })
 }
 
-/// The awaitable of `disconnect_async()`.
+/// What `disconnect_async()` waits for, once it is run.
+///
+/// `from_callback`: whether it was created in a callback.
 ///
 /// The close runs as a task of its own: cancelling the awaitable — with
 /// `asyncio.wait_for()`, say — only stops waiting for it.
@@ -2383,17 +2380,20 @@ fn disconnect_async_awaitable<'py>(
     pending: PendingSlot,
     closing: Closing,
     hold: RuntimeHold,
+    from_callback: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     // Here, not in the task: the task runs on a runtime thread, while a
     // callback awaiting it — with `asyncio.run()`, say — holds its stream
-    // reader until it completes (#280).
-    let from_callback = on_stream_reader();
+    // reader until it completes (#280). It may be run in another callback than
+    // the one, if any, that created it.
+    let from_callback = from_callback || on_stream_reader();
     let (done, finished) = tokio::sync::oneshot::channel::<PyResult<()>>();
     // First, as it fails without an event loop.
     let awaitable = future_into_py(py, async move {
         finished.await.unwrap_or_else(|_| {
             Err(pyo3::exceptions::PyRuntimeError::new_err("disconnect_async() did not finish"))
-        })
+        })?;
+        Ok(exit_gate::NONE)
     })?;
     // Before this returns, so a `disconnect()` that follows waits for it.
     let (in_flight, earlier) = closing.start();
@@ -2556,14 +2556,15 @@ fn subscribe_async_client(
     Ok(Arc::clone(&state.inner))
 }
 
-/// The awaitable of `measure_latency_async()`.
-fn measure_latency_async_awaitable<'py>(
+/// The coroutine of `measure_latency_async()`.
+fn measure_latency_coroutine<'py>(
     py: Python<'py>,
+    name: &'static str,
     state_arc: Arc<Mutex<Option<WebSocketState>>>,
     timeout_ms: Option<u64>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let timeout = timeout_ms.map(Duration::from_millis);
-    future_into_py(py, async move {
+    coroutine(py, name, async move {
         // Cloned out of the lock so no guard is held across the await.
         let ws_client = state_arc
             .lock()
@@ -3092,7 +3093,12 @@ impl ProductClient {
         Ok(())
     }
 
-    fn disconnect_async<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    /// `from_callback`: see `disconnect_async_awaitable`.
+    fn disconnect_async<'py>(
+        &self,
+        py: Python<'py>,
+        from_callback: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let session = self.session();
         if self.nothing_since_fork()? {
             // Without the runtime the awaitables run on, which does not work
@@ -3110,6 +3116,7 @@ impl ProductClient {
             Arc::clone(&session.pending),
             session.closing.clone(),
             RuntimeHold::new(&session.runtime, self.idle_runtime()),
+            from_callback,
         )
     }
 
@@ -3681,7 +3688,7 @@ impl StockWebSocketClient {
 
     /// Connect to WebSocket server (async version)
     ///
-    /// Returns an awaitable that completes when connection is established.
+    /// Returns a coroutine that completes when connection is established.
     /// Releases GIL during connection, enabling concurrent Python tasks.
     ///
     /// During an automatic reconnect it opens no connection of its own: it
@@ -3706,20 +3713,31 @@ impl StockWebSocketClient {
     ///     ```python
     ///     await ws.stock.connect_async()
     ///     ```
-    pub fn connect_async<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        connect_async_awaitable(py, self.async_connect()?)
+    pub fn connect_async<'py>(slf: Py<Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        coroutine_from(py, "StockWebSocketClient.connect_async", move |py| {
+            let connect = slf.borrow(py).client.async_connect()?;
+            future_into_py(py, async move {
+                connect.run().await?;
+                Ok(exit_gate::NONE)
+            })
+        })
     }
 
     /// Disconnect from WebSocket server (async version)
     ///
-    /// Returns an awaitable that completes when disconnection finishes.
+    /// Returns a coroutine that completes when disconnection finishes.
     ///
     /// Example:
     ///     ```python
     ///     await ws.stock.disconnect_async()
     ///     ```
-    pub fn disconnect_async<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.client.disconnect_async(py)
+    pub fn disconnect_async<'py>(slf: Py<Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        // Now, not once it runs: a callback may wait for it to run on an event
+        // loop of another thread.
+        let from_callback = on_stream_reader();
+        coroutine_from(py, "StockWebSocketClient.disconnect_async", move |py| {
+            slf.borrow(py).client.disconnect_async(py, from_callback)
+        })
     }
 
     /// Subscribe to a channel (async version)
@@ -3730,7 +3748,7 @@ impl StockWebSocketClient {
     ///     odd_lot: Whether to subscribe to odd lot data (default: False)
     ///
     /// Returns:
-    ///     Awaitable that completes when subscription is confirmed
+    ///     Coroutine that completes when subscription is confirmed
     ///
     /// Example:
     ///     ```python
@@ -3750,7 +3768,7 @@ impl StockWebSocketClient {
             resolve_subscribe_args("subscribe_async", channel, symbol, symbols, odd_lot, ODD_LOT)?;
         let state_arc = Arc::clone(&self.session().state);
 
-        future_into_py(py, async move {
+        coroutine(py, "StockWebSocketClient.subscribe_async", async move {
             // Parsed before the connection check; raised on await.
             let ch = channel_str
                 .parse::<marketdata_core::Channel>()
@@ -3758,7 +3776,8 @@ impl StockWebSocketClient {
             let ws_client = subscribe_async_client(&state_arc)?;
             let sub = marketdata_core::StockSubscription::new(ch, target_symbols)
                 .with_odd_lot(effective_odd_lot);
-            ws_client.subscribe(sub).await.map_err(errors::to_py_err)
+            ws_client.subscribe(sub).await.map_err(errors::to_py_err)?;
+            Ok(exit_gate::NONE)
         })
     }
 
@@ -3773,7 +3792,8 @@ impl StockWebSocketClient {
         py: Python<'py>,
         timeout_ms: Option<u64>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        measure_latency_async_awaitable(py, Arc::clone(&self.session().state), timeout_ms)
+        let state = Arc::clone(&self.session().state);
+        measure_latency_coroutine(py, "StockWebSocketClient.measure_latency_async", state, timeout_ms)
     }
 
     /// Async context manager support: enter
@@ -3801,7 +3821,7 @@ impl StockWebSocketClient {
         _exc_value: &Bound<'py, PyAny>,
         _traceback: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.disconnect_async(py)
+        self.client.disconnect_async(py, false)
     }
 }
 
@@ -4208,7 +4228,7 @@ impl FutOptWebSocketClient {
 
     /// Connect to WebSocket server (async version)
     ///
-    /// Returns an awaitable that completes when connection is established.
+    /// Returns a coroutine that completes when connection is established.
     /// Releases GIL during connection, enabling concurrent Python tasks.
     ///
     /// During an automatic reconnect it opens no connection of its own: it
@@ -4233,20 +4253,31 @@ impl FutOptWebSocketClient {
     ///     ```python
     ///     await ws.futopt.connect_async()
     ///     ```
-    pub fn connect_async<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        connect_async_awaitable(py, self.async_connect()?)
+    pub fn connect_async<'py>(slf: Py<Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        coroutine_from(py, "FutOptWebSocketClient.connect_async", move |py| {
+            let connect = slf.borrow(py).client.async_connect()?;
+            future_into_py(py, async move {
+                connect.run().await?;
+                Ok(exit_gate::NONE)
+            })
+        })
     }
 
     /// Disconnect from WebSocket server (async version)
     ///
-    /// Returns an awaitable that completes when disconnection finishes.
+    /// Returns a coroutine that completes when disconnection finishes.
     ///
     /// Example:
     ///     ```python
     ///     await ws.futopt.disconnect_async()
     ///     ```
-    pub fn disconnect_async<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.client.disconnect_async(py)
+    pub fn disconnect_async<'py>(slf: Py<Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        // Now, not once it runs: a callback may wait for it to run on an event
+        // loop of another thread.
+        let from_callback = on_stream_reader();
+        coroutine_from(py, "FutOptWebSocketClient.disconnect_async", move |py| {
+            slf.borrow(py).client.disconnect_async(py, from_callback)
+        })
     }
 
     /// Subscribe to a channel (async version)
@@ -4257,7 +4288,7 @@ impl FutOptWebSocketClient {
     ///     after_hours: Whether to subscribe to after-hours data (default: False)
     ///
     /// Returns:
-    ///     Awaitable that completes when subscription is confirmed
+    ///     Coroutine that completes when subscription is confirmed
     ///
     /// Example:
     ///     ```python
@@ -4277,7 +4308,7 @@ impl FutOptWebSocketClient {
             resolve_subscribe_args("subscribe_async", channel, symbol, symbols, after_hours, AFTER_HOURS)?;
         let state_arc = Arc::clone(&self.session().state);
 
-        future_into_py(py, async move {
+        coroutine(py, "FutOptWebSocketClient.subscribe_async", async move {
             // Parsed before the connection check; raised on await.
             let ch = channel_str
                 .parse::<marketdata_core::FutOptChannel>()
@@ -4285,7 +4316,8 @@ impl FutOptWebSocketClient {
             let ws_client = subscribe_async_client(&state_arc)?;
             let sub = marketdata_core::FutOptSubscription::new(ch, target_symbols)
                 .with_after_hours(effective_after_hours);
-            ws_client.subscribe_futopt(sub).await.map_err(errors::to_py_err)
+            ws_client.subscribe_futopt(sub).await.map_err(errors::to_py_err)?;
+            Ok(exit_gate::NONE)
         })
     }
 
@@ -4300,7 +4332,8 @@ impl FutOptWebSocketClient {
         py: Python<'py>,
         timeout_ms: Option<u64>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        measure_latency_async_awaitable(py, Arc::clone(&self.session().state), timeout_ms)
+        let state = Arc::clone(&self.session().state);
+        measure_latency_coroutine(py, "FutOptWebSocketClient.measure_latency_async", state, timeout_ms)
     }
 
     /// Async context manager support: enter
@@ -4328,7 +4361,7 @@ impl FutOptWebSocketClient {
         _exc_value: &Bound<'py, PyAny>,
         _traceback: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.disconnect_async(py)
+        self.client.disconnect_async(py, false)
     }
 }
 

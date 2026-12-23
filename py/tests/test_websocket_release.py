@@ -136,7 +136,7 @@ def test_failed_connect_does_not_cut_a_close_short(product):
         srv.hold_next_close()
 
         async def main():
-            closing = ws.disconnect_async()
+            closing = asyncio.ensure_future(ws.disconnect_async())
             try:
                 assert await asyncio.get_running_loop().run_in_executor(
                     None, srv.wait_close_held, 10

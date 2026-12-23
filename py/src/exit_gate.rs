@@ -14,12 +14,16 @@
 //! - [`attach`] instead of `Python::attach` / `Python::try_attach`, or
 //!   [`attach_or_err`] inside a future given to [`future_into_py`];
 //! - [`future_into_py`] instead of `pyo3_async_runtimes::tokio::future_into_py`,
-//!   which attaches on a runtime thread to resolve its awaitable;
+//!   which attaches on a runtime thread to resolve its awaitable, or
+//!   [`coroutine`] / [`coroutine_from`], which are built on it;
 //! - [`spawn_wait`] for a blocking-pool task that attaches now and then;
 //! - [`pass_or_park`] before a Python thread takes the GIL back in Rust code.
 
 use pyo3::exceptions::PyRuntimeError;
+use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::PyString;
 use pyo3_async_runtimes::generic::{self, ContextExt, Runtime};
 use pyo3_async_runtimes::tokio::get_runtime;
 use pyo3_async_runtimes::TaskLocals;
@@ -27,7 +31,7 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -261,6 +265,10 @@ pub(crate) fn pass_or_park() -> impl Send {
     }
 }
 
+/// The result of a future given to [`future_into_py`] that has none: `None` in
+/// Python, where `()` would be an empty tuple.
+pub(crate) const NONE: Option<()> = None;
+
 /// `pyo3_async_runtimes::tokio::future_into_py`, on the same runtime, except
 /// that an awaitable still pending when the program exits is not resolved,
 /// unless a running callback created it, or an `atexit` handler after ours.
@@ -274,6 +282,52 @@ where
         .sync_scope(origin.clone(), || generic::future_into_py::<GatedRuntime, F, T>(py, fut))?;
     origin.end_when_done(&awaitable)?;
     Ok(awaitable)
+}
+
+type StartFn = Box<dyn for<'py> FnOnce(Python<'py>) -> PyResult<Bound<'py, PyAny>> + Send>;
+
+/// What a coroutine from [`coroutine_from`] does when it first runs.
+#[pyclass(frozen)]
+struct Start(Mutex<Option<StartFn>>);
+
+#[pymethods]
+impl Start {
+    fn __call__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        // Taken out, so what it holds is let go of once started.
+        let start = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        start.ok_or_else(|| PyRuntimeError::new_err("already started"))?(py)
+    }
+}
+
+/// A native Python coroutine that runs `start` once it is first run, not
+/// before, and then waits for the awaitable `start` returned. `name` is what
+/// the "was never awaited" warning calls it.
+///
+/// Native, for that warning, and because `asyncio.create_task()` and the like
+/// take no future (#446).
+pub(crate) fn coroutine_from<'py>(
+    py: Python<'py>,
+    name: &'static str,
+    start: impl for<'a> FnOnce(Python<'a>) -> PyResult<Bound<'a, PyAny>> + Send + 'static,
+) -> PyResult<Bound<'py, PyAny>> {
+    static RUN: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+    let start = Start(Mutex::new(Some(Box::new(start))));
+    let coroutine = RUN.import(py, "fugle_marketdata._coroutine", "run")?.call1((start,))?;
+    coroutine.setattr(intern!(py, "__qualname__"), PyString::intern(py, name))?;
+    Ok(coroutine)
+}
+
+/// [`future_into_py`] as a coroutine: `fut` is spawned once it is first run.
+pub(crate) fn coroutine<'py, F, T>(
+    py: Python<'py>,
+    name: &'static str,
+    fut: F,
+) -> PyResult<Bound<'py, PyAny>>
+where
+    F: Future<Output = PyResult<T>> + Send + 'static,
+    T: for<'a> IntoPyObject<'a> + Send + 'static,
+{
+    coroutine_from(py, name, move |py| future_into_py(py, fut))
 }
 
 /// Run `fut`, which resolves `awaitable`, as a task of its own on the runtime

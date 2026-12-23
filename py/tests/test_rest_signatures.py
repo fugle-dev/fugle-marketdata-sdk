@@ -156,11 +156,13 @@ def _accepts_keyword(method, runtime, keyword):
     any request (or event loop) is touched."""
     positional = [n for n, kind, has_default in runtime if kind == "positional" and not has_default]
     try:
-        method(*["x"] * len(positional), **{keyword: "2024-01-01"})
+        result = method(*["x"] * len(positional), **{keyword: "2024-01-01"})
     except TypeError:
         return False
     except Exception:
         return True
+    if inspect.iscoroutine(result):
+        result.close()  # not to be awaited
     return True
 
 

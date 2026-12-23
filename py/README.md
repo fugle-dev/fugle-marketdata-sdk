@@ -395,11 +395,11 @@ once per process. See [Proxy](https://github.com/fugle-dev/fugle-marketdata-sdk/
 ### RestClient
 
 Every method below blocks and returns the response as a `dict`. Each has an
-`_async` sibling for asyncio code, which returns an `asyncio.Future`, not a
-coroutine: `quote_async`, `candles_async`, ...
+`_async` sibling for asyncio code, which returns a coroutine: `quote_async`,
+`candles_async`, ...
 
 ```python
-# Inside a running event loop; the request is sent by the call itself.
+# In an async function
 quote = await client.stock.intraday.quote_async("2330")
 quotes = await asyncio.gather(
     client.stock.intraday.quote_async("2330"),
@@ -407,11 +407,18 @@ quotes = await asyncio.gather(
 )
 ```
 
-The call needs a running event loop (`RuntimeError` otherwise), so
-`asyncio.run(client...quote_async("2330"))` does not work, and neither does
-`asyncio.create_task()`, which takes only coroutines. Use
-`asyncio.ensure_future()`, or wrap the call in an `async def` of your own. The
-WebSocket `*_async` methods return futures too.
+These, and the WebSocket `*_async` methods, behave like any `async def`:
+
+- The request is sent once the coroutine is awaited or its task runs, not by
+  the call. Without either, nothing happens except a
+  `RuntimeWarning: coroutine '...' was never awaited`.
+- `asyncio.run()`, `asyncio.create_task()`, `TaskGroup.create_task()`,
+  `asyncio.gather()` and `asyncio.wait_for()` take them. For `asyncio.wait()`,
+  `add_done_callback()` or to await one twice, make a task first.
+- Cancelled before it has started, a call does nothing. Cancelled later, a REST
+  request that was sent still counts towards your API usage.
+- Wrong arguments raise from the call itself (`TypeError`, for example); every
+  other error, an unknown WebSocket channel included, when it is awaited.
 
 Ctrl+C during a blocking call raises `KeyboardInterrupt` within about 0.1
 seconds, whatever the request is waiting for, and not a `MarketDataError`.
@@ -631,10 +638,12 @@ A connection that is over keeps no thread or file descriptor, with or without a
 iterator that is alive, holds a full buffer and is not being read: its client's
 background thread waits for it until you read it or call `disconnect()`.
 
-Cancelling the awaitable of `disconnect_async()`, with `asyncio.wait_for()`
-say, only stops waiting: the connection is still closed, and a later
-`disconnect()` or `await disconnect_async()` outside a callback returns once
-that close is over.
+Without an `await`, `disconnect_async()` closes nothing. Once it has started,
+cancelling it, with `asyncio.wait_for()` say, only stops waiting: the
+connection is still closed, and a later `disconnect()` or
+`await disconnect_async()` outside a callback returns once that close is over.
+Cancelled before that, as `asyncio.wait_for()` does with a timeout of 0, it
+leaves the connection open.
 
 When the program exits with a connection still open, the SDK stops calling
 callbacks, waiting up to 1 second for one that is running. A callback that
@@ -646,9 +655,9 @@ last registered handler first:
 - Handlers registered after the import run before it, and see no difference.
 - Handlers registered before the import run after it. There, `disconnect()`
   and `disconnect_async()` still close the connection, but no callback runs,
-  `disconnect` included. Do not wait there for an awaitable created before the
+  `disconnect` included. Do not wait there for an awaitable started before the
   program began to exit, such as a pending `measure_latency_async()`: it never
-  completes. One created there does; wait for it, or cancel it, before the
+  completes. One started there does; wait for it, or cancel it, before the
   handler returns, or the program can still crash.
 
 Register handlers that use a client after importing `fugle_marketdata`.
@@ -671,7 +680,7 @@ await client.disconnect_async()
 await client.subscribe_async(channel, symbol)  # odd_lot= (stock) / after_hours= (futopt)
 await client.measure_latency_async(timeout_ms=None)
 
-# Each returns an asyncio.Future: call it inside a running event loop.
+# Each returns a coroutine: without `await` (or a task) it does nothing.
 # Keep `client` while connected: once it is garbage-collected, the connection
 # is closed. `async with` keeps it and disconnects at the end.
 async with ws.futopt as client:            # connect_async() on entry, disconnect_async() on exit
@@ -780,10 +789,13 @@ Called from a callback of any client — this one or another, such as a
 `ws.stock` callback calling `ws.futopt.disconnect()` — it waits for no stream
 reader, since two callbacks waiting for each other's would never return. No
 `disconnect` callback is guaranteed to have fired when it returns; those
-readers are left to the next `disconnect()` called outside a callback. Do not
-wait for `disconnect_async()` synchronously from a callback (with
-`asyncio.run(...)`, say): it waits for the callback's own reader and never
-completes.
+readers are left to the next `disconnect()` called outside a callback. The same
+goes for a `disconnect_async()` created in a callback, wherever it runs: the
+callback may wait for it with `asyncio.run(ws.stock.disconnect_async())` or
+`asyncio.run_coroutine_threadsafe(ws.stock.disconnect_async(), loop).result()`.
+Do not wait in a callback for one created outside it, by an `async def` of your
+own on another thread's event loop, say: it waits for the callback's own reader
+and never completes.
 
 #### Message Queue
 
