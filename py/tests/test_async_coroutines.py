@@ -185,6 +185,21 @@ def test_websocket_calls_as_tasks(product):
         assert ws.is_closed()
 
 
+@pytest.mark.parametrize("product", PRODUCTS)
+async def test_calls_without_a_result_give_none(product):
+    # They gave an empty tuple.
+    with InProcessLoopbackServer() as srv:
+        ws = product_ws(srv.url, product)
+        assert await ws.connect_async() is None
+        assert await ws.subscribe_async("trades", "2330") is None
+        assert await ws.disconnect_async() is None
+        # With nothing left to close, too.
+        assert await ws.disconnect_async() is None
+        async with product_ws(srv.url, product) as client:
+            pass
+        assert await client.__aexit__(None, None, None) is None
+
+
 def test_asyncio_run(quote):
     assert asyncio.run(quote("2330")) == {"symbol": "2330"}
 

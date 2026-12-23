@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   future methods such as `add_done_callback()` need a task. `await`,
   `asyncio.gather()` and `asyncio.wait_for()` work as before. A
   `disconnect_async()` created in a callback can also be waited for there while
-  it runs on another thread's event loop
+  it runs on another thread's event loop. `connect_async()`,
+  `disconnect_async()` and `subscribe_async()` give `None`, as the type stubs
+  say, instead of `()`
   ([details](MIGRATION.md#1-python-rest-methods-sync-by-default-_async-siblings-available))
   ([#446](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/446)).
 - **Node.js**: when the server rejects the credentials, WebSocket `connect()`

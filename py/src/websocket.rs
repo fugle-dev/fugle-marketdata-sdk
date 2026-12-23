@@ -2392,7 +2392,8 @@ fn disconnect_async_awaitable<'py>(
     let awaitable = future_into_py(py, async move {
         finished.await.unwrap_or_else(|_| {
             Err(pyo3::exceptions::PyRuntimeError::new_err("disconnect_async() did not finish"))
-        })
+        })?;
+        Ok(exit_gate::NONE)
     })?;
     // Before this returns, so a `disconnect()` that follows waits for it.
     let (in_flight, earlier) = closing.start();
@@ -3715,7 +3716,10 @@ impl StockWebSocketClient {
     pub fn connect_async<'py>(slf: Py<Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         coroutine_from(py, "StockWebSocketClient.connect_async", move |py| {
             let connect = slf.borrow(py).client.async_connect()?;
-            future_into_py(py, connect.run())
+            future_into_py(py, async move {
+                connect.run().await?;
+                Ok(exit_gate::NONE)
+            })
         })
     }
 
@@ -3772,7 +3776,8 @@ impl StockWebSocketClient {
             let ws_client = subscribe_async_client(&state_arc)?;
             let sub = marketdata_core::StockSubscription::new(ch, target_symbols)
                 .with_odd_lot(effective_odd_lot);
-            ws_client.subscribe(sub).await.map_err(errors::to_py_err)
+            ws_client.subscribe(sub).await.map_err(errors::to_py_err)?;
+            Ok(exit_gate::NONE)
         })
     }
 
@@ -4251,7 +4256,10 @@ impl FutOptWebSocketClient {
     pub fn connect_async<'py>(slf: Py<Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         coroutine_from(py, "FutOptWebSocketClient.connect_async", move |py| {
             let connect = slf.borrow(py).client.async_connect()?;
-            future_into_py(py, connect.run())
+            future_into_py(py, async move {
+                connect.run().await?;
+                Ok(exit_gate::NONE)
+            })
         })
     }
 
@@ -4308,7 +4316,8 @@ impl FutOptWebSocketClient {
             let ws_client = subscribe_async_client(&state_arc)?;
             let sub = marketdata_core::FutOptSubscription::new(ch, target_symbols)
                 .with_after_hours(effective_after_hours);
-            ws_client.subscribe_futopt(sub).await.map_err(errors::to_py_err)
+            ws_client.subscribe_futopt(sub).await.map_err(errors::to_py_err)?;
+            Ok(exit_gate::NONE)
         })
     }
 

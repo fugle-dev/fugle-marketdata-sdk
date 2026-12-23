@@ -265,6 +265,10 @@ pub(crate) fn pass_or_park() -> impl Send {
     }
 }
 
+/// The result of a future given to [`future_into_py`] that has none: `None` in
+/// Python, where `()` would be an empty tuple.
+pub(crate) const NONE: Option<()> = None;
+
 /// `pyo3_async_runtimes::tokio::future_into_py`, on the same runtime, except
 /// that an awaitable still pending when the program exits is not resolved,
 /// unless a running callback created it, or an `atexit` handler after ours.
