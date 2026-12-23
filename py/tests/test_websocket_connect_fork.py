@@ -6,8 +6,8 @@ child exit, or to panic waiting for the parent's stream reader, when the
 connection had just been made or had just failed.
 
 The moments are reached through what the call itself runs, not by timing: it
-asks ``threading.main_thread()`` before each of its steps, and callbacks run
-while it waits for them.
+asks ``threading.main_thread()`` before each of its steps, callbacks run while
+it waits for them, and it sets attributes of the error it raises.
 """
 import sys
 import textwrap
@@ -24,6 +24,7 @@ pytestmark = [
 FORKED = "a signal handler forked during connect()"
 
 SCRIPT = CLIENT + textwrap.dedent("""
+    from fugle_marketdata import AuthError
     moment, raises = MOMENT, RAISES
     parent = os.getpid()
     forked, events = [], []
@@ -59,6 +60,12 @@ SCRIPT = CLIENT + textwrap.dedent("""
                     signal.raise_signal(signal.SIGUSR1)
             return main_thread()
         threading.main_thread = at_step
+
+    if moment == "error":
+        def set_attribute(self, name, value):
+            os.kill(os.getpid(), signal.SIGUSR1)
+            Exception.__setattr__(self, name, value)
+        AuthError.__setattr__ = set_attribute
 
     def outcome_callback(name):
         def callback(*_):
@@ -96,12 +103,13 @@ SCRIPT = CLIENT + textwrap.dedent("""
 """).replace("FORKED", repr(FORKED))
 
 
-# The keepalive thread starts only once connected.
+# The keepalive thread starts only once connected, and only a failure makes an
+# error.
 MOMENTS = [
     pytest.param(moment, key, id=f"{moment}-{'succeeds' if key == 'good' else 'fails'}")
-    for moment in ("admission", "connect", "result", "keepalive", "callback", "slow callback")
+    for moment in ("admission", "connect", "result", "keepalive", "callback", "slow callback", "error")
     for key in ("good", "bad")
-    if (moment, key) != ("keepalive", "bad")
+    if (moment, key) not in (("keepalive", "bad"), ("error", "good"))
 ]
 
 
@@ -109,6 +117,8 @@ MOMENTS = [
 @pytest.mark.parametrize("product, how", [("stock", "connect"), ("futopt", "with")])
 @pytest.mark.parametrize("moment, key", MOMENTS)
 def test_the_child_gets_an_error_and_exits(server, debug_env, moment, key, product, how, raises):  # noqa: F811
+    if moment == "error" and raises:
+        pytest.skip("what the handler raises there belongs to the attribute")
     server.require_credential("good")
     script = SCRIPT.replace("MOMENT", repr(moment)).replace("RAISES", repr(raises))
     # Holds the result back until the handler runs.

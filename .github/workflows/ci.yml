@@ -259,7 +259,9 @@ jobs:
           source .venv/Scripts/activate
           pip install maturin pytest pytest-asyncio pytest-timeout
           maturin develop
-          pytest -v tests/test_rest_sigint.py tests/test_websocket_connect_sigint.py
+          pytest -v -rs tests/test_rest_sigint.py tests/test_websocket_connect_sigint.py | tee result.txt
+          # pytest also succeeds when every test was skipped.
+          grep -q ' passed' result.txt
 
   nodejs:
     name: Node.js binding

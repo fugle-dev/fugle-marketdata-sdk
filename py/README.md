@@ -664,7 +664,18 @@ The callbacks for a failed attempt, such as `unauthenticated`, run before
 `connect()` raises. To connect again in one of them, or from another thread
 while one runs, call `disconnect()` first, or `connect()` raises
 `WebSocketError` with code 2011. The failed call then raises once the new one
-begins, without waiting for the callback to end.
+begins, without waiting for the callback to end. When you connect again this
+way:
+
+- Catch that exception on the thread that called `connect()`, and keep the
+  program running until the new connection is up: if the main thread ends
+  first, so does the program.
+- Ctrl+C at the failed call raises `KeyboardInterrupt`, but does not close the
+  connection the callback is making or has made. Call `disconnect()` to stop
+  that one.
+- Do not wait in the callback for a thread that calls `disconnect()`,
+  `connect()` and then `disconnect()` again: the last call waits for the
+  callback to end, so neither goes on.
 
 As for REST, only a call on the main thread is interrupted, and this is tested
 on macOS, Linux and Windows. From Python 3.11 on, the first Ctrl+C

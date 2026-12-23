@@ -1496,7 +1496,7 @@ fn read_stored(state: &Mutex<Option<WebSocketState>>) -> Option<StoredConnection
         .map(|s| StoredConnection::new(Arc::clone(&s.inner), s.delivered.clone()))
 }
 
-/// What a `connect()` does with core's decision: `Some` to open a new
+/// What a `connect_async()` does with core's decision: `Some` to open a new
 /// connection, holding the claim until it is stored; `None` once it has
 /// joined the stored connection's reconnect, with nothing left to do.
 fn admitted(
@@ -3151,15 +3151,30 @@ impl ProductClient {
     /// Raising what a signal handler raised, it leaves no connection (#498).
     fn connect(&self, py: Python<'_>, owner: Py<PyAny>) -> PyResult<()> {
         let pid = std::process::id();
-        self.open(py, pid, owner)?;
+        let connected = self.open(py, pid, owner)?.map_err(errors::to_py_err);
         // Last of all: a signal that came since the last look would otherwise
-        // be raised just after this returned, connected.
-        py.check_signals().inspect_err(|_| self.close_interrupted(py, pid))?;
-        still_in(pid)
+        // be raised just after this returned, connected. What a handler raises
+        // goes before the error of a failed attempt, which has nothing to
+        // close: what is connected now, a callback or another thread made.
+        py.check_signals().inspect_err(|_| {
+            if connected.is_ok() {
+                self.close_interrupted(py, pid);
+            }
+        })?;
+        still_in(pid)?;
+        connected
     }
 
+    /// The inner result is that of the attempt; the outer error is what a
+    /// signal handler raised, or tells that one forked and this is the child.
+    ///
     /// `pid`: this process, as `connect()` was called.
-    fn open(&self, py: Python<'_>, pid: u32, owner: Py<PyAny>) -> PyResult<()> {
+    fn open(
+        &self,
+        py: Python<'_>,
+        pid: u32,
+        owner: Py<PyAny>,
+    ) -> PyResult<Result<(), marketdata_core::MarketDataError>> {
         let session = self.session();
         // Before the admission: it runs on this runtime.
         let mut lease = OwnProcess::new(self.lease_runtime()?);
@@ -3168,8 +3183,11 @@ impl ProductClient {
         let admission = self.connect_step(py, pid, runtime, async move {
             admit(&gate, || read_stored(&state)).await
         })?;
-        let Some(claim) = admitted(admission)? else {
-            return Ok(());
+        let claim = match admission {
+            Ok(Admission::Open(claim)) => claim,
+            // It has joined the stored connection's reconnect.
+            Ok(Admission::Joined) => return Ok(Ok(())),
+            Err(e) => return Ok(Err(e)),
         };
         // Again: the admission ran with the GIL released, where a
         // `disconnect()` may have taken the runtime.
@@ -3277,7 +3295,7 @@ impl ProductClient {
                 // Before the latches: a thread of the parent may have held
                 // their locks as it forked.
                 if std::process::id() != pid {
-                    return started.and_then(|()| still_in(pid));
+                    return started.and_then(|()| still_in(pid)).map(Ok);
                 }
                 if let Some(lost) = lost_keepalive {
                     lost.release();
@@ -3290,6 +3308,7 @@ impl ProductClient {
                         }
                         self.close_interrupted(py, pid);
                     })
+                    .map(Ok)
             }
             ConnectOutcome::Failed(e, returns) => {
                 // Dropping the client closes the stream; the reader first
@@ -3299,18 +3318,11 @@ impl ProductClient {
                 if let Some(reader) = take_own_failed(&session.pending, &own) {
                     join_reader_thread(py, reader);
                 }
-                // What a signal handler raises goes before the error.
-                py.check_signals()?;
-                still_in(pid)?;
-                Err(errors::to_py_err(e))
+                Ok(Err(e))
             }
             // The `disconnect()` that aborted this connect waits for the
             // reader, whose stream ended when it closed the client (#441).
-            ConnectOutcome::Aborted(e) => {
-                py.check_signals()?;
-                still_in(pid)?;
-                Err(errors::to_py_err(e))
-            }
+            ConnectOutcome::Aborted(e) => Ok(Err(e)),
         }
     }
 
