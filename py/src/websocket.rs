@@ -1488,9 +1488,8 @@ struct PendingConnect {
     /// The reader's stop flag, for a `disconnect()` that aborts the connect.
     stop: Arc<AtomicBool>,
     /// Keeps other connects out. Here rather than with the connect, so a
-    /// `disconnect()` that aborts it releases the claim once the connection is
-    /// closed: the client may connect again before the aborted connect has
-    /// returned (#461). Last, to be dropped last.
+    /// `disconnect()` that aborts it can release the claim: the client may
+    /// connect again before the aborted connect has returned (#461).
     claim: ConnectClaim,
 }
 
@@ -1537,14 +1536,23 @@ struct CloseTarget {
     connecting: Option<Arc<marketdata_core::aio::WebSocketClient>>,
     /// The stop flag of the connect in progress's reader.
     connecting_stop: Option<Arc<AtomicBool>>,
-    /// The claim of the connect in progress, released with this: once both
-    /// are closed (#461).
-    _claim: Option<ConnectClaim>,
+    /// The claim of the connect in progress; see
+    /// [`let_connects_in`](Self::let_connects_in).
+    claim: Option<ConnectClaim>,
 }
 
 impl CloseTarget {
     fn is_empty(&self) -> bool {
         self.live.is_none() && self.connecting.is_none()
+    }
+
+    /// Release the claim of the connect in progress. Its entry is taken, so
+    /// it can no longer store its connection. Call it once what a new connect
+    /// sets or shares (`closed`, the runtime) has been dealt with, and before
+    /// [`disconnect`](Self::disconnect): the `disconnect` callback may connect
+    /// again, as it may when a stored connection is closed (#461).
+    fn let_connects_in(&mut self) {
+        drop(self.claim.take());
     }
 
     /// Core's `disconnect()` on each: a connect in progress returns
@@ -1577,7 +1585,7 @@ fn take_close_target(
     if let Some(live) = live.as_mut() {
         live.disarm();
     }
-    Ok((CloseTarget { live, connecting, connecting_stop, _claim: claim }, reader))
+    Ok((CloseTarget { live, connecting, connecting_stop, claim }, reader))
 }
 
 /// How a `connect()` ended, once its pending entry is settled.
@@ -1586,17 +1594,17 @@ enum ConnectOutcome {
     /// keepalive of the lost connection it replaced, for the caller to
     /// release once its own keepalive runs (#383).
     Installed(Option<Latch>),
-    /// The connect failed on its own; the caller joins the reader, holding
-    /// the claim until then.
-    Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>, ConnectClaim),
+    /// The connect failed on its own; the caller joins the reader.
+    Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>),
     /// A `disconnect()` took the pending entry and closes the connection;
     /// it also joins the reader.
     Aborted(marketdata_core::MarketDataError),
 }
 
 /// Settle a finished connect: install the connection if it succeeded and no
-/// `disconnect()` took it meanwhile (#143). Once installed it releases the
-/// connect claim, so before the callbacks run: they may connect again (#452).
+/// `disconnect()` took it meanwhile (#143). It releases the connect claim,
+/// before the callbacks the caller lets run or waits for: they may connect
+/// again (#452, #461).
 ///
 /// A connection it replaces was lost: its client is dropped here, and its
 /// reader parked for the next `disconnect()` to wait for (#277).
@@ -1618,7 +1626,7 @@ fn settle_connect(
         return Ok(ConnectOutcome::Aborted(err));
     };
     if let Err(e) = result {
-        return Ok(ConnectOutcome::Failed(e, entry.reader_thread, entry.claim));
+        return Ok(ConnectOutcome::Failed(e, entry.reader_thread));
     }
     let mut state = state.lock().map_err(lock_err)?;
     closed.store(false, Ordering::SeqCst);
@@ -2349,7 +2357,7 @@ impl AsyncConnect {
                 }
                 Ok(())
             }
-            ConnectOutcome::Failed(e, reader_thread, _claim) => {
+            ConnectOutcome::Failed(e, reader_thread) => {
                 // See `connect`: callbacks for the failure fire before we raise.
                 drop(ws_client);
                 join_reader_thread_async(Some(reader_thread)).await;
@@ -2471,6 +2479,7 @@ async fn close_connection(
         if let Some(stop) = &target.connecting_stop {
             stop.store(true, Ordering::SeqCst);
         }
+        target.let_connects_in();
         target.disconnect().await;
         // Note: do NOT manually invoke_disconnect — core's disconnect()
         // emits ConnectionEvent::Disconnected on its stream and the
@@ -3007,7 +3016,7 @@ impl ProductClient {
                     keepalive.release();
                 })
             }
-            ConnectOutcome::Failed(e, reader_thread, _claim) => {
+            ConnectOutcome::Failed(e, reader_thread) => {
                 // Dropping the client closes the stream; the reader first
                 // delivers `unauthenticated` / `error`, so they fire before
                 // we raise.
@@ -3061,6 +3070,7 @@ impl ProductClient {
                 Some(rt) => rt,
                 None => current_thread_runtime().map_err(runtime_err)?,
             };
+            target.let_connects_in();
             // The close handshake waits on the server, so release the GIL (#39).
             py.detach(move || {
                 rt.block_on(target.disconnect());
@@ -3084,8 +3094,6 @@ impl ProductClient {
 
         // The client is gone, so the stream reader drains and exits: the
         // `disconnect` callback has fired by the time this returns (#54).
-        // An aborted connect's reader ends once that connect drops its
-        // client too.
         if let Some(handle) = own_reader {
             join_reader_thread(py, handle);
         }

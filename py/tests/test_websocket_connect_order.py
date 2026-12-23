@@ -402,3 +402,82 @@ def test_abort_and_connect_in_the_connect_callback(server, slow_settle, product)
     assert done == ["called", "reconnected"]
     assert ws.is_connected() is True
     ws.disconnect()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_connect_in_the_disconnect_callback_of_an_aborted_connect(
+    server, slow_settle, ignores_first_auth, product
+):
+    ws = product_ws(server.url, product)
+    done = []
+    finished = threading.Event()
+
+    def again(*_):
+        if done:
+            return
+        try:
+            ws.connect()
+            done.append("reconnected")
+        except MarketDataError as e:
+            done.append(e)
+        finished.set()
+
+    ws.on("disconnect", again)
+    aborted = []
+
+    def connect():
+        try:
+            ws.connect()
+        except MarketDataError as e:
+            aborted.append(e.args[1])
+
+    first = threading.Thread(target=connect, daemon=True)
+    first.start()
+    assert ignores_first_auth.wait(TIMEOUT_S)
+    ws.disconnect()
+    assert finished.wait(TIMEOUT_S)
+    first.join(TIMEOUT_S)
+    assert aborted == [2010]
+    assert done == ["reconnected"]
+    assert ws.is_connected() is True
+    ws.disconnect()
+
+
+# The refused connect waits for this callback: it is not to keep the client
+# to itself meanwhile.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_connect_in_the_unauthenticated_callback(server, monkeypatch, product):
+    replies = server._server._replies
+    refused = threading.Event()
+
+    def refuse_first(frame):
+        if frame.get("event") == "auth" and not refused.is_set():
+            refused.set()
+            return [{"event": "error", "code": 1000, "data": {"message": "Invalid authentication credentials"}}]
+        return replies(frame)
+
+    monkeypatch.setattr(server._server, "_replies", refuse_first)
+    ws = product_ws(server.url, product)
+    done = []
+
+    def again(*_):
+        if done:
+            return
+        done.append("called")
+        # The refused connect has got to waiting for this callback by then.
+        time.sleep(0.3)
+        try:
+            ws.disconnect()
+            ws.connect()
+            done.append("reconnected")
+        except MarketDataError as e:
+            done.append(e)
+
+    ws.on("unauthenticated", again)
+    with pytest.raises(MarketDataError):
+        ws.connect()
+    assert done == ["called", "reconnected"]
+    assert ws.is_connected() is True
+    ws.disconnect()
