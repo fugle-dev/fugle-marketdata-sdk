@@ -163,6 +163,8 @@ pub(crate) const WEBSOCKET_CLIENT_FIELDS: &[Field] = &[
     field("messageBuffer", Kind::U32),
     field("authTimeoutMs", Kind::Millis),
     field("messageMaxAgeMs", Kind::Millis),
+    // REST only: accepted and not read, as the keys below the other way round.
+    field("requestTimeoutMs", Kind::Ignored),
 ];
 
 /// `setCredentials(credentials)` on either client.
@@ -182,6 +184,7 @@ pub(crate) const REST_CLIENT_FIELDS: &[Field] = &[
     field("baseUrl", Kind::Str),
     field("tlsRootCertPem", Kind::Bytes),
     field("tlsAcceptInvalidCerts", Kind::Bool),
+    field("requestTimeoutMs", Kind::Millis),
     field("version", Kind::Ignored),
     field("reconnect", Kind::Ignored),
     field("healthCheck", Kind::Ignored),
@@ -870,7 +873,7 @@ mod tests {
         assert_eq!(
             err(check_options("RestClient options", &unknown, REST_CLIENT_FIELDS)),
             "RestClient options: unknown option 'foo' (known: apiKey, bearerToken, sdkToken, baseUrl, \
-             tlsRootCertPem, tlsAcceptInvalidCerts)"
+             tlsRootCertPem, tlsAcceptInvalidCerts, requestTimeoutMs)"
         );
     }
 

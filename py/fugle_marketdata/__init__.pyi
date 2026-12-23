@@ -173,6 +173,7 @@ class RestClient:
         tls_ca_file: str | None = None,
         tls_root_cert_pem: bytes | None = None,
         tls_accept_invalid_certs: bool = False,
+        request_timeout_ms: int | None = None,
     ) -> None:
         """Create a new REST client with authentication.
 
@@ -192,11 +193,17 @@ class RestClient:
             tls_accept_invalid_certs: DANGER — disable ALL TLS verification
                 (chain + hostname). Equivalent to ``curl -k``. Prefer
                 tls_ca_file for production. Emits UserWarning when set.
+            request_timeout_ms: How long a request may take in all, in
+                milliseconds (default 30000): from the call to the last byte
+                of the response, with the host name lookup, a proxy,
+                redirects and the automatic resend. A request that takes
+                longer raises TimeoutError (code 3001). Must be greater
+                than 0.
 
         Raises:
             ConfigError: code 1004 if zero or multiple non-empty auth
                 methods are given (empty or whitespace-only values count as
-                not given)
+                not given), or if request_timeout_ms is not greater than 0
             TypeError: both TLS cert options set, or a base_url carrying a
                 version segment
             OSError: tls_ca_file path not readable

@@ -150,11 +150,17 @@ read the body.
 - A request can no longer go on past the limit while the host name is looked
   up, through several redirects, or in the automatic resend.
 
-In Rust:
+To allow two minutes:
 
-```rust
-let client = RestClient::new(auth).with_request_timeout(Duration::from_secs(120))?;
-```
+| Language | |
+|---|---|
+| Python | `RestClient(api_key="...", request_timeout_ms=120000)` |
+| Node | `new RestClient({ apiKey: '...', requestTimeoutMs: 120000 })` |
+| C# | `new RestClientOptions { ApiKey = "...", RequestTimeoutMs = 120000 }` |
+| Go | `marketdata.WithRequestTimeout(2 * time.Minute)` |
+| Java | `.requestTimeout(Duration.ofMinutes(2))` on the builder |
+| C++ | `new_rest_client_with_options({.api_key = "..."}, {.request_timeout_ms = 120000})` |
+| Rust | `RestClient::new(auth).with_request_timeout(Duration::from_secs(120))?` |
 
 See [REST Request Timeout](docs/configuration.md#rest-request-timeout).
 
@@ -679,7 +685,8 @@ so a stalled connection hangs forever. This SDK, in every language, allows a
 request 30 seconds in all, from the call to the last byte of the response
 ([what it covers](docs/configuration.md#rest-request-timeout)). If you
 actually relied on the no-timeout behaviour you will see new `TimeoutError`
-exceptions — the fix is to retry at the application layer.
+exceptions: raise the limit with `request_timeout_ms` (Python) or
+`requestTimeoutMs` (Node), or retry at the application layer.
 
 #### 8. Node REST rejects on HTTP errors instead of resolving the error body
 
@@ -851,7 +858,7 @@ and that object as `data` (#445):
 
 | In `connect().catch((e) => ...)` | 1.x | 3.0 |
 |---|---|---|
-| `e.message` | `'Invalid authentication credentials'` | the same text |
+| `e.message` | `'Invalid authentication credentials'` | the same text; `'Unknown error'` if the server sent none |
 | `e.code` | `undefined` | `2002` |
 | `e.sourceKind` | `undefined` | `'auth'` |
 | `e.data` | `undefined` | `{ message: 'Invalid authentication credentials' }`, the server's object |

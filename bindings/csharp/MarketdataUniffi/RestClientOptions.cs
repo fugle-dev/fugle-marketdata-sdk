@@ -54,5 +54,14 @@ namespace FugleMarketData
         /// included. Prefer <see cref="TlsRootCertPem"/>, which this ignores.
         /// </summary>
         public bool TlsAcceptInvalidCerts { get; set; }
+
+        /// <summary>
+        /// How long a request may take in all, in milliseconds (default:
+        /// 30000 when null): from the call to the last byte of the response,
+        /// with the host name lookup, a proxy, redirects and the automatic
+        /// resend. A request that takes longer fails with error code 3001. 0 is
+        /// error code 1004, thrown by the client's constructor.
+        /// </summary>
+        public ulong? RequestTimeoutMs { get; set; }
     }
 }

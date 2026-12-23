@@ -239,6 +239,18 @@ accepts a `TlsConfigRecord` (or `null`) plus reconnect/health check configs.
 1004: a REST factory throws it, a WebSocket client's
 `connect()` fails with it.
 
+## Request timeout
+
+A request may take 30 seconds in all, then it fails with a timeout error (code
+3001). `requestTimeout` changes that ([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)):
+
+```java
+FugleRestClient client = FugleRestClient.builder()
+    .apiKey("your-api-key")
+    .requestTimeout(Duration.ofSeconds(60)) // at least 1 ms, or an error (code 1004)
+    .build();
+```
+
 ## Proxy
 
 REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,

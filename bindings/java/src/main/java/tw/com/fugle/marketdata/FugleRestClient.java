@@ -2,6 +2,7 @@ package tw.com.fugle.marketdata;
 
 import tw.com.fugle.marketdata.generated.*;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -103,6 +104,7 @@ public class FugleRestClient implements AutoCloseable {
         private String bearerToken;
         private String sdkToken;
         private String baseUrl;
+        private Duration requestTimeout;
 
         private Builder() {}
 
@@ -142,31 +144,35 @@ public class FugleRestClient implements AutoCloseable {
         }
 
         /**
+         * Set how long a request may take in all (default: 30 seconds): from
+         * the call to the last byte of the response, with the host name
+         * lookup, a proxy, redirects and the automatic resend. A request that
+         * takes longer fails with code 3001.
+         *
+         * @param requestTimeout at least one millisecond, otherwise
+         *     {@link #build()} throws code 1004; null for the default
+         * @return This builder for chaining
+         */
+        public Builder requestTimeout(Duration requestTimeout) {
+            this.requestTimeout = requestTimeout;
+            return this;
+        }
+
+        /**
          * Build the FugleRestClient.
          *
          * @throws FugleException with code 1004 if not exactly one non-empty
          *     authentication method is provided (empty or whitespace-only values
-         *     count as not provided), or if client creation fails
+         *     count as not provided), if the request timeout is below one
+         *     millisecond, or if client creation fails
          */
         public FugleRestClient build() {
             try {
                 // Core requires exactly one non-blank credential (ConfigError,
-                // code 1004) and reports which one to use.
-                CredentialKind kind = MarketdataUniffi.validateCredentials(apiKey, bearerToken, sdkToken);
-
-                // Create client with appropriate auth method
-                RestClient restClient;
-                switch (kind) {
-                    case API_KEY:
-                        restClient = MarketdataUniffi.newRestClientWithApiKey(apiKey);
-                        break;
-                    case BEARER_TOKEN:
-                        restClient = MarketdataUniffi.newRestClientWithBearerToken(bearerToken);
-                        break;
-                    default:
-                        restClient = MarketdataUniffi.newRestClientWithSdkToken(sdkToken);
-                        break;
-                }
+                // code 1004).
+                RestClient restClient = MarketdataUniffi.newRestClientWithOptions(
+                    new CredentialsRecord(apiKey, bearerToken, sdkToken),
+                    new RestClientOptionsRecord(null, null, requestTimeoutMs()));
 
                 // TODO: baseUrl cannot be set post-construction via UniFFI
                 // Core RestClient has base_url() builder method that consumes self.
@@ -179,6 +185,21 @@ public class FugleRestClient implements AutoCloseable {
                 return new FugleRestClient(restClient);
             } catch (MarketDataException e) {
                 throw FugleException.from(e);
+            }
+        }
+
+        /** The timeout as core takes it: 0, which it refuses, below 1 ms. */
+        private Long requestTimeoutMs() {
+            if (requestTimeout == null) {
+                return null;
+            }
+            if (requestTimeout.isNegative()) {
+                return 0L;
+            }
+            try {
+                return requestTimeout.toMillis();
+            } catch (ArithmeticException tooLong) {
+                return Long.MAX_VALUE;
             }
         }
     }

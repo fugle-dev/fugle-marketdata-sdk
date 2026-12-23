@@ -143,6 +143,7 @@ void * uniffi_marketdata_uniffi_fn_func_new_rest_client_with_api_key(RustBuffer 
 void * uniffi_marketdata_uniffi_fn_func_new_rest_client_with_api_key_and_tls(RustBuffer api_key, RustBuffer base_url, RustBuffer tls, RustCallStatus *out_status);
 void * uniffi_marketdata_uniffi_fn_func_new_rest_client_with_bearer_token(RustBuffer bearer_token, RustCallStatus *out_status);
 void * uniffi_marketdata_uniffi_fn_func_new_rest_client_with_bearer_token_and_tls(RustBuffer bearer_token, RustBuffer base_url, RustBuffer tls, RustCallStatus *out_status);
+void * uniffi_marketdata_uniffi_fn_func_new_rest_client_with_options(RustBuffer credentials, RustBuffer options, RustCallStatus *out_status);
 void * uniffi_marketdata_uniffi_fn_func_new_rest_client_with_sdk_token(RustBuffer sdk_token, RustCallStatus *out_status);
 void * uniffi_marketdata_uniffi_fn_func_new_rest_client_with_sdk_token_and_tls(RustBuffer sdk_token, RustBuffer base_url, RustBuffer tls, RustCallStatus *out_status);
 void * uniffi_marketdata_uniffi_fn_func_new_websocket_client(RustBuffer api_key, void * listener, RustCallStatus *out_status);
@@ -157,6 +158,7 @@ uint16_t uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_api_key();
 uint16_t uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_api_key_and_tls();
 uint16_t uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_bearer_token();
 uint16_t uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_bearer_token_and_tls();
+uint16_t uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options();
 uint16_t uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token();
 uint16_t uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token_and_tls();
 uint16_t uniffi_marketdata_uniffi_checksum_func_new_websocket_client();

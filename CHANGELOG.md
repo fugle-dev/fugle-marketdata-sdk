@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now rejects with an `Error` instead of the server's `data` object, also
   when it waits for an automatic reconnect. It has the fields of a REST error
   (`code` 2002, `sourceKind` `'auth'`), and the server's object is in
-  `e.data`. `e.message` is the same text, but `JSON.stringify(e)` and
+  `e.data`. `e.message` is the same text (`Unknown error` if the server
+  sent none), but `JSON.stringify(e)` and
   `Object.keys(e)` give different results. The `unauthenticated` event is
   unchanged ([before and after](MIGRATION.md#12-node-websocket-events-match-1x))
   ([#445](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/445)).
@@ -88,9 +89,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   body), so a slow request that kept making progress took longer and
   succeeded; it now fails with a `TimeoutError` (3001). The limit also covers
   what had none: looking up the host name, every redirect together, and the
-  automatic resend. In Rust, raise it with
-  `RestClient::with_request_timeout(Duration)`, which rejects less than 1 ms
-  with a configuration error (1004)
+  automatic resend. If your requests need longer, raise it with the new
+  option: Python `request_timeout_ms`, Node `requestTimeoutMs`, C#
+  `RestClientOptions.RequestTimeoutMs`, Go `WithRequestTimeout`, Java
+  `requestTimeout(Duration)`, C++ `RestClientOptionsRecord::request_timeout_ms`
+  with the new `new_rest_client_with_options`, and Rust
+  `RestClient::with_request_timeout`. Zero, a negative value or less than 1 ms
+  is a configuration error (1004)
   ([details](MIGRATION.md#rest-timeout-from-300-rc20-or-earlier))
   ([#444](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/444)).
 - **Rust**: `RetryPolicy` and `RestClient::with_retry` are removed. No other

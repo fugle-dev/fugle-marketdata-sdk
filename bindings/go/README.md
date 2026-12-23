@@ -414,6 +414,18 @@ supported way to create a client: use them only for what the options do not
 cover yet (custom TLS, above). The WebSocket ones return `*WebSocketClient`,
 not `*StreamingClient`, so they have no channel mode.
 
+## Request timeout
+
+A request may take 30 seconds in all, then it fails with a timeout error (code
+3001). `WithRequestTimeout` changes that ([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)):
+
+```go
+client, err := marketdata.NewFugleRestClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithRequestTimeout(60*time.Second), // at least 1ms, or an error (code 1004)
+)
+```
+
 ## Proxy
 
 REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,

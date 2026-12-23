@@ -119,6 +119,34 @@ public class MarketdataUniffi {
 
   
     /**
+     * Create a REST client with any of the three credentials and with options.
+     *
+     * Exactly one credential must be non-empty; otherwise, or if an option is
+     * not accepted, this returns a `ConfigError` (code 1004).
+     */public static RestClient newRestClientWithOptions(CredentialsRecord credentials, RestClientOptionsRecord options) throws MarketDataException {
+            try {
+                return FfiConverterTypeRestClient.INSTANCE.lift(
+    UniffiHelpers.uniffiRustCallWithError(new MarketDataExceptionErrorHandler(), _status -> {
+        return UniffiLib.INSTANCE.uniffi_marketdata_uniffi_fn_func_new_rest_client_with_options(
+            FfiConverterTypeCredentialsRecord.INSTANCE.lower(credentials), FfiConverterTypeRestClientOptionsRecord.INSTANCE.lower(options), _status);
+    })
+    );
+            } catch (RuntimeException _e) {
+                
+                if (MarketDataException.class.isInstance(_e.getCause())) {
+                    throw (MarketDataException)_e.getCause();
+                }
+                
+                if (InternalException.class.isInstance(_e.getCause())) {
+                    throw (InternalException)_e.getCause();
+                }
+                throw _e;
+            }
+    }
+    
+
+  
+    /**
      * Create a REST client with SDK token authentication
      *
      * # Arguments
@@ -269,9 +297,9 @@ public class MarketdataUniffi {
      * Check a set of credentials the way every client constructor does.
      *
      * A value that is empty or only whitespace counts as not provided; exactly
-     * one of the three must remain. Wrappers that accept all three options call
-     * this and pass the value of the returned kind to the matching constructor,
-     * so the rule and the error (a `ConfigError`, code 1004) come from the core.
+     * one of the three must remain. Wrappers call this to report the core's error
+     * (a `ConfigError`, code 1004) before they create a client;
+     * [`new_rest_client_with_options`] applies the same rule.
      */public static CredentialKind validateCredentials(String apiKey, String bearerToken, String sdkToken) throws MarketDataException {
             try {
                 return FfiConverterTypeCredentialKind.INSTANCE.lift(

@@ -82,6 +82,7 @@ static_assert(FullyInitialized<ErrorInfo>);
 static_assert(FullyInitialized<HealthCheckConfigRecord>);
 static_assert(FullyInitialized<MessageQueueConfigRecord>);
 static_assert(FullyInitialized<ReconnectConfigRecord>);
+static_assert(FullyInitialized<RestClientOptionsRecord>);
 static_assert(FullyInitialized<StreamMessage>);
 static_assert(FullyInitialized<StreamingVersionRecord>);
 static_assert(FullyInitialized<TlsConfigRecord>);

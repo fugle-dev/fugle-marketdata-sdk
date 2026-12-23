@@ -1193,6 +1193,14 @@ mod tests {
     }
 
     #[test]
+    fn the_request_timeout_is_30_seconds_unless_set() {
+        let client = RestClient::new(Auth::SdkToken("t".to_string()));
+        assert_eq!(client.timeout, Duration::from_secs(30));
+        let client = client.with_request_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(client.timeout, Duration::from_secs(1));
+    }
+
+    #[test]
     fn test_endpoint_url_encodes_segments_and_query() {
         let client = RestClient::new(Auth::SdkToken("t".to_string()));
         let url = client.endpoint_url(

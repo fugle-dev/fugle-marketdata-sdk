@@ -32,9 +32,11 @@ pub struct StreamMessage {
     pub event: String,
     /// Channel name, for data events.
     pub channel: Option<String>,
-    /// Symbol, for data events.
+    /// Symbol, for `snapshot` and `data` events: the frame's top-level
+    /// `symbol`, or `data.symbol` (where the server puts it) without one.
     pub symbol: Option<String>,
-    /// Subscription id, for subscribed events.
+    /// Subscription id, the frame's top-level `id`: set on `snapshot` and
+    /// `data` events. A `subscribed` event has its ids in `data_json`.
     pub id: Option<String>,
     /// The `data` member of the frame, still encoded as JSON.
     pub data_json: Option<String>,

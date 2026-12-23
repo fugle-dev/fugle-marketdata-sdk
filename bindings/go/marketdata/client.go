@@ -28,40 +28,28 @@ func NewFugleRestClient(opts ...Option) (*RestClient, error) {
 		}
 	}
 
-	// Core requires exactly one non-blank credential (ConfigError, code 1004)
-	// and reports which one to use.
-	kind, err := ValidateCredentials(&cfg.apiKey, &cfg.bearerToken, &cfg.sdkToken)
-	if err != nil {
+	// Core requires exactly one non-blank credential (ConfigError, code 1004).
+	// Checked first, to return its error as it is.
+	if _, err := ValidateCredentials(&cfg.apiKey, &cfg.bearerToken, &cfg.sdkToken); err != nil {
 		return nil, err
 	}
 
-	// Call appropriate UniFFI constructor based on auth method.
-	//
+	var baseUrl *string
+	if cfg.baseUrl != "" {
+		baseUrl = &cfg.baseUrl
+	}
+
 	// uniffi-bindgen-go 0.5 returns `error` and an untyped nil on success.
 	// Older generators returned a concrete *MarketDataError; wrapping a nil
 	// pointer of that type in `error` produced a non-nil interface, which is
 	// why every call used to fail with "failed to create client: <nil>".
 	// The regression test in config_test.go guards against that shape.
-	var baseUrl *string
-	if cfg.baseUrl != "" {
-		baseUrl = &cfg.baseUrl
-	}
-	tls := TlsConfigRecord{}
-
-	var client *RestClient
-	var uerr error
-
-	switch kind {
-	case CredentialKindApiKey:
-		client, uerr = NewRestClientWithApiKeyAndTls(cfg.apiKey, baseUrl, tls)
-	case CredentialKindBearerToken:
-		client, uerr = NewRestClientWithBearerTokenAndTls(cfg.bearerToken, baseUrl, tls)
-	default:
-		client, uerr = NewRestClientWithSdkTokenAndTls(cfg.sdkToken, baseUrl, tls)
-	}
-
-	if uerr != nil {
-		return nil, fmt.Errorf("failed to create client: %w", uerr)
+	client, err := NewRestClientWithOptions(
+		CredentialsRecord{ApiKey: &cfg.apiKey, BearerToken: &cfg.bearerToken, SdkToken: &cfg.sdkToken},
+		RestClientOptionsRecord{BaseUrl: baseUrl, RequestTimeoutMs: cfg.requestTimeoutMs},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
 	return client, nil
@@ -124,6 +112,9 @@ func NewFugleWebSocketClient(opts ...Option) (*StreamingClient, error) {
 	// Checked after all options so the result does not depend on their order.
 	if cfg.listener != nil && cfg.channelBuffer != nil {
 		return nil, configError("WithChannelBuffer has no effect with WithListener: use one or the other")
+	}
+	if cfg.requestTimeoutMs != nil {
+		return nil, configError("WithRequestTimeout is for the REST client only")
 	}
 
 	reconnectRecord := cfg.reconnectRecord()

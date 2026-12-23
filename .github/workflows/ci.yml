@@ -392,6 +392,16 @@ jobs:
             -o "$RUNNER_TEMP/cpp/record-defaults"
           "$RUNNER_TEMP/cpp/record-defaults"
 
+      # C++ has no wrapper, so the REST options record is what users fill in
+      # (#444).
+      - name: C++ REST request timeout
+        run: |
+          c++ -std=c++20 -O2 -Ibindings/cpp \
+            tests/cpp/rest_timeout.cpp bindings/cpp/marketdata_uniffi.cpp \
+            -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi -Wl,-rpath,"$RUNNER_TEMP/cpp" \
+            -o "$RUNNER_TEMP/cpp/rest-timeout"
+          "$RUNNER_TEMP/cpp/rest-timeout"
+
       # Same for the Go and C# benchmarks: they implement the listener
       # interfaces directly. Built only; they need a mock server to run.
       - name: Go and C# benchmarks compile

@@ -138,10 +138,12 @@ public record ErrorInfo(
 /// Channel name, for data events.
 /// </param>
 /// <param name="Symbol">
-/// Symbol, for data events.
+/// Symbol, for `snapshot` and `data` events: the frame's top-level
+/// `symbol`, or `data.symbol` (where the server puts it) without one.
 /// </param>
 /// <param name="Id">
-/// Subscription id, for subscribed events.
+/// Subscription id, the frame's top-level `id`: set on `snapshot` and
+/// `data` events. A `subscribed` event has its ids in `data_json`.
 /// </param>
 /// <param name="DataJson">
 /// The `data` member of the frame, still encoded as JSON.
@@ -171,11 +173,13 @@ public record StreamMessage(
     /// </summary>
     string? Channel,
     /// <summary>
-    /// Symbol, for data events.
+    /// Symbol, for `snapshot` and `data` events: the frame's top-level
+    /// `symbol`, or `data.symbol` (where the server puts it) without one.
     /// </summary>
     string? Symbol,
     /// <summary>
-    /// Subscription id, for subscribed events.
+    /// Subscription id, the frame's top-level `id`: set on `snapshot` and
+    /// `data` events. A `subscribed` event has its ids in `data_json`.
     /// </summary>
     string? Id,
     /// <summary>
@@ -2369,6 +2373,13 @@ static class _UniFFILib
     );
 
     [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_marketdata_uniffi_fn_func_new_rest_client_with_options(
+        RustBuffer @credentials,
+        RustBuffer @options,
+        ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr uniffi_marketdata_uniffi_fn_func_new_rest_client_with_sdk_token(
         RustBuffer @sdkToken,
         ref UniffiRustCallStatus _uniffi_out_err
@@ -2698,6 +2709,9 @@ static class _UniFFILib
 
     [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_bearer_token_and_tls();
+
+    [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options();
 
     [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token();
@@ -3097,6 +3111,16 @@ static class _UniFFILib
         }
         {
             var checksum =
+                _UniFFILib.uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options();
+            if (checksum != 19636)
+            {
+                throw new UniffiContractChecksumException(
+                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options` checksum `19636`, library returned `{checksum}`"
+                );
+            }
+        }
+        {
+            var checksum =
                 _UniFFILib.uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token();
             if (checksum != 14209)
             {
@@ -3146,10 +3170,10 @@ static class _UniFFILib
         }
         {
             var checksum = _UniFFILib.uniffi_marketdata_uniffi_checksum_func_validate_credentials();
-            if (checksum != 23718)
+            if (checksum != 24694)
             {
                 throw new UniffiContractChecksumException(
-                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_func_validate_credentials` checksum `23718`, library returned `{checksum}`"
+                    $"uniffi.marketdata_uniffi: uniffi bindings expected function `uniffi_marketdata_uniffi_checksum_func_validate_credentials` checksum `24694`, library returned `{checksum}`"
                 );
             }
         }
@@ -12117,6 +12141,72 @@ class FfiConverterTypeReconnectConfigRecord : FfiConverterRustBuffer<ReconnectCo
 }
 
 /// <summary>
+/// Options of a REST client for [`new_rest_client_with_options`]. Leaving one
+/// unset keeps its default.
+/// </summary>
+/// <param name="BaseUrl">
+/// Custom base URL: the host and path prefix, without a version segment
+/// </param>
+/// <param name="Tls">
+/// TLS customization
+/// </param>
+/// <param name="RequestTimeoutMs">
+/// How long a request may take in all, in milliseconds (default: 30000):
+/// from the call to the last byte of the response, with the host name
+/// lookup, a proxy, redirects and the automatic resend. A request that
+/// takes longer fails with a `TimeoutError` (code 3001). 0 is a
+/// `ConfigError` (code 1004).
+/// </param>
+internal record RestClientOptionsRecord(
+    /// <summary>
+    /// Custom base URL: the host and path prefix, without a version segment
+    /// </summary>
+    string? BaseUrl = null,
+    /// <summary>
+    /// TLS customization
+    /// </summary>
+    TlsConfigRecord? Tls = null,
+    /// <summary>
+    /// How long a request may take in all, in milliseconds (default: 30000):
+    /// from the call to the last byte of the response, with the host name
+    /// lookup, a proxy, redirects and the automatic resend. A request that
+    /// takes longer fails with a `TimeoutError` (code 3001). 0 is a
+    /// `ConfigError` (code 1004).
+    /// </summary>
+    ulong? RequestTimeoutMs = null
+) { }
+
+class FfiConverterTypeRestClientOptionsRecord : FfiConverterRustBuffer<RestClientOptionsRecord>
+{
+    public static FfiConverterTypeRestClientOptionsRecord INSTANCE =
+        new FfiConverterTypeRestClientOptionsRecord();
+
+    public override RestClientOptionsRecord Read(BigEndianStream stream)
+    {
+        return new RestClientOptionsRecord(
+            BaseUrl: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Tls: FfiConverterOptionalTypeTlsConfigRecord.INSTANCE.Read(stream),
+            RequestTimeoutMs: FfiConverterOptionalUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RestClientOptionsRecord value)
+    {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.BaseUrl)
+            + FfiConverterOptionalTypeTlsConfigRecord.INSTANCE.AllocationSize(value.Tls)
+            + FfiConverterOptionalUInt64.INSTANCE.AllocationSize(value.RequestTimeoutMs);
+    }
+
+    public override void Write(RestClientOptionsRecord value, BigEndianStream stream)
+    {
+        FfiConverterOptionalString.INSTANCE.Write(value.BaseUrl, stream);
+        FfiConverterOptionalTypeTlsConfigRecord.INSTANCE.Write(value.Tls, stream);
+        FfiConverterOptionalUInt64.INSTANCE.Write(value.RequestTimeoutMs, stream);
+    }
+}
+
+/// <summary>
 /// Parameters for `stock/snapshot/quotes` and `actives`.
 /// </summary>
 /// <param name="TypeFilter">
@@ -14876,6 +14966,31 @@ internal static class MarketdataUniffiMethods
     }
 
     /// <summary>
+    /// Create a REST client with any of the three credentials and with options.
+    ///
+    /// Exactly one credential must be non-empty; otherwise, or if an option is
+    /// not accepted, this returns a `ConfigError` (code 1004).
+    /// </summary>
+    /// <exception cref="MarketDataException"></exception>
+    public static RestClient NewRestClientWithOptions(
+        CredentialsRecord @credentials,
+        RestClientOptionsRecord @options
+    )
+    {
+        return FfiConverterTypeRestClient.INSTANCE.Lift(
+            _UniffiHelpers.RustCallWithError(
+                FfiConverterTypeMarketDataError.INSTANCE,
+                (ref UniffiRustCallStatus _status) =>
+                    _UniFFILib.uniffi_marketdata_uniffi_fn_func_new_rest_client_with_options(
+                        FfiConverterTypeCredentialsRecord.INSTANCE.Lower(@credentials),
+                        FfiConverterTypeRestClientOptionsRecord.INSTANCE.Lower(@options),
+                        ref _status
+                    )
+            )
+        );
+    }
+
+    /// <summary>
     /// Create a REST client with SDK token authentication
     ///
     /// # Arguments
@@ -15021,9 +15136,9 @@ internal static class MarketdataUniffiMethods
     /// Check a set of credentials the way every client constructor does.
     ///
     /// A value that is empty or only whitespace counts as not provided; exactly
-    /// one of the three must remain. Wrappers that accept all three options call
-    /// this and pass the value of the returned kind to the matching constructor,
-    /// so the rule and the error (a `ConfigError`, code 1004) come from the core.
+    /// one of the three must remain. Wrappers call this to report the core's error
+    /// (a `ConfigError`, code 1004) before they create a client;
+    /// [`new_rest_client_with_options`] applies the same rule.
     /// </summary>
     /// <exception cref="MarketDataException"></exception>
     public static CredentialKind ValidateCredentials(

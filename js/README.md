@@ -425,6 +425,7 @@ interface RestClientOptions {
   bearerToken?: string;   // Bearer token for authentication
   sdkToken?: string;      // SDK token for authentication
   baseUrl?: string;       // Host and path prefix, no version segment (optional)
+  requestTimeoutMs?: number; // Limit for a whole request in ms (default 30000; >= 1)
 }
 ```
 
@@ -442,6 +443,10 @@ const client = new RestClient({ apiKey: 'your-api-key', baseUrl: 'https://api.ex
 client.baseUrl;        // 'https://api.example.com/marketdata/v1.0'
 client.stock.baseUrl;  // 'https://api.example.com/marketdata/v1.0/stock'
 ```
+
+A request may take 30 seconds in all, then it rejects with a `TimeoutError`
+(`code` 3001). `requestTimeoutMs` changes that, for example
+`requestTimeoutMs: 60000` ([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)).
 
 ### WebSocketClient
 

@@ -590,6 +590,47 @@ closed. A signal does not extend it.
 
 Set it for the whole client:
 
+| Python | Node.js | C# | Go | Java | C++ | Rust |
+|---|---|---|---|---|---|---|
+| `request_timeout_ms` | `requestTimeoutMs` | `RequestTimeoutMs` | `WithRequestTimeout(d)` | `requestTimeout(Duration)` | `request_timeout_ms` | `with_request_timeout(Duration)` |
+
+The options named `ms` are in milliseconds.
+
+```python
+client = RestClient(api_key="your-api-key", request_timeout_ms=60000)
+```
+
+```javascript
+const client = new RestClient({ apiKey: 'your-api-key', requestTimeoutMs: 60000 });
+```
+
+```csharp
+using var client = new RestClient(new RestClientOptions
+{
+    ApiKey = "your-api-key",
+    RequestTimeoutMs = 60000,
+});
+```
+
+```go
+client, err := marketdata.NewFugleRestClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithRequestTimeout(60*time.Second),
+)
+```
+
+```java
+FugleRestClient client = FugleRestClient.builder()
+    .apiKey("your-api-key")
+    .requestTimeout(Duration.ofSeconds(60))
+    .build();
+```
+
+```cpp
+auto client = marketdata_uniffi::new_rest_client_with_options(
+    {.api_key = "your-api-key"}, {.request_timeout_ms = 60000});
+```
+
 ```rust
 use fugle_marketdata::{Auth, RestClient};
 use std::time::Duration;
@@ -598,9 +639,15 @@ let client = RestClient::new(Auth::ApiKey("your-api-key".into()))
     .with_request_timeout(Duration::from_secs(60))?;
 ```
 
-- Less than 1 ms, zero included, is a configuration error (code 1004). There
-  is no value for "no limit"; use a long one.
-- Set it while building the client. Clones made earlier keep their own.
+- Less than 1 ms, zero and negative values included, is a configuration error
+  (code 1004) when the client is created. There is no value for "no limit";
+  use a long one. In C++ the option is unsigned: a negative number becomes a
+  very long timeout instead of an error.
+- It is a REST option. In Go, `NewFugleWebSocketClient` returns a
+  configuration error for it; in Node.js, `WebSocketClient` accepts and
+  ignores it, so that one options object can create both clients.
+- In Rust, set it while building the client. Clones made earlier keep their
+  own.
 - The operating system's host name lookup cannot be cancelled. When a request
   times out on it, a thread waits for the lookup to end, which can take about
   a minute with a DNS server that does not answer. A program that goes on
@@ -742,6 +789,7 @@ All clients require exactly one authentication method. An empty or whitespace-on
 | `bearer_token` / `bearerToken` / `BearerToken` | string | Bearer token for OAuth authentication |
 | `sdk_token` / `sdkToken` / `SdkToken` | string | SDK token for partner integrations |
 | `base_url` / `baseUrl` / `BaseUrl` | string (optional) | Custom API base URL (for testing or private deployments) |
+| `request_timeout_ms` / `requestTimeoutMs` / `RequestTimeoutMs` | number (optional) | How long a request may take in all, 30000 ms by default; see [REST Request Timeout](#rest-request-timeout) |
 
 **Constraint:** Exactly one non-empty `api_key`, `bearer_token`, or `sdk_token` must be provided.
 
@@ -1130,7 +1178,7 @@ Quick reference of all default values:
 | | `probe_enabled` | false | Opt-in |
 | | `idle_probe_after_ms` | 30000 | Server heartbeat (30 s); probe mode only |
 | | `probe_timeout_ms` | 5000 | Probe mode only |
-| **REST** | request timeout | 30000 | For the whole request |
+| **REST** | `request_timeout_ms` | 30000 | For the whole request |
 | **Connection** | `auth_timeout_ms` | 10000 | Auth handshake limit; the 10 s that was hardcoded before |
 
 **Default values sourced from:**

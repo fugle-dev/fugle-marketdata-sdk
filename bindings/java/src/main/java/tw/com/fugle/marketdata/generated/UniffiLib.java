@@ -151,6 +151,7 @@ interface UniffiLib extends Library {
     Pointer uniffi_marketdata_uniffi_fn_func_new_rest_client_with_api_key_and_tls(RustBuffer.ByValue apiKey, RustBuffer.ByValue baseUrl, RustBuffer.ByValue tls, UniffiRustCallStatus uniffi_out_errmk);
     Pointer uniffi_marketdata_uniffi_fn_func_new_rest_client_with_bearer_token(RustBuffer.ByValue bearerToken, UniffiRustCallStatus uniffi_out_errmk);
     Pointer uniffi_marketdata_uniffi_fn_func_new_rest_client_with_bearer_token_and_tls(RustBuffer.ByValue bearerToken, RustBuffer.ByValue baseUrl, RustBuffer.ByValue tls, UniffiRustCallStatus uniffi_out_errmk);
+    Pointer uniffi_marketdata_uniffi_fn_func_new_rest_client_with_options(RustBuffer.ByValue credentials, RustBuffer.ByValue options, UniffiRustCallStatus uniffi_out_errmk);
     Pointer uniffi_marketdata_uniffi_fn_func_new_rest_client_with_sdk_token(RustBuffer.ByValue sdkToken, UniffiRustCallStatus uniffi_out_errmk);
     Pointer uniffi_marketdata_uniffi_fn_func_new_rest_client_with_sdk_token_and_tls(RustBuffer.ByValue sdkToken, RustBuffer.ByValue baseUrl, RustBuffer.ByValue tls, UniffiRustCallStatus uniffi_out_errmk);
     Pointer uniffi_marketdata_uniffi_fn_func_new_websocket_client(RustBuffer.ByValue apiKey, Pointer listener, UniffiRustCallStatus uniffi_out_errmk);
@@ -217,6 +218,7 @@ interface UniffiLib extends Library {
     Short uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_api_key_and_tls();
     Short uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_bearer_token();
     Short uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_bearer_token_and_tls();
+    Short uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options();
     Short uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token();
     Short uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token_and_tls();
     Short uniffi_marketdata_uniffi_checksum_func_new_websocket_client();

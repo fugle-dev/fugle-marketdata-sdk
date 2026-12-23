@@ -66,32 +66,25 @@ namespace FugleMarketData
         /// </summary>
         /// <param name="options">Configuration options including authentication</param>
         /// <exception cref="ArgumentNullException">If options is null</exception>
-        /// <exception cref="MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided, or if BaseUrl or TlsRootCertPem is not accepted</exception>
+        /// <exception cref="MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided, or if BaseUrl, TlsRootCertPem or RequestTimeoutMs is not accepted</exception>
         public RestClient(RestClientOptions options)
         {
             if (options == null)
                 throw new ArgumentNullException(nameof(options));
 
             // Core requires exactly one non-blank credential (ConfigError,
-            // code 1004) and reports which one to use.
-            var kind = uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(
-                options.ApiKey, options.BearerToken, options.SdkToken);
-
-            // Dispatch to correct UniFFI constructor based on which auth is set.
-            //
-            // An empty record and no base URL give the same client as the
-            // factories without TLS arguments.
-            var tls = new uniffi.marketdata_uniffi.TlsConfigRecord(options.TlsRootCertPem, options.TlsAcceptInvalidCerts);
-            var baseUrl = string.IsNullOrEmpty(options.BaseUrl) ? null : options.BaseUrl;
-
-            _inner = kind switch
-            {
-                uniffi.marketdata_uniffi.CredentialKind.ApiKey =>
-                    uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(options.ApiKey!, baseUrl, tls),
-                uniffi.marketdata_uniffi.CredentialKind.BearerToken =>
-                    uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerTokenAndTls(options.BearerToken!, baseUrl, tls),
-                _ => uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkTokenAndTls(options.SdkToken!, baseUrl, tls),
-            };
+            // code 1004).
+            _inner = uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithOptions(
+                new uniffi.marketdata_uniffi.CredentialsRecord(
+                    ApiKey: options.ApiKey,
+                    BearerToken: options.BearerToken,
+                    SdkToken: options.SdkToken
+                ),
+                new uniffi.marketdata_uniffi.RestClientOptionsRecord(
+                    BaseUrl: string.IsNullOrEmpty(options.BaseUrl) ? null : options.BaseUrl,
+                    Tls: new uniffi.marketdata_uniffi.TlsConfigRecord(options.TlsRootCertPem, options.TlsAcceptInvalidCerts),
+                    RequestTimeoutMs: options.RequestTimeoutMs
+                ));
         }
 
         // Private constructor for factory methods

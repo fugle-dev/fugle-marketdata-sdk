@@ -409,6 +409,15 @@ func uniffiCheckChecksums() {
 	}
 	{
 		checksum := rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint16_t {
+			return C.uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options()
+		})
+		if checksum != 19636 {
+			// If this happens try cleaning and rebuilding your project
+			panic("marketdata_uniffi: uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_options: UniFFI API checksum mismatch")
+		}
+	}
+	{
+		checksum := rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint16_t {
 			return C.uniffi_marketdata_uniffi_checksum_func_new_rest_client_with_sdk_token()
 		})
 		if checksum != 14209 {
@@ -456,7 +465,7 @@ func uniffiCheckChecksums() {
 		checksum := rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint16_t {
 			return C.uniffi_marketdata_uniffi_checksum_func_validate_credentials()
 		})
-		if checksum != 23718 {
+		if checksum != 24694 {
 			// If this happens try cleaning and rebuilding your project
 			panic("marketdata_uniffi: uniffi_marketdata_uniffi_checksum_func_validate_credentials: UniFFI API checksum mismatch")
 		}
@@ -7120,6 +7129,63 @@ func (_ FfiDestroyerReconnectConfigRecord) Destroy(value ReconnectConfigRecord) 
 	value.Destroy()
 }
 
+// Options of a REST client for [`new_rest_client_with_options`]. Leaving one
+// unset keeps its default.
+type RestClientOptionsRecord struct {
+	// Custom base URL: the host and path prefix, without a version segment
+	BaseUrl *string
+	// TLS customization
+	Tls *TlsConfigRecord
+	// How long a request may take in all, in milliseconds (default: 30000):
+	// from the call to the last byte of the response, with the host name
+	// lookup, a proxy, redirects and the automatic resend. A request that
+	// takes longer fails with a `TimeoutError` (code 3001). 0 is a
+	// `ConfigError` (code 1004).
+	RequestTimeoutMs *uint64
+}
+
+func (r *RestClientOptionsRecord) Destroy() {
+	FfiDestroyerOptionalString{}.Destroy(r.BaseUrl)
+	FfiDestroyerOptionalTlsConfigRecord{}.Destroy(r.Tls)
+	FfiDestroyerOptionalUint64{}.Destroy(r.RequestTimeoutMs)
+}
+
+type FfiConverterRestClientOptionsRecord struct{}
+
+var FfiConverterRestClientOptionsRecordINSTANCE = FfiConverterRestClientOptionsRecord{}
+
+func (c FfiConverterRestClientOptionsRecord) Lift(rb RustBufferI) RestClientOptionsRecord {
+	return LiftFromRustBuffer[RestClientOptionsRecord](c, rb)
+}
+
+func (c FfiConverterRestClientOptionsRecord) Read(reader io.Reader) RestClientOptionsRecord {
+	return RestClientOptionsRecord{
+		FfiConverterOptionalStringINSTANCE.Read(reader),
+		FfiConverterOptionalTlsConfigRecordINSTANCE.Read(reader),
+		FfiConverterOptionalUint64INSTANCE.Read(reader),
+	}
+}
+
+func (c FfiConverterRestClientOptionsRecord) Lower(value RestClientOptionsRecord) C.RustBuffer {
+	return LowerIntoRustBuffer[RestClientOptionsRecord](c, value)
+}
+
+func (c FfiConverterRestClientOptionsRecord) LowerExternal(value RestClientOptionsRecord) ExternalCRustBuffer {
+	return RustBufferFromC(LowerIntoRustBuffer[RestClientOptionsRecord](c, value))
+}
+
+func (c FfiConverterRestClientOptionsRecord) Write(writer io.Writer, value RestClientOptionsRecord) {
+	FfiConverterOptionalStringINSTANCE.Write(writer, value.BaseUrl)
+	FfiConverterOptionalTlsConfigRecordINSTANCE.Write(writer, value.Tls)
+	FfiConverterOptionalUint64INSTANCE.Write(writer, value.RequestTimeoutMs)
+}
+
+type FfiDestroyerRestClientOptionsRecord struct{}
+
+func (_ FfiDestroyerRestClientOptionsRecord) Destroy(value RestClientOptionsRecord) {
+	value.Destroy()
+}
+
 // Parameters for `stock/snapshot/quotes` and `actives`.
 type SnapshotParams struct {
 	// `type`: `ALLBUT0999` or `COMMONSTOCK`.
@@ -7422,9 +7488,11 @@ type StreamMessage struct {
 	Event string
 	// Channel name, for data events.
 	Channel *string
-	// Symbol, for data events.
+	// Symbol, for `snapshot` and `data` events: the frame's top-level
+	// `symbol`, or `data.symbol` (where the server puts it) without one.
 	Symbol *string
-	// Subscription id, for subscribed events.
+	// Subscription id, the frame's top-level `id`: set on `snapshot` and
+	// `data` events. A `subscribed` event has its ids in `data_json`.
 	Id *string
 	// The `data` member of the frame, still encoded as JSON.
 	DataJson *string
@@ -10092,6 +10160,22 @@ func NewRestClientWithBearerTokenAndTls(bearerToken string, baseUrl *string, tls
 	}
 }
 
+// Create a REST client with any of the three credentials and with options.
+//
+// Exactly one credential must be non-empty; otherwise, or if an option is
+// not accepted, this returns a `ConfigError` (code 1004).
+func NewRestClientWithOptions(credentials CredentialsRecord, options RestClientOptionsRecord) (*RestClient, error) {
+	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
+		return C.uniffi_marketdata_uniffi_fn_func_new_rest_client_with_options(FfiConverterCredentialsRecordINSTANCE.Lower(credentials), FfiConverterRestClientOptionsRecordINSTANCE.Lower(options), _uniffiStatus)
+	})
+	if _uniffiErr != nil {
+		var _uniffiDefaultValue *RestClient
+		return _uniffiDefaultValue, _uniffiErr
+	} else {
+		return FfiConverterRestClientINSTANCE.Lift(_uniffiRV), nil
+	}
+}
+
 // Create a REST client with SDK token authentication
 //
 // # Arguments
@@ -10173,9 +10257,9 @@ func NewWebsocketClientWithEndpoint(apiKey string, listener WebSocketListener, e
 // Check a set of credentials the way every client constructor does.
 //
 // A value that is empty or only whitespace counts as not provided; exactly
-// one of the three must remain. Wrappers that accept all three options call
-// this and pass the value of the returned kind to the matching constructor,
-// so the rule and the error (a `ConfigError`, code 1004) come from the core.
+// one of the three must remain. Wrappers call this to report the core's error
+// (a `ConfigError`, code 1004) before they create a client;
+// [`new_rest_client_with_options`] applies the same rule.
 func ValidateCredentials(apiKey *string, bearerToken *string, sdkToken *string) (CredentialKind, error) {
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
