@@ -982,9 +982,11 @@ certificate. It is trusted in addition to the operating system's.
 | Go / Java / C++ | `TlsConfigRecord` (`RootCertPem` / `rootCertPem` / `root_cert_pem`) |
 | Rust | `TlsConfig::root_cert_pem` |
 
-It must be PEM with at least one `-----BEGIN CERTIFICATE-----` block; anything
-else in the file, such as a private key, is ignored. A DER file (often `.cer`
-or `.der`) has to be converted first:
+It must be PEM with at least one `-----BEGIN CERTIFICATE-----` block. Keep only
+certificates in the file: other PEM blocks that can be read are ignored, but
+one that cannot, such as a damaged private key or an encrypted one with a
+`Proc-Type` header, makes the whole file a configuration error. A DER file
+(often `.cer` or `.der`) has to be converted first:
 
 ```bash
 openssl x509 -inform der -in a.cer -out a.pem

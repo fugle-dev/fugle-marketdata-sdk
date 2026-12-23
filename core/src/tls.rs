@@ -90,6 +90,16 @@ fn system_root_store() -> &'static Arc<RootCertStore> {
     })
 }
 
+/// A PEM certificate block that holds no certificate. rustls's own text is left
+/// out: it says "invalid peer certificate", as for a server's (#456).
+fn unusable_root() -> MarketDataError {
+    MarketDataError::ConfigError(
+        "invalid TLS root cert PEM: a CERTIFICATE block in the custom root CA is not a valid \
+         certificate"
+            .to_string(),
+    )
+}
+
 /// Parse the extra root CA PEM and check it has at least one certificate and
 /// every one is usable as a trust anchor, so a bad CA is a `ConfigError`
 /// rather than a rejected server certificate later. Used for REST and
@@ -98,14 +108,14 @@ fn extra_root_certs(tls: &TlsConfig) -> Result<Vec<CertificateDer<'static>>, Mar
     let Some(pem) = &tls.root_cert_pem else {
         return Ok(Vec::new());
     };
+    // A UTF-8 byte order mark would hide the first `-----BEGIN` from the parser.
+    let pem = pem.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(pem);
     let mut certs = Vec::new();
     for cert_result in CertificateDer::pem_slice_iter(pem) {
         let cert = cert_result.map_err(|e| {
             MarketDataError::ConfigError(format!("invalid TLS root cert PEM: {e}"))
         })?;
-        RootCertStore::empty().add(cert.clone()).map_err(|e| {
-            MarketDataError::ConfigError(format!("failed to add root cert: {e}"))
-        })?;
+        RootCertStore::empty().add(cert.clone()).map_err(|_| unusable_root())?;
         certs.push(cert);
     }
     // The parser skips whatever is not PEM (#459).
@@ -177,9 +187,7 @@ pub fn build_rustls_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, MarketD
     let mut store = (**system_root_store()).clone();
 
     for cert in extra_root_certs(tls)? {
-        store
-            .add(cert)
-            .map_err(|e| MarketDataError::ConfigError(format!("failed to add root cert: {e}")))?;
+        store.add(cert).map_err(|_| unusable_root())?;
     }
 
     let config = ClientConfig::builder_with_provider(crypto_provider())

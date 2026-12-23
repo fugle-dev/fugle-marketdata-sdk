@@ -250,6 +250,42 @@ fn a_root_next_to_a_private_key_is_used(connect: impl Fn(ConnectionConfig) -> Co
     connect(config(&url, trusting(bundle), ProxyConfig::Disabled)).0.expect("trusted");
 }
 
+/// Root CA files starting with a UTF-8 byte order mark, as some Windows
+/// editors write them: the first certificate counts, alone or not.
+fn roots_after_a_bom(ca: &Ca) -> [(&'static str, String); 2] {
+    [
+        ("alone", format!("\u{feff}{}", ca.pem)),
+        ("first of two", format!("\u{feff}{}{}", ca.pem, Ca::new("other CA").pem)),
+    ]
+}
+
+fn a_root_after_a_bom_is_used(connect: impl Fn(ConnectionConfig) -> Connected) {
+    let ca = Ca::new("trusted CA");
+    for (case, pem) in roots_after_a_bom(&ca) {
+        let url = format!("wss://127.0.0.1:{}/", wss_server(vec![ca.server(NAMES, false)]));
+        if let Err(error) = connect(config(&url, trusting(pem), ProxyConfig::Disabled)).0 {
+            panic!("{case}: {error:?}");
+        }
+    }
+}
+
+/// The message is about the setting, not about the server's certificate.
+fn a_root_that_is_not_a_certificate_is_named(connect: impl Fn(ConnectionConfig) -> Connected) {
+    let (result, _) =
+        connect(config("wss://127.0.0.1:1/", trusting(NOT_X509), ProxyConfig::Disabled));
+    assert_names_the_root(&result.expect_err("bad root"));
+}
+
+/// A PEM certificate block around something else.
+const NOT_X509: &str = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+
+fn assert_names_the_root(error: &MarketDataError) {
+    assert!(matches!(error, MarketDataError::ConfigError(_)), "{error:?}");
+    let message = error.to_string();
+    assert!(message.contains("invalid TLS root cert PEM"), "{message}");
+    assert!(!message.contains("peer"), "{message}");
+}
+
 fn quote(url: &str, tls: TlsConfig, proxy: ProxyConfig) -> MarketDataError {
     RestClient::with_tls(Auth::ApiKey("test-key".into()), tls)
         .unwrap()
@@ -305,6 +341,28 @@ fn rest_root_without_a_certificate_is_a_config_error() {
     }
 }
 
+#[test]
+fn rest_root_after_a_bom_is_used() {
+    let ca = Ca::new("trusted CA");
+    for (case, pem) in roots_after_a_bom(&ca) {
+        // The server only speaks WebSocket: past the handshake, any answer will do.
+        let port = wss_server(vec![ca.server(NAMES, false)]);
+        let client = RestClient::with_tls(Auth::ApiKey("test-key".into()), trusting(pem))
+            .unwrap_or_else(|error| panic!("{case}: {error:?}"))
+            .base_url(&format!("https://127.0.0.1:{port}"))
+            .proxy_config(ProxyConfig::Disabled);
+        if let Err(error) = client.stock().intraday().quote().symbol("2330").send() {
+            assert!(!matches!(error, MarketDataError::TlsCertificate { .. }), "{case}: {error:?}");
+        }
+    }
+}
+
+#[test]
+fn rest_root_that_is_not_a_certificate_is_named() {
+    let result = RestClient::with_tls(Auth::ApiKey("test-key".into()), trusting(NOT_X509));
+    assert_names_the_root(&result.err().expect("bad root"));
+}
+
 /// Name each scenario as a test of one client.
 macro_rules! scenarios {
     ($connect:path, $with_stream:path) => {
@@ -327,6 +385,14 @@ macro_rules! scenarios {
         #[test]
         fn a_root_next_to_a_private_key_is_used() {
             super::a_root_next_to_a_private_key_is_used($connect);
+        }
+        #[test]
+        fn a_root_after_a_bom_is_used() {
+            super::a_root_after_a_bom_is_used($connect);
+        }
+        #[test]
+        fn a_root_that_is_not_a_certificate_is_named() {
+            super::a_root_that_is_not_a_certificate_is_named($connect);
         }
     };
 }
