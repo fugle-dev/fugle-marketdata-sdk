@@ -201,7 +201,7 @@ FugleWebSocketClient client = FugleWebSocketClient.builder()
     .build();
 
 // Custom reconnect configuration
-FugleWebSocketClient client = FugleWebSocketClient.builder()
+FugleWebSocketClient withReconnect = FugleWebSocketClient.builder()
     .apiKey("your-api-key")
     .stock()
     .reconnect(ReconnectOptions.builder()
@@ -212,7 +212,7 @@ FugleWebSocketClient client = FugleWebSocketClient.builder()
     .build();
 
 // Turn auto-reconnect off
-FugleWebSocketClient client = FugleWebSocketClient.builder()
+FugleWebSocketClient withoutReconnect = FugleWebSocketClient.builder()
     .apiKey("your-api-key")
     .stock()
     .reconnect(ReconnectOptions.builder().enabled(false).build())
@@ -448,6 +448,8 @@ const ws = new WebSocketClient({ apiKey: 'your-api-key', healthCheck: { enabled:
 #### Java
 
 ```java
+import tw.com.fugle.marketdata.*;
+
 // Longer timeout (default: enabled, 35s)
 FugleWebSocketClient client = FugleWebSocketClient.builder()
     .apiKey("your-api-key")
@@ -620,6 +622,9 @@ client, err := marketdata.NewFugleRestClient(
 ```
 
 ```java
+import java.time.Duration;
+import tw.com.fugle.marketdata.FugleRestClient;
+
 FugleRestClient client = FugleRestClient.builder()
     .apiKey("your-api-key")
     .requestTimeout(Duration.ofSeconds(60))
@@ -845,12 +850,12 @@ FugleRestClient client = FugleRestClient.builder()
     .build();
 
 // Bearer token authentication
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withBearerToken = FugleRestClient.builder()
     .bearerToken("your-bearer-token")
     .build();
 
 // SDK token authentication
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withSdkToken = FugleRestClient.builder()
     .sdkToken("your-sdk-token")
     .build();
 ```

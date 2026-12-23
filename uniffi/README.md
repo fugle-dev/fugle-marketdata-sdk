@@ -105,17 +105,17 @@ FugleRestClient client = FugleRestClient.builder()
     .build();
 
 // Bearer token authentication
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withBearerToken = FugleRestClient.builder()
     .bearerToken("your-bearer-token")
     .build();
 
 // SDK token authentication
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withSdkToken = FugleRestClient.builder()
     .sdkToken("your-sdk-token")
     .build();
 
 // With custom base URL
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withBaseUrl = FugleRestClient.builder()
     .apiKey("your-key")
     .baseUrl("https://custom.api")
     .build();

@@ -33,6 +33,8 @@ java -Djna.library.path=../../target/release YourApp
 ### REST API
 
 ```java
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import tw.com.fugle.marketdata.FugleRestClient;
 import tw.com.fugle.marketdata.generated.*;
 
@@ -42,7 +44,8 @@ FugleRestClient client = FugleRestClient.builder()
     .build();
 
 // Methods return the server's JSON body as a String. Decode it with
-// whichever JSON library you already use — Jackson shown here.
+// whichever JSON library you already use — Jackson shown here (its readTree()
+// throws a checked exception).
 ObjectMapper mapper = new ObjectMapper();
 
 // Get stock quote
@@ -82,7 +85,16 @@ for (JsonNode trade : trades.get("data")) {
 
 // Market movers - direction and change are required positional arguments
 JsonNode movers = mapper.readTree(
-    client.stock().snapshot().moversSync("TSE", "up", "percent", null));
+    client.stock().snapshot().getMovers("TSE", "up", "percent"));
+
+// Historical candles, with the filters in a params record
+JsonNode daily = mapper.readTree(client.stock().historical().getCandles("2330",
+    new StockHistoricalCandlesParams("2026-01-01", "2026-01-31", "D", null, "asc", null)));
+
+// Every method also has an Async version, which returns a CompletableFuture
+client.stock().technical().getSmaAsync("2330", 20)
+    .thenAccept(json -> System.out.println("SMA: " + json))
+    .join();
 
 // FutOpt (futures/options) data: contract symbols expire, so look up the
 // TAIEX futures (TXF) contracts listed today and take the nearest month.
@@ -140,8 +152,9 @@ ws.subscribe("trades", List.of("2330", "2317")).join();
 // Stock endpoint only: intraday odd-lot subscription
 ws.subscribe("trades", List.of("2330"), new SubscribeOptions(null, true)).join();
 
-// Poll messages (blocking with timeout)
-while (true) {
+// Poll messages for 30 seconds (each poll blocks for up to 1 second)
+long end = System.currentTimeMillis() + 30_000;
+while (System.currentTimeMillis() < end) {
     StreamMessage msg = ws.poll(1, TimeUnit.SECONDS);
     if (msg != null) {
         if (msg.event().equals("data")) {
@@ -173,17 +186,17 @@ Three authentication methods are supported:
 import tw.com.fugle.marketdata.FugleRestClient;
 
 // 1. API Key (most common)
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withApiKey = FugleRestClient.builder()
     .apiKey("your-api-key")
     .build();
 
 // 2. Bearer Token
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withBearerToken = FugleRestClient.builder()
     .bearerToken("your-bearer-token")
     .build();
 
 // 3. SDK Token
-FugleRestClient client = FugleRestClient.builder()
+FugleRestClient withSdkToken = FugleRestClient.builder()
     .sdkToken("your-sdk-token")
     .build();
 ```
@@ -222,7 +235,10 @@ For connecting to servers with a private CA (enterprise deployments) or
 self-signed certs (dev / staging), the underlying UniFFI bindings expose
 TLS-aware factory functions. `FugleRestClient.builder()` will gain
 builder-style support in a future release; for now use the raw
-`tw.com.fugle.marketdata.generated` factories. For REST,
+`tw.com.fugle.marketdata.generated` factories. The `RestClient` they return is
+not a `FugleRestClient`, and its methods differ: `getQuote(...)` returns a
+`CompletableFuture`, `quoteSync(...)` is the blocking one, both always take the
+params argument, and they fail with `MarketDataException`. For REST,
 `newRestClientWithOptions` takes the TLS settings together with the base URL
 and the [request timeout](#request-timeout):
 
@@ -267,6 +283,9 @@ A request may take 30 seconds in all, then it fails with a timeout error (code
 3001). `requestTimeout` changes that ([details](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#rest-request-timeout)):
 
 ```java
+import java.time.Duration;
+import tw.com.fugle.marketdata.FugleRestClient;
+
 FugleRestClient client = FugleRestClient.builder()
     .apiKey("your-api-key")
     .requestTimeout(Duration.ofSeconds(60)) // at least 1 ms, or an error (code 1004)
@@ -280,6 +299,8 @@ FugleRestClient client = FugleRestClient.builder()
 `baseUrl` that includes one (`.../v1.0`) makes `build()` throw code 1004.
 
 ```java
+import tw.com.fugle.marketdata.FugleRestClient;
+
 FugleRestClient client = FugleRestClient.builder()
     .apiKey("your-api-key")
     .baseUrl("https://api.example.com/marketdata")
@@ -298,8 +319,13 @@ once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules a
 
 #### Stock Intraday Methods
 
-Every method has a single-argument convenience overload (equivalent to
-passing `null` params) alongside the params overload shown below.
+All the REST methods below come in two forms: `getXxx()` blocks and returns the
+JSON, `getXxxAsync()` returns a `CompletableFuture`. Both fail with a
+`FugleException`; from the future, `join()` wraps it in a `CompletionException`
+and `get()` in an `ExecutionException`. `handle()`, `exceptionally()` and
+`whenComplete()` receive a `CompletionException` too: pass it to
+`FugleException.unwrap(e)` to get the `FugleException`. A method that takes `params` also has an
+overload without it, equivalent to passing `null`.
 
 ```java
 // Real-time quote (params: OddLotParams, or null)
@@ -329,14 +355,42 @@ String getTickers(String type, StockTickersParams params)
 CompletableFuture<String> getTickersAsync(String type, StockTickersParams params)
 ```
 
-Stock historical/snapshot/technical/corporate-actions/ownership methods are
-exposed directly from the generated clients (`client.stock().historical()`,
-`.snapshot()`, `.technical()`, `.corporateActions()`), plus a wrapped
-`.ownership()` with the same single-argument convenience overloads (e.g.
-`getEtfHoldings(String symbol, OwnershipParams params)`). See the generated
-Javadoc for their `*Params` record and exact signature (e.g.
-`getMovers(String market, String direction, String change, MoversParams params)`,
-`getSma(String symbol, Integer period, TechnicalParams params)`).
+#### Other Stock Methods
+
+Each has an `Async` version too, as above.
+
+```java
+// client.stock().historical()
+String getCandles(String symbol, StockHistoricalCandlesParams params)
+String getStats(String symbol)
+
+// client.stock().snapshot() (market: "TSE", "OTC", "ESB" or "TIB")
+String getQuotes(String market, SnapshotParams params)
+String getMovers(String market, String direction, String change, MoversParams params)  // "up"/"down", "percent"/"value"
+String getActives(String market, String trade, SnapshotParams params)                 // "volume"/"value"
+
+// client.stock().technical()
+String getSma(String symbol, Integer period, TechnicalParams params)
+String getRsi(String symbol, Integer period, TechnicalParams params)
+String getKdj(String symbol, Integer rPeriod, Integer kPeriod, Integer dPeriod, TechnicalParams params)
+String getMacd(String symbol, Integer fast, Integer slow, Integer signal, TechnicalParams params)
+String getBb(String symbol, Integer period, TechnicalParams params)
+
+// client.stock().corporateActions()
+String getCapitalChanges(CorporateActionsParams params)     // no exchange here: error 1005
+String getDividends(CorporateActionsParams params)
+String getListingApplicants(CorporateActionsParams params)
+
+// client.stock().ownership()
+String getEtfHoldings(String symbol, OwnershipParams params)
+String getInstitutionalTrades(String symbol, OwnershipParams params)
+String getDirectorHoldings(String symbol, OwnershipParams params)
+String getTdccDistribution(String symbol, OwnershipParams params)
+```
+
+The periods of the technical indicators are required. A `null` one is a
+`FugleException` with code 1005 that names the parameter, and no request is
+sent; the `Async` methods report it through the future.
 
 #### FutOpt Intraday Methods
 
@@ -373,8 +427,16 @@ String getVolumes(String symbol, AfterHoursParams params)
 CompletableFuture<String> getVolumesAsync(String symbol, AfterHoursParams params)
 ```
 
-As for stocks, every method also has an overload without `params`.
-`client.futopt().historical()` is the generated client.
+#### FutOpt Historical Methods
+
+Each has an `Async` version too. They take a product code such as `"TXF"`, not
+a contract symbol.
+
+```java
+// client.futopt().historical()
+String getCandles(String symbol, FutOptHistoricalCandlesParams params)
+String getDaily(String product, FutOptDailyParams params)
+```
 
 ### FugleWebSocketClient
 
@@ -502,11 +564,12 @@ CompletableFuture<Void> unsubscribe(String channel, String symbol, boolean after
 CompletableFuture<Void> unsubscribe(String channel, List<String> symbols)                         // Unsubscribe multiple symbols
 CompletableFuture<Void> unsubscribe(String channel, List<String> symbols, SubscribeOptions opts)  // Same opts as subscribe
 CompletableFuture<Void> unsubscribe(List<String> ids)                                             // Unsubscribe by server ids (empty: 1005)
-List<Subscription> getSubscriptions()                              // List subscriptions
+CompletableFuture<Void> querySubscriptions()                                                      // Ask the server for the subscriptions; the answer is a message
 
 // Message polling (pull mode)
 StreamMessage poll(long timeout, TimeUnit unit)  // Blocking poll with timeout
-StreamMessage tryPoll()                          // Non-blocking poll (may return null)
+StreamMessage poll()                             // Non-blocking poll (may return null)
+StreamMessage take()                             // Blocks until a message arrives
 
 // Error handling
 boolean hasErrors()                           // Check if errors exist
@@ -639,11 +702,15 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 ```java
 package tw.com.fugle.marketdata.examples;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import tw.com.fugle.marketdata.FugleRestClient;
 import tw.com.fugle.marketdata.FugleException;
 import tw.com.fugle.marketdata.generated.*;
 
 public class RestExample {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     public static void main(String[] args) {
         String apiKey = System.getenv("FUGLE_API_KEY");
         if (apiKey == null || apiKey.isEmpty()) {
@@ -668,20 +735,24 @@ public class RestExample {
             String candles = client.stock().intraday().getCandles("2330",
                 new StockCandlesParams("5", null, null));
             System.out.printf("Candles: %d entries%n",
-                new ObjectMapper().readTree(candles).get("data").size());
+                MAPPER.readTree(candles).get("data").size());
+
+            String stats = client.stock().historical().getStats("2330");
+            System.out.printf("52-week high: %s%n",
+                MAPPER.readTree(stats).get("week52High"));
 
             // FutOpt data
             System.out.println("\n=== FutOpt Market Data ===");
-            ProductsResponse products = client.futopt().intraday().getProducts("F");
+            String products = client.futopt().intraday().getProducts("F");
             System.out.printf("Futures products: %d%n",
-                new ObjectMapper().readTree(products).get("data").size());
+                MAPPER.readTree(products).get("data").size());
 
             // Async example
             System.out.println("\n=== Async Example ===");
             client.stock().intraday().getQuoteAsync("2317")
-                .thenAccept(q -> System.out.printf("Async quote: %.2f%n", q.lastPrice()))
+                .thenAccept(q -> System.out.printf("Async quote: %s%n", q))  // raw JSON
                 .exceptionally(e -> {
-                    System.err.println("Async error: " + e.getMessage());
+                    System.err.println("Async error: " + FugleException.unwrap(e).getMessage());
                     return null;
                 })
                 .join();
@@ -689,6 +760,8 @@ public class RestExample {
         } catch (FugleException e) {
             System.err.println("Error: " + e.getMessage());
             e.printStackTrace();
+        } catch (JsonProcessingException e) {
+            System.err.println("Unexpected response: " + e.getMessage());
         }
     }
 }

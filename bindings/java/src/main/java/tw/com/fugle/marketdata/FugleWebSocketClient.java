@@ -19,7 +19,7 @@ import java.util.logging.Logger;
  *   <li><b>Pull mode:</b> Use poll()/take() to consume messages from a BlockingQueue</li>
  * </ul>
  *
- * <h3>Example - Callback Mode:</h3>
+ * <h2>Example - Callback Mode:</h2>
  * <pre>{@code
  * WebSocketListener listener = new WebSocketListener() {
  *     public void onConnected() {
@@ -54,7 +54,7 @@ import java.util.logging.Logger;
  * }
  * }</pre>
  *
- * <h3>Example - Pull Mode:</h3>
+ * <h2>Example - Pull Mode:</h2>
  * <pre>{@code
  * try (FugleWebSocketClient client = FugleWebSocketClient.builder()
  *         .apiKey("YOUR_API_KEY")

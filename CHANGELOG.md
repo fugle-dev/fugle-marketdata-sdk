@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **Java**: `historical()`, `snapshot()`, `technical()` and
+  `corporateActions()` of `stock()`, and `historical()` of `futopt()`, now work
+  like `intraday()`: `getXxx()` blocks and returns the JSON, `getXxxAsync()`
+  returns the `CompletableFuture`, and both fail with `FugleException`. Before,
+  `getXxx()` was the async one, `xxxSync()` (`candlesSync()`, `moversSync()`)
+  the blocking one, and the exception was `MarketDataException`. Every method
+  that takes params also has an overload without them. Only Java changes, and
+  Java is not published yet, so this affects you only if you build it from
+  source. Some old code still compiles and behaves differently: a `getXxx()`
+  whose result is ignored now blocks and throws, and a
+  `catch (MarketDataException e)` around your own method that declares it no
+  longer catches anything
+  ([before and after](MIGRATION.md#java-from-300-rc21-or-earlier-historical-snapshot-technical-and-corporateactions))
+  ([#506](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/506)).
+- **Java**: in the same change, a `null` period passed to `getSma()`, `getRsi()`,
+  `getKdj()`, `getMacd()` or `getBb()` is a `FugleException` with code 1005 that
+  names the parameter, and no request is sent. It used to be sent as 0. The
+  `Async` methods report it through the future
+  ([#506](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/506)).
+
+### Documentation
+
+- **Java**: fixed the examples that did not compile in the README,
+  `docs/configuration.md`, `uniffi/README.md` and `MIGRATION.md`: missing
+  imports, a variable declared twice, unreachable code. The full REST example
+  used a class that does not exist and called `lastPrice()` on a
+  `String`, and `MIGRATION.md` set reconnect options on the REST builder, which
+  has none; they belong to `FugleWebSocketClient.builder()`. The README's method
+  list named `tryPoll()` and `getSubscriptions()`, which are `poll()` and
+  `querySubscriptions()`. `./gradlew javadoc` no longer fails
+  ([#505](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/505)).
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the

@@ -208,13 +208,19 @@ public class FugleRestClient implements AutoCloseable {
      * Wrapper for stock market data client providing idiomatic Java API.
      */
     public static class StockClientWrapper {
-        private final StockClient stockClient;
         private final StockIntradayClientWrapper intradayClient;
+        private final StockHistoricalClientWrapper historicalClient;
+        private final StockSnapshotClientWrapper snapshotClient;
+        private final StockTechnicalClientWrapper technicalClient;
+        private final StockCorporateActionsClientWrapper corporateActionsClient;
         private final StockOwnershipClientWrapper ownershipClient;
 
         private StockClientWrapper(StockClient stockClient) {
-            this.stockClient = stockClient;
             this.intradayClient = new StockIntradayClientWrapper(stockClient.intraday());
+            this.historicalClient = new StockHistoricalClientWrapper(stockClient.historical());
+            this.snapshotClient = new StockSnapshotClientWrapper(stockClient.snapshot());
+            this.technicalClient = new StockTechnicalClientWrapper(stockClient.technical());
+            this.corporateActionsClient = new StockCorporateActionsClientWrapper(stockClient.corporateActions());
             this.ownershipClient = new StockOwnershipClientWrapper(stockClient.ownership());
         }
 
@@ -228,29 +234,29 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get the historical data client.
          */
-        public StockHistoricalClient historical() {
-            return stockClient.historical();
+        public StockHistoricalClientWrapper historical() {
+            return historicalClient;
         }
 
         /**
          * Get the snapshot (market-wide) data client.
          */
-        public StockSnapshotClient snapshot() {
-            return stockClient.snapshot();
+        public StockSnapshotClientWrapper snapshot() {
+            return snapshotClient;
         }
 
         /**
          * Get the technical indicators client.
          */
-        public StockTechnicalClient technical() {
-            return stockClient.technical();
+        public StockTechnicalClientWrapper technical() {
+            return technicalClient;
         }
 
         /**
          * Get the corporate actions client.
          */
-        public StockCorporateActionsClient corporateActions() {
-            return stockClient.corporateActions();
+        public StockCorporateActionsClientWrapper corporateActions() {
+            return corporateActionsClient;
         }
 
         /**
@@ -265,12 +271,12 @@ public class FugleRestClient implements AutoCloseable {
      * Wrapper for futures/options market data client providing idiomatic Java API.
      */
     public static class FutOptClientWrapper {
-        private final FutOptClient futOptClient;
         private final FutOptIntradayClientWrapper intradayClient;
+        private final FutOptHistoricalClientWrapper historicalClient;
 
         private FutOptClientWrapper(FutOptClient futOptClient) {
-            this.futOptClient = futOptClient;
             this.intradayClient = new FutOptIntradayClientWrapper(futOptClient.intraday());
+            this.historicalClient = new FutOptHistoricalClientWrapper(futOptClient.historical());
         }
 
         /**
@@ -283,8 +289,8 @@ public class FugleRestClient implements AutoCloseable {
         /**
          * Get the historical data client.
          */
-        public FutOptHistoricalClient historical() {
-            return futOptClient.historical();
+        public FutOptHistoricalClientWrapper historical() {
+            return historicalClient;
         }
     }
 
@@ -298,7 +304,7 @@ public class FugleRestClient implements AutoCloseable {
             this.client = client;
         }
 
-        // Async methods (idiomatic Java pattern: getXxx returns CompletableFuture)
+        // Async methods (getXxxAsync returns CompletableFuture)
 
         /**
          * Get quote for a symbol (async).
@@ -595,6 +601,752 @@ public class FugleRestClient implements AutoCloseable {
         public String getTickers(String type, StockTickersParams params) {
             try {
                 return client.tickersSync(type, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+    }
+
+    /**
+     * Wrapper for stock historical client with dual sync/async methods.
+     */
+    public static class StockHistoricalClientWrapper {
+        private final StockHistoricalClient client;
+
+        private StockHistoricalClientWrapper(StockHistoricalClient client) {
+            this.client = client;
+        }
+
+        // Async methods
+
+        /**
+         * Get historical candlestick data for a symbol (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCandlesAsync(String symbol) {
+            return getCandlesAsync(symbol, null);
+        }
+
+        /**
+         * Get historical candlestick data for a symbol (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param params Query parameters (from, to, timeframe, fields, sort, adjusted), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCandlesAsync(String symbol, StockHistoricalCandlesParams params) {
+            return client.getCandles(symbol, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get summary statistics for a symbol, such as the 52-week high and low (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getStatsAsync(String symbol) {
+            return client.getStats(symbol)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        // Sync methods
+
+        /**
+         * Get historical candlestick data for a symbol (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCandles(String symbol) {
+            return getCandles(symbol, null);
+        }
+
+        /**
+         * Get historical candlestick data for a symbol (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param params Query parameters (from, to, timeframe, fields, sort, adjusted), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCandles(String symbol, StockHistoricalCandlesParams params) {
+            try {
+                return client.candlesSync(symbol, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get summary statistics for a symbol, such as the 52-week high and low (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getStats(String symbol) {
+            try {
+                return client.statsSync(symbol);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+    }
+
+    /**
+     * Wrapper for stock snapshot (market-wide) client with dual sync/async methods.
+     */
+    public static class StockSnapshotClientWrapper {
+        private final StockSnapshotClient client;
+
+        private StockSnapshotClientWrapper(StockSnapshotClient client) {
+            this.client = client;
+        }
+
+        // Async methods
+
+        /**
+         * Get the latest quotes of a whole market (async).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getQuotesAsync(String market) {
+            return getQuotesAsync(market, null);
+        }
+
+        /**
+         * Get the latest quotes of a whole market (async).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param params Query parameters (typeFilter: "ALLBUT0999" or "COMMONSTOCK"), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getQuotesAsync(String market, SnapshotParams params) {
+            return client.getQuotes(market, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get the stocks of a market that rose or fell the most (async).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param direction "up" for gainers, "down" for losers
+         * @param change Rank by "percent" or "value"
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getMoversAsync(String market, String direction, String change) {
+            return getMoversAsync(market, direction, change, null);
+        }
+
+        /**
+         * Get the stocks of a market that rose or fell the most (async).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param direction "up" for gainers, "down" for losers
+         * @param change Rank by "percent" or "value"
+         * @param params Query parameters (typeFilter, gt, gte, lt, lte, eq), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getMoversAsync(
+                String market, String direction, String change, MoversParams params) {
+            return client.getMovers(market, direction, change, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get the most actively traded stocks of a market (async).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param trade Rank by "volume" or "value"
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getActivesAsync(String market, String trade) {
+            return getActivesAsync(market, trade, null);
+        }
+
+        /**
+         * Get the most actively traded stocks of a market (async).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param trade Rank by "volume" or "value"
+         * @param params Query parameters (typeFilter: "ALLBUT0999" or "COMMONSTOCK"), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getActivesAsync(String market, String trade, SnapshotParams params) {
+            return client.getActives(market, trade, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        // Sync methods
+
+        /**
+         * Get the latest quotes of a whole market (sync/blocking).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getQuotes(String market) {
+            return getQuotes(market, null);
+        }
+
+        /**
+         * Get the latest quotes of a whole market (sync/blocking).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param params Query parameters (typeFilter: "ALLBUT0999" or "COMMONSTOCK"), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getQuotes(String market, SnapshotParams params) {
+            try {
+                return client.quotesSync(market, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the stocks of a market that rose or fell the most (sync/blocking).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param direction "up" for gainers, "down" for losers
+         * @param change Rank by "percent" or "value"
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getMovers(String market, String direction, String change) {
+            return getMovers(market, direction, change, null);
+        }
+
+        /**
+         * Get the stocks of a market that rose or fell the most (sync/blocking).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param direction "up" for gainers, "down" for losers
+         * @param change Rank by "percent" or "value"
+         * @param params Query parameters (typeFilter, gt, gte, lt, lte, eq), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getMovers(String market, String direction, String change, MoversParams params) {
+            try {
+                return client.moversSync(market, direction, change, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the most actively traded stocks of a market (sync/blocking).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param trade Rank by "volume" or "value"
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getActives(String market, String trade) {
+            return getActives(market, trade, null);
+        }
+
+        /**
+         * Get the most actively traded stocks of a market (sync/blocking).
+         *
+         * @param market Market: "TSE", "OTC", "ESB" or "TIB"
+         * @param trade Rank by "volume" or "value"
+         * @param params Query parameters (typeFilter: "ALLBUT0999" or "COMMONSTOCK"), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getActives(String market, String trade, SnapshotParams params) {
+            try {
+                return client.activesSync(market, trade, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+    }
+
+    /**
+     * Wrapper for stock technical indicators client with dual sync/async methods.
+     *
+     * <p>The periods are required. A null one is a {@link FugleException} with
+     * code 1005 that names the parameter, and no request is sent; the async
+     * methods report it through the future.
+     */
+    public static class StockTechnicalClientWrapper {
+        private final StockTechnicalClient client;
+
+        private StockTechnicalClientWrapper(StockTechnicalClient client) {
+            this.client = client;
+        }
+
+        /** The period, or error 1005 when it is null, which the generated client would send as 0. */
+        private static Integer required(String name, Integer period) throws MarketDataException {
+            if (period == null) {
+                String message = "Invalid parameter '" + name + "': must not be null";
+                throw new MarketDataException.ApiException(message, new ErrorInfo(
+                        1005, ErrorSourceKind.CLIENT, message,
+                        null, null, null, Collections.emptyMap()));
+            }
+            return period;
+        }
+
+        private interface AsyncCall {
+            CompletableFuture<String> start() throws MarketDataException;
+        }
+
+        /** Starts the call; a null period fails the future, as an error in the call does. */
+        private static CompletableFuture<String> start(AsyncCall call) {
+            CompletableFuture<String> future;
+            try {
+                future = call.start();
+            } catch (MarketDataException e) {
+                future = CompletableFuture.failedFuture(e);
+            }
+            return future.exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        // Async methods
+
+        /**
+         * Get the simple moving average (SMA) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getSmaAsync(String symbol, Integer period) {
+            return getSmaAsync(symbol, period, null);
+        }
+
+        /**
+         * Get the simple moving average (SMA) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getSmaAsync(String symbol, Integer period, TechnicalParams params) {
+            return start(() -> client.getSma(symbol, required("period", period), params));
+        }
+
+        /**
+         * Get the relative strength index (RSI) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getRsiAsync(String symbol, Integer period) {
+            return getRsiAsync(symbol, period, null);
+        }
+
+        /**
+         * Get the relative strength index (RSI) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getRsiAsync(String symbol, Integer period, TechnicalParams params) {
+            return start(() -> client.getRsi(symbol, required("period", period), params));
+        }
+
+        /**
+         * Get the stochastic oscillator (KDJ) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param rPeriod RSV period; null is error 1005
+         * @param kPeriod K smoothing period; null is error 1005
+         * @param dPeriod D smoothing period; null is error 1005
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getKdjAsync(String symbol, Integer rPeriod, Integer kPeriod, Integer dPeriod) {
+            return getKdjAsync(symbol, rPeriod, kPeriod, dPeriod, null);
+        }
+
+        /**
+         * Get the stochastic oscillator (KDJ) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param rPeriod RSV period; null is error 1005
+         * @param kPeriod K smoothing period; null is error 1005
+         * @param dPeriod D smoothing period; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getKdjAsync(
+                String symbol, Integer rPeriod, Integer kPeriod, Integer dPeriod, TechnicalParams params) {
+            return start(() -> client.getKdj(
+                symbol, required("rPeriod", rPeriod), required("kPeriod", kPeriod), required("dPeriod", dPeriod),
+                params));
+        }
+
+        /**
+         * Get the moving average convergence divergence (MACD) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param fast Fast EMA period; null is error 1005
+         * @param slow Slow EMA period; null is error 1005
+         * @param signal Signal line period; null is error 1005
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getMacdAsync(String symbol, Integer fast, Integer slow, Integer signal) {
+            return getMacdAsync(symbol, fast, slow, signal, null);
+        }
+
+        /**
+         * Get the moving average convergence divergence (MACD) (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param fast Fast EMA period; null is error 1005
+         * @param slow Slow EMA period; null is error 1005
+         * @param signal Signal line period; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getMacdAsync(
+                String symbol, Integer fast, Integer slow, Integer signal, TechnicalParams params) {
+            return start(() -> client.getMacd(
+                symbol, required("fast", fast), required("slow", slow), required("signal", signal),
+                params));
+        }
+
+        /**
+         * Get the Bollinger Bands (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getBbAsync(String symbol, Integer period) {
+            return getBbAsync(symbol, period, null);
+        }
+
+        /**
+         * Get the Bollinger Bands (async).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getBbAsync(String symbol, Integer period, TechnicalParams params) {
+            return start(() -> client.getBb(symbol, required("period", period), params));
+        }
+
+        // Sync methods
+
+        /**
+         * Get the simple moving average (SMA) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getSma(String symbol, Integer period) {
+            return getSma(symbol, period, null);
+        }
+
+        /**
+         * Get the simple moving average (SMA) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getSma(String symbol, Integer period, TechnicalParams params) {
+            try {
+                return client.smaSync(symbol, required("period", period), params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the relative strength index (RSI) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getRsi(String symbol, Integer period) {
+            return getRsi(symbol, period, null);
+        }
+
+        /**
+         * Get the relative strength index (RSI) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getRsi(String symbol, Integer period, TechnicalParams params) {
+            try {
+                return client.rsiSync(symbol, required("period", period), params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the stochastic oscillator (KDJ) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param rPeriod RSV period; null is error 1005
+         * @param kPeriod K smoothing period; null is error 1005
+         * @param dPeriod D smoothing period; null is error 1005
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getKdj(String symbol, Integer rPeriod, Integer kPeriod, Integer dPeriod) {
+            return getKdj(symbol, rPeriod, kPeriod, dPeriod, null);
+        }
+
+        /**
+         * Get the stochastic oscillator (KDJ) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param rPeriod RSV period; null is error 1005
+         * @param kPeriod K smoothing period; null is error 1005
+         * @param dPeriod D smoothing period; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getKdj(String symbol, Integer rPeriod, Integer kPeriod, Integer dPeriod, TechnicalParams params) {
+            try {
+                return client.kdjSync(
+                    symbol, required("rPeriod", rPeriod), required("kPeriod", kPeriod), required("dPeriod", dPeriod),
+                    params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the moving average convergence divergence (MACD) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param fast Fast EMA period; null is error 1005
+         * @param slow Slow EMA period; null is error 1005
+         * @param signal Signal line period; null is error 1005
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getMacd(String symbol, Integer fast, Integer slow, Integer signal) {
+            return getMacd(symbol, fast, slow, signal, null);
+        }
+
+        /**
+         * Get the moving average convergence divergence (MACD) (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param fast Fast EMA period; null is error 1005
+         * @param slow Slow EMA period; null is error 1005
+         * @param signal Signal line period; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getMacd(String symbol, Integer fast, Integer slow, Integer signal, TechnicalParams params) {
+            try {
+                return client.macdSync(
+                    symbol, required("fast", fast), required("slow", slow), required("signal", signal),
+                    params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get the Bollinger Bands (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getBb(String symbol, Integer period) {
+            return getBb(symbol, period, null);
+        }
+
+        /**
+         * Get the Bollinger Bands (sync/blocking).
+         *
+         * @param symbol Stock symbol (e.g., "2330")
+         * @param period Number of candles per value; null is error 1005
+         * @param params Query parameters (from, to, timeframe), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if a period is null (code 1005, no request is sent) or the request fails
+         */
+        public String getBb(String symbol, Integer period, TechnicalParams params) {
+            try {
+                return client.bbSync(symbol, required("period", period), params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+    }
+
+    /**
+     * Wrapper for stock corporate actions client with dual sync/async methods.
+     */
+    public static class StockCorporateActionsClientWrapper {
+        private final StockCorporateActionsClient client;
+
+        private StockCorporateActionsClientWrapper(StockCorporateActionsClient client) {
+            this.client = client;
+        }
+
+        // Async methods
+
+        /**
+         * Get capital changes (async).
+         *
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCapitalChangesAsync() {
+            return getCapitalChangesAsync(null);
+        }
+
+        /**
+         * Get capital changes (async).
+         *
+         * @param params Query parameters (startDate, endDate, sort; exchange is error 1005 here), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCapitalChangesAsync(CorporateActionsParams params) {
+            return client.getCapitalChanges(params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get ex-dividend and ex-rights events (async).
+         *
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getDividendsAsync() {
+            return getDividendsAsync(null);
+        }
+
+        /**
+         * Get ex-dividend and ex-rights events (async).
+         *
+         * @param params Query parameters (startDate, endDate, exchange, sort), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getDividendsAsync(CorporateActionsParams params) {
+            return client.getDividends(params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get companies applying for listing (async).
+         *
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getListingApplicantsAsync() {
+            return getListingApplicantsAsync(null);
+        }
+
+        /**
+         * Get companies applying for listing (async).
+         *
+         * @param params Query parameters (startDate, endDate, exchange, sort), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getListingApplicantsAsync(CorporateActionsParams params) {
+            return client.getListingApplicants(params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        // Sync methods
+
+        /**
+         * Get capital changes (sync/blocking).
+         *
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCapitalChanges() {
+            return getCapitalChanges(null);
+        }
+
+        /**
+         * Get capital changes (sync/blocking).
+         *
+         * @param params Query parameters (startDate, endDate, sort; exchange is error 1005 here), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCapitalChanges(CorporateActionsParams params) {
+            try {
+                return client.capitalChangesSync(params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get ex-dividend and ex-rights events (sync/blocking).
+         *
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getDividends() {
+            return getDividends(null);
+        }
+
+        /**
+         * Get ex-dividend and ex-rights events (sync/blocking).
+         *
+         * @param params Query parameters (startDate, endDate, exchange, sort), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getDividends(CorporateActionsParams params) {
+            try {
+                return client.dividendsSync(params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get companies applying for listing (sync/blocking).
+         *
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getListingApplicants() {
+            return getListingApplicants(null);
+        }
+
+        /**
+         * Get companies applying for listing (sync/blocking).
+         *
+         * @param params Query parameters (startDate, endDate, exchange, sort), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getListingApplicants(CorporateActionsParams params) {
+            try {
+                return client.listingApplicantsSync(params);
             } catch (MarketDataException e) {
                 throw FugleException.from(e);
             }
@@ -1168,6 +1920,119 @@ public class FugleRestClient implements AutoCloseable {
         public String getCandles(String symbol, FutOptCandlesParams params) {
             try {
                 return client.candlesSync(symbol, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+    }
+
+    /**
+     * Wrapper for futures/options historical client with dual sync/async methods.
+     */
+    public static class FutOptHistoricalClientWrapper {
+        private final FutOptHistoricalClient client;
+
+        private FutOptHistoricalClientWrapper(FutOptHistoricalClient client) {
+            this.client = client;
+        }
+
+        // Async methods
+
+        /**
+         * Get historical candlestick data for a product (async).
+         *
+         * @param symbol Product code (e.g., "TXF"), not a contract symbol
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCandlesAsync(String symbol) {
+            return getCandlesAsync(symbol, null);
+        }
+
+        /**
+         * Get historical candlestick data for a product (async).
+         *
+         * @param symbol Product code (e.g., "TXF"), not a contract symbol
+         * @param params Query parameters (from, to, contractMonth, fields, timeframe, sort, strikePrice, callPut, afterHours), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getCandlesAsync(String symbol, FutOptHistoricalCandlesParams params) {
+            return client.getCandles(symbol, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        /**
+         * Get one trading day's quotes for every contract of a product (async).
+         *
+         * @param product Product code (e.g., "TXF"), not a contract symbol
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getDailyAsync(String product) {
+            return getDailyAsync(product, null);
+        }
+
+        /**
+         * Get one trading day's quotes for every contract of a product (async).
+         *
+         * @param product Product code (e.g., "TXF"), not a contract symbol
+         * @param params Query parameters (date, afterHours, contractMonth), or null for none
+         * @return CompletableFuture containing the response body as JSON
+         */
+        public CompletableFuture<String> getDailyAsync(String product, FutOptDailyParams params) {
+            return client.getDaily(product, params)
+                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        }
+
+        // Sync methods
+
+        /**
+         * Get historical candlestick data for a product (sync/blocking).
+         *
+         * @param symbol Product code (e.g., "TXF"), not a contract symbol
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCandles(String symbol) {
+            return getCandles(symbol, null);
+        }
+
+        /**
+         * Get historical candlestick data for a product (sync/blocking).
+         *
+         * @param symbol Product code (e.g., "TXF"), not a contract symbol
+         * @param params Query parameters (from, to, contractMonth, fields, timeframe, sort, strikePrice, callPut, afterHours), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getCandles(String symbol, FutOptHistoricalCandlesParams params) {
+            try {
+                return client.candlesSync(symbol, params);
+            } catch (MarketDataException e) {
+                throw FugleException.from(e);
+            }
+        }
+
+        /**
+         * Get one trading day's quotes for every contract of a product (sync/blocking).
+         *
+         * @param product Product code (e.g., "TXF"), not a contract symbol
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getDaily(String product) {
+            return getDaily(product, null);
+        }
+
+        /**
+         * Get one trading day's quotes for every contract of a product (sync/blocking).
+         *
+         * @param product Product code (e.g., "TXF"), not a contract symbol
+         * @param params Query parameters (date, afterHours, contractMonth), or null for none
+         * @return the response body as JSON
+         * @throws FugleException if the request fails
+         */
+        public String getDaily(String product, FutOptDailyParams params) {
+            try {
+                return client.dailySync(product, params);
             } catch (MarketDataException e) {
                 throw FugleException.from(e);
             }

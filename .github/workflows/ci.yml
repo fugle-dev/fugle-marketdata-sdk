@@ -553,6 +553,13 @@ jobs:
         if: always() && steps.java-tests.outcome != 'skipped'
         run: scripts/check-java-test-results.sh
 
+      # An error in a doc comment, such as a heading out of sequence, fails
+      # javadoc but not the compile (#505). After the tests, so that
+      # it does not hide their results.
+      - name: Javadoc
+        working-directory: bindings/java
+        run: ./gradlew javadoc --no-daemon
+
   # Same Java tests against the macOS arm64 library. JNA calls can depend on
   # the platform calling convention: a constructor with ten by-value
   # RustBuffer arguments panicked through JNA on macOS arm64 while C# and Go
