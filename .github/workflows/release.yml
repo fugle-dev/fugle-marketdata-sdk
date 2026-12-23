@@ -496,15 +496,35 @@ jobs:
 
           See docs/INSTALL.md#c-1 for full setup. TL;DR:
 
-              c++ -std=c++20 -Iinclude \\
-                  include/marketdata_uniffi.cpp my_app.cpp \\
-                  -Llib -lmarketdata_uniffi \\
+          EOF
+            if [[ "$rid" == win-* ]]; then
+              # MSVC cannot link against the DLL itself. The file keeps the
+              # name cargo gives it: marketdata_uniffi.lib is what cargo calls
+              # the static library.
+              implib="cpp-libs/${artifact}/marketdata_uniffi.dll.lib"
+              [[ -f "$implib" ]] || { echo "::error::$implib is missing"; exit 1; }
+              cp "$implib" "$stage/lib/"
+              cat >> "$stage/README.md" <<'EOF'
+          In an "x64 Native Tools Command Prompt for VS", from this directory:
+
+              cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /Iinclude ^
+                  my_app.cpp include\marketdata_uniffi.cpp ^
+                  /Fe:my_app.exe /link /LIBPATH:lib marketdata_uniffi.dll.lib
+
+          To run it, copy lib\marketdata_uniffi.dll next to my_app.exe, or add
+          the lib directory to PATH.
+          EOF
+            else
+              cat >> "$stage/README.md" <<'EOF'
+              c++ -std=c++20 -Iinclude \
+                  include/marketdata_uniffi.cpp my_app.cpp \
+                  -Llib -lmarketdata_uniffi \
                   -o my_app
 
-          On macOS: export DYLD_LIBRARY_PATH=\$(pwd)/lib:\$DYLD_LIBRARY_PATH
-          On Linux: export LD_LIBRARY_PATH=\$(pwd)/lib:\$LD_LIBRARY_PATH
-          On Windows: add lib to PATH and use \`marketdata_uniffi.dll\`
+          On macOS: export DYLD_LIBRARY_PATH=$(pwd)/lib:$DYLD_LIBRARY_PATH
+          On Linux: export LD_LIBRARY_PATH=$(pwd)/lib:$LD_LIBRARY_PATH
           EOF
+            fi
             tar -czf "cpp-dist/${stage}.tar.gz" -C "$(dirname "$stage")" "$(basename "$stage")"
             rm -rf "$stage"
           done
@@ -517,9 +537,10 @@ jobs:
           path: cpp-dist/*.tar.gz
           retention-days: 5
 
-  # Compile, link and run against each packaged Linux tarball, the same way
-  # Verify Release and users do, before it can be attached anywhere. One job
-  # per platform because the arm64 tarball can only be run on the arm64 runner.
+  # Compile, link and run against each packaged Linux and Windows tarball, the
+  # same way Verify Release and users do, before it can be attached anywhere.
+  # One job per platform because the arm64 tarball can only be run on the
+  # arm64 runner.
   smoke-cpp:
     name: Smoke-test C++ tarball (${{ matrix.rid }})
     needs: [resolve, pack-cpp]
@@ -531,6 +552,8 @@ jobs:
             rid: linux-x64
           - os: ubuntu-24.04-arm
             rid: linux-arm64
+          - os: windows-latest
+            rid: win-x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Download tarballs
@@ -540,6 +563,7 @@ jobs:
           path: cpp-dist/
 
       - name: Compile, link and run
+        if: runner.os != 'Windows'
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
           RID: ${{ matrix.rid }}
@@ -561,6 +585,44 @@ jobs:
               -L"$sdk/lib" -lmarketdata_uniffi -o "$work/smoke"
           LD_LIBRARY_PATH="$sdk/lib" "$work/smoke"
 
+      # Unlike the Linux program this one calls into the library: with /O2 an
+      # unused import is dropped, and the DLL would never be loaded.
+      - name: Unpack the tarball (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: |
+          mkdir smoke
+          tar -xzf "cpp-dist/fugle-marketdata-cpp-${RID}-${VERSION}.tar.gz" -C smoke
+          mv "smoke/fugle-marketdata-cpp-${RID}-${VERSION}" smoke/sdk
+          ls -la smoke/sdk/include smoke/sdk/lib
+          cat > smoke/smoke.cpp <<'CPP'
+          #include <cstdio>
+          #include "marketdata_uniffi.hpp"
+          int main() {
+              auto client = marketdata_uniffi::new_rest_client_with_api_key("smoke-test-token");
+              if (!client) return 1;
+              printf("OK: C++ headers compile and the shared library links\n");
+              return 0;
+          }
+          CPP
+
+      - name: Compile, link and run (MSVC)
+        if: runner.os == 'Windows'
+        shell: cmd
+        working-directory: smoke
+        run: |
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          if not defined VSDIR echo ::error::No Visual Studio with the C++ tools found& exit /b 1
+          rem Keep vcvars64.bat from changing directory.
+          set "VSCMD_START_DIR=%CD%"
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /Isdk\include smoke.cpp sdk\include\marketdata_uniffi.cpp /Fe:smoke.exe /link /LIBPATH:sdk\lib marketdata_uniffi.dll.lib || exit /b 1
+          set "PATH=%CD%\sdk\lib;%PATH%"
+          smoke.exe || exit /b 1
 
   # ==============================================================
   # Wave 3: GitHub Release

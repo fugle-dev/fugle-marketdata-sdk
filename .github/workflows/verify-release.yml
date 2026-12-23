@@ -482,9 +482,12 @@ jobs:
             rid: linux-x64
           - os: ubuntu-24.04-arm
             rid: linux-arm64
+          - os: windows-latest
+            rid: win-x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Download tarball from the Release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.resolve.outputs.tag }}
@@ -494,9 +497,11 @@ jobs:
           gh release download "$TAG" --repo "${{ github.repository }}" \
             --pattern "fugle-marketdata-cpp-${RID}-${VERSION}.tar.gz" --dir cpp-dl
           tar -xzf cpp-dl/*.tar.gz
-          echo "SDK_DIR=$PWD/fugle-marketdata-cpp-${RID}-${VERSION}" >> "$GITHUB_ENV"
+          mv "fugle-marketdata-cpp-${RID}-${VERSION}" sdk
+          echo "SDK_DIR=$PWD/sdk" >> "$GITHUB_ENV"
 
       - name: Compile, link and run
+        if: runner.os != 'Windows'
         run: |
           cat > smoke.cpp <<'CPP'
           #include <cstdio>
@@ -509,3 +514,34 @@ jobs:
           c++ -std=c++20 -O2 -I"$SDK_DIR/include" smoke.cpp "$SDK_DIR/include/marketdata_uniffi.cpp" \
               -L"$SDK_DIR/lib" -lmarketdata_uniffi -o smoke
           LD_LIBRARY_PATH="$SDK_DIR/lib" ./smoke
+
+      # Unlike the Linux program this one calls into the library: with /O2 an
+      # unused import is dropped, and the DLL would never be loaded.
+      - name: Write the program (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cat > smoke.cpp <<'CPP'
+          #include <cstdio>
+          #include "marketdata_uniffi.hpp"
+          int main() {
+              auto client = marketdata_uniffi::new_rest_client_with_api_key("smoke-test-token");
+              if (!client) return 1;
+              printf("OK: C++ headers compile and the shared library links\n");
+              return 0;
+          }
+          CPP
+
+      - name: Compile, link and run (MSVC)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          if not defined VSDIR echo ::error::No Visual Studio with the C++ tools found& exit /b 1
+          rem Keep vcvars64.bat from changing directory.
+          set "VSCMD_START_DIR=%CD%"
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /Isdk\include smoke.cpp sdk\include\marketdata_uniffi.cpp /Fe:smoke.exe /link /LIBPATH:sdk\lib marketdata_uniffi.dll.lib || exit /b 1
+          set "PATH=%CD%\sdk\lib;%PATH%"
+          smoke.exe || exit /b 1
