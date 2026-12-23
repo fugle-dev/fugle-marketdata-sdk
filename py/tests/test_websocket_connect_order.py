@@ -195,6 +195,39 @@ async def test_disconnect_and_connect_in_the_callback_of_connect_async(server, s
 
 @hard_timeout
 @pytest.mark.parametrize("product", PRODUCTS)
+async def test_connect_async_returning_leaves_the_inner_connect_alone(slow_release, monkeypatch, product):
+    # The outer connect returns while the one made in its callback is still
+    # authenticating, and must not give that one up (#452).
+    outer_returned = threading.Event()
+    auths = []
+
+    with InProcessLoopbackServer() as server:
+        replies = server._server._replies
+
+        def hold_the_second_auth(frame):
+            if frame.get("event") == "auth":
+                auths.append(frame)
+                if len(auths) == 2:
+                    outer_returned.wait(TIMEOUT_S)
+                    time.sleep(SLOW_S)
+            return replies(frame)
+
+        monkeypatch.setattr(server._server, "_replies", hold_the_second_auth)
+        ws = product_ws(server.url, product)
+        done = []
+        reconnect_once(ws, done)
+        await ws.connect_async()
+        outer_returned.set()
+        deadline = time.monotonic() + TIMEOUT_S
+        while len(done) < 2 and time.monotonic() < deadline:
+            await to_thread(time.sleep, 0.01)
+        assert done == ["called", "reconnected"]
+        assert ws.is_connected() is True
+        await ws.disconnect_async()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
 def test_connect_from_a_disconnect_callback(server, product):
     ws = product_ws(server.url, product)
     done = []

@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Connect()` and `Close()` may now run at the same time
   ([details](bindings/go/README.md#calls-after-close-or-destroy))
   ([#440](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/440)).
+- Python: `disconnect()` followed by `connect()` in the `authenticated`
+  callback no longer sometimes raises `Already connected` (2011), on a busy
+  machine above all. `connect()` and `connect_async()` let the callback run
+  before they had finished with the connection
+  ([#452](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/452)).
 - Rust (sync `WebSocketClient`): a server that stops reading no longer hangs
   the client. `reconnect()` gives the old connection 5 seconds, then drops it
   and opens the new one. A `subscribe()`, `unsubscribe()` or `send()` waiting
@@ -64,11 +69,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still hangs when a callback itself waits for the UI thread
   ([details](bindings/csharp/README.md#blocking-calls-on-a-ui-thread))
   ([#438](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/438)).
-- Python: `disconnect()` followed by `connect()` in the `authenticated`
-  callback no longer sometimes raises `Already connected` (2011), on a busy
-  machine above all. `connect()` and `connect_async()` let the callback run
-  before they had finished with the connection
-  ([#452](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/452)).
 
 ## [3.0.0] - Unreleased
 

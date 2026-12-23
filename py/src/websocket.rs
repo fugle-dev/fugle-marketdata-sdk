@@ -2968,6 +2968,7 @@ impl ProductClient {
         };
         // Stored or given up; before the join below (#405).
         drop(release_authenticated);
+        #[cfg(debug_assertions)]
         py.detach(|| inject_test_delay(test_panic.as_deref(), "ws_slow_release"));
         match outcome {
             ConnectOutcome::Installed(lost_keepalive) => {
