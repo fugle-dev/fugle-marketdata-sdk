@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- C#, Go, Java and C++: `disconnect()` / `disconnect_sync()` during a
+  `connect()` that is still connecting or authenticating now aborts it, and
+  that `connect()` returns `ClientClosed` (2010) without waiting for the
+  handshake to finish. C++ `disconnect_sync()` used to do nothing there, and
+  a `connect()` replacing a connection the server had closed was not
+  cancelled in any of these bindings. A connection aborted this way may get
+  `on_disconnected` without `on_connected`. `disconnect()` called from a
+  listener method now waits for no connection's listener, so two of them can
+  no longer wait on each other forever.
+  ([#411](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/411))
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
