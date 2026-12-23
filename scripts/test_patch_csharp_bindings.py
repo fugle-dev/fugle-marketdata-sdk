@@ -95,7 +95,7 @@ public class Client
 }
 """
 
-# The three shapes of `await`; the ones in comments and strings must not change.
+# The three shapes of `await`; the one in a comment must not change.
 ASYNC = """\
 
 internal static class _UniFFIAsync
@@ -109,7 +109,7 @@ internal static class _UniFFIAsync
     public static async Task UniffiRustCallAsync(IntPtr rustFuture)
     {
         await PollFuture(rustFuture, pollFunc);
-        throw new InternalException("await tcs.Task;");
+        throw new InternalException($"Unable to poll ( {rustFuture}");
     }
 }
 
@@ -238,6 +238,44 @@ class PatchTest(unittest.TestCase):
     def test_configured_await_is_refused(self) -> None:
         source = RECORD + ASYNC.replace("await tcs.Task;\n", "await tcs.Task.ConfigureAwait(false);\n")
         self.assert_refused(source, "unknown or already patched `await`")
+
+    def assert_syntax_refused(self, statement: str, message: str) -> None:
+        self.assert_refused(RECORD + ASYNC + f"\nclass New {{ async Task X() {{ {statement} }} }}\n", message)
+
+    def test_verbatim_string_is_refused(self) -> None:
+        for prefix in ("@", "$@", "@$"):
+            with self.subTest(prefix):
+                self.assert_syntax_refused(f'var a = {prefix}"C:\\"; await Foo(); var b = "x";', f'cannot read `{prefix}"`')
+
+    def test_raw_string_is_refused(self) -> None:
+        for prefix in ("", "$", "$$"):
+            with self.subTest(prefix):
+                self.assert_syntax_refused(f'var a = {prefix}"""\nawait tcs.Task;\n""";', f'cannot read `{prefix}"""`')
+
+    def test_block_comment_is_refused(self) -> None:
+        for statement in ("/* // */ await Foo();", "/*\nawait tcs.Task;\n*/"):
+            with self.subTest(statement):
+                self.assert_syntax_refused(statement, "cannot read `/*`")
+
+    def test_double_quote_char_is_refused(self) -> None:
+        for char in ("'\"'", "'\\\"'"):
+            with self.subTest(char):
+                self.assert_syntax_refused(f"var c = {char}; await Foo(); var d = {char};", f"cannot read `{char}`")
+
+    def test_await_in_a_string_is_refused(self) -> None:
+        for string in ('$"{await Foo()}"', '$"{F("x", await Foo())}"', '"await tcs.Task;"'):
+            with self.subTest(string):
+                self.assert_syntax_refused(f"var a = {string};", "`await` inside a string")
+
+    def test_unterminated_string_is_refused(self) -> None:
+        self.assert_syntax_refused('var a = "x;', 'cannot read `"`')
+
+    def test_paren_in_a_char_is_skipped(self) -> None:
+        source = RECORD + ASYNC.replace("Lower(@symbol));", "Lower(@symbol, ')'));")
+        self.path.write_text(source, encoding="utf-8")
+        code, out = self.run_script()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Lower(@symbol, ')')).ConfigureAwait(false);", self.path.read_text(encoding="utf-8"))
 
     def test_missing_await_shape_is_refused(self) -> None:
         source = RECORD + ASYNC.replace("pollResult = await tcs.Task;", "pollResult = tcs.Task.Result;")

@@ -25,7 +25,8 @@ uniffi-bindgen-cs awaits without `ConfigureAwait(false)`, so the code after an
 `await` resumes on the caller's SynchronizationContext. On a UI thread (WPF,
 WinForms) blocked in `.Result` or `.Wait()` it never does, and the call hangs.
 This script appends `.ConfigureAwait(false)` to every `await`. An `await` of a
-shape it does not know is an error.
+shape it does not know, or inside a string, is an error, and so is C# syntax
+that could hide one from it (see TOKEN).
 
 When to delete
 --------------
@@ -61,11 +62,21 @@ RECORD = re.compile(r"^public record (\w+)\(\n((?:    .*\n)+?)\) \{ \}$", re.M)
 FIELD = re.compile(r"^(    [^=@\n]+ )@(\w+)((?: = [^\n]+?)?,?)$")
 PARAM = re.compile(r'^(/// <param name=")(\w+)(">)$', re.M)
 
-# `await` in code; the first two alternatives consume comments and strings.
-AWAIT = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*"|\b(await)\b')
+# Just enough C# to tell code from comments and strings. `unsupported` is what
+# this cannot read (verbatim and raw strings, block comments, a double quote as
+# a character, an unclosed string); the generator writes none of it.
+TOKEN = re.compile(
+    r"""//[^\n]*
+    |(?P<unsupported>/\*|\$*\"{3}|(?:@\$?|\$@)"|'\\?"')
+    |(?P<string>\$?"(?:\\.|[^"\\\n])*")
+    |'(?:\\[^\n][^'\n]*|[^'\\\n])'
+    |(?P<unclosed>")
+    |(?P<await>\bawait\b)
+    |(?P<paren>[()])""",
+    re.X,
+)
 # Every operand the generator awaits. One ending in `(` runs to its `)`.
 AWAIT_OPERANDS = ("_UniFFIAsync.UniffiRustCallAsync(", "PollFuture(", "tcs.Task")
-PAREN = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*"|([()])')
 
 # Names a record member cannot take.
 RESERVED = {"Clone", "Deconstruct", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString"}
@@ -181,9 +192,9 @@ def patch_text(text: str) -> tuple[str, int, list[str]]:
 def closing_paren(text: str, pos: int) -> int:
     """Index just after the `)` that closes the `(` right before `pos`, or -1."""
     depth = 1
-    for match in PAREN.finditer(text, pos):
-        if match[1]:
-            depth += 1 if match[1] == "(" else -1
+    for match in TOKEN.finditer(text, pos):
+        if match["paren"]:
+            depth += 1 if match["paren"] == "(" else -1
             if depth == 0:
                 return match.end()
     return -1
@@ -194,8 +205,18 @@ def patch_awaits(text: str) -> tuple[str, int, list[str]]:
     errors: list[str] = []
     seen: Counter[str] = Counter()
     ends: list[int] = []
-    for match in AWAIT.finditer(text):
-        if not match[1]:
+    for match in TOKEN.finditer(text):
+        unreadable = match["unsupported"] or match["unclosed"]
+        if unreadable:
+            # Everything after it may be misread, so stop here.
+            number = text.count("\n", 0, match.start()) + 1
+            errors.append(f"line {number}: cannot read `{unreadable}`, so an `await` could be missed")
+            return text, 0, errors
+        # Also covers a string nested in an interpolated one, which splits it.
+        if match["string"] and re.search(r"\bawait\b", match["string"]):
+            number = text.count("\n", 0, match.start()) + 1
+            errors.append(f"line {number}: `await` inside a string: `{match['string']}`")
+        if not match["await"]:
             continue
         start = match.end() + 1
         operand = next((o for o in AWAIT_OPERANDS if text.startswith(o, start)), None)
