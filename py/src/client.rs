@@ -4,6 +4,7 @@
 //! Mirrors the official SDK's API: `client.stock.intraday.quote()` pattern.
 
 use crate::exit_gate::{attach_or_err, future_into_py};
+use crate::interruptible::{request, send_blocking};
 use crate::kwargs::BoolParam;
 use pyo3::prelude::*;
 
@@ -567,10 +568,7 @@ fn ownership_sync(
     send: OwnershipSend,
 ) -> PyResult<Py<pyo3::types::PyDict>> {
     let client = client.clone();
-    match py.detach(move || send(&client, query)) {
-        Ok(data) => types::value_to_dict(py, &data),
-        Err(e) => Err(errors::to_py_err(e)),
-    }
+    request(py, move || send(&client, query))
 }
 
 /// Stock intraday (real-time) endpoints client
@@ -636,7 +634,7 @@ impl StockIntradayClient {
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.quote().symbol(&symbol);
@@ -644,11 +642,7 @@ impl StockIntradayClient {
                 builder = builder.odd_lot(true);
             }
             builder.send()
-        });
-        match result {
-            Ok(quote) => types::value_to_dict(py, &quote),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get ticker information for a stock symbol
@@ -700,7 +694,7 @@ impl StockIntradayClient {
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.ticker().symbol(&symbol);
@@ -708,11 +702,7 @@ impl StockIntradayClient {
                 builder = builder.odd_lot(true);
             }
             builder.send()
-        });
-        match result {
-            Ok(ticker) => types::value_to_dict(py, &ticker),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get candlestick chart data
@@ -773,7 +763,7 @@ impl StockIntradayClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.candles().symbol(&symbol);
@@ -787,11 +777,7 @@ impl StockIntradayClient {
                 builder = builder.sort(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(candles) => types::value_to_dict(py, &candles),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get trade ticks data
@@ -865,7 +851,7 @@ impl StockIntradayClient {
         let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.trades().symbol(&symbol);
@@ -885,11 +871,7 @@ impl StockIntradayClient {
                 builder = builder.is_trial(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(trades) => types::value_to_dict(py, &trades),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get volume data
@@ -941,7 +923,7 @@ impl StockIntradayClient {
         let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.volumes().symbol(&symbol);
@@ -949,11 +931,7 @@ impl StockIntradayClient {
                 builder = builder.odd_lot(true);
             }
             builder.send()
-        });
-        match result {
-            Ok(volumes) => types::value_to_dict(py, &volumes),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get batch ticker list for a security type
@@ -1054,7 +1032,7 @@ impl StockIntradayClient {
         let is_halted = kw.take_bool("is_halted", is_halted)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        let tickers = send_blocking(py, move || {
             let stock = inner.stock();
             let intraday = stock.intraday();
             let mut builder = intraday.tickers().typ(&r#type);
@@ -1080,15 +1058,10 @@ impl StockIntradayClient {
                 builder = builder.is_halted(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(tickers) => {
-                let json_val = serde_json::to_value(&tickers)
-                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-                types::json_value_to_py(py, &json_val)
-            }
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })?;
+        let json_val = serde_json::to_value(&tickers)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
+        types::json_value_to_py(py, &json_val)
     }
 }
 
@@ -1203,7 +1176,7 @@ impl StockHistoricalClient {
         let adjusted = kw.take_bool("adjusted", adjusted)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let historical = stock.historical();
             let mut builder = historical.candles().symbol(&symbol);
@@ -1226,11 +1199,7 @@ impl StockHistoricalClient {
                 builder = builder.adjusted(adj);
             }
             builder.send()
-        });
-        match result {
-            Ok(candles) => types::value_to_dict(py, &candles),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get historical stats for a stock symbol
@@ -1275,15 +1244,11 @@ impl StockHistoricalClient {
         let kw = crate::kwargs::Kwargs::parse("stock.historical.stats", &_extra)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let historical = stock.historical();
             historical.stats().symbol(&symbol).send()
-        });
-        match result {
-            Ok(stats) => types::value_to_dict(py, &stats),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 }
 
@@ -1482,7 +1447,7 @@ impl StockSnapshotClient {
         let type_filter = kw.take_string("type", type_filter)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let snapshot = stock.snapshot();
             let mut builder = snapshot.quotes().market(&market);
@@ -1490,11 +1455,7 @@ impl StockSnapshotClient {
                 builder = builder.type_filter(&tf);
             }
             builder.send()
-        });
-        match result {
-            Ok(quotes) => types::value_to_dict(py, &quotes),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `movers()` for legacy fugle-marketdata callers.
@@ -1518,7 +1479,7 @@ impl StockSnapshotClient {
         let eq = kw.take("eq", eq)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let snapshot = stock.snapshot();
             let mut builder = snapshot.movers().market(&market);
@@ -1547,11 +1508,7 @@ impl StockSnapshotClient {
                 builder = builder.eq(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(movers) => types::value_to_dict(py, &movers),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `actives()` for legacy fugle-marketdata callers.
@@ -1567,7 +1524,7 @@ impl StockSnapshotClient {
         let type_filter = kw.take_string("type", type_filter)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let snapshot = stock.snapshot();
             let mut builder = snapshot.actives().market(&market);
@@ -1578,11 +1535,7 @@ impl StockSnapshotClient {
                 builder = builder.type_filter(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(actives) => types::value_to_dict(py, &actives),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 }
 
@@ -1929,7 +1882,7 @@ impl StockTechnicalClient {
         let period = kw.take("period", period)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let technical = stock.technical();
             let mut builder = technical.sma().symbol(&symbol);
@@ -1938,11 +1891,7 @@ impl StockTechnicalClient {
             if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
             if let Some(p) = period { builder = builder.period(p); }
             builder.send()
-        });
-        match result {
-            Ok(sma) => types::value_to_dict(py, &sma),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `rsi()` for legacy fugle-marketdata callers.
@@ -1964,7 +1913,7 @@ impl StockTechnicalClient {
         let period = kw.take("period", period)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let technical = stock.technical();
             let mut builder = technical.rsi().symbol(&symbol);
@@ -1973,11 +1922,7 @@ impl StockTechnicalClient {
             if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
             if let Some(p) = period { builder = builder.period(p); }
             builder.send()
-        });
-        match result {
-            Ok(rsi) => types::value_to_dict(py, &rsi),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `kdj()` for legacy fugle-marketdata callers.
@@ -2003,7 +1948,7 @@ impl StockTechnicalClient {
         let d_period = kw.take("d_period", d_period)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let technical = stock.technical();
             let mut builder = technical.kdj().symbol(&symbol);
@@ -2014,11 +1959,7 @@ impl StockTechnicalClient {
             if let Some(p) = k_period { builder = builder.k_period(p); }
             if let Some(p) = d_period { builder = builder.d_period(p); }
             builder.send()
-        });
-        match result {
-            Ok(kdj) => types::value_to_dict(py, &kdj),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `macd()` for legacy fugle-marketdata callers.
@@ -2044,7 +1985,7 @@ impl StockTechnicalClient {
         let signal = kw.take("signal", signal)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let technical = stock.technical();
             let mut builder = technical.macd().symbol(&symbol);
@@ -2055,11 +1996,7 @@ impl StockTechnicalClient {
             if let Some(slw) = slow { builder = builder.slow(slw); }
             if let Some(sig) = signal { builder = builder.signal(sig); }
             builder.send()
-        });
-        match result {
-            Ok(macd) => types::value_to_dict(py, &macd),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `bb()` for legacy fugle-marketdata callers.
@@ -2081,7 +2018,7 @@ impl StockTechnicalClient {
         let period = kw.take("period", period)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let technical = stock.technical();
             let mut builder = technical.bb().symbol(&symbol);
@@ -2090,11 +2027,7 @@ impl StockTechnicalClient {
             if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
             if let Some(p) = period { builder = builder.period(p); }
             builder.send()
-        });
-        match result {
-            Ok(bb) => types::value_to_dict(py, &bb),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 }
 
@@ -2297,7 +2230,7 @@ impl StockCorporateActionsClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let corp = stock.corporate_actions();
             let mut builder = corp.capital_changes();
@@ -2307,11 +2240,7 @@ impl StockCorporateActionsClient {
                 builder = builder.sort(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(changes) => types::value_to_dict(py, &changes),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `dividends()` for legacy fugle-marketdata callers.
@@ -2330,7 +2259,7 @@ impl StockCorporateActionsClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let corp = stock.corporate_actions();
             let mut builder = corp.dividends();
@@ -2343,11 +2272,7 @@ impl StockCorporateActionsClient {
                 builder = builder.sort(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(dividends) => types::value_to_dict(py, &dividends),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `listing_applicants()` for legacy fugle-marketdata callers.
@@ -2366,7 +2291,7 @@ impl StockCorporateActionsClient {
         let sort = kw.take_string("sort", sort)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let stock = inner.stock();
             let corp = stock.corporate_actions();
             let mut builder = corp.listing_applicants();
@@ -2379,11 +2304,7 @@ impl StockCorporateActionsClient {
                 builder = builder.sort(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(applicants) => types::value_to_dict(py, &applicants),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 }
 
@@ -2631,7 +2552,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.quote().symbol(&symbol);
@@ -2639,11 +2560,7 @@ impl FutOptIntradayClient {
                 builder = builder.after_hours(true);
             }
             builder.send()
-        });
-        match result {
-            Ok(quote) => types::value_to_dict(py, &quote),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Sync sibling of `tickers()` for legacy fugle-marketdata callers.
@@ -2670,7 +2587,7 @@ impl FutOptIntradayClient {
             None => None,
         };
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        let tickers = send_blocking(py, move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.tickers().typ(typ);
@@ -2690,15 +2607,10 @@ impl FutOptIntradayClient {
                 builder = builder.product(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(tickers) => {
-                let json_val = serde_json::to_value(&tickers)
-                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-                types::json_value_to_py(py, &json_val)
-            }
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })?;
+        let json_val = serde_json::to_value(&tickers)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
+        types::json_value_to_py(py, &json_val)
     }
 
     /// Sync sibling of `products()` for legacy fugle-marketdata callers.
@@ -2722,7 +2634,7 @@ impl FutOptIntradayClient {
             None => None,
         };
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        let products = send_blocking(py, move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.products().typ(typ);
@@ -2739,15 +2651,10 @@ impl FutOptIntradayClient {
                 builder = builder.status(v);
             }
             builder.send()
-        });
-        match result {
-            Ok(products) => {
-                let json_val = serde_json::to_value(&products)
-                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-                types::json_value_to_py(py, &json_val)
-            }
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })?;
+        let json_val = serde_json::to_value(&products)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
+        types::json_value_to_py(py, &json_val)
     }
 
     // ============================================================
@@ -2807,7 +2714,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        let ticker = send_blocking(py, move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.ticker().symbol(&symbol);
@@ -2815,16 +2722,11 @@ impl FutOptIntradayClient {
                 builder = builder.after_hours(true);
             }
             builder.send()
-        });
-        match result {
-            Ok(ticker) => {
-                let json_val = serde_json::to_value(&ticker).map_err(|e| {
-                    pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e))
-                })?;
-                types::json_value_to_py(py, &json_val)
-            }
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })?;
+        let json_val = serde_json::to_value(&ticker).map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e))
+        })?;
+        types::json_value_to_py(py, &json_val)
     }
 
     /// Get intraday candles for a FutOpt contract
@@ -2876,7 +2778,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.candles().symbol(&symbol);
@@ -2887,11 +2789,7 @@ impl FutOptIntradayClient {
                 builder = builder.after_hours(true);
             }
             builder.send()
-        });
-        match result {
-            Ok(candles) => types::value_to_dict(py, &candles),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get intraday trades for a FutOpt contract
@@ -2959,7 +2857,7 @@ impl FutOptIntradayClient {
         let is_trial = kw.take_bool("is_trial", is_trial)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.trades().symbol(&symbol);
@@ -2976,11 +2874,7 @@ impl FutOptIntradayClient {
                 builder = builder.is_trial(t);
             }
             builder.send()
-        });
-        match result {
-            Ok(trades) => types::value_to_dict(py, &trades),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 
     /// Get intraday volumes for a FutOpt contract
@@ -3027,7 +2921,7 @@ impl FutOptIntradayClient {
         let after_hours = kw.take_flag("after_hours", after_hours)?;
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| {
+        request(py, move || {
             let futopt = inner.futopt();
             let intraday = futopt.intraday();
             let mut builder = intraday.volumes().symbol(&symbol);
@@ -3035,11 +2929,7 @@ impl FutOptIntradayClient {
                 builder = builder.after_hours(true);
             }
             builder.send()
-        });
-        match result {
-            Ok(volumes) => types::value_to_dict(py, &volumes),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        })
     }
 }
 
@@ -3185,11 +3075,7 @@ impl FutOptHistoricalClient {
         kw.finish()?;
         let inner = self.inner.clone();
         let query = FutOptCandlesQuery { symbol, from_date, to_date, timeframe, after_hours, contract_month, fields, sort, strike_price, call_put };
-        let result = py.detach(|| query.send(&inner));
-        match result {
-            Ok(candles) => types::value_to_dict(py, &candles),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        request(py, move || query.send(&inner))
     }
 
     /// Get one trading day's daily quotes for every contract of a FutOpt product
@@ -3266,11 +3152,7 @@ impl FutOptHistoricalClient {
         };
         kw.finish()?;
         let inner = self.inner.clone();
-        let result = py.detach(|| query.send(&inner));
-        match result {
-            Ok(daily) => types::value_to_dict(py, &daily),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
+        request(py, move || query.send(&inner))
     }
 }
 

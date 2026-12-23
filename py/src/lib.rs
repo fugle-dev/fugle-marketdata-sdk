@@ -100,6 +100,7 @@ mod client;
 mod errors;
 mod exit_gate;
 mod handoff;
+mod interruptible;
 mod kwargs;
 pub mod iterator;
 mod tls_kwargs;
