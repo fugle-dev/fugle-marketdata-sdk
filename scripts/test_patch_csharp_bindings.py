@@ -95,6 +95,42 @@ public class Client
 }
 """
 
+# The three shapes of `await`; the ones in comments and strings must not change.
+ASYNC = """\
+
+internal static class _UniFFIAsync
+{
+    // Callers await PollFuture (see below).
+    private static async Task PollFuture(IntPtr rustFuture)
+    {
+        pollResult = await tcs.Task;
+    }
+
+    public static async Task UniffiRustCallAsync(IntPtr rustFuture)
+    {
+        await PollFuture(rustFuture, pollFunc);
+        throw new InternalException("await tcs.Task;");
+    }
+}
+
+public class AsyncClient
+{
+    public async Task<string> GetQuote(string @symbol)
+    {
+        return await _UniFFIAsync.UniffiRustCallAsync(
+            // Get rust future :)
+            CallWithPointer(thisPtr => Lower(thisPtr, ")")),
+            FfiConverterTypeMarketDataError.INSTANCE
+        );
+    }
+
+    public async Task Connect()
+    {
+        await _UniFFIAsync.UniffiRustCallAsync(Lower(@symbol));
+    }
+}
+"""
+
 
 class PatchTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -117,7 +153,7 @@ class PatchTest(unittest.TestCase):
         self.assertEqual(self.path.read_text(encoding="utf-8"), source)
 
     def test_renames_records_only(self) -> None:
-        self.path.write_text(RECORD + OTHER, encoding="utf-8")
+        self.path.write_text(RECORD + OTHER + ASYNC, encoding="utf-8")
         code, out = self.run_script()
         self.assertEqual(code, 0, out)
 
@@ -134,14 +170,14 @@ class PatchTest(unittest.TestCase):
             .replace("Write(value.@event", "Write(value.Event")
             .replace("Write(value.@dataJson", "Write(value.DataJson")
         )
-        self.assertEqual(self.path.read_text(encoding="utf-8"), expected + OTHER)
+        self.assertTrue(self.path.read_text(encoding="utf-8").startswith(expected + OTHER))
         self.assertEqual([p.name for p in self.dir.iterdir()], [pcb.CS_FILE])
 
     def test_wrapped_header_and_generic_type(self) -> None:
         source = RECORD.replace(
             "StreamMessage : FfiConverterRustBuffer", "StreamMessage\n    : FfiConverterRustBuffer"
         ).replace("string? @dataJson = null", "Dictionary<string, string> @dataJson")
-        self.path.write_text(source, encoding="utf-8")
+        self.path.write_text(source + ASYNC, encoding="utf-8")
         code, out = self.run_script()
         self.assertEqual(code, 0, out)
         patched = self.path.read_text(encoding="utf-8")
@@ -149,7 +185,7 @@ class PatchTest(unittest.TestCase):
         self.assertIn("value.DataJson", patched)
 
     def test_second_run_is_refused(self) -> None:
-        self.path.write_text(RECORD, encoding="utf-8")
+        self.path.write_text(RECORD + ASYNC, encoding="utf-8")
         self.assertEqual(self.run_script()[0], 0)
         self.assert_refused(self.path.read_text(encoding="utf-8"), "already patched?")
 
@@ -176,6 +212,36 @@ class PatchTest(unittest.TestCase):
     def test_property_named_like_its_record_is_refused(self) -> None:
         source = RECORD.replace("StreamMessage", "DataJson")
         self.assert_refused(source, "`DataJson` is not a legal property name")
+
+    def test_configures_every_await(self) -> None:
+        self.path.write_text(RECORD + ASYNC, encoding="utf-8")
+        code, out = self.run_script()
+        self.assertEqual(code, 0, out)
+        self.assertIn("configured 4 awaits", out)
+
+        expected = (
+            ASYNC.replace("pollResult = await tcs.Task;", "pollResult = await tcs.Task.ConfigureAwait(false);")
+            .replace("(rustFuture, pollFunc);", "(rustFuture, pollFunc).ConfigureAwait(false);")
+            .replace("\n        );", "\n        ).ConfigureAwait(false);")
+            .replace("(Lower(@symbol));", "(Lower(@symbol)).ConfigureAwait(false);")
+        )
+        self.assertTrue(self.path.read_text(encoding="utf-8").endswith(expected))
+
+    def test_unknown_await_is_refused(self) -> None:
+        source = RECORD + ASYNC + "\nclass New { async Task X() { await Task.Yield(); } }\n"
+        self.assert_refused(source, "`await`: `class New { async Task X() { await Task.Yield(); } }`")
+
+    def test_await_inside_an_expression_is_refused(self) -> None:
+        source = RECORD + ASYNC.replace("(rustFuture, pollFunc);", "(rustFuture, pollFunc).Other();")
+        self.assert_refused(source, "unknown or already patched `await`")
+
+    def test_configured_await_is_refused(self) -> None:
+        source = RECORD + ASYNC.replace("await tcs.Task;\n", "await tcs.Task.ConfigureAwait(false);\n")
+        self.assert_refused(source, "unknown or already patched `await`")
+
+    def test_missing_await_shape_is_refused(self) -> None:
+        source = RECORD + ASYNC.replace("pollResult = await tcs.Task;", "pollResult = tcs.Task.Result;")
+        self.assert_refused(source, "expected at least 1 `await tcs.Task`, found 0")
 
 
 if __name__ == "__main__":

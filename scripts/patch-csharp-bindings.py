@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Give the generated C# records PascalCase properties (#435).
+"""Give the generated C# records PascalCase properties (#435) and make its
+awaits `ConfigureAwait(false)` (#438).
 
     python3 scripts/patch-csharp-bindings.py [DIR]   # DIR defaults to bindings/csharp/MarketdataUniffi
 
 `make gen-csharp` runs this right after uniffi-bindgen-cs. Do not run it by
 hand on committed files: it refuses files that are already patched.
 
-Why
----
+Why: record properties
+----------------------
 uniffi-bindgen-cs v0.10.0 names record properties like arguments
 (`message.@dataJson`). v0.11.0 and later name them `message.DataJson`, the
 usual C# style. This script makes that change now, with the same names, so
@@ -18,12 +19,22 @@ Only records change: the declaration, its `<param name>` docs, and the
 the `msg` / `info` fields of the exception classes keep their names, as they
 do upstream. The C ABI, the Rust side and the checksums are unchanged.
 
+Why: awaits
+-----------
+uniffi-bindgen-cs awaits without `ConfigureAwait(false)`, so the code after an
+`await` resumes on the caller's SynchronizationContext. On a UI thread (WPF,
+WinForms) blocked in `.Result` or `.Wait()` it never does, and the call hangs.
+This script appends `.ConfigureAwait(false)` to every `await`. An `await` of a
+shape it does not know is an error.
+
 When to delete
 --------------
 uniffi-bindgen-cs v0.11.0+v0.31.0 and later generate these names. That needs
 uniffi 0.31+, and the workspace pins uniffi `=0.29.4` because
-uniffi-bindgen-cpp supports at most +v0.29.4. Delete this script, its test and
-its call in the Makefile's `gen-csharp` when the generator is upgraded.
+uniffi-bindgen-cpp supports at most +v0.29.4. Delete the record part when
+the generator is upgraded. The await part stays until the generator writes
+`ConfigureAwait(false)` itself; the script then fails, since it refuses an
+`await` that already has it.
 
 Every replacement is counted. If the generator's output changes shape, or
 the file is already patched, the script prints what it expected and found and
@@ -49,6 +60,12 @@ RECORD = re.compile(r"^public record (\w+)\(\n((?:    .*\n)+?)\) \{ \}$", re.M)
 # Type (may hold spaces: `Dictionary<string, string>`), name, default.
 FIELD = re.compile(r"^(    [^=@\n]+ )@(\w+)((?: = [^\n]+?)?,?)$")
 PARAM = re.compile(r'^(/// <param name=")(\w+)(">)$', re.M)
+
+# `await` in code; the first two alternatives consume comments and strings.
+AWAIT = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*"|\b(await)\b')
+# Every operand the generator awaits. One ending in `(` runs to its `)`.
+AWAIT_OPERANDS = ("_UniFFIAsync.UniffiRustCallAsync(", "PollFuture(", "tcs.Task")
+PAREN = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*"|([()])')
 
 # Names a record member cannot take.
 RESERVED = {"Clone", "Deconstruct", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString"}
@@ -161,6 +178,48 @@ def patch_text(text: str) -> tuple[str, int, list[str]]:
     return text, len(records), []
 
 
+def closing_paren(text: str, pos: int) -> int:
+    """Index just after the `)` that closes the `(` right before `pos`, or -1."""
+    depth = 1
+    for match in PAREN.finditer(text, pos):
+        if match[1]:
+            depth += 1 if match[1] == "(" else -1
+            if depth == 0:
+                return match.end()
+    return -1
+
+
+def patch_awaits(text: str) -> tuple[str, int, list[str]]:
+    """Returns (patched text, number of awaits, errors)."""
+    errors: list[str] = []
+    seen: Counter[str] = Counter()
+    ends: list[int] = []
+    for match in AWAIT.finditer(text):
+        if not match[1]:
+            continue
+        start = match.end() + 1
+        operand = next((o for o in AWAIT_OPERANDS if text.startswith(o, start)), None)
+        end = -1
+        if operand:
+            end = start + len(operand)
+            if operand.endswith("("):
+                end = closing_paren(text, end)
+        if end < 0 or not text.startswith(";", end):
+            number = text.count("\n", 0, match.start()) + 1
+            line = text.splitlines()[number - 1].strip()
+            errors.append(f"line {number}: unknown or already patched `await`: `{line}`")
+            continue
+        seen[operand] += 1
+        ends.append(end)
+
+    errors += [f"expected at least 1 `await {o}`, found 0" for o in AWAIT_OPERANDS if not seen[o]]
+    if errors:
+        return text, 0, errors
+    for end in reversed(ends):
+        text = text[:end] + ".ConfigureAwait(false)" + text[end:]
+    return text, len(ends), []
+
+
 def write_atomically(path: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -180,14 +239,16 @@ def main(argv: list[str]) -> int:
     path = Path(argv[1] if len(argv) == 2 else DEFAULT_DIR) / CS_FILE
     with path.open(encoding="utf-8", newline="") as f:
         source = f.read()
-    text, count, errors = patch_text(source)
+    text, records, errors = patch_text(source)
+    text, awaits, await_errors = patch_awaits(text)
+    errors += await_errors
     if errors:
         print(f"patch-csharp-bindings: {path} left unchanged:", file=sys.stderr)
         for e in errors:
             print(f"  {e}", file=sys.stderr)
         return 1
     write_atomically(path, text)
-    print(f"patch-csharp-bindings: renamed the properties of {count} records in {path}")
+    print(f"patch-csharp-bindings: renamed the properties of {records} records, configured {awaits} awaits in {path}")
     return 0
 
 

@@ -4480,7 +4480,7 @@ public class FutOptHistoricalClient : IFutOptHistoricalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -4521,7 +4521,7 @@ public class FutOptHistoricalClient : IFutOptHistoricalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 }
 
@@ -4832,7 +4832,7 @@ public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -4875,7 +4875,7 @@ public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -4916,7 +4916,7 @@ public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -4957,7 +4957,7 @@ public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -5000,7 +5000,7 @@ public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -5041,7 +5041,7 @@ public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -5082,7 +5082,7 @@ public class FutOptIntradayClient : IFutOptIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6087,7 +6087,7 @@ public class StockCorporateActionsClient : IStockCorporateActionsClient, IDispos
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6127,7 +6127,7 @@ public class StockCorporateActionsClient : IStockCorporateActionsClient, IDispos
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6167,7 +6167,7 @@ public class StockCorporateActionsClient : IStockCorporateActionsClient, IDispos
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6439,7 +6439,7 @@ public class StockHistoricalClient : IStockHistoricalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6481,7 +6481,7 @@ public class StockHistoricalClient : IStockHistoricalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6809,7 +6809,7 @@ public class StockIntradayClient : IStockIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6850,7 +6850,7 @@ public class StockIntradayClient : IStockIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6891,7 +6891,7 @@ public class StockIntradayClient : IStockIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6934,7 +6934,7 @@ public class StockIntradayClient : IStockIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -6975,7 +6975,7 @@ public class StockIntradayClient : IStockIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7016,7 +7016,7 @@ public class StockIntradayClient : IStockIntradayClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7417,7 +7417,7 @@ public class StockOwnershipClient : IStockOwnershipClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7458,7 +7458,7 @@ public class StockOwnershipClient : IStockOwnershipClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7502,7 +7502,7 @@ public class StockOwnershipClient : IStockOwnershipClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7543,7 +7543,7 @@ public class StockOwnershipClient : IStockOwnershipClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7873,7 +7873,7 @@ public class StockSnapshotClient : IStockSnapshotClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7924,7 +7924,7 @@ public class StockSnapshotClient : IStockSnapshotClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -7967,7 +7967,7 @@ public class StockSnapshotClient : IStockSnapshotClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -8331,7 +8331,7 @@ public class StockTechnicalClient : IStockTechnicalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -8381,7 +8381,7 @@ public class StockTechnicalClient : IStockTechnicalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -8431,7 +8431,7 @@ public class StockTechnicalClient : IStockTechnicalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -8473,7 +8473,7 @@ public class StockTechnicalClient : IStockTechnicalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -8515,7 +8515,7 @@ public class StockTechnicalClient : IStockTechnicalClient, IDisposable
             (result) => FfiConverterString.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -9006,7 +9006,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (IntPtr future) => _UniFFILib.ffi_marketdata_uniffi_rust_future_free_void(future),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -9042,7 +9042,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (IntPtr future) => _UniFFILib.ffi_marketdata_uniffi_rust_future_free_void(future),
             // Error
             NullCallStatusErrorHandler.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -9161,7 +9161,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (result) => FfiConverterDouble.INSTANCE.Lift(result),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -9213,7 +9213,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (IntPtr future) => _UniFFILib.ffi_marketdata_uniffi_rust_future_free_void(future),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <exception cref="MarketDataException"></exception>
@@ -9239,7 +9239,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (IntPtr future) => _UniFFILib.ffi_marketdata_uniffi_rust_future_free_void(future),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -9308,7 +9308,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (IntPtr future) => _UniFFILib.ffi_marketdata_uniffi_rust_future_free_void(future),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -9348,7 +9348,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (IntPtr future) => _UniFFILib.ffi_marketdata_uniffi_rust_future_free_void(future),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -9381,7 +9381,7 @@ public class WebSocketClient : IWebSocketClient, IDisposable
             (IntPtr future) => _UniFFILib.ffi_marketdata_uniffi_rust_future_free_void(future),
             // Error
             FfiConverterTypeMarketDataError.INSTANCE
-        );
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -14716,7 +14716,7 @@ internal static class _UniFFIAsync
             );
             ulong mapEntry = _async_handle_map.Insert(tcs);
             pollFunc(rustFuture, callback, (IntPtr)mapEntry);
-            pollResult = await tcs.Task;
+            pollResult = await tcs.Task.ConfigureAwait(false);
         } while (pollResult != UNIFFI_RUST_FUTURE_POLL_READY);
     }
 
@@ -14732,7 +14732,7 @@ internal static class _UniFFIAsync
     {
         try
         {
-            await PollFuture(rustFuture, pollFunc);
+            await PollFuture(rustFuture, pollFunc).ConfigureAwait(false);
             var result = _UniffiHelpers.RustCallWithError(
                 errorHandler,
                 (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status)
@@ -14756,7 +14756,7 @@ internal static class _UniFFIAsync
     {
         try
         {
-            await PollFuture(rustFuture, pollFunc);
+            await PollFuture(rustFuture, pollFunc).ConfigureAwait(false);
             _UniffiHelpers.RustCallWithError(
                 errorHandler,
                 (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status)

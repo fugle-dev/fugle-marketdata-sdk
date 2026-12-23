@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only `marketdata_uniffi.dll`, which MSVC cannot link against;
   `lib\marketdata_uniffi.dll.lib` is now next to it, and
   [docs/INSTALL.md](docs/INSTALL.md#c-1) shows the Windows build command.
+- C#: blocking on an async method with `.Result` or `.Wait()` no longer hangs
+  on a thread with a `SynchronizationContext`, such as the UI thread of WPF or
+  WinForms. The thread that runs your callbacks is unchanged, so blocking there
+  still hangs when a callback itself waits for the UI thread
+  ([details](bindings/csharp/README.md#blocking-calls-on-a-ui-thread))
+  ([#438](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/438)).
 
 ## [3.0.0] - Unreleased
 

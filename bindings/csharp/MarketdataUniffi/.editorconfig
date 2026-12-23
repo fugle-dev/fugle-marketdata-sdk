@@ -1,0 +1,6 @@
+# Every `await` in the package needs ConfigureAwait(false): without it, a caller
+# blocking its UI thread in .Result or .Wait() hangs forever (#438).
+# The analyzer skips the generated marketdata_uniffi.cs, where
+# scripts/patch-csharp-bindings.py adds it and fails on an await it misses.
+[*.cs]
+dotnet_diagnostic.CA2007.severity = error
