@@ -1791,25 +1791,38 @@ mod tests {
         );
     }
 
-    /// Told to stop during the read that ends in the health check's verdict:
-    /// the queue is sent all the same, and then the Close (#478).
+    /// Told to stop during a read that has lasted for longer than the health
+    /// check allows: the queue is sent all the same, and then the Close
+    /// (#478). The peer sends a large frame a byte at a time, so that the read
+    /// lasts until the client is told to stop, whenever that is.
     #[test]
     fn the_health_check_does_not_cut_off_a_client_told_to_stop() {
-        const TIMEOUT: Duration = Duration::from_millis(150);
+        const TIMEOUT: Duration = Duration::from_millis(400);
         let (stream, rx) = event_stream();
         let health =
             HealthCheckConfig { heartbeat_timeout: TIMEOUT, ..HealthCheckConfig::default() };
         let shared = owner_shared(stream, health);
         let (tx, received) = mpsc::channel();
         let ws = socket_to(move |mut peer| {
+            let mut tcp = peer.get_ref().try_clone().expect("clone");
+            let trickle = std::thread::spawn(move || {
+                let mut bytes = vec![0x81, 127];
+                bytes.extend_from_slice(&10_000_000_u64.to_be_bytes());
+                while tcp.write_all(&bytes).is_ok() {
+                    bytes = vec![b'x'];
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
             while let Ok(message) = peer.read() {
                 let _ = tx.send(message);
             }
+            let _ = peer.get_ref().shutdown(Shutdown::Both);
+            trickle.join().expect("trickle");
         });
         let (write_tx, write_rx) = mpsc::sync_channel(1);
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                std::thread::sleep(TIMEOUT / 3);
+                std::thread::sleep(TIMEOUT * 3 / 2);
                 write_tx.send("queued".to_string()).expect("queued");
                 shared.should_stop.store(true, Ordering::SeqCst);
                 drop(write_tx);

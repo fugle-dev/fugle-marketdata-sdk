@@ -7,6 +7,7 @@
 #[path = "common/pki.rs"]
 mod pki;
 
+use futures_util::FutureExt;
 use marketdata_core::websocket::channels::StockSubscription;
 use marketdata_core::websocket::{HealthCheckConfig, ReconnectionConfig};
 use marketdata_core::{aio, AuthRequest, Channel, ConnectionConfig, TlsConfig, WebSocketClient};
@@ -40,6 +41,8 @@ struct Behaviour {
     /// Send data without pause until the client's Close, or, never answering
     /// that, until the connection is gone.
     pushes: bool,
+    /// Once `hold` fires, stop sending and go on not reading for this long.
+    silence: Option<Duration>,
     /// Take this long over each frame received.
     per_frame: Duration,
     /// Wait this long before answering the Close; `None`: never answer, and
@@ -48,7 +51,7 @@ struct Behaviour {
 }
 
 const QUIET: Behaviour =
-    Behaviour { pushes: false, per_frame: Duration::ZERO, answers_after: Some(Duration::ZERO) };
+    Behaviour { pushes: false, silence: None, per_frame: Duration::ZERO, answers_after: Some(Duration::ZERO) };
 
 /// What a connection received.
 #[derive(Debug)]
@@ -84,10 +87,16 @@ fn serve(tcp: TcpStream, behaviour: Behaviour, hold: Option<mpsc::Receiver<()>>,
     ws.send(Message::Text(r#"{"event":"authenticated"}"#.into())).expect("authenticated");
     let closing = Arc::new(AtomicBool::new(false));
     if behaviour.pushes {
-        push_data(raw.try_clone().expect("clone"), Arc::clone(&closing));
+        // Few enough for the client to be done with them when they stop.
+        let every = Duration::from_micros(if behaviour.silence.is_some() { 5000 } else { 50 });
+        push_data(raw.try_clone().expect("clone"), Arc::clone(&closing), every);
     }
     if let Some(hold) = hold {
         let _ = hold.recv();
+    }
+    if let Some(silence) = behaviour.silence {
+        closing.store(true, Ordering::SeqCst);
+        thread::sleep(silence);
     }
     let mut symbols = Vec::new();
     let end = loop {
@@ -117,13 +126,13 @@ fn serve(tcp: TcpStream, behaviour: Behaviour, hold: Option<mpsc::Receiver<()>>,
 }
 
 /// Write `data` frames past `tungstenite`, which is busy reading.
-fn push_data(mut tcp: TcpStream, stop: Arc<AtomicBool>) {
+fn push_data(mut tcp: TcpStream, stop: Arc<AtomicBool>, every: Duration) {
     let body = br#"{"event":"data","channel":"trades","id":"x","data":{"symbol":"2330","price":1}}"#;
     let mut frame = vec![0x81, u8::try_from(body.len()).expect("a short frame")];
     frame.extend_from_slice(body);
     thread::spawn(move || {
         while !stop.load(Ordering::SeqCst) && tcp.write_all(&frame).is_ok() {
-            thread::sleep(Duration::from_micros(50));
+            thread::sleep(every);
         }
     });
 }
@@ -237,26 +246,38 @@ mod aio_client {
         client.disconnect().await.expect("disconnect");
     }
 
-    /// The server sends nothing while it reads the queue. The health check
-    /// cannot probe it any more, and does not take it for dead.
-    #[tokio::test(flavor = "multi_thread")]
+    /// The server falls silent, and does not read, for longer than the health
+    /// check allows. It does so only once `disconnect()` has begun, however
+    /// long queueing took: it can then no longer be probed, and is not to be
+    /// taken for dead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_health_check_does_not_cut_the_queue_off() {
+        const LIMIT: Duration = Duration::from_secs(1);
         let mut probe = HealthCheckConfig::default();
         probe.probe_enabled = true;
-        probe.idle_probe_after = Some(Duration::from_millis(600));
-        probe.probe_timeout = Some(Duration::from_millis(200));
+        probe.idle_probe_after = Some(LIMIT * 4 / 5);
+        probe.probe_timeout = Some(LIMIT / 5);
         let mut passive = HealthCheckConfig::default();
-        passive.heartbeat_timeout = Duration::from_millis(800);
+        passive.heartbeat_timeout = LIMIT;
         for health in [probe, passive] {
-            let (url, received) = server(Behaviour { per_frame: Duration::from_millis(30), ..QUIET }, None);
+            let (fall_silent, hold) = mpsc::channel();
+            let behaviour = Behaviour { pushes: true, silence: Some(LIMIT * 3 / 2), ..QUIET };
+            let (url, received) = server(behaviour, Some(hold));
             let client =
                 aio::WebSocketClient::with_full_config(config(&url), ReconnectionConfig::disabled(), health);
             client.connect().await.expect("connect");
-            let padding = "x".repeat(300 * 1024);
-            for i in 0..FRAMES {
-                client.subscribe(trades(format!("s{i}-{padding}"))).await.expect("subscribe");
+            // Still being sent when the server reads again: a server that does
+            // not read takes far less.
+            client.subscribe(trades("x".repeat(BIG / 4))).await.expect("queued");
+            for i in 1..FRAMES {
+                client.subscribe(trades(format!("s{i}"))).await.expect("subscribe");
             }
-            client.disconnect().await.expect("disconnect");
+
+            let mut closing = std::pin::pin!(client.shutdown_with_timeout(WAIT));
+            // The first poll tells the client to stop.
+            assert!(closing.as_mut().now_or_never().is_none(), "nothing left to send");
+            fall_silent.send(()).expect("server");
+            closing.await.expect("shutdown");
             let received = received.recv_timeout(WAIT).expect("the connection ended");
             assert_eq!((received.symbols.len(), received.end.as_str()), (FRAMES, "Close"));
         }
@@ -284,7 +305,7 @@ mod aio_client {
 mod sync_client {
     use super::*;
 
-    const SILENT: Behaviour = Behaviour { pushes: false, per_frame: Duration::ZERO, answers_after: None };
+    const SILENT: Behaviour = Behaviour { answers_after: None, ..QUIET };
 
     fn connected(url: &str) -> Arc<WebSocketClient> {
         let client = WebSocketClient::new(config(url));
