@@ -1614,6 +1614,7 @@ using var ws = new WebSocketClient("your-api-key", listener);
        TlsRootCertPem = caPem,        // or TlsAcceptInvalidCerts = true
    });
    ```
+
 3. Rewrite `catch (UniffiException)`: `MarketDataException` derives from
    `System.Exception` directly, and `UniffiException` is not public. Catch
    `MarketDataException` for the errors the SDK reports. A bug in the native
