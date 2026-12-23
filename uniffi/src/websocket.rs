@@ -3849,10 +3849,11 @@ mod tests {
                 if n != 1 {
                     return;
                 }
-                server.set_auth_response(serde_json::json!({"event": "authenticated"}));
                 if !in_disconnected {
                     handle.block_on(client.disconnect_impl());
                 }
+                // Only now: the first connect is not to succeed.
+                server.set_auth_response(serde_json::json!({"event": "authenticated"}));
                 let _ = tx.lock().unwrap().send(handle.block_on(client.connect_impl()));
             }
         });
@@ -3896,8 +3897,8 @@ mod tests {
 
         let connecting = spawn_connect_sync(&client);
         wait_for_blocking(&listener, "connected");
-        server.set_auth_response(serde_json::json!({"event": "authenticated"}));
         client.disconnect_sync();
+        server.set_auth_response(serde_json::json!({"event": "authenticated"}));
         client.connect_sync().expect("connect_sync right after the abort");
         let first = connecting.recv_timeout(ABORT_LIMIT).expect("connect_sync() returned");
         assert_client_closed(first.expect_err("the first connect_sync() was aborted"));
