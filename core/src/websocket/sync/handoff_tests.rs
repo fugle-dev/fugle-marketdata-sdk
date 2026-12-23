@@ -280,6 +280,39 @@ fn calls_between_reconnect_s_two_connections_are_recorded() {
     client.force_close().expect("force_close");
 }
 
+/// `reconnect()` does not sit out the delay before the next automatic
+/// reconnect, and neither does dropping the client (#426).
+#[test]
+fn reconnect_and_drop_do_not_wait_for_the_backoff() {
+    for drop_it in [false, true] {
+        let server = Server::start();
+        let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+        let delay = Duration::from_secs(60);
+        let reconnection = ReconnectionConfig::new(5, delay, delay).expect("valid");
+        let client = WebSocketClient::with_reconnection_config(config, reconnection);
+        client.connect().expect("connect");
+        server.drop_connection(0);
+        wait_for(&client, |item| {
+            matches!(item, StreamItem::Event(ConnectionEvent::Reconnecting { .. }))
+        });
+
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            if drop_it {
+                drop(client);
+                let _ = done.send(None);
+            } else {
+                let result = client.reconnect();
+                let _ = done.send(Some((result, client.is_connected())));
+            }
+        });
+        if let Some((result, up)) = finished.recv_timeout(WAIT).expect("returned during the backoff") {
+            result.expect("reconnect");
+            assert!(up);
+        }
+    }
+}
+
 /// `connect()` and a second `reconnect()` are refused as code 2011, not as
 /// closed, and leave the first `reconnect()` alone.
 #[test]

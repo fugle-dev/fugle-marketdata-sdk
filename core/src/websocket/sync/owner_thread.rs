@@ -27,7 +27,7 @@ use crate::MarketDataError;
 use crate::tracing_compat::{debug, warn};
 use std::collections::VecDeque;
 use std::io::ErrorKind;
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -61,16 +61,21 @@ pub(crate) const WRITE_QUEUE_CAPACITY: usize = 64;
 /// returns even if the peer never replies.
 const CLOSE_ACK_DEADLINE: Duration = Duration::from_secs(2);
 
+/// Longest a supervisor told to stop may go without writing a frame before
+/// its socket is shut down under it (#426).
+const WRITE_STALL_LIMIT: Duration = Duration::from_secs(5);
+
 pub(crate) type SyncWs = WebSocket<MaybeTlsStream<TcpStream>>;
 
 /// Drain pending outbound JSON frames from `write_rx` synchronously.
 /// Best-effort: write failures are ignored (the connection is shutting
 /// down anyway). Returns when the queue is empty or disconnected.
-fn drain_write_queue(ws: &mut SyncWs, write_rx: &mpsc::Receiver<String>) {
+fn drain_write_queue(ws: &mut SyncWs, write_rx: &mpsc::Receiver<String>, shared: &OwnerShared) {
     while let Ok(json) = write_rx.try_recv() {
         if ws.send(Message::Text(json.into())).is_err() {
             return;
         }
+        shared.note_write();
     }
 }
 
@@ -135,6 +140,13 @@ pub(crate) struct OwnerShared {
     /// drops the socket without draining writes or sending Close, like the
     /// async client's abort.
     pub abort: AtomicBool,
+    /// A second handle on the socket the owner loop is using, to shut it
+    /// down from another thread: the owner thread has no other way out of a
+    /// write to a peer that is not reading (#426).
+    pub socket: Mutex<Option<TcpStream>>,
+    /// When a queued frame was last written: whether a supervisor that was
+    /// told to stop is still getting through them.
+    pub last_write: Mutex<Instant>,
     /// Drop counter for the inbound message queue (drop-newest backpressure).
     /// Exposed via `WebSocketClient::messages_dropped_total`. Mirrors to
     /// `metrics_compat::COUNTER_MESSAGES_DROPPED` when the `metrics` feature
@@ -161,6 +173,80 @@ impl OwnerShared {
     /// `should_stop` for a `reconnect()` only: another connection follows.
     pub(crate) fn replacing(&self) -> bool {
         self.replacing.load(Ordering::SeqCst) && !self.closing.load(Ordering::SeqCst)
+    }
+
+    /// Fail the owner thread's socket reads and writes, a blocked one
+    /// included. The owner loop then ends, dropping the outbound queue's
+    /// receiver, which releases callers waiting for a place in it. Set
+    /// `should_stop` first, so that this is not reported as a lost
+    /// connection.
+    pub(crate) fn shutdown_socket(&self) {
+        if let Some(socket) = self.socket.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn note_write(&self) {
+        *self.last_write.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    /// Wait for a supervisor told to stop at `stopped_at`, shutting its
+    /// socket down once [`WRITE_STALL_LIMIT`] passes without a frame written.
+    /// A peer that is reading, however slowly, keeps its frames.
+    pub(crate) fn wait_unless_stalled(&self, exit: &mpsc::Receiver<()>, stopped_at: Instant) {
+        loop {
+            let last_write = *self.last_write.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut wait = (last_write.max(stopped_at) + WRITE_STALL_LIMIT)
+                .saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                self.shutdown_socket();
+                wait = READ_POLL_INTERVAL;
+            }
+            if exit.recv_timeout(wait) != Err(mpsc::RecvTimeoutError::Timeout) {
+                return;
+            }
+        }
+    }
+
+    /// Wait up to `limit` for a supervisor told to stop, then shut its
+    /// socket down until it ends, whatever it still had to write.
+    pub(crate) fn wait_at_most(&self, exit: &mpsc::Receiver<()>, limit: Duration) {
+        let mut wait = limit;
+        while exit.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
+            self.shutdown_socket();
+            wait = READ_POLL_INTERVAL;
+        }
+    }
+}
+
+/// Sleep for `delay`, or until told to stop: the delay can be a minute, and
+/// `reconnect()` and drop join this thread (#426).
+fn backoff(shared: &OwnerShared, delay: Duration) {
+    let until = Instant::now() + delay;
+    while !shared.should_stop.load(Ordering::SeqCst) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(left.min(READ_POLL_INTERVAL));
+    }
+}
+
+/// Keeps [`OwnerShared::socket`] filled while an owner loop runs. Emptied
+/// with the loop, as the second handle would keep the connection open.
+struct RegisteredSocket<'a>(&'a OwnerShared);
+
+impl<'a> RegisteredSocket<'a> {
+    fn new(ws: &mut SyncWs, shared: &'a OwnerShared) -> Self {
+        let socket = tcp_stream(ws).and_then(|tcp| tcp.try_clone().ok());
+        *shared.socket.lock().unwrap_or_else(PoisonError::into_inner) = socket;
+        Self(shared)
+    }
+}
+
+impl Drop for RegisteredSocket<'_> {
+    fn drop(&mut self) {
+        *self.0.socket.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -463,6 +549,9 @@ fn owner_loop(
 ) -> ConnectionClose {
     set_read_timeout(&mut ws, Some(READ_POLL_INTERVAL));
     let _fail_waiters = FailWaitersOnDrop(&shared.latency);
+    // Before `should_stop` and `abort` are first read: whoever sets them and
+    // finds no socket to shut down is seen here.
+    let _socket = RegisteredSocket::new(&mut ws, shared);
     let mut liveness = Liveness::new(&shared.health, Instant::now());
     if liveness.as_ref().is_some_and(Liveness::probes) {
         set_write_timeout(&mut ws, Some(PROBE_MODE_WRITE_TIMEOUT));
@@ -489,7 +578,7 @@ fn owner_loop(
             //   c) bounded read until the server's Close ack arrives so
             //      the peer can flush its own pending acks before TCP
             //      teardown (RFC 6455 close handshake).
-            drain_write_queue(&mut ws, &write_rx);
+            drain_write_queue(&mut ws, &write_rx, shared);
             let _ = ws.close(None);
             let _ = ws.flush();
             await_close_ack(&mut ws, CLOSE_ACK_DEADLINE);
@@ -711,6 +800,7 @@ fn owner_loop(
                 report_write_error(shared, e, last_error_code);
                 return no_code(last_error_code);
             }
+            shared.note_write();
         }
     }
 }
@@ -1063,7 +1153,7 @@ pub(crate) fn run_supervisor(
                 "ws reconnect attempt"
             );
 
-            std::thread::sleep(d);
+            backoff(&shared, d);
             // `disconnect()` during the backoff: it reports the final
             // `Disconnected` itself (#98); nothing further from here.
             if shared.should_stop.load(Ordering::SeqCst) {
@@ -1294,6 +1384,8 @@ mod tests {
             closing: AtomicBool::new(false),
             replacing: AtomicBool::new(false),
             abort: AtomicBool::new(false),
+            socket: Mutex::new(None),
+            last_write: Mutex::new(Instant::now()),
             messages_dropped: counter(),
             events_dropped: counter(),
             supervisor_stopped: TestPause::default(),
