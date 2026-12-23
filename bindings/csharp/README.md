@@ -226,7 +226,23 @@ one of your callbacks waits for the UI thread: `DisconnectAsync().Wait()` waits
 for `OnDisconnected` to finish, and an `OnDisconnected` that calls
 `Dispatcher.Invoke` (WinForms: `Control.Invoke`) waits for the blocked UI
 thread. Use `Dispatcher.BeginInvoke` (`Control.BeginInvoke`) in callbacks: it
-does not wait.
+does not wait. `Dispose()` waits for neither, so it is safe there.
+
+### Disposing a WebSocket client
+
+`Dispose()`, and so `using`, disconnects. It returns at once: the connection
+closes in the background, within about 5 seconds if the server does not answer.
+To know it is closed, `await DisconnectAsync()` first.
+
+- `OnDisconnected` still comes, once, possibly after `Dispose()` has returned.
+  Use only what the callback is given there: every member of a disposed client
+  throws `ObjectDisposedException`, which `OnError` would get as code 3004.
+- A `ConnectAsync()` in progress fails with code 2010, and an automatic
+  reconnect stops.
+- It may be called in a callback, on a UI thread, more than once, and after
+  `DisconnectAsync()`.
+- A client you drop without disposing keeps its connection, and your listener
+  goes on receiving.
 
 ## Authentication
 
@@ -498,6 +514,7 @@ new WebSocketClient(WebSocketClientOptions options, IWebSocketListener listener)
 ```text
 Task ConnectAsync()                           // Connect to server
 Task DisconnectAsync()                        // Disconnect from server
+void Dispose()                                // Disconnect and release, without waiting for either (see Disposing a WebSocket client)
 bool IsConnected                              // Check connection status
 bool IsClosed                                 // Check if client is closed
 string Url                                    // Resolved endpoint; throws code 1004 on an invalid BaseUrl / version
@@ -530,7 +547,7 @@ public interface IWebSocketListener
     void OnConnected();                           // transport up, before auth
     void OnAuthenticated(string? dataJson);       // server accepted the credentials
     void OnUnauthenticated(string? dataJson);     // server rejected the credentials (error 1000); terminal during a reconnect
-    void OnDisconnected(bool willReconnect);      // at most once per connection; who closed it: client.LastDisconnect
+    void OnDisconnected(bool willReconnect);      // at most once per connection; also after Dispose, when the client can no longer be used
     void OnMessage(StreamMessage message);
     void OnError(ErrorInfo error);                // code, sourceKind, message, ...
     void OnReconnecting(uint attempt);
@@ -564,7 +581,7 @@ FugleWebsocketClientFactory.CreateWithApiKey(string apiKey, WebsocketVersionOpti
 FugleWebsocketClientFactory.Create(WebSocketClientOptions options) // every option; Endpoint is ignored
 factory.Stock          // FugleWebsocketStockClient, built on first access
 factory.FutureOption   // FugleWebsocketFutOptClient, built on first access
-factory.Dispose()      // disposes the clients it built
+factory.Dispose()      // disconnects and disposes the clients it built
 
 // Own options (reconnect, health check, message queue, …): Endpoint must match the class
 new FugleWebsocketStockClient(WebSocketClientOptions options)     // Endpoint = Stock (the default)
@@ -610,6 +627,7 @@ Events, from the listener callbacks:
 | `OnMessage(msg)` | `OnMessage(msg.Raw)`; an `error` frame raises `OnError(msg.Raw)` first |
 | `OnError(info)` | `OnException(new MarketDataStreamException(info))` |
 | `OnDisconnected(_)` after `Disconnect(msg)` | `OnDisconnected(msg)` |
+| `OnDisconnected(_)` after `Dispose()` | `OnDisconnected("Disconnect")` |
 | `OnDisconnected(_)` otherwise | `OnClose("Received close message")`, then `OnDisconnected("Server Disconnected")` — with reconnect on, `OnReconnecting` follows |
 | `OnReconnecting` / `OnReconnectFailed` / `OnMessagesDropped` | same name |
 
@@ -624,7 +642,7 @@ Moving from FubonNeo's `FugleMarketData` client:
 | `WebSocketState` | `IsConnected`, or `Inner.IsClosed` |
 | `Subscribe(channel, new[] { "2330" })` (one-element array) sends `symbols: ["2330"]` | sends `symbol: "2330"` — the server treats both alike |
 | `Unsubscribe(new UnsubscribeParams { ChannelId = "a" })` sent no id at all (the condition was inverted) | sends `id: "a"` |
-| `Disconnect(msg)` always raised `OnDisconnected(msg)`, even with nothing to close | raised by core's disconnect only: no event when never connected, already disconnected, or reconnecting |
+| `Disconnect(msg)` always raised `OnDisconnected(msg)`, even with nothing to close | raised by core's disconnect only: no event when never connected or already disconnected |
 | reconnect: none | on by default (`OnClose` → `OnDisconnected` → `OnReconnecting` → `OnConnected`); off via `new FugleWebsocketStockClient(new WebSocketClientOptions { …, Reconnect = new ReconnectOptions { Enabled = false } })` |
 | an exception in a handler propagates | is caught and reported through `OnException` (code 3004), the stream continues |
 | `OnMessage` ran on a pump of its own, fed by an unbounded channel: a slow handler never held up the socket | handlers run on the SDK's callback thread: keep them short and hand slow work (a database write, say) to a queue or task of your own |

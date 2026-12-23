@@ -1710,6 +1710,34 @@ using var ws = new WebSocketClient("your-api-key", listener);
    `MarketDataException` for the errors the SDK reports. A bug in the native
    code (`PanicException`) is only caught by `catch (Exception)`.
 
+### C# and Java from 3.0.0-rc.20 or earlier: Dispose() and close() disconnect
+
+`Dispose()` (C#) and `close()` (Java) on a WebSocket client now close its
+connection; they used to leave it open
+([#451](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/451)).
+
+```csharp
+// Before: the listener went on receiving after this method returned
+async Task Start()
+{
+    using var ws = new WebSocketClient("your-api-key", listener);
+    await ws.ConnectAsync();
+    await ws.SubscribeAsync("trades", "2330");
+}
+
+// After: keep the client for as long as you want to receive, then dispose it
+_ws = new WebSocketClient("your-api-key", listener);
+await _ws.ConnectAsync();
+await _ws.SubscribeAsync("trades", "2330");
+```
+
+1. Remove a `using` or try-with-resources around a client that should go on
+   receiving after it.
+2. `OnDisconnected` / `onDisconnected` now also comes after `Dispose()` /
+   `close()`. If it uses the client, such as `client.LastDisconnect`, that throws
+   then; use the argument, or read it after `await DisconnectAsync()` /
+   `disconnect().join()` and before disposing.
+
 ---
 
 ## Common Issues

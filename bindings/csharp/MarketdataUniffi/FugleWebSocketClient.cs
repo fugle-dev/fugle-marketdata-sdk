@@ -69,7 +69,9 @@ namespace FugleMarketData
         void OnUnauthenticated(string? dataJson);
 
         /// <summary>
-        /// Called when the connection is closed, at most once per connection.
+        /// Called when the connection is closed, at most once per connection. After
+        /// <see cref="WebSocketClient.Dispose"/> it may come once that has returned:
+        /// do not use the client here then, it throws <see cref="ObjectDisposedException"/>.
         /// </summary>
         /// <param name="willReconnect">True when the client will try to reconnect
         /// (<see cref="OnReconnecting"/> follows); false when the connection's lifecycle has ended</param>
@@ -239,6 +241,11 @@ namespace FugleMarketData
     {
         private readonly uniffi.marketdata_uniffi.WebSocketClient _inner;
         private bool _disposed;
+        /// <summary>
+        /// Held while a connect starts and while <see cref="Dispose"/> starts the
+        /// disconnect and releases the client, so no connect starts in between.
+        /// </summary>
+        private readonly object _lifecycle = new();
         private readonly ReconnectOptions? _reconnectOptions;
         private readonly HealthCheckOptions? _healthCheckOptions;
 
@@ -457,7 +464,12 @@ namespace FugleMarketData
         /// Connect to the WebSocket server.
         /// </summary>
         /// <returns>Task that completes when connection is established</returns>
-        public Task ConnectAsync() => _inner.Connect();
+        public Task ConnectAsync()
+        {
+            // Started, not awaited, under the lock.
+            lock (_lifecycle)
+                return _inner.Connect();
+        }
 
         /// <summary>
         /// Replace the credential this client authenticates with from its next
@@ -647,12 +659,30 @@ namespace FugleMarketData
                 throw new ObjectDisposedException(nameof(WebSocketClient));
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Disconnect and release the client. A <see cref="ConnectAsync"/> in progress
+        /// and an automatic reconnect are given up. It returns at once: the connection
+        /// closes in the background, within about 5 seconds if the server does not
+        /// answer. To know it is closed, await <see cref="DisconnectAsync"/> first.
+        /// <para>
+        /// The listener still gets the connection's
+        /// <see cref="IWebSocketListener.OnDisconnected"/>, possibly after this has
+        /// returned. Do not use the client there: every member then throws
+        /// <see cref="ObjectDisposedException"/>. Calling this again does nothing. A
+        /// client that is only garbage collected keeps its connection.
+        /// </para>
+        /// </summary>
         public void Dispose()
         {
-            if (_disposed) return;
-            _inner?.Dispose();
-            _disposed = true;
+            lock (_lifecycle)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                // Not awaited: it waits for the listener, which may be waiting for
+                // this thread. The call keeps the native client until it ends.
+                _ = _inner.Disconnect();
+                _inner.Dispose();
+            }
         }
     }
 }

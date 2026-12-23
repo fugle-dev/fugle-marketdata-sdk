@@ -34,14 +34,17 @@ namespace FugleMarketData.WebsocketClient
     /// <item><c>OnError(info)</c> → <see cref="OnException"/>(<see cref="MarketDataStreamException"/>)</item>
     /// <item><c>OnUnauthenticated(json)</c> → <see cref="OnError"/>(json ?? "{}") then <see cref="OnException"/>("Authenticate Failed!")</item>
     /// <item><c>OnDisconnected</c> after <see cref="Disconnect"/>(msg) → <see cref="OnDisconnected"/>(msg);
+    /// after <see cref="Dispose"/> → <see cref="OnDisconnected"/>("Disconnect");
     /// otherwise <see cref="OnClose"/>("Received close message") then <see cref="OnDisconnected"/>("Server Disconnected")</item>
     /// <item><c>OnReconnecting</c> / <c>OnReconnectFailed</c> / <c>OnMessagesDropped</c> → same name</item>
     /// </list>
     /// </summary>
     public abstract class FugleWebsocketClient : IDisposable
     {
+        private const string DefaultDisconnectMessage = "Disconnect";
+
         private string? _disconnectMessage;
-        private bool _disposed;
+        private volatile bool _disposed;
 
         /// <summary>Every frame received, verbatim.</summary>
         public Action<string> OnMessage { get; set; } = _ => { };
@@ -55,7 +58,7 @@ namespace FugleMarketData.WebsocketClient
         /// <summary>"Connected": transport up, before auth. Fires again after every reconnect.</summary>
         public Action<string> OnConnected { get; set; } = _ => { };
 
-        /// <summary>The <see cref="Disconnect"/> message, or "Server Disconnected" when the server closed the connection.</summary>
+        /// <summary>The <see cref="Disconnect"/> message ("Disconnect" after <see cref="Dispose"/>), or "Server Disconnected" when the server closed the connection.</summary>
         public Action<string> OnDisconnected { get; set; } = _ => { };
 
         /// <summary>"Received close message": the server closed the connection; <see cref="OnDisconnected"/> follows.</summary>
@@ -114,13 +117,13 @@ namespace FugleMarketData.WebsocketClient
         /// <summary>
         /// Disconnect; the connection's <see cref="OnDisconnected"/> receives
         /// <paramref name="msg"/>. Unlike FubonNeo there is no event when
-        /// there is no connection to close (never connected, already
-        /// disconnected, or reconnecting): the event follows core's
-        /// disconnect, it is not raised by this method.
+        /// there is no connection to close (never connected or
+        /// already disconnected): the event follows core's disconnect, it is
+        /// not raised by this method.
         /// </summary>
-        public Task Disconnect(string msg = "Disconnect")
+        public Task Disconnect(string msg = DefaultDisconnectMessage)
         {
-            Interlocked.Exchange(ref _disconnectMessage, msg ?? "Disconnect");
+            Interlocked.Exchange(ref _disconnectMessage, msg ?? DefaultDisconnectMessage);
             return Inner.DisconnectAsync();
         }
 
@@ -162,12 +165,16 @@ namespace FugleMarketData.WebsocketClient
         protected Task SubscribeCore(string channel, IEnumerable<string> symbols, SubscribeOptions? options = null) =>
             Inner.SubscribeAsync(channel, symbols, options);
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Disconnect and release the client, as <see cref="WebSocketClient.Dispose"/>
+        /// does: it returns at once, and <see cref="OnDisconnected"/> may come after
+        /// that, with "Disconnect" or the message of an earlier <see cref="Disconnect"/>.
+        /// </summary>
         public void Dispose()
         {
-            if (_disposed) return;
-            Inner.Dispose();
+            // Before the disconnect, whose event reads it.
             _disposed = true;
+            Inner.Dispose();
         }
 
         private static void Raise<T>(Action<T>? handler, T arg) => handler?.Invoke(arg);
@@ -211,7 +218,8 @@ namespace FugleMarketData.WebsocketClient
 
             public void OnDisconnected(bool willReconnect)
             {
-                var message = Interlocked.Exchange(ref _owner._disconnectMessage, null);
+                var message = Interlocked.Exchange(ref _owner._disconnectMessage, null)
+                    ?? (_owner._disposed ? DefaultDisconnectMessage : null);
                 if (message != null)
                 {
                     Raise(_owner.OnDisconnected, message);

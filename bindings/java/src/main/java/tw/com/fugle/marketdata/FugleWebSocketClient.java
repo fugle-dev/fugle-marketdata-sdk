@@ -89,6 +89,12 @@ public class FugleWebSocketClient implements AutoCloseable {
     private final InternalListener pullListener;
     /** The wrapped callback-mode listener, or null in pull mode. */
     private final SafeListener callbackListener;
+    /**
+     * Held while a connect starts and while {@link #close()} starts the
+     * disconnect and releases the client, so no connect starts in between.
+     */
+    private final Object lifecycle = new Object();
+    private boolean closed;
 
     private FugleWebSocketClient(WebSocketClient webSocketClient,
                                   BlockingQueue<StreamMessage> messageQueue,
@@ -110,11 +116,15 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @throws AuthException if authentication fails
      */
     public CompletableFuture<Void> connect() {
-        if (pullListener != null) {
-            pullListener.resume();
+        CompletableFuture<Void> connected;
+        // Started, not waited for, under the lock.
+        synchronized (lifecycle) {
+            if (pullListener != null && !closed) {
+                pullListener.resume();
+            }
+            connected = webSocketClient.connect();
         }
-        return webSocketClient.connect()
-                .exceptionally(e -> { throw FugleException.unwrap(e); });
+        return connected.exceptionally(e -> { throw FugleException.unwrap(e); });
     }
 
     /**
@@ -523,12 +533,32 @@ public class FugleWebSocketClient implements AutoCloseable {
         return errorQueue.poll();
     }
 
+    /**
+     * Disconnect and release the client. A {@link #connect()} in progress and
+     * an automatic reconnect are given up. It returns at once: the connection
+     * closes in the background, within about 5 seconds if the server does not
+     * answer. To know it is closed, call {@code disconnect().join()} first.
+     *
+     * <p>The listener still gets the connection's {@code onDisconnected},
+     * possibly after this has returned. Do not use the client there: its
+     * methods then throw. Calling this again does nothing. A client that is
+     * only garbage collected keeps its connection.
+     */
     @Override
     public void close() {
-        if (pullListener != null) {
-            pullListener.stop();
+        synchronized (lifecycle) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (pullListener != null) {
+                pullListener.stop();
+            }
+            // Not waited for: it waits for the listener, which may be waiting
+            // for this thread. The call keeps the native client until it ends.
+            webSocketClient.disconnect();
+            webSocketClient.close();
         }
-        webSocketClient.close();
     }
 
     /**

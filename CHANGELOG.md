@@ -50,6 +50,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `TlsConfigRecord` | New options `TlsRootCertPem` and `TlsAcceptInvalidCerts` on `RestClientOptions` and `WebSocketClientOptions` |
   | `UniffiException`, `PanicException` and the generator's other exceptions | Not public; `MarketDataException` now derives from `System.Exception` |
 
+- **C#, Java**: `WebSocketClient.Dispose()` and `FugleWebSocketClient.close()`,
+  and so `using` and try-with-resources, now disconnect. The connection used to
+  stay open, and the listener went on receiving with nothing left to close it.
+  This covers C#'s factory and event-style clients too. Both return at once, and
+  the listener gets one more `OnDisconnected`, possibly after that; do not use
+  the client there, as it throws. To keep receiving, keep the client; a client
+  only garbage collected still keeps its connection
+  ([C#](bindings/csharp/README.md#disposing-a-websocket-client),
+  [Java](bindings/java/README.md#closing-a-client),
+  [upgrade steps](MIGRATION.md#c-and-java-from-300-rc20-or-earlier-dispose-and-close-disconnect))
+  ([#451](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/451)).
 - **All languages: a rejected server certificate is error code 2013
   (`TLS_CERTIFICATE`) instead of 2001 (REST) or 3002 (WebSocket)**, and its
   `source_kind` is `auth` instead of `network`. That is a certificate that is
