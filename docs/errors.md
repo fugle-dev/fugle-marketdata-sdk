@@ -36,7 +36,9 @@ The SDK does not tell you whether to retry. Decide from `source_kind`,
 One case is handled before you see it: when the server closes the
 connection of a REST GET before a full response header arrives — typically
 a reused keep-alive connection that hit the server's idle timeout — the SDK
-sends the GET once more. If that fails too, you get its `ConnectionError`.
+sends the GET once more. If that fails too, you get its error: a
+`ConnectionError`, or a `TimeoutError` (3001) once the
+[time for the whole request](configuration.md#rest-request-timeout) is up.
 This resend is not configurable; no other error is resent.
 
 The SDK recognises that close by the I/O error it produces: unexpected EOF,

@@ -641,8 +641,8 @@ let client = RestClient::new(Auth::ApiKey("your-api-key".into()))
 
 - Less than 1 ms, zero and negative values included, is a configuration error
   (code 1004) when the client is created. There is no value for "no limit";
-  use a long one. In C++ the option is unsigned: a negative number becomes a
-  very long timeout instead of an error.
+  use a long one. In C++, and in Java's generated `RestClientOptionsRecord`, a
+  negative number becomes a very long timeout instead of an error.
 - It is a REST option. In Go, `NewFugleWebSocketClient` returns a
   configuration error for it; in Node.js, `WebSocketClient` accepts and
   ignores it, so that one options object can create both clients.

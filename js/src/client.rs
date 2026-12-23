@@ -383,7 +383,8 @@ impl RestClient {
             let timeout = crate::options::millis(ms);
             if timeout == 0 {
                 return Err(marketdata_core::MarketDataError::ConfigError(format!(
-                    "requestTimeoutMs must be at least 1, got {ms}"
+                    "requestTimeoutMs must be at least 1, got {}",
+                    crate::options::number_text(ms)
                 ))
                 .into());
             }

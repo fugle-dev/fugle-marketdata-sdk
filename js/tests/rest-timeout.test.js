@@ -64,7 +64,7 @@ describe('requestTimeoutMs', () => {
     30000,
   );
 
-  test.each([0, -1, 0.5, NaN, Infinity])('%p throws code 1004', (requestTimeoutMs) => {
+  test.each([0, -1, 0.5, 1e-7, 5e-324, NaN, Infinity, -Infinity, -1e300])('%p throws code 1004', (requestTimeoutMs) => {
     let error;
     try {
       new RestClient({ apiKey: 'k', requestTimeoutMs });
@@ -73,8 +73,9 @@ describe('requestTimeoutMs', () => {
     }
     expect(error).toMatchObject({
       code: 1004,
-      message: expect.stringContaining('requestTimeoutMs must be at least 1, got '),
+      message: expect.stringMatching(/requestTimeoutMs must be at least 1, got (.*)$/),
     });
+    expect(error.message.split(', got ')[1]).toBe(String(requestTimeoutMs));
   });
 
   test.each([1, Number.MAX_SAFE_INTEGER])('%p is accepted', (requestTimeoutMs) => {

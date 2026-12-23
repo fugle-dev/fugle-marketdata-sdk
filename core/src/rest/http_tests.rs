@@ -1417,6 +1417,34 @@ fn the_timeout_covers_the_proxy_and_the_tls_handshake() {
     }
 }
 
+/// Read one request, which may come in several writes.
+fn read_head(stream: &mut TcpStream) {
+    let (mut head, mut byte) = (Vec::new(), [0]);
+    while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+        head.push(byte[0]);
+    }
+}
+
+/// A new timeout also applies to a proxy the client has used before.
+#[test]
+fn a_new_timeout_applies_to_a_proxy_already_used() {
+    // The tunnel ends at the proxy, which answers the first connection only.
+    let (proxy, _) = scripted(|index, mut stream| {
+        read_head(&mut stream);
+        if index == 0 {
+            let _ = stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+            read_head(&mut stream);
+            let _ = stream.write_all(&raw("200 OK", QUOTE));
+        } else {
+            thread::sleep(Duration::from_secs(3));
+        }
+    });
+    let proxy_url = proxy.trim_end_matches("/marketdata").to_string();
+    let c = proxied("http://proxied.test/marketdata", proxy_url, None);
+    quote(&c).expect("through the proxy");
+    assert_times_out_after(Duration::from_millis(500), "a used proxy", c.clone());
+}
+
 /// The status is known, so it is the error; only the body is missing.
 #[test]
 fn an_http_error_whose_body_stalls_is_reported_at_the_timeout() {

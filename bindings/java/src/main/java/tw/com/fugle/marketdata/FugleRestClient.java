@@ -3,6 +3,7 @@ package tw.com.fugle.marketdata;
 import tw.com.fugle.marketdata.generated.*;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -184,13 +185,16 @@ public class FugleRestClient implements AutoCloseable {
             }
         }
 
-        /** The timeout as core takes it: 0, which it refuses, below 1 ms. */
-        private Long requestTimeoutMs() {
+        /** The timeout as core takes it, checked here to report the one given. */
+        private Long requestTimeoutMs() throws MarketDataException {
             if (requestTimeout == null) {
                 return null;
             }
-            if (requestTimeout.isNegative()) {
-                return 0L;
+            if (requestTimeout.compareTo(Duration.ofMillis(1)) < 0) {
+                String message = "requestTimeout must be at least 1 ms (got " + requestTimeout + ")";
+                throw new MarketDataException.ConfigException(message, new ErrorInfo(
+                        1004, ErrorSourceKind.CLIENT, "Configuration error: " + message,
+                        null, null, null, Collections.emptyMap()));
             }
             try {
                 return requestTimeout.toMillis();

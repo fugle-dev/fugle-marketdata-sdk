@@ -42,13 +42,16 @@ public class RestTimeoutTests
         }
     }
 
-    /// <summary>Accepts one connection, reads the request and never answers.</summary>
-    private sealed class SilentServer : IDisposable
+    /// <summary>
+    /// Accepts one connection and reads the request. It answers <c>{}</c>
+    /// after <c>answerAfterMs</c>, or never.
+    /// </summary>
+    private sealed class TestServer : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private TcpClient? _client;
 
-        public SilentServer()
+        public TestServer(int? answerAfterMs = null)
         {
             _listener.Start();
             Address = $"127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
@@ -63,6 +66,13 @@ public class RestTimeoutTests
                     var n = await _client.GetStream().ReadAsync(buffer, 0, buffer.Length);
                     if (n == 0) break;
                     head += Encoding.ASCII.GetString(buffer, 0, n);
+                }
+                if (answerAfterMs is int delay)
+                {
+                    await Task.Delay(delay);
+                    var answer = Encoding.ASCII.GetBytes(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}");
+                    await _client.GetStream().WriteAsync(answer, 0, answer.Length);
                 }
                 return head;
             });
@@ -109,7 +119,7 @@ public class RestTimeoutTests
     [DataRow(false)]
     public async Task RequestWithoutAnAnswer_TimesOut(bool blocking)
     {
-        using var server = new SilentServer();
+        using var server = new TestServer();
         await AssertTimesOut($"http://{server.Address}", blocking);
         StringAssert.StartsWith(await server.Received, "GET /v1.0/stock/intraday/quote/2330 ");
     }
@@ -119,24 +129,11 @@ public class RestTimeoutTests
     [DataRow(10000)]
     public void SlowAnswerWithinTheTimeout_Arrives(int? timeoutMs)
     {
-        using var listener = new HttpListener();
-        using var probe = new SilentServer();
-        var prefix = $"http://{probe.Address}";
-        probe.Dispose();
-        listener.Prefixes.Add(prefix + "/");
-        listener.Start();
-        _ = Task.Run(async () =>
-        {
-            var context = await listener.GetContextAsync();
-            await Task.Delay(1200);
-            context.Response.ContentType = "application/json";
-            context.Response.OutputStream.Write(Encoding.UTF8.GetBytes("{}"), 0, 2);
-            context.Response.Close();
-        });
+        using var server = new TestServer(answerAfterMs: 1200);
         using var client = new RestClient(new RestClientOptions
         {
             ApiKey = "k",
-            BaseUrl = prefix,
+            BaseUrl = $"http://{server.Address}",
             RequestTimeoutMs = (ulong?)timeoutMs,
         });
         Assert.AreEqual("{}", client.Stock.Intraday.GetQuote("2330"));
@@ -166,7 +163,7 @@ public class RestTimeoutTests
     [TestMethod]
     public async Task ProxyThatDoesNotAnswer_TimesOut()
     {
-        using var proxy = new SilentServer();
+        using var proxy = new TestServer();
         var start = new ProcessStartInfo("dotnet")
         {
             RedirectStandardOutput = true,

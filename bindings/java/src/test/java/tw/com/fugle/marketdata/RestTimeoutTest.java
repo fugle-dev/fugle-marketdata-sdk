@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import tw.com.fugle.marketdata.generated.ErrorSourceKind;
 
 /** {@code requestTimeout} of the REST client builder (#444). */
 public class RestTimeoutTest {
@@ -32,6 +33,10 @@ public class RestTimeoutTest {
         FugleException ex = assertThrows(
                 FugleException.class, () -> builder().requestTimeout(Duration.parse(timeout)).build());
         assertEquals(Integer.valueOf(1004), ex.getCode());
+        assertEquals(ErrorSourceKind.CLIENT, ex.getSourceKind());
+        assertEquals(
+                "Configuration error: requestTimeout must be at least 1 ms (got " + timeout + ")",
+                ex.getInfo().message());
     }
 
     @Test

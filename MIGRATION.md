@@ -162,6 +162,12 @@ To allow two minutes:
 | C++ | `new_rest_client_with_options({.api_key = "..."}, {.request_timeout_ms = 120000})` |
 | Rust | `RestClient::new(auth).with_request_timeout(Duration::from_secs(120))?` |
 
+With a custom root CA or certificate checks off, Go and Java set the timeout
+with `NewRestClientWithOptions` / `MarketdataUniffi.newRestClientWithOptions`:
+the `…AndTls` functions have no parameter for it and keep the 30 seconds
+([Go](bindings/go/README.md#advanced-custom-tls--self-signed-servers),
+[Java](bindings/java/README.md#advanced-custom-tls--self-signed-servers)).
+
 See [REST Request Timeout](docs/configuration.md#rest-request-timeout).
 
 ---

@@ -355,9 +355,9 @@ automatic reconnect ends it, and with it `Messages()`: create a new
 `NewFugleRestClient` and `NewFugleWebSocketClient` have no TLS option yet.
 For connecting to servers with a private CA (enterprise deployments) or
 self-signed certs (dev / staging), use the low-level generated constructors
-(see [Low-level generated API](#low-level-generated-api)): the
-`NewRestClient*AndTls` variants and `WebSocketClientNewWithFullConfig` accept
-a `TlsConfigRecord`:
+(see [Low-level generated API](#low-level-generated-api)):
+`NewRestClientWithOptions` takes a `TlsConfigRecord`, together with the base
+URL and the [request timeout](#request-timeout):
 
 ```go
 import (
@@ -374,8 +374,13 @@ tls := marketdata.TlsConfigRecord{
     RootCertPem:        &caPem,
     AcceptInvalidCerts: false,
 }
-client, err := marketdata.NewRestClientWithApiKeyAndTls(
-    "your-api-key", nil /* baseUrl */, tls)
+apiKey := "your-api-key"
+credentials := marketdata.CredentialsRecord{ApiKey: &apiKey} // or BearerToken, SdkToken
+timeoutMs := uint64(60000)
+client, err := marketdata.NewRestClientWithOptions(credentials, marketdata.RestClientOptionsRecord{
+    Tls:              &tls,
+    RequestTimeoutMs: &timeoutMs, // nil: 30 seconds
+})
 
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
 // baseUrl is the REST host root without the version segment, the same shape
@@ -385,9 +390,14 @@ insecure := marketdata.TlsConfigRecord{
     RootCertPem:        nil,
     AcceptInvalidCerts: true,
 }
-devClient, err := marketdata.NewRestClientWithApiKeyAndTls(
-    "your-api-key", &baseUrl, insecure)
+devClient, err := marketdata.NewRestClientWithOptions(credentials, marketdata.RestClientOptionsRecord{
+    BaseUrl: &baseUrl,
+    Tls:     &insecure,
+})
 ```
+
+The `NewRestClientWith…AndTls` functions still work, but have no timeout
+parameter: their clients keep the 30 seconds.
 
 For WebSocket use `WebSocketClientNewWithCredentials(...)`: it takes a
 `CredentialsRecord` (any of the three credentials, exactly one set), the
@@ -405,7 +415,7 @@ instead of through `Messages()` / `Errors()`.
 ## Low-level generated API
 
 The package also exports the functions UniFFI generates from the Rust core:
-`NewRestClientWithApiKey`, `NewRestClientWithBearerToken`,
+`NewRestClientWithOptions`, `NewRestClientWithApiKey`, `NewRestClientWithBearerToken`,
 `NewRestClientWithSdkToken` and their `…AndTls` variants,
 `NewWebSocketClient`, `NewWebsocketClient*` and `WebSocketClientNew*`. They
 are the layer

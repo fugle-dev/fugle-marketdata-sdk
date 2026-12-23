@@ -74,12 +74,16 @@ impl JsVal {
     }
 }
 
-/// JS spelling of a number: `NaN`, `Infinity`, `-1`, `1.5`.
-fn number_text(n: f64) -> String {
+/// JS spelling of a number: `NaN`, `Infinity`, `-1`, `1.5`, `5e-324`.
+pub(crate) fn number_text(n: f64) -> String {
     if n.is_nan() {
         "NaN".into()
     } else if n.is_infinite() {
         if n > 0.0 { "Infinity".into() } else { "-Infinity".into() }
+    } else if n != 0.0 && n.abs() < 1e-6 {
+        format!("{n:e}")
+    } else if n.abs() >= 1e21 {
+        format!("{n:e}").replace('e', "e+")
     } else {
         format!("{n}")
     }

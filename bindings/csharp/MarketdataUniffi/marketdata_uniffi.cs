@@ -12155,7 +12155,8 @@ class FfiConverterTypeReconnectConfigRecord : FfiConverterRustBuffer<ReconnectCo
 /// from the call to the last byte of the response, with the host name
 /// lookup, a proxy, redirects and the automatic resend. A request that
 /// takes longer fails with a `TimeoutError` (code 3001). 0 is a
-/// `ConfigError` (code 1004).
+/// `ConfigError` (code 1004). The value is unsigned: a negative number,
+/// which C++ and Java let you pass, becomes a very long timeout.
 /// </param>
 internal record RestClientOptionsRecord(
     /// <summary>
@@ -12171,7 +12172,8 @@ internal record RestClientOptionsRecord(
     /// from the call to the last byte of the response, with the host name
     /// lookup, a proxy, redirects and the automatic resend. A request that
     /// takes longer fails with a `TimeoutError` (code 3001). 0 is a
-    /// `ConfigError` (code 1004).
+    /// `ConfigError` (code 1004). The value is unsigned: a negative number,
+    /// which C++ and Java let you pass, becomes a very long timeout.
     /// </summary>
     ulong? RequestTimeoutMs = null
 ) { }
