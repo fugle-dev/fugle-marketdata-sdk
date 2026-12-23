@@ -130,6 +130,58 @@ public class WebSocketDisposeTests
         Assert.IsTrue(server.WaitClientsGone(), "the connection is still open");
     }
 
+    /// <summary>A listener that reconnects by itself does not bring a disposed client back.</summary>
+    [TestMethod]
+    public async Task Connect_FromTheOnDisconnectedOfDispose_Throws()
+    {
+        using var server = new SocketServer();
+        WebSocketClient? self = null;
+        var reconnect = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        self = await Connected(server, new Recorder { Disconnected = () => Report(self!.ConnectAsync, reconnect) });
+
+        self.Dispose();
+
+        await AssertNotConnectedAgain(server, reconnect, connections: 1);
+    }
+
+    /// <summary>The same for the event-style client, disposed itself or by its factory.</summary>
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task EventStyleConnect_FromTheOnDisconnectedOfDispose_Throws(bool disposeFactory)
+    {
+        using var server = new SocketServer();
+        using var factory = FugleWebsocketClientFactory.Create(new WebSocketClientOptions { ApiKey = "the-key", BaseUrl = server.Url });
+        var clients = new FugleWebsocketClient[] { factory.Stock, factory.FutureOption };
+        var reconnects = new List<TaskCompletionSource<Exception?>>();
+        foreach (var client in clients)
+        {
+            var reconnect = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            reconnects.Add(reconnect);
+            client.OnDisconnected = _ => Report(client.Connect, reconnect);
+            await client.Connect().WaitAsync(Limit);
+        }
+
+        if (disposeFactory) factory.Dispose();
+        else foreach (var client in clients) client.Dispose();
+
+        foreach (var reconnect in reconnects) await AssertNotConnectedAgain(server, reconnect, connections: 2);
+    }
+
+    private static async void Report(Func<Task> connect, TaskCompletionSource<Exception?> outcome)
+    {
+        try { await connect(); outcome.SetResult(null); }
+        catch (Exception e) { outcome.SetResult(e); }
+    }
+
+    private static async Task AssertNotConnectedAgain(SocketServer server, TaskCompletionSource<Exception?> reconnect, int connections)
+    {
+        Assert.IsInstanceOfType<ObjectDisposedException>(await reconnect.Task.WaitAsync(Limit));
+        await Task.Delay(500);
+        Assert.AreEqual(connections, server.Accepted, "connected again after Dispose");
+        Assert.IsTrue(server.WaitClientsGone(), "a connection is still open");
+    }
+
     /// <summary>A UI thread that disposes, and whose OnDisconnected waits for that thread.</summary>
     [TestMethod]
     public async Task Dispose_DoesNotWaitForTheListener()

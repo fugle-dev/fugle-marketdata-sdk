@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Timeout;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -17,7 +16,6 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -146,6 +144,35 @@ public class WebSocketCloseTest {
         }
     }
 
+    /** A listener that reconnects by itself does not bring a closed client back. */
+    @Test
+    void connectFromTheOnDisconnectedOfCloseThrows() throws Exception {
+        AtomicReference<FugleWebSocketClient> self = new AtomicReference<>();
+        CompletableFuture<Void> reconnect = new CompletableFuture<>();
+        Recorder listener = new Recorder() {
+            @Override
+            public void onDisconnected(Boolean willReconnect) {
+                try {
+                    self.get().connect();
+                    reconnect.complete(null);
+                } catch (Throwable e) {
+                    reconnect.completeExceptionally(e);
+                }
+            }
+        };
+        try (LoopbackWsServer server = authAckingServer()) {
+            self.set(connected(server, listener));
+
+            self.get().close();
+
+            ExecutionException e = assertThrows(ExecutionException.class, () -> reconnect.get(5, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, e.getCause());
+            Thread.sleep(500);
+            assertEquals(1, server.accepted(), "connected again after close()");
+            assertTrue(server.awaitClientsGone(5000), "the connection is still open");
+        }
+    }
+
     /** A UI thread that closes, and whose onDisconnected waits for that thread. */
     @Test
     void closeDoesNotWaitForTheListener() throws Exception {
@@ -183,15 +210,7 @@ public class WebSocketCloseTest {
             return List.of();
         })) {
             FugleWebSocketClient client = connected(server, listener);
-            List<String> symbols = Collections.nCopies(20_000, "SYMBOL");
-            int many = ForkJoinPool.commonPool().getParallelism() + 5;
-            List<CompletableFuture<Void>> waiting = new ArrayList<>();
-            do {
-                while (waiting.size() < many) {
-                    waiting.add(client.subscribe("trades", symbols));
-                }
-                Thread.sleep(waiting.stream().anyMatch(CompletableFuture::isDone) ? 10 : 1000);
-            } while (waiting.removeIf(CompletableFuture::isDone));
+            List<CompletableFuture<Void>> waiting = WaitingCallsTest.manyWaitingCalls(client);
 
             long start = System.nanoTime();
             client.close();

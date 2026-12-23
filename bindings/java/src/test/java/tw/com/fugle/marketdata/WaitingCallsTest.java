@@ -52,22 +52,31 @@ public class WaitingCallsTest {
         return client;
     }
 
+    /**
+     * More calls than the common pool has threads, all waiting for room in the
+     * outbound queue. The server must have stopped reading: this fills the
+     * socket buffers, whose size is up to the system (several MB on Linux),
+     * then the queue, until no call has gone through for a second.
+     */
+    static List<CompletableFuture<Void>> manyWaitingCalls(FugleWebSocketClient client) throws Exception {
+        String large = "x".repeat(1_000_000);
+        List<CompletableFuture<Void>> waiting = new ArrayList<>();
+        do {
+            while (waiting.size() < MANY) {
+                waiting.add(client.ping(large));
+            }
+            Thread.sleep(waiting.stream().anyMatch(CompletableFuture::isDone) ? 10 : 1000);
+        } while (waiting.removeIf(CompletableFuture::isDone));
+        return waiting;
+    }
+
     @Test
     void disconnectReturnsWhileManyCallsWait() throws Exception {
         NativeLibrary.assumeAvailable();
 
         CountDownLatch gate = new CountDownLatch(1);
         try (LoopbackWsServer server = gatedServer(gate); FugleWebSocketClient client = connect(server)) {
-            // The server has stopped reading: fill the outbound queue and the
-            // socket buffers, until no call has gone through for a second.
-            List<String> symbols = Collections.nCopies(20_000, "SYMBOL");
-            List<CompletableFuture<Void>> waiting = new ArrayList<>();
-            do {
-                while (waiting.size() < MANY) {
-                    waiting.add(client.subscribe("trades", symbols));
-                }
-                Thread.sleep(waiting.stream().anyMatch(CompletableFuture::isDone) ? 10 : 1000);
-            } while (waiting.removeIf(CompletableFuture::isDone));
+            List<CompletableFuture<Void>> waiting = manyWaitingCalls(client);
 
             assertEquals(1, CompletableFuture.supplyAsync(() -> 1).get(5, TimeUnit.SECONDS),
                     "the waiting calls hold the application's common pool");
