@@ -508,7 +508,8 @@ fn a_supervisor_started_after_disconnect_is_not_left_stuck() {
     reached.recv_timeout(WAIT).expect("authenticated");
     client.disconnect().expect("disconnect");
     resume.send(()).expect("resume");
-    let _ = connecting.join().expect("thread");
+    let result = connecting.join().expect("thread");
+    assert!(matches!(result, Err(MarketDataError::ConnectionAborted)), "{result:?}");
 
     assert!(client.shared.wait_ended(WAIT), "the supervisor is still writing");
     drop(resume_read);

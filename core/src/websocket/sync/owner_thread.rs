@@ -991,14 +991,14 @@ fn reconnect_and_authenticate(
     // A failed attempt leaves the state `Disconnected` until the next
     // `Reconnecting`, unless the client's close has been reported (#145).
     let failed = |e: MarketDataError| {
-        if !shared.stream.reconnect_step(&shared.state, ConnectionState::Disconnected, None) {
+        if !shared.stream.connect_step(&shared.state, ConnectionState::Disconnected, None) {
             return MarketDataError::ClientClosed;
         }
         e
     };
 
     // Each step is reported only if the client's close has not been (#145).
-    if !shared.stream.reconnect_step(
+    if !shared.stream.connect_step(
         &shared.state,
         ConnectionState::Connecting,
         Some(ConnectionEvent::Connecting {}),
@@ -1020,7 +1020,7 @@ fn reconnect_and_authenticate(
         return Err(MarketDataError::ClientClosed);
     }
     crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws reconnected");
-    if !shared.stream.reconnect_step(
+    if !shared.stream.connect_step(
         &shared.state,
         ConnectionState::Authenticating,
         Some(ConnectionEvent::Connected {}),
@@ -1036,8 +1036,8 @@ fn reconnect_and_authenticate(
     let (data, frames) = match handshake {
         AuthHandshake::Authenticated { data, frames } => (data, frames),
         AuthHandshake::Rejected { message, data, frames } => {
-            if !shared.stream.reconnect_step(&shared.state, ConnectionState::Disconnected, None)
-                || !shared.stream.reconnect_rejected(message.clone(), data, frames)
+            if !shared.stream.connect_step(&shared.state, ConnectionState::Disconnected, None)
+                || !shared.stream.unauthenticated(message.clone(), data, frames)
             {
                 return Err(MarketDataError::ClientClosed);
             }
@@ -1107,7 +1107,7 @@ fn open_reconnected(
         *shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx.clone());
         let failures = queue_subscriptions(resubscribe, &write_tx);
         let open =
-            shared.stream.reconnect_step(&shared.state, ConnectionState::Connected, None);
+            shared.stream.connect_step(&shared.state, ConnectionState::Connected, None);
         (write_rx, failures, open)
     };
 
@@ -1213,7 +1213,7 @@ pub(crate) fn run_supervisor(
             };
             // A close reported since the check above ends the loop here,
             // so nothing follows the final event (#145).
-            if !shared.stream.reconnect_step(
+            if !shared.stream.connect_step(
                 &shared.state,
                 ConnectionState::Reconnecting { attempt },
                 Some(ConnectionEvent::Reconnecting { attempt }),

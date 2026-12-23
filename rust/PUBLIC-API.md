@@ -43,6 +43,11 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — dropping the async client closes its connection (#441)
+
+- `+` `impl Drop for aio::WebSocketClient`. Its fields are private, so no
+  caller could move one out of it.
+
 ### Unreleased — one spelling per option before 3.0 (#413, breaking)
 
 - `-` `ConnectionConfig::read_timeout` and

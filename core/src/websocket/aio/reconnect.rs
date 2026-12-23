@@ -246,7 +246,7 @@ pub(crate) async fn try_reconnect(
 
                 // A close reported since the check above ends the loop
                 // here, so nothing follows the final event (#145).
-                if !stream.reconnect_step(
+                if !stream.connect_step(
                     &state,
                     ConnectionState::Reconnecting { attempt },
                     Some(ConnectionEvent::Reconnecting { attempt }),
@@ -324,7 +324,7 @@ pub(crate) async fn try_reconnect(
                                         let failures = queue_subscriptions(stored, &write_tx);
                                         // A close reported meanwhile keeps it
                                         // from reopening (#145).
-                                        let open = stream.reconnect_step(
+                                        let open = stream.connect_step(
                                             &state,
                                             ConnectionState::Connected,
                                             None,
@@ -444,7 +444,7 @@ pub(crate) async fn try_connect(
     let stopping = || shutdown_requested.load(Ordering::SeqCst);
 
     // Each step is reported only if the client's close has not been (#145).
-    if !stream.reconnect_step(&state, ConnectionState::Connecting, Some(ConnectionEvent::Connecting {})) {
+    if !stream.connect_step(&state, ConnectionState::Connecting, Some(ConnectionEvent::Connecting {})) {
         return Err(MarketDataError::ClientClosed);
     }
 
@@ -452,7 +452,7 @@ pub(crate) async fn try_connect(
     let tls_connector = match tls_connector_for(&config) {
         Ok(connector) => connector,
         Err(e) => {
-            if !stream.reconnect_step(&state, ConnectionState::Disconnected, None) {
+            if !stream.connect_step(&state, ConnectionState::Disconnected, None) {
                 return Err(MarketDataError::ClientClosed);
             }
             return Err(e);
@@ -467,13 +467,13 @@ pub(crate) async fn try_connect(
     let (ws_stream, _response) = match connect_result {
         Ok(Ok(connected)) => connected,
         Ok(Err(err)) => {
-            if !stream.reconnect_step(&state, ConnectionState::Disconnected, None) {
+            if !stream.connect_step(&state, ConnectionState::Disconnected, None) {
                 return Err(MarketDataError::ClientClosed);
             }
             return Err(err);
         }
         Err(_) => {
-            if !stream.reconnect_step(&state, ConnectionState::Disconnected, None) {
+            if !stream.connect_step(&state, ConnectionState::Disconnected, None) {
                 return Err(MarketDataError::ClientClosed);
             }
             return Err(MarketDataError::TimeoutError {
@@ -489,7 +489,7 @@ pub(crate) async fn try_connect(
         return Err(MarketDataError::ClientClosed);
     }
     crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws connected");
-    if !stream.reconnect_step(
+    if !stream.connect_step(
         &state,
         ConnectionState::Authenticating,
         Some(ConnectionEvent::Connected {}),
@@ -515,15 +515,15 @@ pub(crate) async fn try_connect(
             Ok((new_ws_sink, ws_read, data, frames))
         }
         AuthHandshake::Rejected { message, data, frames } => {
-            if !stream.reconnect_step(&state, ConnectionState::Disconnected, None)
-                || !stream.reconnect_rejected(message.clone(), data, frames)
+            if !stream.connect_step(&state, ConnectionState::Disconnected, None)
+                || !stream.unauthenticated(message.clone(), data, frames)
             {
                 return Err(MarketDataError::ClientClosed);
             }
             Err(MarketDataError::AuthError { msg: message, http: None })
         }
         AuthHandshake::Failed(e) => {
-            if !stream.reconnect_step(&state, ConnectionState::Disconnected, None) {
+            if !stream.connect_step(&state, ConnectionState::Disconnected, None) {
                 return Err(MarketDataError::ClientClosed);
             }
             Err(e)
