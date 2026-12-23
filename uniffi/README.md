@@ -61,7 +61,9 @@ Likewise generate C# through `make gen-csharp`, which runs
 `scripts/patch-csharp-bindings.py` to make record properties PascalCase (#435) and add
 `ConfigureAwait(false)` to every `await` (#438).
 Generate C++ through `make gen-cpp`, which runs `scripts/patch-cpp-bindings.py`
-to set `what()` and the missing field defaults (#442).
+to set `what()` and the missing field defaults (#442), and Java through
+`make gen-java`, which runs `scripts/patch-java-bindings.py` so async calls hold
+no thread while they wait (#468).
 
 ## Adding UniFFI Functions
 

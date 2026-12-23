@@ -103,6 +103,8 @@ gen-go:
 # ============================================================
 
 # Generate Java bindings from UniFFI (library mode - proc-macro approach)
+# patch-java-bindings.py makes async calls hold no thread while they wait
+# (#468). Its header says when it can go.
 gen-java:
 	cargo build -p marketdata-uniffi --release
 	mkdir -p bindings/java/src/main/java
@@ -110,6 +112,7 @@ gen-java:
 		--out-dir bindings/java/src/main/java \
 		--crate marketdata_uniffi \
 		--config uniffi/uniffi.toml
+	python3 scripts/patch-java-bindings.py bindings/java/src/main/java/tw/com/fugle/marketdata/generated
 
 # Build C# project after generating bindings
 build-csharp: gen-csharp

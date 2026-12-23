@@ -201,9 +201,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other call still waiting for room in the outbound queue fails with
   `ConnectionError` (2001). Node.js and C++ `disconnect_sync()` have the fix
   too, except that `disconnect_sync()` still waits for such a call while the
-  queue is full (for Node.js, see the next entry). Java's does so when such
-  calls occupy every thread of `ForkJoinPool.commonPool()`, about one per CPU
-  core.
+  queue is full (for Node.js and Java, see the entries below).
   In Rust, a close with a shorter timeout, or a `force_close()`, made during
   another close now ends both; it used to wait for the first one. When the
   server reads but does not answer the Close frame, `disconnect()` now waits
@@ -222,6 +220,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frame, for example with `tokio::time::timeout()`, closes the socket. It used
   to stay open for as long as the client existed or until another close
   ([#465](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/465)).
+- Java: an async call no longer occupies a thread of
+  `ForkJoinPool.commonPool()`, and a CPU core, until it completes. With as
+  many calls waiting as that pool has threads (about one per CPU core), later
+  ones did not start, `disconnect()` included, and neither did your own tasks
+  on that pool. Cancelling `disconnect()`, or a call on a generated client,
+  as it completes no longer crashes the JVM.
+  What you chain with `thenApply()` and the like now runs on an SDK thread
+  (`fugle-marketdata-async-*`, a daemon thread) instead of the common pool;
+  a slow one holds up no other call
+  ([threads](bindings/java/README.md#threads))
+  ([#468](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/468)).
 
 ## [3.0.0] - Unreleased
 

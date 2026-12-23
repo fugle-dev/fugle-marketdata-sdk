@@ -149,12 +149,9 @@ public class FugleWebSocketClient implements AutoCloseable {
      * <p>The future completes once the listener has handled the connection's
      * remaining events, {@code onDisconnected} included. There is no timeout on
      * that wait: a listener method that blocks keeps it waiting for as long as
-     * it does. Called from a
-     * listener method, it completes at once instead: those events are
-     * delivered on the thread running that method, after it returns. The
-     * generated {@code WebSocketClient.disconnect()} has no such check: its
-     * future completes on another thread, so blocking on it from a listener
-     * method never returns.
+     * it does. Called from a listener method, it completes at once instead:
+     * those events are delivered on the thread running that method, after it
+     * returns.
      *
      * @return CompletableFuture that completes when disconnected
      */
@@ -163,8 +160,8 @@ public class FugleWebSocketClient implements AutoCloseable {
             pullListener.stop();
         }
         CompletableFuture<Void> disconnected = webSocketClient.disconnect();
-        // Waiting there would never end (#126): the SDK's own wait skips a
-        // caller on the listener thread, but this future polls elsewhere.
+        // From a listener method the SDK does not wait for the listener (#126),
+        // but still for the connection to close, up to 5 seconds. Skip that too.
         if (callbackListener != null && callbackListener.isRunningOnCurrentThread()) {
             return CompletableFuture.completedFuture(null);
         }

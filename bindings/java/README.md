@@ -473,6 +473,19 @@ public class StreamMessage {
 | `aggregates` | Aggregated market data |
 | `indices` | Index values (stock only) |
 
+### Threads
+
+A `CompletableFuture` from the SDK holds no thread while it waits, and the SDK
+does not use `ForkJoinPool.commonPool()`. It completes on a daemon thread named
+`fugle-marketdata-async-*`, so what you chain with `thenApply()` and the like
+runs there (or on the calling thread, if the call has already completed).
+
+- A slow or blocked continuation holds up no other call. Each one running takes
+  a thread, though: pass your own executor to `thenApplyAsync()` for long work.
+- These threads do not keep the JVM running.
+- `cancel()` only cancels the future you hold: the request or call itself goes
+  on. Only `disconnect()` is given up with it.
+
 ## Error Handling
 
 All API errors throw `FugleException`:
