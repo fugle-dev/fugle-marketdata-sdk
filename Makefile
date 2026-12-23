@@ -53,10 +53,13 @@ csharp-release:
 gen-bindings: gen-csharp gen-go gen-java gen-cpp
 
 # Generate C++ bindings from UniFFI (requires cpp feature to strip async methods)
+# patch-cpp-bindings.py sets what() and the missing field defaults (#442);
+# ci.yml and build-uniffi.yml call the generator themselves and run it too.
 gen-cpp:
 	cargo build -p marketdata-uniffi --features cpp --release
 	mkdir -p bindings/cpp
 	uniffi-bindgen-cpp --library $(UNIFFI_LIB) -o bindings/cpp/
+	python3 scripts/patch-cpp-bindings.py bindings/cpp
 	@echo "C++ bindings generated successfully (sync-only API)"
 
 # Generate C# bindings from UniFFI (library mode - proc-macro approach).

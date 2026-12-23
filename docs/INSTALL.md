@@ -147,24 +147,32 @@ MSVC import library).
 
 ### macOS and Linux
 
+On macOS these commands need a release after 3.0.0-rc.20; see
+[Troubleshooting](#c-dyld-library-not-loaded-libmarketdata_uniffidylib) for
+that one and earlier.
+
 ```bash
 VERSION=3.0.0-rc.20
 PLATFORM=osx-arm64  # or linux-x64, linux-arm64, osx-x64
 
 curl -LO "https://github.com/fugle-dev/fugle-marketdata-sdk/releases/download/v${VERSION}/fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
 tar -xzf "fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
-SDK_DIR=./fugle-marketdata-cpp-${PLATFORM}-${VERSION}
+SDK_DIR="$PWD/fugle-marketdata-cpp-${PLATFORM}-${VERSION}"
 
 c++ -std=c++20 -O2 \
     -I"${SDK_DIR}/include" \
     my_app.cpp "${SDK_DIR}/include/marketdata_uniffi.cpp" \
     -L"${SDK_DIR}/lib" -lmarketdata_uniffi \
+    -Wl,-rpath,"${SDK_DIR}/lib" \
     -o my_app
 
-# macOS: export DYLD_LIBRARY_PATH="${SDK_DIR}/lib"
-# Linux: export LD_LIBRARY_PATH="${SDK_DIR}/lib"
 ./my_app
 ```
+
+`-Wl,-rpath` records in `my_app` the directory it loads the shared library
+from, so use an absolute path. To ship the library next to your program, use
+`-Wl,-rpath,@executable_path` on macOS or `-Wl,-rpath,'$ORIGIN'` on Linux
+instead, and copy the file from `lib/` there.
 
 ### Windows (MSVC)
 
@@ -273,5 +281,15 @@ MinGW-w64 and make sure its `gcc` is on `PATH`.
 
 ### C++: "dyld: Library not loaded: libmarketdata_uniffi.dylib"
 
-Set `DYLD_LIBRARY_PATH` (macOS) or `LD_LIBRARY_PATH` (Linux) before running,
-or bake an rpath into the executable with `install_name_tool` or `patchelf`.
+The program does not know where the shared library is. On Linux the message is
+`error while loading shared libraries: libmarketdata_uniffi.so`. Link with
+`-Wl,-rpath,<directory>` as shown under [macOS and Linux](#macos-and-linux), or
+set `DYLD_LIBRARY_PATH` (macOS) or `LD_LIBRARY_PATH` (Linux) before running.
+
+Up to 3.0.0-rc.20 the macOS library ignores an rpath. Upgrade, or correct your
+copy and then link your program again:
+
+```bash
+install_name_tool -id @rpath/libmarketdata_uniffi.dylib "${SDK_DIR}/lib/libmarketdata_uniffi.dylib"
+codesign --force --sign - "${SDK_DIR}/lib/libmarketdata_uniffi.dylib"
+```

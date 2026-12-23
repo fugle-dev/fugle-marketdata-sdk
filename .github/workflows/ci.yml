@@ -119,6 +119,8 @@ jobs:
       - run: python3 scripts/test_patch_go_bindings.py
       # The script `make gen-csharp` runs on uniffi-bindgen-cs's output (#435).
       - run: python3 scripts/test_patch_csharp_bindings.py
+      # The script run on uniffi-bindgen-cpp's output (#442).
+      - run: python3 scripts/test_patch_cpp_bindings.py
       # release.yml refuses a tag that is not on main (#301).
       - run: python3 scripts/test_check_tag_on_main.py
       - run: python3 scripts/check-ci-coverage.py
@@ -361,6 +363,7 @@ jobs:
           rm -rf bindings/cpp
           mkdir -p bindings/cpp
           uniffi-bindgen-cpp --library "$RUNNER_TEMP/cpp/libmarketdata_uniffi.so" -o bindings/cpp/
+          python3 scripts/patch-cpp-bindings.py bindings/cpp
           # The generator orders some declarations in marketdata_uniffi.hpp
           # differently between runs; the script ignores that order only.
           scripts/check-cpp-bindings.sh \
@@ -377,14 +380,15 @@ jobs:
             -o "$RUNNER_TEMP/cpp/ws-bench-cpp"
 
       # C++ uses the generated records directly, so `Record{}` must be the
-      # full default (#158).
+      # full default (#158), and so must `Record r;` (#442). Linked with an
+      # rpath, as docs/INSTALL.md shows; build-uniffi.yml does so on macOS.
       - name: C++ record defaults
         run: |
           c++ -std=c++20 -O2 -Ibindings/cpp \
             tests/cpp/record_defaults.cpp bindings/cpp/marketdata_uniffi.cpp \
-            -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi \
+            -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi -Wl,-rpath,"$RUNNER_TEMP/cpp" \
             -o "$RUNNER_TEMP/cpp/record-defaults"
-          LD_LIBRARY_PATH="$RUNNER_TEMP/cpp" "$RUNNER_TEMP/cpp/record-defaults"
+          "$RUNNER_TEMP/cpp/record-defaults"
 
       # Same for the Go and C# benchmarks: they implement the listener
       # interfaces directly. Built only; they need a mock server to run.
