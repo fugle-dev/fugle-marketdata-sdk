@@ -115,6 +115,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Java**: `FugleRestClient.builder().baseUrl(...)` now takes effect. It was
+  ignored, and the requests went to `https://api.fugle.tw/marketdata`. A
+  program that sets it now really sends its requests, with the credential, to
+  that address, so check the value before upgrading. One that includes the
+  version (`.../v1.0`) makes `build()` throw code 1004; null or empty is the
+  default address, as before
+  ([#325](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/325)).
 - **Python**: WebSocket `on()` no longer raises
   `ModuleNotFoundError: No module named 'inspect'` in a program bundled with
   PyInstaller on Python 3.8

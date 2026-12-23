@@ -293,10 +293,8 @@ public class RestClientTest {
 
     // ========== Query Parameter Tests (loopback, no network) ==========
     //
-    // FugleRestClient.Builder cannot set a base URL yet (see TODO in build()),
-    // so these go through the generated RestClient directly via
-    // MarketdataUniffi.newRestClientWithApiKeyAndTls, which the wrapper's
-    // builder uses internally once baseUrl() support lands.
+    // These go through the generated RestClient directly, via
+    // MarketdataUniffi.newRestClientWithApiKeyAndTls.
 
     @Test
     @DisplayName("getTrades(symbol, StockTradesParams) sends oddLot+limit as query parameters")

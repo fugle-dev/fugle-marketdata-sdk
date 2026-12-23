@@ -133,9 +133,12 @@ public class FugleRestClient implements AutoCloseable {
         }
 
         /**
-         * Set custom base URL for API endpoint.
+         * Set custom base URL for API endpoint: the host and path prefix,
+         * without a version segment, which the SDK appends.
          *
-         * @param baseUrl Custom base URL (e.g., "https://custom.example.com")
+         * @param baseUrl Custom base URL (e.g., "https://custom.example.com");
+         *     null or empty for the default. One that includes the version
+         *     (".../v1.0") makes {@link #build()} throw code 1004
          * @return This builder for chaining
          */
         public Builder baseUrl(String baseUrl) {
@@ -163,8 +166,9 @@ public class FugleRestClient implements AutoCloseable {
          *
          * @throws FugleException with code 1004 if not exactly one non-empty
          *     authentication method is provided (empty or whitespace-only values
-         *     count as not provided), if the request timeout is below one
-         *     millisecond, or if client creation fails
+         *     count as not provided), if the base URL includes a version
+         *     segment, if the request timeout is below one millisecond, or if
+         *     client creation fails
          */
         public FugleRestClient build() {
             try {
@@ -172,15 +176,7 @@ public class FugleRestClient implements AutoCloseable {
                 // code 1004).
                 RestClient restClient = MarketdataUniffi.newRestClientWithOptions(
                     new CredentialsRecord(apiKey, bearerToken, sdkToken),
-                    new RestClientOptionsRecord(null, null, requestTimeoutMs()));
-
-                // TODO: baseUrl cannot be set post-construction via UniFFI
-                // Core RestClient has base_url() builder method that consumes self.
-                // Since UniFFI RestClient wraps Arc, we need a UniFFI-exposed setter.
-                // For now, baseUrl is stored but not applied (matches Python/Node.js phases 12-02, 13-02).
-                if (baseUrl != null) {
-                    // baseUrl stored but not yet applied - requires UniFFI API extension
-                }
+                    new RestClientOptionsRecord(baseUrl, null, requestTimeoutMs()));
 
                 return new FugleRestClient(restClient);
             } catch (MarketDataException e) {

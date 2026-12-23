@@ -251,6 +251,19 @@ FugleRestClient client = FugleRestClient.builder()
     .build();
 ```
 
+## Base URL
+
+`baseUrl` replaces the host and path prefix (default
+`https://api.fugle.tw/marketdata`); the SDK appends the version segment. A
+`baseUrl` that includes one (`.../v1.0`) makes `build()` throw code 1004.
+
+```java
+FugleRestClient client = FugleRestClient.builder()
+    .apiKey("your-api-key")
+    .baseUrl("https://api.example.com/marketdata")
+    .build();
+```
+
 ## Proxy
 
 REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
