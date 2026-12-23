@@ -761,6 +761,11 @@ fn a_stalled_redirect_body_times_out() {
 /// A server that keeps its connections open. It answers `/ok` with a quote and
 /// anything else with `response`; the number of connections it was made.
 fn keep_alive_server(response: &'static [u8]) -> (String, Arc<Mutex<usize>>) {
+    slow_keep_alive_server(response, Duration::ZERO)
+}
+
+/// The same, taking `pause` for every answer.
+fn slow_keep_alive_server(response: &'static [u8], pause: Duration) -> (String, Arc<Mutex<usize>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/marketdata", listener.local_addr().unwrap());
     let connections = Arc::new(Mutex::new(0));
@@ -775,6 +780,7 @@ fn keep_alive_server(response: &'static [u8]) -> (String, Arc<Mutex<usize>>) {
                     if head.ends_with(b"\r\n\r\n") {
                         let quote = raw("200 OK", QUOTE);
                         let answer = if head.starts_with(b"GET /ok ") { &quote } else { response };
+                        thread::sleep(pause);
                         if stream.write_all(answer).is_err() {
                             return;
                         }
@@ -815,6 +821,22 @@ fn a_redirect_without_a_length_is_followed_at_once() {
         // the one that gave the answer is.
         assert_eq!(*connections.lock().unwrap(), if reused { 1 } else { 4 }, "{shown}");
     }
+}
+
+/// The time of every hop counts toward the one limit (#444).
+#[test]
+fn redirects_without_a_length_share_the_request_timeout() {
+    let pause = Duration::from_millis(300);
+    // To itself, so that only the timeout ends it before the tenth hop.
+    let (base, connections) =
+        slow_keep_alive_server(b"HTTP/1.1 302 Found\r\nLocation: /again\r\n\r\n", pause);
+    assert_times_out_after(Duration::from_millis(1000), "redirects", client(&base));
+    let hops = *connections.lock().unwrap();
+    assert!((2..=4).contains(&hops), "{hops} hops");
+
+    let (base, _) = slow_keep_alive_server(b"HTTP/1.1 302 Found\r\nLocation: /ok\r\n\r\n", pause);
+    let answer = quote(&client_with_timeout(&base, Duration::from_secs(5))).expect("within the limit");
+    assert_eq!(answer["symbol"], "2330");
 }
 
 /// The same for one that is reported as an error: its body is empty.

@@ -126,6 +126,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ModuleNotFoundError: No module named 'inspect'` in a program bundled with
   PyInstaller on Python 3.8
   ([#446](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/446)).
+- **Rust**, macOS: a child process that sent a REST request through a proxy on
+  the thread that forked was killed (`SIGTRAP`) if the parent had sent one
+  through a proxy on that thread before
+  ([#444](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/444)).
 - All languages: a signal that arrives while a REST request waits for the
   response no longer fails it with `ConnectionError` ("Interrupted system
   call"). The request goes on waiting, is not sent again, and ends at its
