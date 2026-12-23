@@ -913,6 +913,13 @@ impl WebSocketClient {
     /// `timeout_dur` runs from the start of the call and covers all of it,
     /// a write the server is not reading included (#458).
     ///
+    /// This takes the runtime the client connected on to be running its
+    /// tasks: it is what drops an aborted task, and with it the socket. If
+    /// that runtime is blocked or not being driven, this call may return up
+    /// to a second after the timeout with the socket still open, to be closed
+    /// once the runtime runs again; if a write is stuck as well, it returns
+    /// only then.
+    ///
     /// A zero timeout still sends the Close frame on a best-effort basis
     /// before forcibly aborting the background tasks, so this call is
     /// always safe to use as the only cleanup step. Sending it may take up
@@ -1095,6 +1102,9 @@ impl WebSocketClient {
     /// `shutdown_with_timeout()` in progress stops waiting for the server and
     /// returns as well; its future has to be polled for that, or dropped,
     /// and may otherwise hold this call up.
+    ///
+    /// If a write is stuck and the runtime the client connected on is
+    /// blocked or not being driven, this returns only once it runs again.
     ///
     /// Like [`disconnect`](Self::disconnect), emits
     /// [`ConnectionEvent::Disconnected`] only if this connection has not
