@@ -170,8 +170,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rust (sync `WebSocketClient`): a `connect()` during which another thread
   calls `disconnect()` or `force_close()` returns `ConnectionAborted` (2010),
   like the async client. It could return `Ok` and leave a closed client
-  reading `Connected`
+  reading `Connected`. A `connect()` waiting for authentication returns, and
+  closes its socket, once the server answers or `auth_timeout` elapses
   ([#441](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/441)).
+- Rust (async `aio::WebSocketClient`), Python, C#, Go and Java: `disconnect()`
+  no longer hangs when the server has stopped reading. It returns within its
+  timeout (5 seconds, or the one given to Rust's `shutdown_with_timeout()`)
+  and closes the socket; frames not yet written are lost. A `subscribe()` or
+  other call still waiting for room in the outbound queue fails with
+  `ConnectionError` (2001). Node.js and C++ `disconnect_sync()` have the fix
+  too, except while such a call is waiting on a full queue: there
+  `disconnect()` still waits for that call. Java's does so when such calls
+  occupy every thread of `ForkJoinPool.commonPool()`, about one per CPU core.
+  In Rust, a close with a shorter timeout, or a `force_close()`, made during
+  another close now ends both; it used to wait for the first one. When the
+  server reads but does not answer the Close frame, `disconnect()` now waits
+  for its whole timeout, as documented, instead of half of it: 5 seconds
+  instead of 2.5
+  ([#458](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/458)).
 
 ## [3.0.0] - Unreleased
 

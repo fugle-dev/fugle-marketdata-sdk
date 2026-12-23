@@ -31,7 +31,7 @@ use crate::MarketDataError;
 use futures_util::{SinkExt, StreamExt};
 use std::sync::{Arc, PoisonError};
 use tokio::sync::mpsc as tokio_mpsc;
-use tokio::sync::{oneshot, Mutex, Notify};
+use tokio::sync::{oneshot, watch, Mutex, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, Duration};
 
@@ -88,6 +88,16 @@ pub struct WebSocketClient {
     /// Notified right after `shutdown_requested` is set, to wake an
     /// auto-reconnect waiting on its backoff or handshake (#110).
     shutdown_notify: Arc<Notify>,
+    /// Set, for good, by the first close that stops waiting for the server:
+    /// `force_close()`, or a `shutdown_with_timeout()` whose timeout elapsed.
+    /// Every other close in progress stops waiting too, and with that
+    /// releases the sink (#458).
+    cut: watch::Sender<bool>,
+    /// The dispatch task, which owns the socket's read half, holds a receiver
+    /// for as long as it exists: `closed()` waits until it is gone. Unlike
+    /// its `JoinHandle`, this can be waited on by several closes at once and
+    /// keeps nothing of the runtime the task ran on (#458).
+    dispatching: watch::Sender<()>,
     // Internal handles
     dispatch_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
     writer_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
@@ -120,6 +130,13 @@ pub struct WebSocketClient {
 /// How long a `connect()` aborted by `disconnect()` waits for the Close frame
 /// of the connection it gives up to be sent (#121).
 const ABORTED_CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The least time `shutdown_with_timeout()` gives the Close frame.
+const MIN_CLOSE_TIMEOUT: Duration = Duration::from_millis(50);
+
+/// How long a close waits for an aborted dispatch task to be gone. It takes
+/// no time unless the runtime the task is on is busy, or not running at all.
+const ABORT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Default drain timeout for [`WebSocketClient::disconnect`] when no
 /// explicit value is supplied.
@@ -203,6 +220,8 @@ impl WebSocketClient {
             events_dropped,
             shutdown_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             shutdown_notify: Arc::new(Notify::new()),
+            cut: watch::Sender::new(false),
+            dispatching: watch::Sender::new(()),
             dispatch_handle: Arc::new(Mutex::new(None)),
             writer_handle: Arc::new(Mutex::new(None)),
             writer_generation: Arc::default(),
@@ -772,7 +791,12 @@ impl WebSocketClient {
             return None;
         }
         if self.is_connected().await && !self.waiters.reconnecting() {
-            return Some(Err(MarketDataError::AlreadyConnected));
+            // A close waiting for the server leaves the state `Connected`.
+            return Some(Err(if self.stopping() {
+                MarketDataError::ConnectionAborted
+            } else {
+                MarketDataError::AlreadyConnected
+            }));
         }
         Some(Ok(()))
     }
@@ -842,7 +866,11 @@ impl WebSocketClient {
     /// sends a Close frame to the peer, and awaits the peer's Close
     /// acknowledgement (manifested as the dispatch task exiting). On
     /// timeout the dispatch and writer tasks are forcibly aborted and
-    /// the connection is force-closed.
+    /// the connection is force-closed: frames not yet written are lost, and
+    /// the Close frame may not have been sent. That is what happens when the
+    /// server has stopped reading (#458). A `subscribe()`, `unsubscribe()` or
+    /// `send()` still waiting for room in the outbound queue then returns
+    /// [`MarketDataError::ConnectionError`] (code 2001).
     ///
     /// A `connect()` in progress is stopped: it closes the socket it opened,
     /// if any, and returns [`MarketDataError::ConnectionAborted`] (code
@@ -859,12 +887,14 @@ impl WebSocketClient {
     /// The stream ends after it, once what was queued has been read, and the
     /// client cannot connect again. If the returned future is dropped before
     /// it completes, neither has happened yet: call this again, or drop the
-    /// client.
+    /// client. Do drop it, or poll it to its end: a future that was polled
+    /// and then set aside may hold up every later close, `force_close()`
+    /// included.
     ///
     /// # Errors
     ///
-    /// Returns the error surfaced by the close-frame send if it failed.
-    /// The client is still marked as closed in either case.
+    /// None at present: a Close frame that could not be sent is only logged,
+    /// and the client is closed either way.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.disconnect", skip(self))
@@ -880,13 +910,22 @@ impl WebSocketClient {
     /// must return quickly (SIGTERM grace window expiring) and a longer
     /// value when clean Close-ack handshake matters more than latency.
     ///
+    /// `timeout_dur` runs from the start of the call and covers all of it,
+    /// a write the server is not reading included (#458).
+    ///
     /// A zero timeout still sends the Close frame on a best-effort basis
     /// before forcibly aborting the background tasks, so this call is
-    /// always safe to use as the only cleanup step.
+    /// always safe to use as the only cleanup step. Sending it may take up
+    /// to 50 ms, however short the timeout.
+    ///
+    /// Of several of these calls made at once, the timeout that elapses
+    /// first closes the connection for all of them, and they all return
+    /// then; a [`force_close`](Self::force_close) does so at once. This
+    /// takes all of their futures being polled; one no longer wanted has to
+    /// be dropped.
     ///
     /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
-    /// validation, or peer-initiated failures.
+    /// As for [`disconnect`](Self::disconnect).
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.shutdown_with_timeout", skip(self))
@@ -895,6 +934,9 @@ impl WebSocketClient {
         &self,
         timeout_dur: Duration,
     ) -> Result<(), MarketDataError> {
+        let started = tokio::time::Instant::now();
+        let remaining = || timeout_dur.saturating_sub(started.elapsed());
+
         // 1. Signal the dispatch loop to exit instead of reconnecting
         //    after the next dispatch return, and stop a reconnect (#110) or
         //    `connect()` (#121) in progress.
@@ -907,33 +949,39 @@ impl WebSocketClient {
             *tx_guard = None;
         }
 
-        // 3. Send the Close frame within a small slice of the budget.
-        //    `sink.close()` flushes the WebSocket Close frame and closes
-        //    the underlying transport's send half. We bound this so a
-        //    wedged sink cannot eat the entire timeout budget.
-        let close_send_slice = timeout_dur
-            .checked_div(2)
-            .unwrap_or(Duration::from_secs(0))
-            .max(Duration::from_millis(50));
-        let close_result = self.send_close_frame(close_send_slice).await;
+        // 3. Send the Close frame. `sink.close()` flushes it and closes the
+        //    underlying transport's send half. Neither can happen while the
+        //    server is not reading, so this may use up the timeout.
+        let graceful = async {
+            self.send_close_frame(remaining().max(MIN_CLOSE_TIMEOUT)).await;
 
-        // 4. Wait for writer + dispatch tasks to exit naturally. Server's
-        //    Close ack arrives via the dispatch loop, which then sees the
-        //    shutdown flag and breaks out of the reconnect loop.
-        let drain_budget = timeout_dur.saturating_sub(close_send_slice);
-        let drained = tokio::time::timeout(
-            drain_budget.max(Duration::from_millis(0)),
-            self.await_background_tasks(),
-        )
-        .await;
-
-        // 5. Force-abort background tasks if drain budget elapsed. Messages
-        //    already queued stay readable.
-        if drained.is_err() {
-            self.abort_background_tasks().await;
+            // 4. Wait for the dispatch task to exit naturally. Server's Close
+            //    ack arrives via the dispatch loop, which then sees the
+            //    shutdown flag and breaks out of the reconnect loop. The
+            //    writer has nothing left to do after the Close frame.
+            let _stop = StopTasksOnDrop(self);
+            let _ = timeout(remaining(), self.dispatching.closed()).await;
+        };
+        tokio::select! {
+            biased;
+            // Another close has stopped waiting for the server.
+            () = self.cut_off() => {}
+            () = graceful => {}
+            // The connection is lost already. Its writer may still be stuck
+            // in a write, and hold the sink.
+            () = self.dispatching.closed() => {}
         }
 
-        // 6. Clear the sink slot regardless of close-frame outcome.
+        // 5. Stop what is left of the background tasks: all of them if the
+        //    timeout elapsed, here or in another close. A writer stuck in a
+        //    write releases the sink, and both halves of the socket are gone
+        //    after step 6. Messages already queued stay readable.
+        self.cut.send_replace(true);
+        self.stop_background_tasks().await;
+        let _ = timeout(ABORT_TIMEOUT, self.dispatching.closed()).await;
+
+        // 6. Clear the sink slot regardless of close-frame outcome. Another
+        //    close sending its Close frame lets go of it on the signal above.
         {
             let mut sink_guard = self.ws_sink.lock().await;
             *sink_guard = None;
@@ -946,7 +994,13 @@ impl WebSocketClient {
         self.stream
             .client_closed(&self.state, 1000, "Normal closure".to_string());
 
-        close_result
+        Ok(())
+    }
+
+    /// Wait until some close has stopped waiting for the server.
+    async fn cut_off(&self) {
+        // The sender is this client's own, so this cannot fail.
+        let _ = self.cut.subscribe().wait_for(|cut| *cut).await;
     }
 
     /// Set `shutdown_requested` and wake whatever waits on it, then wait for
@@ -968,19 +1022,22 @@ impl WebSocketClient {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Send the WebSocket Close frame, bounded by `budget`.
+    /// Send the WebSocket Close frame, bounded by `budget`. The wait for the
+    /// sink counts too: a writer whose write the server is not reading holds
+    /// it for as long as that lasts (#458).
     ///
     /// Internal helper for [`shutdown_with_timeout`]. On send failure or
-    /// timeout the error is logged via `tracing` and a successful result
-    /// returned so the caller's overall shutdown sequence still proceeds
-    /// to mark the client as closed.
-    async fn send_close_frame(&self, budget: Duration) -> Result<(), MarketDataError> {
-        let mut sink_guard = self.ws_sink.lock().await;
-        let Some(sink) = sink_guard.as_mut() else {
-            return Ok(());
+    /// timeout the error is logged via `tracing` only, so the caller's
+    /// overall shutdown sequence still proceeds to mark the client as closed.
+    async fn send_close_frame(&self, budget: Duration) {
+        let close = async {
+            match self.ws_sink.lock().await.as_mut() {
+                Some(sink) => sink.close().await,
+                None => Ok(()),
+            }
         };
-        match tokio::time::timeout(budget, sink.close()).await {
-            Ok(Ok(())) => Ok(()),
+        match timeout(budget, close).await {
+            Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 crate::tracing_compat::error!(
                     target: "fugle_marketdata::ws",
@@ -988,7 +1045,6 @@ impl WebSocketClient {
                     "failed to send WebSocket close frame"
                 );
                 let _ = e;
-                Ok(())
             }
             Err(_) => {
                 crate::tracing_compat::warn!(
@@ -996,28 +1052,7 @@ impl WebSocketClient {
                     timeout_ms = budget.as_millis() as u64,
                     "close frame send timed out"
                 );
-                Ok(())
             }
-        }
-    }
-
-    /// Wait for both background tasks to exit naturally. One still running
-    /// when this is dropped, on the drain timeout or with the caller's
-    /// future, is aborted: its handle is no longer in the slot for
-    /// [`abort_background_tasks`](Self::abort_background_tasks) to find, and
-    /// it would keep the socket open (#441).
-    async fn await_background_tasks(&self) {
-        // Drain writer first — it exits as soon as `write_tx` was dropped.
-        if let Some(h) = self.writer_handle.lock().await.take() {
-            let _abort = AbortOnDrop(h.abort_handle());
-            let _ = h.await;
-        }
-        // Then dispatch — relies on either the server sending Close (so
-        // dispatch_messages returns) or the read end seeing EOF after
-        // sink.close().
-        if let Some(h) = self.dispatch_handle.lock().await.take() {
-            let _abort = AbortOnDrop(h.abort_handle());
-            let _ = h.await;
         }
     }
 
@@ -1039,15 +1074,14 @@ impl WebSocketClient {
         }
     }
 
-    /// Force-abort both background tasks. Called on drain timeout.
-    async fn abort_background_tasks(&self) {
-        if let Some(h) = self.writer_handle.lock().await.take() {
-            h.abort();
-            let _ = h.await;
-        }
-        if let Some(h) = self.dispatch_handle.lock().await.take() {
-            h.abort();
-            let _ = h.await;
+    /// Abort both background tasks, without waiting for them, and give up
+    /// their handles: one kept would keep the runtime the task was on, and
+    /// its file descriptors, for as long as this client (#458).
+    async fn stop_background_tasks(&self) {
+        for slot in [&self.dispatch_handle, &self.writer_handle] {
+            if let Some(task) = slot.lock().await.take() {
+                task.abort();
+            }
         }
     }
 
@@ -1057,7 +1091,10 @@ impl WebSocketClient {
     ///
     /// A `connect()` in progress is stopped first and returns
     /// [`MarketDataError::ConnectionAborted`]; this waits for it to close the
-    /// socket it opened, if any.
+    /// socket it opened, if any. A `disconnect()` or
+    /// `shutdown_with_timeout()` in progress stops waiting for the server and
+    /// returns as well; its future has to be polled for that, or dropped,
+    /// and may otherwise hold this call up.
     ///
     /// Like [`disconnect`](Self::disconnect), emits
     /// [`ConnectionEvent::Disconnected`] only if this connection has not
@@ -1073,30 +1110,19 @@ impl WebSocketClient {
         // A closed client stays closed: a `connect()` in progress gives up
         // its connection instead of installing it (#121).
         self.request_shutdown().await;
+        // Before the locks below, which a graceful close may hold.
+        self.cut.send_replace(true);
 
-        // Abort dispatch task without waiting (read-site liveness timeout
-        // tears down with it; no separate health-check task to abort).
-        {
-            let mut handle = self.dispatch_handle.lock().await;
-            if let Some(h) = handle.take() {
-                h.abort();
-            }
-        }
         // The writer is aborted without waiting; a write it fails meanwhile
         // belongs to the connection being closed, not reported (#105).
         retire_writer(&self.writer_generation);
-
-        // Abort writer task and clear sender
         {
             let mut tx_guard = self.write_tx.lock().await;
             *tx_guard = None;
         }
-        {
-            let mut handle = self.writer_handle.lock().await;
-            if let Some(h) = handle.take() {
-                h.abort();
-            }
-        }
+        // Not waited for: they may be on a runtime that is not running. A
+        // graceful close in progress does wait, through `dispatching`.
+        self.stop_background_tasks().await;
 
         // Drop sink without close frame
         {
@@ -1330,6 +1356,12 @@ impl WebSocketClient {
             return Err(MarketDataError::ClientClosed);
         }
 
+        // The connection is the close's to end: it may be waiting for the
+        // server's answer.
+        if self.stopping() {
+            return Err(MarketDataError::ConnectionAborted);
+        }
+
         // Stop the old dispatch task before `connect()` re-arms the latch,
         // so its socket's close cannot claim the new connection's
         // `Disconnected` (#41).
@@ -1455,7 +1487,7 @@ impl WebSocketClient {
         // Taken first, so nothing awaits once the task is spawned: a caller
         // dropped here cannot lose its handle.
         let mut dispatch_handle = self.dispatch_handle.lock().await;
-        *dispatch_handle = Some(tokio::spawn(async move {
+        let task = async move {
             // Dispatch → reconnect → dispatch loop (avoids recursive async which breaks Send)
             let mut current_ws_read = ws_read;
             let mut current_write_failed = write_failed;
@@ -1533,7 +1565,8 @@ impl WebSocketClient {
             }
             // The state is final for this task; waiters read it (#230).
             waiters.reconnect_finished();
-        }));
+        };
+        *dispatch_handle = Some(tokio::spawn(holding(task, self.dispatching.subscribe())));
     }
 
     /// Internal: Install `sink` and spawn the writer task that drains the
@@ -1603,13 +1636,26 @@ impl Drop for WebSocketClient {
     }
 }
 
-/// Aborts a task when dropped; nothing happens to one that has ended.
-struct AbortOnDrop(tokio::task::AbortHandle);
+/// Stops the client's background tasks when dropped, so that a close given
+/// up by its caller while it waits for the server does not leave the socket
+/// open (#441).
+struct StopTasksOnDrop<'a>(&'a WebSocketClient);
 
-impl Drop for AbortOnDrop {
+impl Drop for StopTasksOnDrop<'_> {
     fn drop(&mut self) {
-        self.0.abort();
+        for slot in [&self.0.dispatch_handle, &self.0.writer_handle] {
+            // Locked otherwise only for an instant: by another close, which
+            // stops the task itself, or to see whether it runs.
+            if let Some(task) = slot.try_lock().ok().and_then(|mut slot| slot.take()) {
+                task.abort();
+            }
+        }
     }
+}
+
+/// Run `task`, dropping `_held` only once `task` is gone, aborted or not.
+async fn holding(task: impl std::future::Future<Output = ()>, _held: watch::Receiver<()>) {
+    task.await;
 }
 
 // `run_writer_task` is now in `aio::writer` (PR2 split).

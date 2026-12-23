@@ -251,7 +251,8 @@ the sync and the async client:
 | The connection closed and no reconnect follows | Yes, after `Disconnected` with `will_reconnect: false` |
 | Automatic reconnect gave up | Yes, after `ReconnectFailed` |
 | The client was dropped | Yes, with no event for it |
-| `connect()` or `reconnect()` failed, or credentials were rejected there | No, you can try again |
+| `connect()` or `reconnect()` failed to open a connection of its own, or its credentials were rejected | No, you can try again |
+| `aio` `connect()` failed after waiting for an automatic reconnect that gave up | Yes, the client is closed |
 | `reconnect()` or an automatic reconnect is in progress | No |
 
 A client whose stream has ended this way cannot connect again: `connect()`
@@ -549,6 +550,16 @@ client.shutdown_with_timeout(Duration::from_millis(100))?;  // tight budget
 ```
 
 `Duration::ZERO` is valid — same fire-and-forget shape as 0.3.
+
+On the async client the timeout covers the whole call, also when the server
+has stopped reading; only sending the Close frame may take up to 50 ms of a
+shorter timeout. When it elapses the socket is closed, and frames not yet
+written are lost. A `subscribe()`, `unsubscribe()` or `send()` still waiting
+for room in the outbound queue returns `ConnectionError` (2001). Of several
+closes made at once, the timeout that elapses first closes the connection for
+all of them, and `force_close()` does so at once. Drop the future of a close
+you gave up on, for example one that lost a `select!`: polled and then set
+aside, it may hold up every later close, `force_close()` included.
 
 ### Tracing
 
