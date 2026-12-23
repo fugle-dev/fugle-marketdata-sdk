@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- C#, Go, C++, Java and Rust: the `symbol` of a `snapshot` or `data` message
+  is no longer always empty. It is now read from `data.symbol`, where the
+  server puts it; a top-level `symbol` still wins. In Rust, serializing such a
+  `WebSocketMessage` therefore writes the symbol where it wrote
+  `"symbol":null`
+  ([#437](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/437)).
 - C#, Go, Java and C++: `disconnect()` / `disconnect_sync()` during a
   `connect()` that is still connecting or authenticating now aborts it, and
   that `connect()` returns `ClientClosed` (2010) without waiting for the
