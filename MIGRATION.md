@@ -1852,6 +1852,91 @@ await _ws.SubscribeAsync("trades", "2330");
 
 ---
 
+### Java from 3.0.0-rc.21 or earlier: historical(), snapshot(), technical() and corporateActions()
+
+These groups of `FugleRestClient` now work like `intraday()` and `ownership()`
+([#506](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/506)). Only
+Java changes. Java is not published yet, so this concerns you only if you build
+it from source.
+
+| | Before | Now |
+|---|---|---|
+| Blocking | `candlesSync(symbol, params)` | `getCandles(symbol, params)` |
+| Async | `getCandles(symbol, params)` | `getCandlesAsync(symbol, params)` |
+| Without params | `candlesSync(symbol, null)` | `getCandles(symbol)`, or `null` as before |
+| Exception | `MarketDataException` (checked) | `FugleException` (unchecked) and its subclasses |
+
+| Group | Before: blocking / async | Now: blocking / async |
+|---|---|---|
+| `stock().historical()` | `candlesSync` / `getCandles` | `getCandles` / `getCandlesAsync` |
+| | `statsSync` / `getStats` | `getStats` / `getStatsAsync` |
+| `stock().snapshot()` | `quotesSync` / `getQuotes` | `getQuotes` / `getQuotesAsync` |
+| | `moversSync` / `getMovers` | `getMovers` / `getMoversAsync` |
+| | `activesSync` / `getActives` | `getActives` / `getActivesAsync` |
+| `stock().technical()` | `smaSync` / `getSma` | `getSma` / `getSmaAsync` |
+| | `rsiSync` / `getRsi` | `getRsi` / `getRsiAsync` |
+| | `kdjSync` / `getKdj` | `getKdj` / `getKdjAsync` |
+| | `macdSync` / `getMacd` | `getMacd` / `getMacdAsync` |
+| | `bbSync` / `getBb` | `getBb` / `getBbAsync` |
+| `stock().corporateActions()` | `capitalChangesSync` / `getCapitalChanges` | `getCapitalChanges` / `getCapitalChangesAsync` |
+| | `dividendsSync` / `getDividends` | `getDividends` / `getDividendsAsync` |
+| | `listingApplicantsSync` / `getListingApplicants` | `getListingApplicants` / `getListingApplicantsAsync` |
+| `futopt().historical()` | `candlesSync` / `getCandles` | `getCandles` / `getCandlesAsync` |
+| | `dailySync` / `getDaily` | `getDaily` / `getDailyAsync` |
+
+```java
+// Before
+try {
+    String candles = client.stock().historical().candlesSync("2330", null);
+} catch (MarketDataException e) {
+    System.err.println(e.getMessage());
+}
+client.stock().snapshot().getQuotes("TSE", null)
+    .thenAccept(System.out::println);
+```
+
+```java
+// After
+try {
+    String candles = client.stock().historical().getCandles("2330");
+} catch (FugleException e) {
+    System.err.println(e.getCode() + " " + e.getMessage());
+}
+client.stock().snapshot().getQuotesAsync("TSE")
+    .thenAccept(System.out::println);
+```
+
+Rename the async calls first, `getXxx` to `getXxxAsync`, and then the blocking
+ones, `xxxSync` to `getXxx`; in the other order the two get mixed up.
+
+**The compiler does not catch these.** Search for them:
+
+- **A `getXxx()` whose result is not used as a `CompletableFuture`**: ignored,
+  kept in a `var` or `Object`, or only printed. It still compiles, but now
+  blocks the calling thread until the response arrives, which matters in a
+  WebSocket callback or on a UI thread. A failure you never saw, because
+  nothing read the future, is now thrown there.
+- **Your own method that declares `throws MarketDataException`** and calls one of
+  these. It still compiles, and so does a `catch (MarketDataException e)` around
+  it, but that no longer catches anything: a `FugleException` goes past it.
+  Remove the `throws`, and the compiler points out the `catch` clauses to change.
+- **`instanceof MarketDataException`** in a `catch (Exception e)`, or on the cause
+  in `exceptionally()` / `handle()`. It is now always false; test for
+  `FugleException`, or `AuthException`, `RateLimitException` and `ApiException`.
+- **A `null` period** passed to a `technical()` method. It used to be sent as 0;
+  now it is error 1005, and no request is sent.
+
+Classes compiled against the old version fail with `NoSuchMethodError` until
+you compile them again. The variable types change too, such as
+`StockHistoricalClient` to `FugleRestClient.StockHistoricalClientWrapper`.
+
+A `RestClient` from a `MarketdataUniffi.newRestClientWith…` factory, which
+[custom TLS](bindings/java/README.md#advanced-custom-tls--self-signed-servers)
+needs, does **not** change: there `getXxx()` stays async, `xxxSync()` blocking
+and the exception `MarketDataException`, in every group.
+
+---
+
 ## Common Issues
 
 ### "ConfigError: Configuration error: Provide exactly one non-empty credential: API key, bearer token, or SDK token"
