@@ -860,7 +860,7 @@ public class FubonNeoCompatTests
         using var server = new LoopbackServer("{}");
         using var client = server.NewClient();
 
-        var ex = await Assert.ThrowsExceptionAsync<uniffi.marketdata_uniffi.MarketDataException.ApiException>(
+        var ex = await Assert.ThrowsExceptionAsync<MarketDataException.ApiException>(
             () => client.Stock.CorporateActions.CapitalChanges(new CorporateActions.CorporateActionsRequest { Exchange = "TWSE" }));
 
         Assert.AreEqual(1005, ex.GetInfo().Code);

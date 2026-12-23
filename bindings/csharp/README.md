@@ -19,13 +19,15 @@ The package ships native libraries for `linux-x64`, `linux-arm64`, `osx-arm64`,
 `osx-x64` and `win-x64`.
 
 Start your code with `using FugleMarketData;`: that namespace holds the
-high-level `RestClient` and `WebSocketClient` this README documents. The raw
-UniFFI bindings live in `uniffi.marketdata_uniffi`, which has low-level classes
-with the same names (`RestClient`, `WebSocketClient`, `SubscribeOptions`). You
-still need that namespace for types such as `StreamMessage`, `ErrorInfo` and
-`MarketDataException`; when a file imports both, write the high-level classes
-with their full name, e.g. `new FugleMarketData.WebSocketClient(...)`, or the
-compiler reports an ambiguous reference (CS0104).
+clients, their options, `IWebSocketListener` and the types you get back, such
+as `StreamMessage`, `ErrorInfo` and `MarketDataException`. The REST request
+classes are under `FugleMarketData.QueryModels`, the
+[event-style client](#event-style-client-fubonneo-shape) under
+`FugleMarketData.WebsocketClient` and `FugleMarketData.WebsocketModels`.
+
+Release candidates up to 3.0.0-rc.20 also had a public
+`uniffi.marketdata_uniffi` namespace; see
+[Names that changed](#names-that-changed-since-300-rc20).
 
 ### From Source
 
@@ -115,9 +117,28 @@ Console.WriteLine($"Futures Price: {futoptQuote.GetProperty("closePrice").GetDou
 
 ```csharp
 using FugleMarketData;
-using uniffi.marketdata_uniffi;
 
-// Create listener
+// Create WebSocket client
+var listener = new MyListener();
+using var ws = new WebSocketClient("your-api-key", listener);
+
+// Connect and subscribe
+await ws.ConnectAsync();
+await ws.SubscribeAsync("trades", "2330");
+await ws.SubscribeAsync("books", "2330");
+
+// Multiple symbols in one subscription; endpoint-specific options
+// (Stock: IntradayOddLot, FutOpt: AfterHours)
+await ws.SubscribeAsync("trades", new[] { "2330", "2317" });
+await ws.SubscribeAsync("trades", new[] { "2330" }, new SubscribeOptions { IntradayOddLot = true });
+
+// Keep running for 10 seconds
+await Task.Delay(TimeSpan.FromSeconds(10));
+
+// Disconnect
+await ws.DisconnectAsync();
+
+// Your listener. In a Program.cs like this one, classes come last.
 class MyListener : IWebSocketListener
 {
     public void OnConnected()
@@ -160,26 +181,6 @@ class MyListener : IWebSocketListener
 
     public void OnMessagesDropped(ulong count) { }
 }
-
-// Create WebSocket client
-var listener = new MyListener();
-using var ws = new FugleMarketData.WebSocketClient("your-api-key", listener);
-
-// Connect and subscribe
-await ws.ConnectAsync();
-await ws.SubscribeAsync("trades", "2330");
-await ws.SubscribeAsync("books", "2330");
-
-// Multiple symbols in one subscription; endpoint-specific options
-// (Stock: IntradayOddLot, FutOpt: AfterHours)
-await ws.SubscribeAsync("trades", new[] { "2330", "2317" });
-await ws.SubscribeAsync("trades", new[] { "2330" }, new FugleMarketData.SubscribeOptions { IntradayOddLot = true });
-
-// Keep running for 10 seconds
-await Task.Delay(TimeSpan.FromSeconds(10));
-
-// Disconnect
-await ws.DisconnectAsync();
 ```
 
 ### WebSocket Streaming, event style (FubonNeo shape)
@@ -192,7 +193,7 @@ moves over with its `using` lines and event handlers intact:
 using FugleMarketData.WebsocketClient;
 using FugleMarketData.WebsocketModels;
 
-using var factory = FugleWebsocketClientFactory.Create(sdkToken);   // or CreateWithApiKey(apiKey)
+using var factory = FugleWebsocketClientFactory.Create("your-sdk-token");  // or CreateWithApiKey(apiKey)
 var stock = factory.Stock;                                          // factory.FutureOption for FutOpt
 
 stock.OnConnected = msg => Console.WriteLine(msg);                  // "Connected"
@@ -235,19 +236,17 @@ Three authentication methods are supported:
 using FugleMarketData;
 
 // 1. API Key (most common)
-using var client = new RestClient("your-api-key");
+using var withApiKey = new RestClient("your-api-key");
 
 // 2. Bearer Token
-using var client = RestClient.WithBearerToken("your-bearer-token");
+using var withBearerToken = RestClient.WithBearerToken("your-bearer-token");
 
 // 3. SDK Token
-using var client = RestClient.WithSdkToken("your-sdk-token");
+using var withSdkToken = RestClient.WithSdkToken("your-sdk-token");
 ```
 
 The WebSocket client takes the same three credentials through
-`WebSocketClientOptions` (`ApiKey`, `BearerToken` or `SdkToken`). Do not log
-the raw `uniffi.marketdata_uniffi.CredentialsRecord` the credentials are passed
-in: a C# record's `ToString()` prints every field, secrets included.
+`WebSocketClientOptions` (`ApiKey`, `BearerToken` or `SdkToken`).
 
 ### Changing credentials
 
@@ -258,17 +257,23 @@ several or a blank value throws `MarketDataException` code 1004 and keeps the
 current credential.
 
 ```csharp
-// WebSocket: from the next connection attempt on — the next ConnectAsync() or
-// automatic reconnect. The live connection is not authenticated again, so call
-// it before the token expires.
-ws.SetCredentials(sdkToken: newToken);
+using FugleMarketData;
+using FugleMarketData.WebsocketClient;
 
-// Event style: both clients, built or not, replacing what was set on either
-// alone; factory.Stock.SetCredentials(...) changes the Stock client's alone.
-factory.SetCredentials(sdkToken: newToken);
+static void Renew(string newToken, WebSocketClient ws, FugleWebsocketClientFactory factory, RestClient client)
+{
+    // WebSocket: from the next connection attempt on — the next ConnectAsync() or
+    // automatic reconnect. The live connection is not authenticated again, so call
+    // it before the token expires.
+    ws.SetCredentials(sdkToken: newToken);
 
-// REST: from the next request on, clients taken before (client.Stock, ...) included.
-client.SetCredentials(sdkToken: newToken);
+    // Event style: both clients, built or not, replacing what was set on either
+    // alone; factory.Stock.SetCredentials(...) changes the Stock client's alone.
+    factory.SetCredentials(sdkToken: newToken);
+
+    // REST: from the next request on, clients taken before (client.Stock, ...) included.
+    client.SetCredentials(sdkToken: newToken);
+}
 ```
 
 Rejected credentials still end automatic reconnection; set the new
@@ -281,19 +286,27 @@ method names, request classes and enums are reproduced here under the same
 namespaces (`FugleMarketData.QueryModels.Stock.Intraday`, `…FuOpt.Historical`,
 …), so `using` lines and call sites carry over. What changes:
 
-```csharp
-// FubonNeo
+FubonNeo:
+
+```text
 var http = FugleHttpClientFactory.Create(sdkToken).Stock;
 HttpResponseMessage res = await http.Intraday.Trades("2330", new TradeRequest(TickerType.OddLot, limit: 5));
 if (res.IsSuccessStatusCode) { var json = await res.Content.ReadAsStringAsync(); }
+```
 
-// This SDK
-using var client = RestClient.WithSdkToken(sdkToken);           // same X-SDK-TOKEN header
+This SDK:
+
+```csharp
+using FugleMarketData;
+using FugleMarketData.QueryModels;
+using FugleMarketData.QueryModels.Stock.Intraday;
+
+using var client = RestClient.WithSdkToken("your-sdk-token");   // same X-SDK-TOKEN header
 try
 {
     string json = await client.Stock.Intraday.Trades("2330", new TradeRequest(TickerType.OddLot, limit: 5));
 }
-catch (MarketDataException ex)                                   // uniffi.marketdata_uniffi
+catch (MarketDataException ex)
 {
     var info = ex.GetInfo();                                     // info.Status, info.Body, info.Code
 }
@@ -304,7 +317,8 @@ catch (MarketDataException ex)                                   // uniffi.marke
   `GetInfo().Status` and `.Body` carry what the response had.
 - **Token**: `RestClient.WithSdkToken(token)` (or `new RestClient(apiKey)`)
   instead of `FugleHttpClientFactory.Create(token)`. There is no
-  `HttpMessageHandler` argument; TLS options are on the uniffi factories.
+  `HttpMessageHandler` argument; for a private CA see
+  [Custom TLS](#custom-tls--self-signed-servers).
 - **Client tree**: `FugleStockHttpClient` → `client.Stock`,
   `FugleFutOptHttpClient` → `client.FutOpt` (alias `client.FutureOption`);
   `Stock.History` is an alias of `Stock.Historical`. Every method also has a
@@ -325,35 +339,38 @@ Where the query sent differs from FubonNeo's:
 | A default `SmaRequest` etc. sends `period=0` | Same — the server answers 400 | Unchanged: the SDK validates keys, not values |
 | Negative `Offset` / `Limit` / period were sent and answered 400 | `ArgumentOutOfRangeException` before the request | The SDK's count type is unsigned |
 
-## Advanced: Custom TLS / self-signed servers
+## Custom TLS / self-signed servers
 
-For connecting to servers with a private CA (enterprise deployments) or
-self-signed certs (dev / staging), the underlying UniFFI bindings expose
-TLS-aware factory functions. `RestClient` will gain direct support in a
-future release; for now use the raw `uniffi.marketdata_uniffi` namespace:
+For a server with a private CA (enterprise deployments) or a self-signed
+certificate (dev / staging), `RestClientOptions` and `WebSocketClientOptions`
+have the same two options:
 
 ```csharp
-using uniffi.marketdata_uniffi;
+using FugleMarketData;
 
-using System.IO;
-
-// Pin a custom CA (production-safe when your server cert is properly
-// issued by this CA and has matching SANs).
-byte[] caPem = File.ReadAllBytes("/path/to/ca.crt");
-var tls = new TlsConfigRecord(caPem, false);
-var client = MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(
-    "your-api-key", baseUrl: null, tls: tls);
+// Trust a private CA as well as the operating system's CAs. The server's
+// certificate must be issued by it and name the host you connect to.
+using var client = new RestClient(new RestClientOptions
+{
+    ApiKey = "your-api-key",
+    BaseUrl = "https://marketdata.example.com",
+    TlsRootCertPem = File.ReadAllBytes("/path/to/ca.crt"),
+});
 
 // Disable ALL TLS verification — dev / testing only. Exposes MITM risk.
-var insecure = new TlsConfigRecord(null, true);
-var devClient = MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(
-    "your-api-key", baseUrl: "https://192.0.2.1/marketdata", tls: insecure);
+using var devClient = new RestClient(new RestClientOptions
+{
+    ApiKey = "your-api-key",
+    BaseUrl = "https://192.0.2.1",
+    TlsAcceptInvalidCerts = true,
+});
 ```
 
-For WebSocket use `WebSocketClient.NewWithFullConfig(apiKey, listener, endpoint,
-baseUrl, reconnectConfig, healthCheckConfig, tls, version)` from the same
-namespace: every argument after `endpoint` may be `null`, and `listener`
-implements that namespace's `WebSocketListener`.
+A malformed certificate in `TlsRootCertPem` is a `MarketDataException` with code
+1004: `RestClient` throws it from its constructor, `WebSocketClient` from
+`ConnectAsync()`. Only PEM is read: bytes without a `BEGIN CERTIFICATE` line,
+such as a DER file, add nothing. The event-style client takes both options through
+`FugleWebsocketClientFactory.Create(WebSocketClientOptions)`.
 
 ## Proxy
 
@@ -363,22 +380,35 @@ once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules a
 
 ## API Reference
 
-### Property names on generated types
+### Names that changed since 3.0.0-rc.20
 
-The properties of the generated records are PascalCase. Release candidates up
-to 3.0.0-rc.20 named them in camelCase.
+Everything you need is in `FugleMarketData` now. Remove
+`using uniffi.marketdata_uniffi;` and any `using X = uniffi.marketdata_uniffi.X;`,
+and drop the prefix where you wrote a full name.
 
-| Record | Before → now |
+| Before (`uniffi.marketdata_uniffi`) | Now (`FugleMarketData`) |
+|---|---|
+| `MarketDataException` and its nested classes, `ErrorInfo`, `ErrorSourceKind`, `StreamMessage`, `DisconnectInfo`, `DisconnectIntent` | Same names |
+| `RestClient`, `StockClient`, … and `MarketdataUniffiMethods.NewRestClientWith…` | `RestClient` |
+| `WebSocketClient`, `WebSocketListener`, `WebSocketEndpoint`, `SubscribeOptions` | `WebSocketClient`, `IWebSocketListener`, `WebSocketEndpoint`, `SubscribeOptions` |
+| `TlsConfigRecord` | `TlsRootCertPem` and `TlsAcceptInvalidCerts` on `RestClientOptions` / `WebSocketClientOptions` |
+| The other `…Record` types | The properties of `WebSocketClientOptions` |
+| The `…Params` types | The request classes in `FugleMarketData.QueryModels` |
+| `UniffiException` and its other subclasses, such as `PanicException` | Not public: see [Error Handling](#error-handling) |
+
+`MarketDataException` derives from `System.Exception` directly.
+
+The properties of the result types are PascalCase; they were camelCase:
+
+| Type | Before → now |
 |---|---|
 | `StreamMessage` | `raw` → `Raw`, `event` → `Event`, `channel` → `Channel`, `symbol` → `Symbol`, `id` → `Id`, `dataJson` → `DataJson`, `errorCode` → `ErrorCode`, `errorMessage` → `ErrorMessage` |
 | `ErrorInfo` | `code` → `Code`, `sourceKind` → `SourceKind`, `message` → `Message`, `status` → `Status`, `body` → `Body`, `requestId` → `RequestId`, `headers` → `Headers` |
 | `DisconnectInfo` | `code` → `Code`, `reason` → `Reason`, `intent` → `Intent`, `willReconnect` → `WillReconnect` |
 
-Every other generated record follows the same rule, such as
-`CredentialsRecord.ApiKey`. Named arguments to their constructors change too.
-
-The `msg` and `info` fields of the `MarketDataException` variants keep their
-names; read the error with `ex.GetInfo()` instead.
+Named arguments to their constructors change too. The `msg` and `info` fields
+of the `MarketDataException` variants keep their names; read the error with
+`ex.GetInfo()` instead.
 
 ### RestClient
 
@@ -426,10 +456,13 @@ Bold properties and types are additions over FubonNeo. A negative `Offset`,
 `Limit` or period throws `ArgumentOutOfRangeException` before any request.
 
 ```csharp
+using FugleMarketData;
 using FugleMarketData.QueryModels;
 using FugleMarketData.QueryModels.Stock.History;
 using FugleMarketData.QueryModels.Stock.Intraday;
 using FugleMarketData.QueryModels.Stock.Snapshot;
+
+using var client = new RestClient("your-api-key");
 
 // Odd-lot trades, newest 5
 var trades = await client.Stock.Intraday.Trades("2330", new TradeRequest(TickerType.OddLot, limit: 5));
@@ -453,7 +486,7 @@ string json = client.Stock.Intraday.GetQuote("2330");
 
 One client streams one product; `endpoint` picks it (default: `Stock`).
 
-```csharp
+```text
 new WebSocketClient(string apiKey, IWebSocketListener listener)                              // stock
 new WebSocketClient(string apiKey, IWebSocketListener listener, WebSocketEndpoint endpoint)  // Stock or FutOpt
 new WebSocketClient(WebSocketClientOptions options, IWebSocketListener listener)             // every option
@@ -461,7 +494,7 @@ new WebSocketClient(WebSocketClientOptions options, IWebSocketListener listener)
 
 #### Methods
 
-```csharp
+```text
 Task ConnectAsync()                           // Connect to server
 Task DisconnectAsync()                        // Disconnect from server
 bool IsConnected                              // Check connection status
@@ -490,7 +523,7 @@ Task<double> MeasureLatencyAsync(ulong? timeoutMs = null)  // Ping and await the
 
 #### IWebSocketListener Interface
 
-```csharp
+```text
 public interface IWebSocketListener
 {
     void OnConnected();                           // transport up, before auth
@@ -523,7 +556,7 @@ and `Action<string>` events. The listener interface and `WebSocketClient`
 are unchanged; each event client owns one `WebSocketClient` (`Inner`) and an
 internal listener that maps its callbacks onto the events.
 
-```csharp
+```text
 // FugleMarketData.WebsocketClient
 FugleWebsocketClientFactory.Create(string sdkToken, WebsocketVersionOptions? versions = null, string? baseUrl = null)
 FugleWebsocketClientFactory.CreateWithApiKey(string apiKey, WebsocketVersionOptions? versions = null, string? baseUrl = null)
@@ -610,11 +643,15 @@ reconnect attempt) are final; every other close reconnects, whatever its code
 Configure it with `WebSocketClientOptions.Reconnect`:
 
 ```csharp
+using FugleMarketData;
+
+var options = new WebSocketClientOptions { ApiKey = "your-api-key" };
+
 // Stop after 10 attempts; OnReconnectFailed fires once the last one fails
-Reconnect = new ReconnectOptions { MaxAttempts = 10 },
+options.Reconnect = new ReconnectOptions { MaxAttempts = 10 };
 
 // Turn auto-reconnect off
-Reconnect = new ReconnectOptions { Enabled = false },
+options.Reconnect = new ReconnectOptions { Enabled = false };
 ```
 
 `MaxAttempts` 0 means unlimited (the default); `InitialDelayMs` (default 1000,
@@ -627,15 +664,19 @@ long it is declared dead and auto-reconnect takes over. Configure it with
 `WebSocketClientOptions.HealthCheck`:
 
 ```csharp
+using FugleMarketData;
+
+var options = new WebSocketClientOptions { ApiKey = "your-api-key" };
+
 // Default: HeartbeatTimeoutMs 35000
-HealthCheck = new HealthCheckOptions { HeartbeatTimeoutMs = 60000 },
+options.HealthCheck = new HealthCheckOptions { HeartbeatTimeoutMs = 60000 };
 
 // Probe mode: confirm a silent connection with a ping before declaring it
 // dead, instead of guessing off a timeout
-HealthCheck = new HealthCheckOptions { ProbeEnabled = true, IdleProbeAfterMs = 10000 },
+options.HealthCheck = new HealthCheckOptions { ProbeEnabled = true, IdleProbeAfterMs = 10000 };
 
 // Turn it off
-HealthCheck = new HealthCheckOptions { Enabled = false },
+options.HealthCheck = new HealthCheckOptions { Enabled = false };
 ```
 
 `HeartbeatTimeoutMs` (default 35000, min 5000) does not apply when
@@ -661,6 +702,8 @@ newest ones once `OnMessage` falls behind, reporting the drop count via
 `OnMessagesDropped`. Configure this through `WebSocketClientOptions`:
 
 ```csharp
+using FugleMarketData;
+
 var options = new WebSocketClientOptions
 {
     ApiKey = "your-api-key",
@@ -668,11 +711,10 @@ var options = new WebSocketClientOptions
     MessageBuffer = 8192,                          // null = default (4096); must be > 0
     MessageMaxAgeMs = null,                        // null = no limit; must be > 0 when set
 };
-using var ws = new WebSocketClient(options, listener);
-
-// Running total of dropped messages for the current connection
-Console.WriteLine(ws.MessagesDroppedTotal);
 ```
+
+`WebSocketClient.MessagesDroppedTotal` is the running total of dropped messages
+for the current connection.
 
 `MessageOverflow.Unbounded` never drops messages; the queue keeps growing
 while `OnMessage` lags, so only use it when the listener is guaranteed to
@@ -691,6 +733,7 @@ By default the server picks the latest streaming version for both endpoints.
 Pin a specific version with `WebSocketClientOptions.Versions`:
 
 ```csharp
+using FugleMarketData;
 using FugleMarketData.WebsocketClient;
 
 var options = new WebSocketClientOptions
@@ -702,7 +745,6 @@ var options = new WebSocketClientOptions
         FutOpt = "v1.0",  // "v1.0" or "v1.1" (default: latest, v1.1)
     },
 };
-using var ws = new WebSocketClient(options, listener);
 ```
 
 FutOpt v1.1 adds trial-matching (試撮) frames on `trades` / `books` — check
@@ -717,12 +759,13 @@ timeout error (code 3001). Raise it on a slow route to the server; the
 server itself allows 60 seconds.
 
 ```csharp
+using FugleMarketData;
+
 var options = new WebSocketClientOptions
 {
     ApiKey = "your-api-key",
     AuthTimeoutMs = 15000,  // null = default (10000); must be > 0
 };
-using var ws = new WebSocketClient(options, listener);
 ```
 
 #### StreamMessage Properties
@@ -752,11 +795,10 @@ does a constructor given options it does not accept (code 1004).
 
 ```csharp
 using FugleMarketData;
-using uniffi.marketdata_uniffi;
 
 try
 {
-    using var client = new FugleMarketData.RestClient("invalid-key");
+    using var client = new RestClient("invalid-key");
     var quote = await client.Stock.Intraday.GetQuoteAsync("2330");
 }
 catch (MarketDataException ex)
@@ -777,6 +819,17 @@ catch (MarketDataException ex)
 | `Body` | `string?` | Raw HTTP response body (REST) |
 | `RequestId` | `string?` | `x-request-id` response header |
 | `Headers` | `Dictionary<string, string>` | HTTP response headers, lowercase names (REST) |
+
+Apart from .NET's own argument exceptions and `ObjectDisposedException`, two
+kinds of failure are not a `MarketDataException`:
+
+- A bug in the SDK. The exception's type is not public, so only
+  `catch (Exception)` catches it; its name is `PanicException` for a panic in
+  the native code, with the panic's message, or another one such as
+  `InternalException`. Please report it.
+- A native library that is missing or from another version. The first call into
+  the SDK throws `TypeInitializationException`, with the reason in
+  `InnerException` (`DllNotFoundException` when it is missing).
 
 `IWebSocketListener.OnError` receives the same `ErrorInfo`. See the
 [error reference](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/errors.md) for all languages.
@@ -861,7 +914,6 @@ class Program
 using System;
 using System.Threading.Tasks;
 using FugleMarketData;
-using uniffi.marketdata_uniffi;
 
 class MyListener : IWebSocketListener
 {
@@ -920,7 +972,7 @@ class Program
         }
 
         var listener = new MyListener();
-        using var ws = new FugleMarketData.WebSocketClient(apiKey, listener);
+        using var ws = new WebSocketClient(apiKey, listener);
 
         try
         {

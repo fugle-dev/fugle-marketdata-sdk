@@ -13,7 +13,6 @@ using System.Threading.Tasks;
 using FugleMarketData;
 using FugleMarketData.WebsocketClient;
 using FugleMarketData.WebsocketModels;
-using uniffi.marketdata_uniffi;
 
 /// <summary>
 /// WebSocket 事件監聽器
@@ -150,7 +149,7 @@ class Program
 
         var listener = new MyListener();
 
-        using var client = new FugleMarketData.WebSocketClient(apiKey, listener);
+        using var client = new WebSocketClient(apiKey, listener);
 
         try
         {

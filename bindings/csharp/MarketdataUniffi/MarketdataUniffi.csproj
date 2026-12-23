@@ -5,9 +5,9 @@
     <LangVersion>12.0</LangVersion>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- NuGet package ID is permanent once published. Namespaces are unchanged
-         (`FugleMarketData` wrapper, `MarketdataUniffi` raw bindings), so existing
-         `using` directives keep compiling. -->
+    <!-- NuGet package ID is permanent once published. The public
+         namespace is `FugleMarketData`; the generated bindings in
+         `uniffi.marketdata_uniffi` are internal (#443). -->
     <PackageId>Fugle.MarketData</PackageId>
     <Version>3.0.0-rc.20</Version>
     <Authors>Fugle Team</Authors>

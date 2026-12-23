@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Give the generated C# records PascalCase properties (#435) and make its
-awaits `ConfigureAwait(false)` (#438).
+"""Give the generated C# records PascalCase properties (#435), make its awaits
+`ConfigureAwait(false)` (#438), and hide everything but the types users need,
+which go to the `FugleMarketData` namespace (#443).
 
     python3 scripts/patch-csharp-bindings.py [DIR]   # DIR defaults to bindings/csharp/MarketdataUniffi
 
@@ -28,6 +29,16 @@ This script appends `.ConfigureAwait(false)` to every `await`. An `await` of a
 shape it does not know, or inside a string, is an error, and so is C# syntax
 that could hide one from it (see TOKEN).
 
+Why: namespaces
+---------------
+uniffi-bindgen-cs writes one namespace and one visibility for the whole file,
+so its helpers, such as `UniffiContractChecksumException`, are as public as
+`MarketDataException`, and its `RestClient` clashes with the wrapper's. This
+script moves PUBLIC_TYPES to `FugleMarketData` and makes every other top-level
+type internal. `MarketDataException` then cannot derive from `UniffiException`
+(CS0060), so it derives from `System.Exception`. A type added in Rust stays
+internal until it is listed here.
+
 When to delete
 --------------
 uniffi-bindgen-cs v0.11.0+v0.31.0 and later generate these names. That needs
@@ -35,7 +46,8 @@ uniffi 0.31+, and the workspace pins uniffi `=0.29.4` because
 uniffi-bindgen-cpp supports at most +v0.29.4. Delete the record part when
 the generator is upgraded. The await part stays until the generator writes
 `ConfigureAwait(false)` itself; the script then fails, since it refuses an
-`await` that already has it.
+`await` that already has it. The namespace part stays: the generator has no
+setting for it.
 
 Every replacement is counted. If the generator's output changes shape, or
 the file is already patched, the script prints what it expected and found and
@@ -77,6 +89,21 @@ TOKEN = re.compile(
 )
 # Every operand the generator awaits. One ending in `(` runs to its `)`.
 AWAIT_OPERANDS = ("_UniFFIAsync.UniffiRustCallAsync(", "PollFuture(", "tcs.Task")
+
+RAW_NAMESPACE = "uniffi.marketdata_uniffi"
+NAMESPACE = "FugleMarketData"
+# The generated types the wrapper's public API uses, and those they use.
+PUBLIC_TYPES = (
+    "DisconnectInfo",
+    "DisconnectIntent",
+    "ErrorInfo",
+    "ErrorSourceKind",
+    "MarketDataException",
+    "StreamMessage",
+)
+EXCEPTION = "MarketDataException"
+RAW_BASE = "UniffiException"
+TYPE_END = re.compile(r"^(?:\) \{ )?\}\n", re.M)
 
 # Names a record member cannot take.
 RESERVED = {"Clone", "Deconstruct", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString"}
@@ -241,6 +268,62 @@ def patch_awaits(text: str) -> tuple[str, int, list[str]]:
     return text, len(ends), []
 
 
+def patch_namespaces(text: str) -> tuple[str, int, list[str]]:
+    """Returns (patched text, number of types made internal, errors)."""
+    errors: list[str] = []
+
+    def expect(what: str, pattern: str) -> list[re.Match[str]]:
+        found = list(re.finditer(pattern, text, re.M))
+        if len(found) != 1:
+            errors.append(f"expected 1 `{what}`, found {len(found)}")
+        return found
+
+    expect(f"namespace {RAW_NAMESPACE};", rf"^namespace {re.escape(RAW_NAMESPACE)};$")
+    expect(f"class {EXCEPTION} : {RAW_BASE}", rf"^public class {EXCEPTION} : {RAW_BASE}$")
+    if f"where E : {RAW_BASE}\n" not in text:
+        errors.append(f"expected at least 1 `where E : {RAW_BASE}`, found 0")
+
+    spans: list[tuple[int, int]] = []
+    for name in PUBLIC_TYPES:
+        found = expect(f"public type {name}", rf"^public (?:class|enum|record) {name}\b")
+        if len(found) != 1:
+            continue
+        # A top-level type ends at the first `}` that is not indented.
+        end = TYPE_END.search(text, found[0].start())
+        if not end:
+            errors.append(f"{name}: no closing brace")
+            continue
+        start = doc_start(text, found[0].start())
+        # Anything else at the margin is another type, or an attribute that
+        # would stay behind.
+        before = text[text.rfind("\n", 0, start - 1) + 1 : start].strip()
+        inside = re.findall(r"^[^\s{})/].*$", text[text.index("\n", found[0].end()) : end.end()], re.M)
+        if before or inside:
+            errors.append(f"{name}: cannot tell where it starts and ends, found `{(before or inside[0])}`")
+            continue
+        spans.append((start, end.end()))
+    if errors:
+        return text, 0, errors
+
+    spans.sort()
+    moved = "\n".join(text[start:end] for start, end in spans)
+    for start, end in reversed(spans):
+        text = text[:start] + text[end:].removeprefix("\n")
+    moved = moved.replace(f"class {EXCEPTION} : {RAW_BASE}\n", f"class {EXCEPTION} : System.Exception\n")
+    text = text.replace(f"where E : {RAW_BASE}\n", "where E : System.Exception\n")
+    text, hidden = re.subn(r"^public ", "internal ", text, flags=re.M)
+
+    # Usings of the file, not of a namespace: `RestClient` in the raw namespace
+    # stays the raw one.
+    before, after = text.split(f"namespace {RAW_NAMESPACE};\n")
+    text = (
+        f"{before.rstrip()}\nusing {NAMESPACE};\n\n"
+        f"namespace {NAMESPACE}\n{{\n{moved}}}\n\n"
+        f"namespace {RAW_NAMESPACE}\n{{\n{after.strip()}\n}}\n"
+    )
+    return text, hidden, []
+
+
 def write_atomically(path: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -262,14 +345,18 @@ def main(argv: list[str]) -> int:
         source = f.read()
     text, records, errors = patch_text(source)
     text, awaits, await_errors = patch_awaits(text)
-    errors += await_errors
+    text, hidden, namespace_errors = patch_namespaces(text)
+    errors += await_errors + namespace_errors
     if errors:
         print(f"patch-csharp-bindings: {path} left unchanged:", file=sys.stderr)
         for e in errors:
             print(f"  {e}", file=sys.stderr)
         return 1
     write_atomically(path, text)
-    print(f"patch-csharp-bindings: renamed the properties of {records} records, configured {awaits} awaits in {path}")
+    print(
+        f"patch-csharp-bindings: renamed the properties of {records} records, configured {awaits} awaits, "
+        f"moved {len(PUBLIC_TYPES)} types to {NAMESPACE} and hid {hidden} in {path}"
+    )
     return 0
 
 

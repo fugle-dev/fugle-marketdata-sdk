@@ -1,3 +1,5 @@
+using FugleMarketData;
+
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace MarketdataUniffi.Tests;
@@ -47,7 +49,7 @@ public class WebSocketUrlTests
         {
             BaseUrl = "wss://staging.example.com/marketdata/v1.0",
         });
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(() => client.Url);
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(() => client.Url);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
         Assert.AreEqual(1004, info.Code);
         // Names the version option, not the Rust builder call (#316).

@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -70,7 +71,7 @@ public class WebSocketDisconnectWaitTests
         {
             await client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException.ClientClosed error)
+        catch (MarketDataException.ClientClosed error)
         {
             Assert.AreEqual(2010, FugleMarketData.MarketDataExceptionExtensions.GetInfo(error).Code);
         }
@@ -91,8 +92,8 @@ public class WebSocketDisconnectWaitTests
         public void OnAuthenticated(string? dataJson) => Authenticated?.Invoke();
         public void OnUnauthenticated(string? dataJson) { }
         public void OnDisconnected(bool willReconnect) => Disconnected?.Invoke();
-        public void OnMessage(uniffi.marketdata_uniffi.StreamMessage message) { }
-        public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) { }
+        public void OnMessage(StreamMessage message) { }
+        public void OnError(ErrorInfo error) { }
         public void OnReconnecting(uint attempt) { }
         public void OnReconnectFailed(uint attempts) { }
         public void OnMessagesDropped(ulong count) { }

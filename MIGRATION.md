@@ -1575,6 +1575,50 @@ var client2 = new RestClient("your-api-key");
 1. Replace `new RestClient("key")` with `new RestClient(new RestClientOptions { ApiKey = "key" })`
 2. (Optional) Add `ReconnectOptions` and `HealthCheckOptions` properties
 
+### C# from 3.0.0-rc.20 or earlier
+
+`uniffi.marketdata_uniffi` is no longer public; the types you need from it are
+in `FugleMarketData`
+([#443](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/443)).
+
+```csharp
+// Before
+using FugleMarketData;
+using uniffi.marketdata_uniffi;
+using ErrorInfo = uniffi.marketdata_uniffi.ErrorInfo;
+
+using var ws = new FugleMarketData.WebSocketClient("your-api-key", listener);
+
+// After
+using FugleMarketData;
+
+using var ws = new WebSocketClient("your-api-key", listener);
+```
+
+1. Remove `using uniffi.marketdata_uniffi;` and the aliases into it, and drop
+   that prefix from full names. A full name or alias left behind does not
+   compile (CS0234 or CS0122).
+2. Replace the low-level clients, factories and records with the wrapper's
+   ([name list](bindings/csharp/README.md#names-that-changed-since-300-rc20)).
+   `TlsConfigRecord` becomes two options:
+
+   ```csharp
+   // Before
+   var client = MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(
+       "your-api-key", baseUrl: null, tls: new TlsConfigRecord(caPem, false));
+
+   // After
+   using var client = new RestClient(new RestClientOptions
+   {
+       ApiKey = "your-api-key",
+       TlsRootCertPem = caPem,        // or TlsAcceptInvalidCerts = true
+   });
+   ```
+3. Rewrite `catch (UniffiException)`: `MarketDataException` derives from
+   `System.Exception` directly, and `UniffiException` is not public. Catch
+   `MarketDataException` for the errors the SDK reports. A bug in the native
+   code (`PanicException`) is only caught by `catch (Exception)`.
+
 ---
 
 ## Common Issues

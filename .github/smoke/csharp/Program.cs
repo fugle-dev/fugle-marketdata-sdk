@@ -20,9 +20,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FugleMarketData;
-using ErrorInfo = uniffi.marketdata_uniffi.ErrorInfo;
-using MarketDataException = uniffi.marketdata_uniffi.MarketDataException;
-using StreamMessage = uniffi.marketdata_uniffi.StreamMessage;
 
 const string Symbol = "2330";
 const string Channel = "aggregates";

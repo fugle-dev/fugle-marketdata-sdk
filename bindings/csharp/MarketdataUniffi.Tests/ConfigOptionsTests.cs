@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -46,7 +47,7 @@ public class ConfigOptionsTests
 
     private static void AssertCredentialsRejected(Action create)
     {
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(create);
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(create);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
         Assert.AreEqual(1004, info.Code); // marketdata_core::error_code::CONFIG
         StringAssert.Contains(info.Message, "exactly one non-empty credential");
@@ -67,7 +68,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // If we get here, auth validation passed (UniFFI may still fail, but that's OK)
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject a single auth method");
         }
@@ -89,7 +90,7 @@ public class ConfigOptionsTests
             using var client = new FugleMarketData.RestClient(options);
             Assert.IsNotNull(client);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject a single auth method");
         }
@@ -111,7 +112,7 @@ public class ConfigOptionsTests
             using var client = new FugleMarketData.RestClient(options);
             Assert.IsNotNull(client);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject a single auth method");
         }
@@ -337,7 +338,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // Reconnect options stored for future use
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and reconnect config");
         }
@@ -369,7 +370,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // Health check options stored for future use
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and health check config");
         }
@@ -402,7 +403,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             // Probe options stored for future use
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and probe config");
         }
@@ -446,7 +447,7 @@ public class ConfigOptionsTests
 
     private static void AssertConfigErrorBelowFloor(Action create)
     {
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(create);
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(create);
         var info = FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex);
         Assert.AreEqual(1004, info.Code); // marketdata_core::error_code::CONFIG
         StringAssert.Contains(info.Message, "must be >=");
@@ -502,11 +503,11 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             Assert.AreEqual(0ul, client.MessagesDroppedTotal);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid message queue config");
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException)
+        catch (MarketDataException)
         {
             // Other UniFFI errors (e.g. no network) are acceptable
         }
@@ -625,7 +626,7 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             Assert.AreEqual(0ul, client.MessagesDroppedTotal);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and message queue config");
         }
@@ -653,11 +654,11 @@ public class ConfigOptionsTests
             Assert.IsNotNull(client);
             Assert.AreEqual(0ul, client.MessagesDroppedTotal);
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
+        catch (MarketDataException ex) when (FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code == 1004)
         {
             Assert.Fail("Should not reject valid auth and message queue config");
         }
-        catch (uniffi.marketdata_uniffi.MarketDataException)
+        catch (MarketDataException)
         {
             // Other UniFFI errors (e.g. no network) are acceptable
         }

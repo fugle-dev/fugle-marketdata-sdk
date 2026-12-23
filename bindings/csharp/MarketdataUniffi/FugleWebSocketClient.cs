@@ -8,8 +8,7 @@ namespace FugleMarketData
 {
     /// <summary>
     /// Per-subscription options for <c>WebSocketClient.SubscribeAsync</c>
-    /// and <c>WebSocketClient.UnsubscribeAsync</c>. Maps to
-    /// <see cref="uniffi.marketdata_uniffi.SubscribeOptions"/>.
+    /// and <c>WebSocketClient.UnsubscribeAsync</c>.
     /// </summary>
     public class SubscribeOptions
     {
@@ -80,13 +79,13 @@ namespace FugleMarketData
         /// Called when a market data message is received.
         /// </summary>
         /// <param name="message">Streaming message with event, channel, symbol, and data</param>
-        void OnMessage(uniffi.marketdata_uniffi.StreamMessage message);
+        void OnMessage(StreamMessage message);
 
         /// <summary>
         /// Called when an error occurs.
         /// </summary>
         /// <param name="error">The unified error info (code, source kind, message, HTTP details)</param>
-        void OnError(uniffi.marketdata_uniffi.ErrorInfo error);
+        void OnError(ErrorInfo error);
 
         /// <summary>
         /// Called when a reconnection attempt starts.
@@ -155,8 +154,8 @@ namespace FugleMarketData
         public void OnAuthenticated(string? dataJson) => Invoke(nameof(OnAuthenticated), () => _listener.OnAuthenticated(dataJson));
         public void OnUnauthenticated(string? dataJson) => Invoke(nameof(OnUnauthenticated), () => _listener.OnUnauthenticated(dataJson));
         public void OnDisconnected(bool willReconnect) => Invoke(nameof(OnDisconnected), () => _listener.OnDisconnected(willReconnect));
-        public void OnMessage(uniffi.marketdata_uniffi.StreamMessage message) => Invoke(nameof(OnMessage), () => _listener.OnMessage(message));
-        public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) => InvokeOnError(() => _listener.OnError(error));
+        public void OnMessage(StreamMessage message) => Invoke(nameof(OnMessage), () => _listener.OnMessage(message));
+        public void OnError(ErrorInfo error) => InvokeOnError(() => _listener.OnError(error));
         public void OnReconnecting(uint attempt) => Invoke(nameof(OnReconnecting), () => _listener.OnReconnecting(attempt));
         public void OnReconnectFailed(uint attempts) => Invoke(nameof(OnReconnectFailed), () => _listener.OnReconnectFailed(attempts));
         public void OnMessagesDropped(ulong count) => Invoke(nameof(OnMessagesDropped), () => _listener.OnMessagesDropped(count));
@@ -196,9 +195,9 @@ namespace FugleMarketData
             }
 
             var message = $"Listener {methodName} threw {ex.GetType().FullName}: {ex.Message} ({count} in the last 1s)";
-            var error = new uniffi.marketdata_uniffi.ErrorInfo(
+            var error = new ErrorInfo(
                 Code: CallbackFailedCode,
-                SourceKind: uniffi.marketdata_uniffi.ErrorSourceKind.Client,
+                SourceKind: ErrorSourceKind.Client,
                 Message: message,
                 Status: null,
                 Body: null,
@@ -222,8 +221,8 @@ namespace FugleMarketData
     ///     public void OnAuthenticated(string? dataJson) => Console.WriteLine("Authenticated");
     ///     public void OnUnauthenticated(string? dataJson) => Console.WriteLine($"Rejected: {dataJson}");
     ///     public void OnDisconnected(bool willReconnect) => Console.WriteLine($"Disconnected (will reconnect: {willReconnect})");
-    ///     public void OnMessage(uniffi.marketdata_uniffi.StreamMessage msg) => Console.WriteLine($"{msg.Channel}: {msg.Symbol}");
-    ///     public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) => Console.WriteLine($"Error: {error.Message}");
+    ///     public void OnMessage(StreamMessage msg) => Console.WriteLine($"{msg.Channel}: {msg.Symbol}");
+    ///     public void OnError(ErrorInfo error) => Console.WriteLine($"Error: {error.Message}");
     ///     public void OnReconnecting(uint attempt) => Console.WriteLine($"Reconnecting (attempt {attempt})");
     ///     public void OnReconnectFailed(uint attempts) => Console.WriteLine($"Gave up after {attempts} attempts");
     ///     public void OnMessagesDropped(ulong count) => Console.WriteLine($"Dropped {count} messages");
@@ -249,7 +248,7 @@ namespace FugleMarketData
         /// <param name="apiKey">Fugle API key</param>
         /// <param name="listener">Listener to receive WebSocket events</param>
         /// <exception cref="ArgumentNullException">If listener is null</exception>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
+        /// <exception cref="MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
         public WebSocketClient(string apiKey, IWebSocketListener listener)
         {
             if (listener == null)
@@ -269,7 +268,7 @@ namespace FugleMarketData
         /// <param name="listener">Listener to receive WebSocket events</param>
         /// <param name="endpoint">Endpoint type: Stock or FutOpt</param>
         /// <exception cref="ArgumentNullException">If listener is null</exception>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
+        /// <exception cref="MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
         public WebSocketClient(string apiKey, IWebSocketListener listener, WebSocketEndpoint endpoint)
         {
             if (listener == null)
@@ -383,7 +382,7 @@ namespace FugleMarketData
         /// message queue (<see cref="WebSocketClientOptions.MessageOverflow"/>, <see cref="WebSocketClientOptions.MessageBuffer"/>) settings</param>
         /// <param name="listener">Listener to receive WebSocket events</param>
         /// <exception cref="ArgumentNullException">If options or listener is null</exception>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided</exception>
+        /// <exception cref="MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided</exception>
         /// <exception cref="ArgumentOutOfRangeException">If <see cref="WebSocketClientOptions.MessageBuffer"/>, <see cref="WebSocketClientOptions.MessageMaxAgeMs"/> or <see cref="WebSocketClientOptions.AuthTimeoutMs"/> is set to a value that is not greater than 0</exception>
         public WebSocketClient(WebSocketClientOptions options, IWebSocketListener listener)
         {
@@ -444,7 +443,7 @@ namespace FugleMarketData
                 options.BaseUrl,
                 reconnectRecord,
                 healthCheckRecord,
-                tls: null,
+                tls: new uniffi.marketdata_uniffi.TlsConfigRecord(options.TlsRootCertPem, options.TlsAcceptInvalidCerts),
                 version: versionRecord,
                 messageQueue: messageQueueRecord,
                 connection: connectionRecord
@@ -471,7 +470,7 @@ namespace FugleMarketData
         /// <param name="apiKey">Fugle API key</param>
         /// <param name="bearerToken">OAuth bearer token</param>
         /// <param name="sdkToken">Fugle SDK token</param>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
+        /// <exception cref="MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
         public void SetCredentials(string? apiKey = null, string? bearerToken = null, string? sdkToken = null) =>
             _inner.SetCredentials(new uniffi.marketdata_uniffi.CredentialsRecord(
                 ApiKey: apiKey,
@@ -588,7 +587,7 @@ namespace FugleMarketData
         /// URL (host and path prefix), the version segment picked by the
         /// version option, then the product path. Readable before connecting.
         /// </summary>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if the base URL or version is invalid, as connecting would report</exception>
+        /// <exception cref="MarketDataException">Code 1004 if the base URL or version is invalid, as connecting would report</exception>
         public string Url => _inner.Url();
 
         /// <summary>
@@ -604,7 +603,7 @@ namespace FugleMarketData
 
         /// <summary>
         /// The last disconnect: who closed the connection
-        /// (<see cref="uniffi.marketdata_uniffi.DisconnectIntent"/>) and whether a
+        /// (<see cref="DisconnectIntent"/>) and whether a
         /// reconnect follows. Null before the first one.
         /// Set before <see cref="IWebSocketListener.OnDisconnected"/> is called, so a
         /// listener reads the disconnect it is handling. Never cleared: connecting,
@@ -615,7 +614,7 @@ namespace FugleMarketData
         /// <see cref="ObjectDisposedException"/>: to read a disconnect you made, call
         /// <see cref="DisconnectAsync"/> and read it before disposing.
         /// </summary>
-        public uniffi.marketdata_uniffi.DisconnectInfo? LastDisconnect => _inner.LastDisconnect();
+        public DisconnectInfo? LastDisconnect => _inner.LastDisconnect();
 
         /// <summary>
         /// Send a ping message to the server. Fire-and-forget: the task

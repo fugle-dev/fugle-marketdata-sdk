@@ -2,8 +2,7 @@
 namespace FugleMarketData.WebsocketClient
 {
     /// <summary>
-    /// Streaming protocol version to request per endpoint. Maps to
-    /// <see cref="uniffi.marketdata_uniffi.StreamingVersionRecord"/>; unset
+    /// Streaming protocol version to request per endpoint. Unset
     /// fields let the server pick the latest version.
     /// </summary>
     public class WebsocketVersionOptions

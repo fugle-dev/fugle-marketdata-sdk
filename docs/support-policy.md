@@ -28,9 +28,9 @@ covered.
 
 These may change in any release:
 
-- All other code UniFFI generates for C# and Go, including the low-level
-  constructors and TLS factories the [C#](../bindings/csharp/README.md) and
-  [Go](../bindings/go/README.md) READMEs describe.
+- All other code UniFFI generates for Go, including the low-level constructors
+  and TLS factories the [Go README](../bindings/go/README.md) describes. In C#
+  that code is internal, so you cannot use it.
 - The `fugle-marketdata-core` crate. Depend on `fugle-marketdata` instead.
 - Rust items marked `#[doc(hidden)]`, which are for internal use.
 - The text of error and log messages. Branch on `code` or `source_kind`.
@@ -67,7 +67,7 @@ Not covered: the `…Sync` methods of the Go REST clients, which do the same as
 the `Get…` methods (use those), and the other functions and helpers UniFFI
 adds to these types for its own use.
 
-**C#** (namespace `uniffi.marketdata_uniffi`):
+**C#** (namespace `FugleMarketData`):
 
 - WebSocket events and state: `StreamMessage`, `ErrorInfo`,
   `ErrorSourceKind`, `DisconnectInfo`, `DisconnectIntent`.

@@ -37,5 +37,21 @@ namespace FugleMarketData
         /// "/v1.0" is rejected.
         /// </remarks>
         public string? BaseUrl { get; set; }
+
+        /// <summary>
+        /// An extra root CA to trust, as the bytes of a PEM file (optional),
+        /// for a server whose certificate a private CA issued. The operating
+        /// system's trust store still applies. A malformed certificate is
+        /// error code 1004, thrown by the client's constructor.
+        /// </summary>
+        public byte[]? TlsRootCertPem { get; set; }
+
+        /// <summary>
+        /// Turn off ALL TLS verification: chain, host name and expiry
+        /// (default: false). For development and testing only: anyone on the
+        /// network path can then read and change the traffic, your credential
+        /// included. Prefer <see cref="TlsRootCertPem"/>, which this ignores.
+        /// </summary>
+        public bool TlsAcceptInvalidCerts { get; set; }
     }
 }

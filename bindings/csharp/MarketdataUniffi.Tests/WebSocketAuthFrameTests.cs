@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 
@@ -49,7 +50,7 @@ public class WebSocketAuthFrameTests
             MessageBuffer = 16,
         };
 
-        var ex = Assert.ThrowsException<uniffi.marketdata_uniffi.MarketDataException.ConfigException>(
+        var ex = Assert.ThrowsException<MarketDataException.ConfigException>(
             () => new FugleMarketData.WebSocketClient(options, new TestWebSocketListener()));
         Assert.AreEqual(1004, FugleMarketData.MarketDataExceptionExtensions.GetInfo(ex).Code);
     }

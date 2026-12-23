@@ -3,7 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Threading.Tasks;
-using uniffi.marketdata_uniffi;
+using FugleMarketData;
 
 namespace MarketdataUniffi.Tests;
 

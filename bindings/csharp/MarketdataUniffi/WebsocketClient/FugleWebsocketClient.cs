@@ -86,7 +86,7 @@ namespace FugleMarketData.WebsocketClient
         /// </summary>
         /// <exception cref="ArgumentNullException">If options is null</exception>
         /// <exception cref="ArgumentException">If options.Endpoint is not <paramref name="endpoint"/></exception>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if the credentials are invalid</exception>
+        /// <exception cref="MarketDataException">Code 1004 if the credentials are invalid</exception>
         protected FugleWebsocketClient(WebSocketClientOptions options, WebSocketEndpoint endpoint)
         {
             if (options == null)
@@ -133,7 +133,7 @@ namespace FugleMarketData.WebsocketClient
         /// <param name="apiKey">Fugle API key</param>
         /// <param name="bearerToken">OAuth bearer token</param>
         /// <param name="sdkToken">Fugle SDK token</param>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
+        /// <exception cref="MarketDataException">Code 1004 unless exactly one non-empty credential is given; the current credential is then kept</exception>
         public void SetCredentials(string? apiKey = null, string? bearerToken = null, string? sdkToken = null) =>
             Inner.SetCredentials(apiKey, bearerToken, sdkToken);
 
@@ -190,7 +190,7 @@ namespace FugleMarketData.WebsocketClient
         /// Maps <see cref="IWebSocketListener"/> onto the owner's events. Sits
         /// behind <see cref="WebSocketListenerAdapter"/>, so a throwing
         /// handler is caught there and reported back through
-        /// <see cref="OnError(uniffi.marketdata_uniffi.ErrorInfo)"/>.
+        /// <see cref="OnError(ErrorInfo)"/>.
         /// </summary>
         internal sealed class EventListener : IWebSocketListener
         {
@@ -222,7 +222,7 @@ namespace FugleMarketData.WebsocketClient
                     () => Raise(_owner.OnDisconnected, "Server Disconnected"));
             }
 
-            public void OnMessage(uniffi.marketdata_uniffi.StreamMessage message)
+            public void OnMessage(StreamMessage message)
             {
                 if (message.Event != "error")
                 {
@@ -234,7 +234,7 @@ namespace FugleMarketData.WebsocketClient
                     () => Raise(_owner.OnMessage, message.Raw));
             }
 
-            public void OnError(uniffi.marketdata_uniffi.ErrorInfo error) =>
+            public void OnError(ErrorInfo error) =>
                 Raise(_owner.OnException, new MarketDataStreamException(error));
 
             public void OnReconnecting(uint attempt) => Raise(_owner.OnReconnecting, attempt);

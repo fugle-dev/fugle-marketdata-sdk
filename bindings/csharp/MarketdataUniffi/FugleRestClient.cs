@@ -36,7 +36,7 @@ namespace FugleMarketData
     /// compiles here with its <c>using</c> lines unchanged. What differs:
     /// every method returns the server's JSON as <c>Task&lt;string&gt;</c>
     /// (FubonNeo: <c>Task&lt;HttpResponseMessage&gt;</c>), and a failed request
-    /// throws <see cref="uniffi.marketdata_uniffi.MarketDataException"/> instead
+    /// throws <see cref="MarketDataException"/> instead
     /// of coming back as a non-success status. Each endpoint has three names —
     /// the FubonNeo one (<c>Trades</c>), <c>GetTradesAsync</c> (same
     /// <c>Task&lt;string&gt;</c>) and the blocking <c>GetTrades</c> — and one
@@ -51,7 +51,7 @@ namespace FugleMarketData
         /// Create a new REST client with API key authentication.
         /// </summary>
         /// <param name="apiKey">Fugle API key</param>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
+        /// <exception cref="MarketDataException">Code 1004 if apiKey is null, empty or whitespace</exception>
         public RestClient(string apiKey)
         {
             uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(apiKey, null, null);
@@ -66,7 +66,7 @@ namespace FugleMarketData
         /// </summary>
         /// <param name="options">Configuration options including authentication</param>
         /// <exception cref="ArgumentNullException">If options is null</exception>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided, or if BaseUrl is not accepted</exception>
+        /// <exception cref="MarketDataException">Code 1004 if zero or multiple non-empty authentication methods are provided, or if BaseUrl or TlsRootCertPem is not accepted</exception>
         public RestClient(RestClientOptions options)
         {
             if (options == null)
@@ -79,30 +79,19 @@ namespace FugleMarketData
 
             // Dispatch to correct UniFFI constructor based on which auth is set.
             //
-            // The *AndTls factories are the only ones that take a base URL, so
-            // an explicit BaseUrl routes through them with a default TLS
-            // config. Previously BaseUrl was accepted and silently ignored.
-            var tls = new uniffi.marketdata_uniffi.TlsConfigRecord(null, false);
+            // An empty record and no base URL give the same client as the
+            // factories without TLS arguments.
+            var tls = new uniffi.marketdata_uniffi.TlsConfigRecord(options.TlsRootCertPem, options.TlsAcceptInvalidCerts);
             var baseUrl = string.IsNullOrEmpty(options.BaseUrl) ? null : options.BaseUrl;
 
-            if (kind == uniffi.marketdata_uniffi.CredentialKind.ApiKey)
+            _inner = kind switch
             {
-                _inner = baseUrl is null
-                    ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKey(options.ApiKey!)
-                    : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(options.ApiKey!, baseUrl, tls);
-            }
-            else if (kind == uniffi.marketdata_uniffi.CredentialKind.BearerToken)
-            {
-                _inner = baseUrl is null
-                    ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerToken(options.BearerToken!)
-                    : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerTokenAndTls(options.BearerToken!, baseUrl, tls);
-            }
-            else // SdkToken
-            {
-                _inner = baseUrl is null
-                    ? uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkToken(options.SdkToken!)
-                    : uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkTokenAndTls(options.SdkToken!, baseUrl, tls);
-            }
+                uniffi.marketdata_uniffi.CredentialKind.ApiKey =>
+                    uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithApiKeyAndTls(options.ApiKey!, baseUrl, tls),
+                uniffi.marketdata_uniffi.CredentialKind.BearerToken =>
+                    uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithBearerTokenAndTls(options.BearerToken!, baseUrl, tls),
+                _ => uniffi.marketdata_uniffi.MarketdataUniffiMethods.NewRestClientWithSdkTokenAndTls(options.SdkToken!, baseUrl, tls),
+            };
         }
 
         // Private constructor for factory methods
@@ -127,7 +116,7 @@ namespace FugleMarketData
         /// <param name="apiKey">Fugle API key</param>
         /// <param name="bearerToken">OAuth bearer token</param>
         /// <param name="sdkToken">Fugle SDK token</param>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 unless exactly one non-empty credential is given, or if it cannot be sent in an HTTP header; the current credential is then kept</exception>
+        /// <exception cref="MarketDataException">Code 1004 unless exactly one non-empty credential is given, or if it cannot be sent in an HTTP header; the current credential is then kept</exception>
         public void SetCredentials(string? apiKey = null, string? bearerToken = null, string? sdkToken = null) =>
             _inner.SetCredentials(new uniffi.marketdata_uniffi.CredentialsRecord(
                 ApiKey: apiKey,
@@ -140,7 +129,7 @@ namespace FugleMarketData
         /// </summary>
         /// <param name="sdkToken">Fugle SDK token</param>
         /// <returns>A new RestClient instance</returns>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if sdkToken is null, empty or whitespace</exception>
+        /// <exception cref="MarketDataException">Code 1004 if sdkToken is null, empty or whitespace</exception>
         public static RestClient WithSdkToken(string sdkToken)
         {
             uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(null, null, sdkToken);
@@ -154,7 +143,7 @@ namespace FugleMarketData
         /// </summary>
         /// <param name="bearerToken">OAuth bearer token</param>
         /// <returns>A new RestClient instance</returns>
-        /// <exception cref="uniffi.marketdata_uniffi.MarketDataException">Code 1004 if bearerToken is null, empty or whitespace</exception>
+        /// <exception cref="MarketDataException">Code 1004 if bearerToken is null, empty or whitespace</exception>
         public static RestClient WithBearerToken(string bearerToken)
         {
             uniffi.marketdata_uniffi.MarketdataUniffiMethods.ValidateCredentials(null, bearerToken, null);
@@ -660,7 +649,7 @@ namespace FugleMarketData
     /// Stock corporate actions endpoints. All three take the same
     /// <see cref="CorporateActionsRequest"/>; <c>capital-changes</c> does not
     /// accept its <c>Exchange</c> and throws
-    /// <see cref="uniffi.marketdata_uniffi.MarketDataException"/> (code 1005)
+    /// <see cref="MarketDataException"/> (code 1005)
     /// before any request if it is set.
     /// </summary>
     public sealed class StockCorporateActionsClient
