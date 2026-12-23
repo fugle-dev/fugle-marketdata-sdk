@@ -41,8 +41,12 @@ func credentialsFrom(opts []Option) (CredentialsRecord, error) {
 // Exactly one non-empty credential must be given; otherwise, or if it cannot
 // be sent in an HTTP header, it returns a ConfigError (code 1004) and the
 // current credential is kept. Clients already taken from this one (Stock(),
-// Stock().Intraday(), ...) send it too.
+// Stock().Intraday(), ...) send it too. After Destroy() it returns
+// ClientClosed (code 2010).
 func (_self *RestClient) SetCredentialsWith(opts ...Option) error {
+	if _self.ffiObject.destroyed.Load() {
+		return releasedError()
+	}
 	record, err := credentialsFrom(opts)
 	if err != nil {
 		return err
@@ -64,15 +68,8 @@ func (_self *RestClient) SetCredentialsWith(opts ...Option) error {
 // ConfigError (code 1004) and the current credential is kept. After Close()
 // it returns ClientClosed (code 2010).
 func (sc *StreamingClient) SetCredentials(credentials CredentialsRecord) error {
-	// Held so Close() cannot destroy the client during the call.
-	sc.mu.RLock()
-	defer sc.mu.RUnlock()
-	if sc.closed {
-		return NewMarketDataErrorClientClosed(ErrorInfo{
-			Code:       2010,
-			SourceKind: ErrorSourceKindClient,
-			Message:    "Client closed: create a new client to set credentials",
-		})
+	if err := sc.closedError(); err != nil {
+		return err
 	}
 	return sc.client.SetCredentials(credentials)
 }
@@ -82,6 +79,9 @@ func (sc *StreamingClient) SetCredentials(credentials CredentialsRecord) error {
 //
 //	err := client.SetCredentialsWith(marketdata.WithSdkToken(newToken))
 func (sc *StreamingClient) SetCredentialsWith(opts ...Option) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	record, err := credentialsFrom(opts)
 	if err != nil {
 		return err

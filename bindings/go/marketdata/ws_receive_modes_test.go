@@ -441,13 +441,15 @@ func TestReceiveModes_CloseFromHandlerWhileMainClosesDoesNotDeadlock(t *testing.
 }
 
 // afterCloseListener closes the client on the first data frame and then uses it in
-// OnDisconnected, which panics once the client is destroyed.
+// OnDisconnected, by when the client is released.
 type afterCloseListener struct {
 	mockListener
 	client       atomic.Pointer[StreamingClient]
 	disconnected atomic.Int32
+	connected    atomic.Bool
 	mu           sync.Mutex
 	errs         []ErrorInfo
+	subscribeErr error
 }
 
 func (l *afterCloseListener) OnError(info ErrorInfo) {
@@ -457,7 +459,7 @@ func (l *afterCloseListener) OnError(info ErrorInfo) {
 }
 
 // OnMessage closes the client on the data frame, which the test sends once
-// Connect() has returned: Close() must not overlap Connect() (see Connect).
+// Connect() has returned.
 func (l *afterCloseListener) OnMessage(message StreamMessage) {
 	if message.Event != "data" {
 		return
@@ -467,10 +469,14 @@ func (l *afterCloseListener) OnMessage(message StreamMessage) {
 	}
 }
 func (l *afterCloseListener) OnDisconnected(willReconnect bool) {
-	l.disconnected.Add(1)
 	if c := l.client.Load(); c != nil {
-		_ = c.IsConnected()
+		l.connected.Store(c.IsConnected())
+		err := c.Subscribe("trades", "2330")
+		l.mu.Lock()
+		l.subscribeErr = err
+		l.mu.Unlock()
 	}
+	l.disconnected.Add(1)
 }
 
 func TestReceiveModes_HandlerUsesClientAfterCloseDoesNotCrash(t *testing.T) {
@@ -485,18 +491,19 @@ func TestReceiveModes_HandlerUsesClientAfterCloseDoesNotCrash(t *testing.T) {
 		t.Fatalf("Connect: %v", err)
 	}
 	srv.sendToAll(testDataFrame)
-	waitUntil(t, func() bool { return l.disconnected.Load() >= 1 }, "OnDisconnected not called")
+	waitUntil(t, func() bool { return l.disconnected.Load() >= 1 }, "OnDisconnected did not finish")
 	within(t, "Close", func() { _ = client.Close() })
-	waitUntil(t, func() bool {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return len(l.errs) >= 1
-	}, "OnError not called for the panic after Close")
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	got := l.errs[0]
-	if got.Code != 3004 || !strings.Contains(got.Message, "already been destroyed") {
-		t.Fatalf("OnError = code %d %q, want 3004 mentioning \"already been destroyed\"", got.Code, got.Message)
+	if l.connected.Load() {
+		t.Error("IsConnected() = true in OnDisconnected after Close")
+	}
+	if info, ok := ErrorInfoOf(l.subscribeErr); !ok || info.Code != 2010 {
+		t.Errorf("Subscribe in OnDisconnected after Close: got %v, want code 2010", l.subscribeErr)
+	}
+	// A panic in the handler would be reported here as 3004.
+	if len(l.errs) != 0 {
+		t.Errorf("OnError called with %+v, want no error", l.errs)
 	}
 }
 

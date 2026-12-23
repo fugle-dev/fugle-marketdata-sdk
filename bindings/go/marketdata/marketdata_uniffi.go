@@ -1757,7 +1757,12 @@ type FutOptClient struct {
 
 // Access historical data endpoints
 func (_self *FutOptClient) Historical() *FutOptHistoricalClient {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptClient")
+	if !_ok {
+		_released := &FutOptHistoricalClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterFutOptHistoricalClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_futoptclient_historical(
@@ -1767,7 +1772,12 @@ func (_self *FutOptClient) Historical() *FutOptHistoricalClient {
 
 // Access intraday (real-time) endpoints
 func (_self *FutOptClient) Intraday() *FutOptIntradayClient {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptClient")
+	if !_ok {
+		_released := &FutOptIntradayClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterFutOptIntradayClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_futoptclient_intraday(
@@ -1846,7 +1856,10 @@ type FutOptHistoricalClient struct {
 
 // Get historical candles for a product such as "TXF" (sync/blocking)
 func (_self *FutOptHistoricalClient) CandlesSync(symbol string, params *FutOptHistoricalCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -1864,7 +1877,10 @@ func (_self *FutOptHistoricalClient) CandlesSync(symbol string, params *FutOptHi
 
 // Get one trading day's daily quotes for every contract of a product such as "TXF" or "TXO" (sync/blocking)
 func (_self *FutOptHistoricalClient) DailySync(product string, params *FutOptDailyParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -1882,7 +1898,10 @@ func (_self *FutOptHistoricalClient) DailySync(product string, params *FutOptDai
 
 // Get historical candles for a product such as "TXF" (async)
 func (_self *FutOptHistoricalClient) GetCandles(symbol string, params *FutOptHistoricalCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -1918,7 +1937,10 @@ func (_self *FutOptHistoricalClient) GetCandles(symbol string, params *FutOptHis
 
 // Get one trading day's daily quotes for every contract of a product such as "TXF" or "TXO" (async)
 func (_self *FutOptHistoricalClient) GetDaily(product string, params *FutOptDailyParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2047,7 +2069,10 @@ type FutOptIntradayClient struct {
 
 // Get candlestick data for a contract (sync/blocking)
 func (_self *FutOptIntradayClient) CandlesSync(symbol string, params *FutOptCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2065,7 +2090,10 @@ func (_self *FutOptIntradayClient) CandlesSync(symbol string, params *FutOptCand
 
 // Get candlestick data for a futures/options contract (async)
 func (_self *FutOptIntradayClient) GetCandles(symbol string, params *FutOptCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2103,7 +2131,10 @@ func (_self *FutOptIntradayClient) GetCandles(symbol string, params *FutOptCandl
 //
 // typ: "F" for futures, "O" for options
 func (_self *FutOptIntradayClient) GetProducts(typ string, params *FutOptProductsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2139,7 +2170,10 @@ func (_self *FutOptIntradayClient) GetProducts(typ string, params *FutOptProduct
 
 // Get quote for a futures/options contract (async)
 func (_self *FutOptIntradayClient) GetQuote(symbol string, params *AfterHoursParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2175,7 +2209,10 @@ func (_self *FutOptIntradayClient) GetQuote(symbol string, params *AfterHoursPar
 
 // Get ticker info for a contract (async)
 func (_self *FutOptIntradayClient) GetTicker(symbol string, params *AfterHoursParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2213,7 +2250,10 @@ func (_self *FutOptIntradayClient) GetTicker(symbol string, params *AfterHoursPa
 //
 // typ: "F" for futures, "O" for options
 func (_self *FutOptIntradayClient) GetTickers(typ string, params *FutOptTickersParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2249,7 +2289,10 @@ func (_self *FutOptIntradayClient) GetTickers(typ string, params *FutOptTickersP
 
 // Get trade history for a futures/options contract (async)
 func (_self *FutOptIntradayClient) GetTrades(symbol string, params *FutOptTradesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2285,7 +2328,10 @@ func (_self *FutOptIntradayClient) GetTrades(symbol string, params *FutOptTrades
 
 // Get volume breakdown by price for a futures/options contract (async)
 func (_self *FutOptIntradayClient) GetVolumes(symbol string, params *AfterHoursParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2323,7 +2369,10 @@ func (_self *FutOptIntradayClient) GetVolumes(symbol string, params *AfterHoursP
 //
 // typ: "F" for futures, "O" for options
 func (_self *FutOptIntradayClient) ProductsSync(typ string, params *FutOptProductsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2341,7 +2390,10 @@ func (_self *FutOptIntradayClient) ProductsSync(typ string, params *FutOptProduc
 
 // Get quote for a futures/options contract (sync/blocking)
 func (_self *FutOptIntradayClient) QuoteSync(symbol string, params *AfterHoursParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2359,7 +2411,10 @@ func (_self *FutOptIntradayClient) QuoteSync(symbol string, params *AfterHoursPa
 
 // Get ticker info for a contract (sync/blocking)
 func (_self *FutOptIntradayClient) TickerSync(symbol string, params *AfterHoursParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2379,7 +2434,10 @@ func (_self *FutOptIntradayClient) TickerSync(symbol string, params *AfterHoursP
 //
 // typ: "F" for futures, "O" for options
 func (_self *FutOptIntradayClient) TickersSync(typ string, params *FutOptTickersParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2397,7 +2455,10 @@ func (_self *FutOptIntradayClient) TickersSync(typ string, params *FutOptTickers
 
 // Get trade history for a contract (sync/blocking)
 func (_self *FutOptIntradayClient) TradesSync(symbol string, params *FutOptTradesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2415,7 +2476,10 @@ func (_self *FutOptIntradayClient) TradesSync(symbol string, params *FutOptTrade
 
 // Get volume breakdown by price for a contract (sync/blocking)
 func (_self *FutOptIntradayClient) VolumesSync(symbol string, params *AfterHoursParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*FutOptIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*FutOptIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2517,7 +2581,10 @@ type RestClient struct {
 // The version segment is chosen by the SDK rather than written by the
 // caller, so this is the only way to see what a client resolved to.
 func (_self *RestClient) BaseUrl() string {
-	_pointer := _self.ffiObject.incrementPointer("*RestClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*RestClient")
+	if !_ok {
+		return ""
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStringINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2529,7 +2596,12 @@ func (_self *RestClient) BaseUrl() string {
 
 // Access FutOpt (futures and options) endpoints
 func (_self *RestClient) Futopt() *FutOptClient {
-	_pointer := _self.ffiObject.incrementPointer("*RestClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*RestClient")
+	if !_ok {
+		_released := &FutOptClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterFutOptClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_restclient_futopt(
@@ -2546,7 +2618,10 @@ func (_self *RestClient) Futopt() *FutOptClient {
 // otherwise, or if it cannot be sent in an HTTP header, this returns a
 // `ConfigError` (code 1004) and the current credential is kept.
 func (_self *RestClient) SetCredentials(credentials CredentialsRecord) error {
-	_pointer := _self.ffiObject.incrementPointer("*RestClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*RestClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_restclient_set_credentials(
@@ -2558,7 +2633,12 @@ func (_self *RestClient) SetCredentials(credentials CredentialsRecord) error {
 
 // Access stock-related endpoints
 func (_self *RestClient) Stock() *StockClient {
-	_pointer := _self.ffiObject.incrementPointer("*RestClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*RestClient")
+	if !_ok {
+		_released := &StockClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStockClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_restclient_stock(
@@ -2640,7 +2720,10 @@ type StockClient struct {
 
 // The fully resolved request prefix for this product client.
 func (_self *StockClient) BaseUrl() string {
-	_pointer := _self.ffiObject.incrementPointer("*StockClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockClient")
+	if !_ok {
+		return ""
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStringINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2652,7 +2735,12 @@ func (_self *StockClient) BaseUrl() string {
 
 // Access corporate actions endpoints
 func (_self *StockClient) CorporateActions() *StockCorporateActionsClient {
-	_pointer := _self.ffiObject.incrementPointer("*StockClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockClient")
+	if !_ok {
+		_released := &StockCorporateActionsClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStockCorporateActionsClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_stockclient_corporate_actions(
@@ -2662,7 +2750,12 @@ func (_self *StockClient) CorporateActions() *StockCorporateActionsClient {
 
 // Access historical data endpoints
 func (_self *StockClient) Historical() *StockHistoricalClient {
-	_pointer := _self.ffiObject.incrementPointer("*StockClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockClient")
+	if !_ok {
+		_released := &StockHistoricalClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStockHistoricalClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_stockclient_historical(
@@ -2672,7 +2765,12 @@ func (_self *StockClient) Historical() *StockHistoricalClient {
 
 // Access intraday (real-time) endpoints
 func (_self *StockClient) Intraday() *StockIntradayClient {
-	_pointer := _self.ffiObject.incrementPointer("*StockClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockClient")
+	if !_ok {
+		_released := &StockIntradayClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStockIntradayClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_stockclient_intraday(
@@ -2683,7 +2781,12 @@ func (_self *StockClient) Intraday() *StockIntradayClient {
 // Access ownership endpoints (ETF holdings, institutional trades, director
 // holdings, TDCC distribution)
 func (_self *StockClient) Ownership() *StockOwnershipClient {
-	_pointer := _self.ffiObject.incrementPointer("*StockClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockClient")
+	if !_ok {
+		_released := &StockOwnershipClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStockOwnershipClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_stockclient_ownership(
@@ -2693,7 +2796,12 @@ func (_self *StockClient) Ownership() *StockOwnershipClient {
 
 // Access snapshot (market-wide) endpoints
 func (_self *StockClient) Snapshot() *StockSnapshotClient {
-	_pointer := _self.ffiObject.incrementPointer("*StockClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockClient")
+	if !_ok {
+		_released := &StockSnapshotClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStockSnapshotClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_stockclient_snapshot(
@@ -2703,7 +2811,12 @@ func (_self *StockClient) Snapshot() *StockSnapshotClient {
 
 // Access technical indicator endpoints
 func (_self *StockClient) Technical() *StockTechnicalClient {
-	_pointer := _self.ffiObject.incrementPointer("*StockClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockClient")
+	if !_ok {
+		_released := &StockTechnicalClient{}
+		_released.ffiObject.markReleased()
+		return _released
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterStockTechnicalClientINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) unsafe.Pointer {
 		return C.uniffi_marketdata_uniffi_fn_method_stockclient_technical(
@@ -2790,7 +2903,10 @@ type StockCorporateActionsClient struct {
 
 // Get capital structure changes (sync/blocking)
 func (_self *StockCorporateActionsClient) CapitalChangesSync(params *CorporateActionsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockCorporateActionsClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockCorporateActionsClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2808,7 +2924,10 @@ func (_self *StockCorporateActionsClient) CapitalChangesSync(params *CorporateAc
 
 // Get dividend announcements (sync/blocking)
 func (_self *StockCorporateActionsClient) DividendsSync(params *CorporateActionsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockCorporateActionsClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockCorporateActionsClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -2826,7 +2945,10 @@ func (_self *StockCorporateActionsClient) DividendsSync(params *CorporateActions
 
 // Get capital structure changes (async)
 func (_self *StockCorporateActionsClient) GetCapitalChanges(params *CorporateActionsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockCorporateActionsClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockCorporateActionsClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2862,7 +2984,10 @@ func (_self *StockCorporateActionsClient) GetCapitalChanges(params *CorporateAct
 
 // Get dividend announcements (async)
 func (_self *StockCorporateActionsClient) GetDividends(params *CorporateActionsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockCorporateActionsClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockCorporateActionsClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2898,7 +3023,10 @@ func (_self *StockCorporateActionsClient) GetDividends(params *CorporateActionsP
 
 // Get IPO listing applicants (async)
 func (_self *StockCorporateActionsClient) GetListingApplicants(params *CorporateActionsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockCorporateActionsClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockCorporateActionsClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -2934,7 +3062,10 @@ func (_self *StockCorporateActionsClient) GetListingApplicants(params *Corporate
 
 // Get IPO listing applicants (sync/blocking)
 func (_self *StockCorporateActionsClient) ListingApplicantsSync(params *CorporateActionsParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockCorporateActionsClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockCorporateActionsClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3019,7 +3150,10 @@ type StockHistoricalClient struct {
 
 // Get historical candles for a symbol (sync/blocking)
 func (_self *StockHistoricalClient) CandlesSync(symbol string, params *StockHistoricalCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3037,7 +3171,10 @@ func (_self *StockHistoricalClient) CandlesSync(symbol string, params *StockHist
 
 // Get historical candles for a symbol (async)
 func (_self *StockHistoricalClient) GetCandles(symbol string, params *StockHistoricalCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3075,7 +3212,10 @@ func (_self *StockHistoricalClient) GetCandles(symbol string, params *StockHisto
 //
 // Returns summary statistics including 52-week high/low
 func (_self *StockHistoricalClient) GetStats(symbol string) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3111,7 +3251,10 @@ func (_self *StockHistoricalClient) GetStats(symbol string) (string, error) {
 
 // Get historical stats for a symbol (sync/blocking)
 func (_self *StockHistoricalClient) StatsSync(symbol string) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockHistoricalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockHistoricalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3224,7 +3367,10 @@ type StockIntradayClient struct {
 
 // Get candlestick data for a symbol (sync/blocking)
 func (_self *StockIntradayClient) CandlesSync(symbol string, params *StockCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3244,7 +3390,10 @@ func (_self *StockIntradayClient) CandlesSync(symbol string, params *StockCandle
 //
 // `timeframe` is in the record: unset takes the server default.
 func (_self *StockIntradayClient) GetCandles(symbol string, params *StockCandlesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3280,7 +3429,10 @@ func (_self *StockIntradayClient) GetCandles(symbol string, params *StockCandles
 
 // Get quote for a symbol (async)
 func (_self *StockIntradayClient) GetQuote(symbol string, params *OddLotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3316,7 +3468,10 @@ func (_self *StockIntradayClient) GetQuote(symbol string, params *OddLotParams) 
 
 // Get ticker info for a symbol (async)
 func (_self *StockIntradayClient) GetTicker(symbol string, params *OddLotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3354,7 +3509,10 @@ func (_self *StockIntradayClient) GetTicker(symbol string, params *OddLotParams)
 //
 // typ: Security type (e.g., "EQUITY", "INDEX", "ETF")
 func (_self *StockIntradayClient) GetTickers(typ string, params *StockTickersParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3390,7 +3548,10 @@ func (_self *StockIntradayClient) GetTickers(typ string, params *StockTickersPar
 
 // Get trade history for a symbol (async)
 func (_self *StockIntradayClient) GetTrades(symbol string, params *StockTradesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3426,7 +3587,10 @@ func (_self *StockIntradayClient) GetTrades(symbol string, params *StockTradesPa
 
 // Get volume breakdown for a symbol (async)
 func (_self *StockIntradayClient) GetVolumes(symbol string, params *OddLotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3462,7 +3626,10 @@ func (_self *StockIntradayClient) GetVolumes(symbol string, params *OddLotParams
 
 // Get quote for a symbol (sync/blocking)
 func (_self *StockIntradayClient) QuoteSync(symbol string, params *OddLotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3480,7 +3647,10 @@ func (_self *StockIntradayClient) QuoteSync(symbol string, params *OddLotParams)
 
 // Get ticker info for a symbol (sync/blocking)
 func (_self *StockIntradayClient) TickerSync(symbol string, params *OddLotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3500,7 +3670,10 @@ func (_self *StockIntradayClient) TickerSync(symbol string, params *OddLotParams
 //
 // typ: Security type (e.g., "EQUITY", "INDEX", "ETF")
 func (_self *StockIntradayClient) TickersSync(typ string, params *StockTickersParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3518,7 +3691,10 @@ func (_self *StockIntradayClient) TickersSync(typ string, params *StockTickersPa
 
 // Get trade history for a symbol (sync/blocking)
 func (_self *StockIntradayClient) TradesSync(symbol string, params *StockTradesParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3536,7 +3712,10 @@ func (_self *StockIntradayClient) TradesSync(symbol string, params *StockTradesP
 
 // Get volume breakdown for a symbol (sync/blocking)
 func (_self *StockIntradayClient) VolumesSync(symbol string, params *OddLotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockIntradayClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockIntradayClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3627,7 +3806,10 @@ type StockOwnershipClient struct {
 
 // Get monthly holdings and pledges disclosed by directors and supervisors (sync/blocking)
 func (_self *StockOwnershipClient) DirectorHoldingsSync(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3645,7 +3827,10 @@ func (_self *StockOwnershipClient) DirectorHoldingsSync(symbol string, params *O
 
 // Get the constituents an ETF held over a date range (sync/blocking)
 func (_self *StockOwnershipClient) EtfHoldingsSync(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3663,7 +3848,10 @@ func (_self *StockOwnershipClient) EtfHoldingsSync(symbol string, params *Owners
 
 // Get monthly holdings and pledges disclosed by directors and supervisors (async)
 func (_self *StockOwnershipClient) GetDirectorHoldings(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3699,7 +3887,10 @@ func (_self *StockOwnershipClient) GetDirectorHoldings(symbol string, params *Ow
 
 // Get the constituents an ETF held over a date range (async)
 func (_self *StockOwnershipClient) GetEtfHoldings(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3735,7 +3926,10 @@ func (_self *StockOwnershipClient) GetEtfHoldings(symbol string, params *Ownersh
 
 // Get daily trading by the three major institutional investors (async)
 func (_self *StockOwnershipClient) GetInstitutionalTrades(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3771,7 +3965,10 @@ func (_self *StockOwnershipClient) GetInstitutionalTrades(symbol string, params 
 
 // Get the weekly TDCC shareholder distribution by holding-size bracket (async)
 func (_self *StockOwnershipClient) GetTdccDistribution(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3807,7 +4004,10 @@ func (_self *StockOwnershipClient) GetTdccDistribution(symbol string, params *Ow
 
 // Get daily trading by the three major institutional investors (sync/blocking)
 func (_self *StockOwnershipClient) InstitutionalTradesSync(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3825,7 +4025,10 @@ func (_self *StockOwnershipClient) InstitutionalTradesSync(symbol string, params
 
 // Get the weekly TDCC shareholder distribution by holding-size bracket (sync/blocking)
 func (_self *StockOwnershipClient) TdccDistributionSync(symbol string, params *OwnershipParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockOwnershipClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockOwnershipClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3925,7 +4128,10 @@ type StockSnapshotClient struct {
 
 // Get most actively traded stocks (sync/blocking)
 func (_self *StockSnapshotClient) ActivesSync(market string, trade string, params *SnapshotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockSnapshotClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockSnapshotClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -3945,7 +4151,10 @@ func (_self *StockSnapshotClient) ActivesSync(market string, trade string, param
 //
 // trade: "volume" or "value"
 func (_self *StockSnapshotClient) GetActives(market string, trade string, params *SnapshotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockSnapshotClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockSnapshotClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -3984,7 +4193,10 @@ func (_self *StockSnapshotClient) GetActives(market string, trade string, params
 // direction: "up" for gainers, "down" for losers;
 // change: "percent" or "value"
 func (_self *StockSnapshotClient) GetMovers(market string, direction string, change string, params *MoversParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockSnapshotClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockSnapshotClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4022,7 +4234,10 @@ func (_self *StockSnapshotClient) GetMovers(market string, direction string, cha
 //
 // market: TSE, OTC, ESB or TIB
 func (_self *StockSnapshotClient) GetQuotes(market string, params *SnapshotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockSnapshotClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockSnapshotClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4058,7 +4273,10 @@ func (_self *StockSnapshotClient) GetQuotes(market string, params *SnapshotParam
 
 // Get top movers (sync/blocking)
 func (_self *StockSnapshotClient) MoversSync(market string, direction string, change string, params *MoversParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockSnapshotClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockSnapshotClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4076,7 +4294,10 @@ func (_self *StockSnapshotClient) MoversSync(market string, direction string, ch
 
 // Get market-wide snapshot quotes (sync/blocking)
 func (_self *StockSnapshotClient) QuotesSync(market string, params *SnapshotParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockSnapshotClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockSnapshotClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4179,7 +4400,10 @@ type StockTechnicalClient struct {
 
 // Get Bollinger Bands (sync/blocking)
 func (_self *StockTechnicalClient) BbSync(symbol string, period uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4197,7 +4421,10 @@ func (_self *StockTechnicalClient) BbSync(symbol string, period uint32, params *
 
 // Get Bollinger Bands (async)
 func (_self *StockTechnicalClient) GetBb(symbol string, period uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4233,7 +4460,10 @@ func (_self *StockTechnicalClient) GetBb(symbol string, period uint32, params *T
 
 // Get KDJ (Stochastic Oscillator) (async)
 func (_self *StockTechnicalClient) GetKdj(symbol string, rPeriod uint32, kPeriod uint32, dPeriod uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4269,7 +4499,10 @@ func (_self *StockTechnicalClient) GetKdj(symbol string, rPeriod uint32, kPeriod
 
 // Get MACD indicator (async)
 func (_self *StockTechnicalClient) GetMacd(symbol string, fast uint32, slow uint32, signal uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4305,7 +4538,10 @@ func (_self *StockTechnicalClient) GetMacd(symbol string, fast uint32, slow uint
 
 // Get Relative Strength Index (async)
 func (_self *StockTechnicalClient) GetRsi(symbol string, period uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4341,7 +4577,10 @@ func (_self *StockTechnicalClient) GetRsi(symbol string, period uint32, params *
 
 // Get Simple Moving Average (async)
 func (_self *StockTechnicalClient) GetSma(symbol string, period uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4377,7 +4616,10 @@ func (_self *StockTechnicalClient) GetSma(symbol string, period uint32, params *
 
 // Get KDJ (sync/blocking)
 func (_self *StockTechnicalClient) KdjSync(symbol string, rPeriod uint32, kPeriod uint32, dPeriod uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4395,7 +4637,10 @@ func (_self *StockTechnicalClient) KdjSync(symbol string, rPeriod uint32, kPerio
 
 // Get MACD (sync/blocking)
 func (_self *StockTechnicalClient) MacdSync(symbol string, fast uint32, slow uint32, signal uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4413,7 +4658,10 @@ func (_self *StockTechnicalClient) MacdSync(symbol string, fast uint32, slow uin
 
 // Get Relative Strength Index (sync/blocking)
 func (_self *StockTechnicalClient) RsiSync(symbol string, period uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4431,7 +4679,10 @@ func (_self *StockTechnicalClient) RsiSync(symbol string, period uint32, params 
 
 // Get Simple Moving Average (sync/blocking)
 func (_self *StockTechnicalClient) SmaSync(symbol string, period uint32, params *TechnicalParams) (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*StockTechnicalClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*StockTechnicalClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4751,7 +5002,10 @@ func WebSocketClientNewWithUrl(apiKey string, listener WebSocketListener, endpoi
 // Called from a listener method, it holds up the listener until the
 // reconnect ends.
 func (_self *WebSocketClient) Connect() error {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4791,7 +5045,10 @@ func (_self *WebSocketClient) Connect() error {
 // events are delivered on the thread running the method, after it
 // returns.
 func (_self *WebSocketClient) Disconnect() {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	uniffiRustCallAsync[error](
 		nil,
@@ -4823,7 +5080,10 @@ func (_self *WebSocketClient) Disconnect() {
 // or attempts exhausted). False while reconnecting and before the first
 // `connect()`.
 func (_self *WebSocketClient) IsClosed() bool {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return true
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterBoolINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) C.int8_t {
 		return C.uniffi_marketdata_uniffi_fn_method_websocketclient_is_closed(
@@ -4836,7 +5096,10 @@ func (_self *WebSocketClient) IsClosed() bool {
 // Reads core's connection state, so it is false while reconnecting and
 // right after the connection drops, without waiting for the event thread.
 func (_self *WebSocketClient) IsConnected() bool {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return false
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterBoolINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) C.int8_t {
 		return C.uniffi_marketdata_uniffi_fn_method_websocketclient_is_connected(
@@ -4857,7 +5120,10 @@ func (_self *WebSocketClient) IsConnected() bool {
 // before that listener returns), it is the disconnect handed to
 // `on_disconnected` last.
 func (_self *WebSocketClient) LastDisconnect() *DisconnectInfo {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return nil
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterOptionalDisconnectInfoINSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -4880,7 +5146,10 @@ func (_self *WebSocketClient) LastDisconnect() *DisconnectInfo {
 // (3001) when no pong arrives within `timeout_ms`, and
 // `InvalidParameter` (1005) for a `timeout_ms` of 0.
 func (_self *WebSocketClient) MeasureLatency(timeoutMs *uint64) (float64, error) {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return 0, releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	res, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4921,7 +5190,10 @@ func (_self *WebSocketClient) MeasureLatency(timeoutMs *uint64) (float64, error)
 // reconnect restarts it); after `disconnect()` it still reads the last
 // connection's count. 0 before the first `connect()`.
 func (_self *WebSocketClient) MessagesDroppedTotal() uint64 {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return 0
+	}
 	defer _self.ffiObject.decrementPointer()
 	return FfiConverterUint64INSTANCE.Lift(rustCall(func(_uniffiStatus *C.RustCallStatus) C.uint64_t {
 		return C.uniffi_marketdata_uniffi_fn_method_websocketclient_messages_dropped_total(
@@ -4930,7 +5202,10 @@ func (_self *WebSocketClient) MessagesDroppedTotal() uint64 {
 }
 
 func (_self *WebSocketClient) Ping(state *string) error {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -4961,7 +5236,10 @@ func (_self *WebSocketClient) Ping(state *string) error {
 }
 
 func (_self *WebSocketClient) QuerySubscriptions() error {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -5003,7 +5281,10 @@ func (_self *WebSocketClient) QuerySubscriptions() error {
 // `new_with_credentials`; otherwise this returns a `ConfigError` (code
 // 1004) and the current credential is kept.
 func (_self *WebSocketClient) SetCredentials(credentials CredentialsRecord) error {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketclient_set_credentials(
@@ -5023,7 +5304,10 @@ func (_self *WebSocketClient) SetCredentials(credentials CredentialsRecord) erro
 // `after_hours` is FutOpt only; setting either on the other endpoint,
 // to any value, is 1005 `INVALID_PARAMETER`.
 func (_self *WebSocketClient) Subscribe(channel string, symbols []string, opts *SubscribeOptions) error {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -5059,7 +5343,10 @@ func (_self *WebSocketClient) Subscribe(channel string, symbols []string, opts *
 // after-hours subscription is a separate subscription from the regular
 // one.
 func (_self *WebSocketClient) Unsubscribe(channel string, symbols []string, opts *SubscribeOptions) error {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -5094,7 +5381,10 @@ func (_self *WebSocketClient) Unsubscribe(channel string, symbols []string, opts
 // Removes the subscriptions those ids name, so a reconnect does not
 // restore them. An empty list is 1005 `INVALID_PARAMETER`.
 func (_self *WebSocketClient) UnsubscribeIds(ids []string) error {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_, err := uniffiRustCallAsync[MarketDataError](
 		FfiConverterMarketDataErrorINSTANCE,
@@ -5132,7 +5422,10 @@ func (_self *WebSocketClient) UnsubscribeIds(ids []string) error {
 // Returns the `ConfigError` (code 1004) `connect()` would, when
 // `base_url` or `version` is invalid.
 func (_self *WebSocketClient) Url() (string, error) {
-	_pointer := _self.ffiObject.incrementPointer("*WebSocketClient")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("*WebSocketClient")
+	if !_ok {
+		return "", releasedError()
+	}
 	defer _self.ffiObject.decrementPointer()
 	_uniffiRV, _uniffiErr := rustCallWithError[MarketDataError](FfiConverterMarketDataError{}, func(_uniffiStatus *C.RustCallStatus) RustBufferI {
 		return GoRustBuffer{
@@ -5330,7 +5623,10 @@ type WebSocketListenerImpl struct {
 // answered the auth frame. Fires again on every successful reconnect.
 // Wait for `on_authenticated` before treating the connection as usable.
 func (_self *WebSocketListenerImpl) OnConnected() {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_connected(
@@ -5344,7 +5640,10 @@ func (_self *WebSocketListenerImpl) OnConnected() {
 // `data_json` is the `data` member of the server's `authenticated`
 // frame, still encoded as JSON, or `None` when the frame has none.
 func (_self *WebSocketListenerImpl) OnAuthenticated(dataJson *string) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_authenticated(
@@ -5368,7 +5667,10 @@ func (_self *WebSocketListenerImpl) OnAuthenticated(dataJson *string) {
 // (the server's message is under `message`), still encoded as JSON, or
 // `None` when the frame has none.
 func (_self *WebSocketListenerImpl) OnUnauthenticated(dataJson *string) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_unauthenticated(
@@ -5383,7 +5685,10 @@ func (_self *WebSocketListenerImpl) OnUnauthenticated(dataJson *string) {
 // (`on_reconnecting` follows unless `disconnect()` is called first) and
 // `false` when this connection's lifecycle has ended.
 func (_self *WebSocketListenerImpl) OnDisconnected(willReconnect bool) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_disconnected(
@@ -5394,7 +5699,10 @@ func (_self *WebSocketListenerImpl) OnDisconnected(willReconnect bool) {
 
 // Called when a message is received
 func (_self *WebSocketListenerImpl) OnMessage(message StreamMessage) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_message(
@@ -5412,7 +5720,10 @@ func (_self *WebSocketListenerImpl) OnMessage(message StreamMessage) {
 // reconnects on its own does (#226, #242). It comes from that
 // `connect()`, which goes ahead; the message says how to resolve it.
 func (_self *WebSocketListenerImpl) OnError(error ErrorInfo) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_error(
@@ -5423,7 +5734,10 @@ func (_self *WebSocketListenerImpl) OnError(error ErrorInfo) {
 
 // Called when a reconnection attempt starts
 func (_self *WebSocketListenerImpl) OnReconnecting(attempt uint32) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_reconnecting(
@@ -5437,7 +5751,10 @@ func (_self *WebSocketListenerImpl) OnReconnecting(attempt uint32) {
 // it, #201). Terminal: no further lifecycle callbacks follow for this
 // connection.
 func (_self *WebSocketListenerImpl) OnReconnectFailed(attempts uint32) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_reconnect_failed(
@@ -5461,7 +5778,10 @@ func (_self *WebSocketListenerImpl) OnReconnectFailed(attempts uint32) {
 // connection made while it is still unread are added to its `count`.
 // The connection's total is `WebSocketClient::messages_dropped_total()`.
 func (_self *WebSocketListenerImpl) OnMessagesDropped(count uint64) {
-	_pointer := _self.ffiObject.incrementPointer("WebSocketListener")
+	_pointer, _ok := _self.ffiObject.tryIncrementPointer("WebSocketListener")
+	if !_ok {
+		return
+	}
 	defer _self.ffiObject.decrementPointer()
 	rustCall(func(_uniffiStatus *C.RustCallStatus) bool {
 		C.uniffi_marketdata_uniffi_fn_method_websocketlistener_on_messages_dropped(

@@ -347,7 +347,8 @@ A first `Connect()` whose credential is rejected leaves the client usable:
 set the new credential and call `Connect()` again. A rejection during an
 automatic reconnect ends it, and with it `Messages()`: create a new
 `StreamingClient` with the new credential to stream again. After `Close()`,
-`SetCredentials` returns ClientClosed (code 2010).
+`SetCredentials` returns ClientClosed (code 2010), like the other methods: see
+[Calls after Close() or Destroy()](#calls-after-close-or-destroy).
 
 ## Advanced: Custom TLS / self-signed servers
 
@@ -479,6 +480,37 @@ GetProducts(productType string, params *FutOptProductsParams) (string, error)
 defer client.Destroy()
 ```
 
+#### Calls after Close() or Destroy()
+
+Another goroutine may still be using a client while it is closed or destroyed:
+no method panics for that reason.
+
+- Methods returning an error return ClientClosed (code 2010, see `ErrorInfoOf`).
+  A loop that ignores the error spins. A call already running when `Close()`
+  is called may fail with another error, such as not connected (2001).
+- On a `StreamingClient`, 2010 alone does not mean `Close()` was called:
+  `MeasureLatency()` returns it whenever there is no connection, also during an
+  automatic reconnect, and so does a `Connect()` that `Disconnect()` aborted.
+  To decide whether to stop, check `IsClosed()` too.
+- `RestClient`: `Stock()`, `Futopt()` and their sub-clients still return a
+  client, never `nil`, and requests through it return 2010, so
+  `client.Stock().Intraday().GetQuote(...)` needs only its usual error check.
+  `BaseUrl()` returns `""`. A sub-client taken before `Destroy()` keeps
+  working until its own `Destroy()`.
+- `StreamingClient`: `IsConnected()` is `false`, `IsClosed()` is `true`,
+  `LastDisconnect()` and `MessagesDroppedTotal()` keep their last values, and
+  `Disconnect()` does nothing. Messages already buffered in `Messages()` and
+  `Errors()` stay readable.
+
+```go
+if err := client.Subscribe("trades", "2330"); err != nil {
+    if info, ok := marketdata.ErrorInfoOf(err); ok && info.Code == 2010 && client.IsClosed() {
+        return // closed, and not reconnecting
+    }
+    log.Println(err)
+}
+```
+
 ### StreamingClient
 
 #### Creation
@@ -503,10 +535,12 @@ client, err := marketdata.NewFugleWebSocketClient(
 // Connection management
 Connect() error                    // Connect to server. Channel mode: ClientClosed (2010) once Messages() is closed
                                    // (after Disconnect() or a server close with no reconnect), create a new client.
-                                   // Callback mode: works again after Disconnect(); 2010 only after Close()
+                                   // Callback mode: works again after Disconnect(); 2010 after Close(), or when
+                                   // Disconnect() aborts it
 Disconnect()                       // Close connection, keep the client readable. Channel mode: also closes the
                                    // channels. Callback mode: Connect() works again
-Close() error                      // Disconnect and release the client; calling again does nothing
+Close() error                      // Disconnect and release the client; calling again does nothing.
+                                   // Afterwards methods returning an error return ClientClosed (2010)
 IsConnected() bool                 // Check connection status
 IsClosed() bool                    // Check if client is closed
 URL() (string, error)              // Resolved endpoint; code 1004 on an invalid base URL
@@ -623,7 +657,7 @@ instead of blocking the connection. Drops are reported at most once per second, 
 `Errors()` in channel mode and on the listener's `OnMessagesDropped` in
 callback mode, and `MessagesDroppedTotal()` returns this
 connection's total (reset on each `Connect()`/reconnect, still readable
-after `Disconnect()`). `MessageOverflowUnbounded` never drops; memory grows for
+after `Disconnect()` and `Close()`). `MessageOverflowUnbounded` never drops; memory grows for
 as long as the caller lags.
 
 To stay close to the latest data instead, `MessageOverflowDropOldest` drops
@@ -666,8 +700,8 @@ client, err := marketdata.NewFugleWebSocketClient(
   counts them (`MessagesDroppedTotal()`).
 - To end the connection from a handler use `Disconnect()`. `Close()` works
   too, but afterwards the same handler may still receive that connection's
-  final `OnDisconnected`, where only `LastDisconnect()` and `Close()` may be
-  used. A second or concurrent `Close()` returns at once. When `Close()` is
+  final `OnDisconnected`, where methods returning an error return ClientClosed
+  (code 2010). A second or concurrent `Close()` returns at once. When `Close()` is
   called from a handler, `LastDisconnect()` does not reflect that disconnect,
   because `Close()` stores the record before the `Disconnected` event is
   handled.

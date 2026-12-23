@@ -264,16 +264,46 @@ type StreamingClient struct {
 	// events (WithListener); channel is then closed from the start.
 	listenerMode bool
 
-	// mu guards closing, closed and lastDisconnect: Close() destroys client,
-	// so LastDisconnect() after it reads the record Close() kept. It is not
-	// held while disconnecting, which waits for the listener. closing is set
-	// by the first Close(); later or concurrent calls return at once instead
-	// of waiting for it, so Close() called from a listener (which the first
-	// Close() is waiting for) cannot deadlock.
-	mu             sync.RWMutex
-	closing        bool
-	closed         bool
-	lastDisconnect *DisconnectInfo
+	// mu guards the fields below. Queries hold the read lock while they read
+	// client, so Close() cannot release it halfway and they read either the
+	// client or the values Close() kept. It is not held while connecting or
+	// disconnecting, which wait for the listener, nor during any other call
+	// that waits for the network.
+	//
+	// closing is set by the first Close(); later or concurrent calls return
+	// at once instead of waiting for it, so Close() called from a listener
+	// (which the first Close() is waiting for) cannot deadlock. closed is set
+	// once it has disconnected.
+	mu      sync.RWMutex
+	closing bool
+	closed  bool
+	// connecting counts the Connect() calls using client. The last to finish
+	// after Close() releases it, once it has closed what it opened.
+	connecting int
+	// Kept by Close(), for reading after it.
+	lastDisconnect  *DisconnectInfo
+	messagesDropped uint64
+}
+
+// closedError is ClientClosed (code 2010) once Close() has been called, nil
+// before. A Close() right after the check is safe: the call then fails like one
+// already running (not connected, say), or with the same code once the client
+// is released.
+func (sc *StreamingClient) closedError() error {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	if sc.closing {
+		return releasedError()
+	}
+	return nil
+}
+
+// releaseLocked releases the client once Close() has disconnected and no
+// Connect() is using it. Call it with mu held.
+func (sc *StreamingClient) releaseLocked() {
+	if sc.closed && sc.connecting == 0 {
+		sc.client.Destroy()
+	}
 }
 
 // Connect establishes WebSocket connection
@@ -287,33 +317,42 @@ type StreamingClient struct {
 // works again after it. Only Close() ends it.
 //
 // In both modes, once Close() has been called (or is in progress) Connect()
-// fails with ClientClosed (code 2010).
-//
-// Do not call Connect() and Close() at the same time from different
-// goroutines: Close() may release the client while Connect() is using it.
+// fails with ClientClosed (code 2010). So does a Connect() that Close()
+// overtakes; it closes the connection it was opening before it returns, which
+// may be after Close() has returned.
 func (sc *StreamingClient) Connect() error {
-	sc.mu.RLock()
-	closed := sc.closed || sc.closing
-	sc.mu.RUnlock()
-	if closed {
-		return NewMarketDataErrorClientClosed(ErrorInfo{
-			Code:       2010,
-			SourceKind: ErrorSourceKindClient,
-			Message:    "Client closed: create a new client to connect again",
-		})
+	sc.mu.Lock()
+	if sc.closing {
+		sc.mu.Unlock()
+		return clientClosedError("Client closed: create a new client to connect again")
 	}
 	if !sc.listenerMode && sc.channel.isClosed() {
-		return NewMarketDataErrorClientClosed(ErrorInfo{
-			Code:       2010,
-			SourceKind: ErrorSourceKindClient,
-			Message:    "Messages() is closed: create a new client to connect again",
-		})
+		sc.mu.Unlock()
+		return clientClosedError("Messages() is closed: create a new client to connect again")
 	}
+	sc.connecting++
+	sc.mu.Unlock()
+
 	err := sc.client.Connect()
-	if err != nil {
-		return fmt.Errorf("connect failed: %w", err)
+
+	sc.mu.Lock()
+	if !sc.closing {
+		sc.connecting--
+		sc.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("connect failed: %w", err)
+		}
+		return nil
 	}
-	return nil
+	sc.mu.Unlock()
+
+	// Close() may have disconnected before this connection existed.
+	sc.client.Disconnect()
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.connecting--
+	sc.releaseLocked()
+	return clientClosedError("Client closed: create a new client to connect again")
 }
 
 // Subscribe adds a subscription to a channel/symbol pair
@@ -324,6 +363,9 @@ func (sc *StreamingClient) Connect() error {
 // either on the other endpoint is error 1005. Single symbol sends a
 // "symbol" frame field; see SubscribeMany for multiple symbols in one frame.
 func (sc *StreamingClient) Subscribe(channel, symbol string, opts ...SubscribeOption) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	err := sc.client.Subscribe(channel, []string{symbol}, subscribeOptions(opts))
 	if err != nil {
 		return fmt.Errorf("subscribe failed: %w", err)
@@ -339,6 +381,9 @@ func (sc *StreamingClient) Subscribe(channel, symbol string, opts ...SubscribeOp
 // WithAfterHours is FutOpt only; WithIntradayOddLot is Stock only; using
 // either on the other endpoint is error 1005.
 func (sc *StreamingClient) SubscribeMany(channel string, symbols []string, opts ...SubscribeOption) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	err := sc.client.Subscribe(channel, symbols, subscribeOptions(opts))
 	if err != nil {
 		return fmt.Errorf("subscribe failed: %w", err)
@@ -351,6 +396,9 @@ func (sc *StreamingClient) SubscribeMany(channel string, symbols []string, opts 
 // Pass the same options as the Subscribe call: an after-hours or
 // intraday-odd-lot subscription is separate from the regular one.
 func (sc *StreamingClient) Unsubscribe(channel, symbol string, opts ...SubscribeOption) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	err := sc.client.Unsubscribe(channel, []string{symbol}, subscribeOptions(opts))
 	if err != nil {
 		return fmt.Errorf("unsubscribe failed: %w", err)
@@ -364,6 +412,9 @@ func (sc *StreamingClient) Unsubscribe(channel, symbol string, opts ...Subscribe
 // Pass the same options as the SubscribeMany call: an after-hours or
 // intraday-odd-lot subscription is separate from the regular one.
 func (sc *StreamingClient) UnsubscribeMany(channel string, symbols []string, opts ...SubscribeOption) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	err := sc.client.Unsubscribe(channel, symbols, subscribeOptions(opts))
 	if err != nil {
 		return fmt.Errorf("unsubscribe failed: %w", err)
@@ -376,6 +427,9 @@ func (sc *StreamingClient) UnsubscribeMany(channel string, symbols []string, opt
 //
 // A reconnect does not restore them. Passing no ids is error 1005.
 func (sc *StreamingClient) UnsubscribeIds(ids ...string) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	if ids == nil {
 		ids = []string{}
 	}
@@ -409,14 +463,25 @@ func (sc *StreamingClient) Errors() <-chan error {
 	return sc.channel.Errors()
 }
 
-// IsConnected returns true if the WebSocket is connected
+// IsConnected returns true if the WebSocket is connected. False after Close().
 func (sc *StreamingClient) IsConnected() bool {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	if sc.closed {
+		return false
+	}
 	return sc.client.IsConnected()
 }
 
 // IsClosed returns true once the server has closed the connection with no
-// reconnect to follow. False while reconnecting.
+// reconnect to follow, or after Disconnect() or Close(). False while
+// reconnecting.
 func (sc *StreamingClient) IsClosed() bool {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	if sc.closed {
+		return true
+	}
 	return sc.client.IsClosed()
 }
 
@@ -426,8 +491,11 @@ func (sc *StreamingClient) IsClosed() bool {
 // Connect().
 //
 // It returns the config error (code 1004) Connect() would when the base URL
-// is invalid.
+// is invalid, and ClientClosed (code 2010) after Close().
 func (sc *StreamingClient) URL() (string, error) {
+	if err := sc.closedError(); err != nil {
+		return "", err
+	}
 	return sc.client.Url()
 }
 
@@ -439,8 +507,14 @@ func (sc *StreamingClient) URL() (string, error) {
 //
 // Counted from the start of the current connection (every Connect() or
 // reconnect restarts it); after disconnecting it still reads the last
-// connection's count. 0 before the first Connect().
+// connection's count, and so it does after Close(). 0 before the first
+// Connect().
 func (sc *StreamingClient) MessagesDroppedTotal() uint64 {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	if sc.closed {
+		return sc.messagesDropped
+	}
 	return sc.client.MessagesDroppedTotal()
 }
 
@@ -461,8 +535,7 @@ func (sc *StreamingClient) MessagesDroppedTotal() uint64 {
 // reflect that disconnect: Close() stores the record before the Disconnected
 // event is handled. A caller that returned early from Close() because another
 // Close() was in progress must wait for that first Close() to finish before
-// it can rely on reading the record Close() kept; until then other methods
-// may succeed or panic.
+// it can rely on reading the record Close() kept.
 func (sc *StreamingClient) LastDisconnect() *DisconnectInfo {
 	sc.mu.RLock()
 	defer sc.mu.RUnlock()
@@ -477,6 +550,9 @@ func (sc *StreamingClient) LastDisconnect() *DisconnectInfo {
 // optional state string will be echoed back in the pong response. See
 // MeasureLatency for an awaitable round-trip measurement.
 func (sc *StreamingClient) Ping(state *string) error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	err := sc.client.Ping(state)
 	if err != nil {
 		return fmt.Errorf("ping failed: %w", err)
@@ -487,6 +563,9 @@ func (sc *StreamingClient) Ping(state *string) error {
 // MeasureLatency sends a ping and waits for the matching pong, returning the
 // round-trip time in milliseconds. timeoutMs is optional (default: 5000).
 func (sc *StreamingClient) MeasureLatency(timeoutMs *uint64) (float64, error) {
+	if err := sc.closedError(); err != nil {
+		return 0, err
+	}
 	latency, err := sc.client.MeasureLatency(timeoutMs)
 	if err != nil {
 		return 0, fmt.Errorf("measure latency failed: %w", err)
@@ -497,6 +576,9 @@ func (sc *StreamingClient) MeasureLatency(timeoutMs *uint64) (float64, error) {
 // QuerySubscriptions sends a query to the server for current subscriptions.
 // The response arrives via the Messages() channel.
 func (sc *StreamingClient) QuerySubscriptions() error {
+	if err := sc.closedError(); err != nil {
+		return err
+	}
 	err := sc.client.QuerySubscriptions()
 	if err != nil {
 		return fmt.Errorf("query subscriptions failed: %w", err)
@@ -516,7 +598,7 @@ func (sc *StreamingClient) QuerySubscriptions() error {
 //
 // Unlike Close(), it keeps the client: LastDisconnect(), IsClosed() and
 // MessagesDroppedTotal() still read the connection that ended. Call Close()
-// afterwards to release it.
+// afterwards to release it. After Close() it does nothing.
 func (sc *StreamingClient) Disconnect() {
 	// Channels first: Disconnect waits for the listener to handle the last
 	// events (#126), which a send blocked on a full channel nobody reads
@@ -528,14 +610,22 @@ func (sc *StreamingClient) Disconnect() {
 // Close disconnects, closes all channels and releases the client. Only the
 // first call does the work and releases the client; a second or concurrent
 // call returns nil at once without waiting for it, so calling Close() from a
-// listener handler does not deadlock. After it, only LastDisconnect(),
-// Close(), and draining Messages()/Errors() may be called.
+// listener handler does not deadlock.
+//
+// Any method may be called during and after Close(), from any goroutine. Once
+// Close() has been called, those returning an error return ClientClosed (code
+// 2010), so a loop must not retry on it; as MeasureLatency() also returns 2010
+// during a reconnect, check IsClosed() too before stopping. A call already
+// running may fail with another error, such as not connected (2001). After Close(),
+// IsConnected() is false, IsClosed() is true, LastDisconnect() and
+// MessagesDroppedTotal() keep their last values, Disconnect() does nothing,
+// and messages already buffered in Messages() and Errors() stay readable.
 //
 // A call that returned early because a Close() was already in progress must
-// wait for the first Close() to finish before relying on its result: until
-// then other methods may succeed or panic. Called from a listener handler,
-// the LastDisconnect() record does not include that disconnect, since Close()
-// stores it before the Disconnected event is handled.
+// wait for the first Close() to finish before relying on those values. Called
+// from a listener handler, the LastDisconnect() record does not include that
+// disconnect, since Close() stores it before the Disconnected event is
+// handled.
 func (sc *StreamingClient) Close() error {
 	sc.mu.Lock()
 	if sc.closing {
@@ -550,7 +640,8 @@ func (sc *StreamingClient) Close() error {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	sc.lastDisconnect = sc.client.LastDisconnect()
+	sc.messagesDropped = sc.client.MessagesDroppedTotal()
 	sc.closed = true
-	sc.client.Destroy()
+	sc.releaseLocked()
 	return nil
 }

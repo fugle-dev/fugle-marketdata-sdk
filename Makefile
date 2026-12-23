@@ -78,7 +78,9 @@ gen-csharp:
 
 # Generate Go bindings from UniFFI (library mode - proc-macro approach)
 # patch-go-bindings.py passes the WebSocketListener handle as an integer
-# (#340); drop it when uniffi is upgraded to 0.30+, see its header.
+# (#340) and makes calls on a destroyed object return ClientClosed instead of
+# panicking (#440). Only the first part can go when uniffi is upgraded to
+# 0.30+; keep the second, see its header.
 # The generator names the Go package after the UniFFI namespace and has no
 # setting for it (`package_name` only moves the output and renames the C
 # header), so the last step renames the package clause (#417); the grep fails
