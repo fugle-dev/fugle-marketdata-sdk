@@ -158,10 +158,10 @@ def test_a_connect_aborted_on_entry_can_be_entered_again(server, product):
         assert errors == [2010] * attempt
 
 
-def test_ctrl_c_on_entry_closes_the_connection(server, product):
-    """The block does not run, so nothing else would close it. ``connect()``
-    leaves it open, for the caller to close. Ctrl+C does not wait for the
-    callback that holds the entry up."""
+@pytest.mark.parametrize("how", ["with", "connect"])
+def test_ctrl_c_during_the_callback_closes_the_connection(server, product, how):
+    """Also after a plain ``connect()`` (#498). Ctrl+C does not wait for the
+    callback that holds the call up."""
     ws = product_ws(server.url, product)
     release = threading.Event()
 
@@ -175,8 +175,11 @@ def test_ctrl_c_on_entry_closes_the_connection(server, product):
     try:
         start = time.monotonic()
         with pytest.raises(KeyboardInterrupt):
-            with ws:
-                pytest.fail("the block ran")
+            if how == "connect":
+                ws.connect()
+            else:
+                with ws:
+                    pytest.fail("the block ran")
         assert time.monotonic() - start < TIMEOUT_S * 2
         assert not release.is_set()
         assert ws.is_closed()
