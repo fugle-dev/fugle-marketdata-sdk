@@ -14,6 +14,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -142,6 +144,49 @@ public class WaitingCallsTest {
             gate.countDown();
             slow.countDown();
         }
+    }
+
+    /** Calls that end together do not each take a thread. */
+    @Test
+    void manyCallsEndingTogetherTakeFewThreads() throws Exception {
+        NativeLibrary.assumeAvailable();
+
+        CountDownLatch gate = new CountDownLatch(1);
+        try (LoopbackWsServer server = gatedServer(gate); FugleWebSocketClient client = connect(server)) {
+            List<CompletableFuture<Double>> waiting = new ArrayList<>();
+            for (int i = 0; i < 5000; i++) {
+                waiting.add(client.measureLatency(30_000L));
+            }
+            AtomicInteger peak = new AtomicInteger();
+            AtomicBoolean stop = new AtomicBoolean();
+            Thread sampler = new Thread(() -> {
+                while (!stop.get()) {
+                    peak.accumulateAndGet(sdkThreads(), Math::max);
+                }
+            });
+            sampler.setDaemon(true);
+            sampler.start();
+            client.disconnect().get(10, TimeUnit.SECONDS);
+            for (CompletableFuture<Double> call : waiting) {
+                assertThrows(ExecutionException.class, () -> call.get(10, TimeUnit.SECONDS));
+            }
+            stop.set(true);
+            sampler.join();
+            System.out.println("peak SDK threads: " + peak);
+            assertTrue(peak.get() < 200, peak + " threads");
+        } finally {
+            gate.countDown();
+        }
+    }
+
+    private static int sdkThreads() {
+        Thread[] threads = new Thread[10_000];
+        int count = Thread.enumerate(threads);
+        int sdk = 0;
+        for (int i = 0; i < count; i++) {
+            if (threads[i].getName().startsWith("fugle-marketdata-async-")) sdk++;
+        }
+        return sdk;
     }
 
     @Test

@@ -18,8 +18,9 @@ uniffi-bindgen-java 0.2.1 runs each async call on a thread of
 - `cancel()` frees the Rust future while that thread may still use it, which
   can crash the JVM.
 
-The replacement polls when Rust says the call can go on, on daemon threads of
-its own, and never uses a freed future. The first poll runs on the calling
+The replacement polls when Rust says the call can go on, on two daemon threads
+of its own, and never uses a freed future. It completes the call's future on
+other threads, as that runs what the application chained to it. The first poll runs on the calling
 thread, as in the C# binding. The C ABI, the Rust side and the checksums are
 unchanged.
 
@@ -56,7 +57,9 @@ REPLACEMENTS = [
         '''import java.util.concurrent.ExecutionException;
 ''',
         '''import java.util.concurrent.Callable;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -98,14 +101,50 @@ import java.util.concurrent.atomic.AtomicLong;
         }
     } 
 ''',
-        '''    // Runs the polls and completions of the SDK's calls, and so what the
-    // application chained to them. A task gets a thread of its own whenever the
-    // others are busy, so an application blocking one holds up no other call;
-    // idle threads end after 10 seconds. Daemon threads: they do not keep the
+        '''    // Threads that poll the SDK's calls and take their results. A few, however
+    // many calls: none of it waits. All are daemon threads: they do not keep the
     // JVM running.
-    private static final Executor uniffiExecutor = new ThreadPoolExecutor(
+    private static final int UNIFFI_POLLERS = 2;
+    private static final BlockingQueue<Runnable> uniffiPolls = new LinkedBlockingQueue<>();
+    private static volatile int uniffiPollers = 0;
+    // Completes the calls, and so runs what the application chained to them. A
+    // task gets a thread of its own whenever the others are busy, so an
+    // application blocking one holds up no other call; idle threads end after
+    // 10 seconds.
+    private static final Executor uniffiCompletions = new ThreadPoolExecutor(
         0, Integer.MAX_VALUE, 10, TimeUnit.SECONDS, new SynchronousQueue<>(), UniffiAsyncHelpers::newThread);
     private static final AtomicLong uniffiThreadCount = new AtomicLong();
+
+    // On the thread that makes a call, which gets the error if none can be
+    // started. From then on, what Rust wakes always has a thread to run on.
+    private static void startPollers() {
+        if (uniffiPollers == UNIFFI_POLLERS) {
+            return;
+        }
+        synchronized (uniffiPolls) {
+            while (uniffiPollers < UNIFFI_POLLERS) {
+                try {
+                    newThread(UniffiAsyncHelpers::runPolls).start();
+                } catch (Throwable e) {
+                    if (uniffiPollers == 0) {
+                        throw e;
+                    }
+                    return;
+                }
+                uniffiPollers++;
+            }
+        }
+    }
+
+    private static void runPolls() {
+        while (true) {
+            try {
+                uniffiPolls.take().run();
+            } catch (Throwable e) {
+                // Each call reports its own.
+            }
+        }
+    }
 
     private static Thread newThread(Runnable task) {
         // Inherits no thread locals or class loader from the thread that
@@ -138,7 +177,17 @@ import java.util.concurrent.atomic.AtomicLong;
 
         // The first poll runs on the calling thread, so calls start in the
         // order they are made.
-        void poll() {
+        void start() {
+            try {
+                startPollers();
+            } catch (Throwable e) {
+                fail(e);
+                return;
+            }
+            poll();
+        }
+
+        private void poll() {
             try {
                 synchronized (lock) {
                     if (!freed) {
@@ -155,12 +204,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
         // Rust holds a lock that polling takes, so this must not poll itself.
         void woken(byte pollResult) {
-            try {
-                uniffiExecutor.execute(pollResult == UNIFFI_RUST_FUTURE_POLL_READY ? this::finish : this::poll);
-            } catch (Throwable e) {
-                // No thread could be started. Not freed: that takes the lock too.
-                completeExceptionally(e);
-            }
+            uniffiPolls.add(pollResult == UNIFFI_RUST_FUTURE_POLL_READY ? this::finish : this::poll);
         }
 
         private void finish() {
@@ -177,16 +221,26 @@ import java.util.concurrent.atomic.AtomicLong;
                     }
                 }
             } catch (Throwable e) {
-                completeExceptionally(e);
+                settle(() -> completeExceptionally(e));
                 return;
             }
-            // Outside the lock: this runs what the application chained to it.
-            complete(result);
+            settle(() -> complete(result));
         }
 
         private void fail(Throwable e) {
             free();
-            completeExceptionally(e);
+            settle(() -> completeExceptionally(e));
+        }
+
+        // Completing runs what the application chained to it, so not on a
+        // poller, which it could block.
+        private void settle(Runnable completion) {
+            try {
+                uniffiCompletions.execute(completion);
+            } catch (Throwable e) {
+                // No thread could be started.
+                completion.run();
+            }
         }
 
         private void free() {
@@ -311,7 +365,7 @@ import java.util.concurrent.atomic.AtomicLong;
             });
             return liftFunc.apply(result);
         }, freeFunc);
-        call.poll();
+        call.start();
         return call;
     }
 
@@ -331,7 +385,7 @@ import java.util.concurrent.atomic.AtomicLong;
             });
             return null;
         }, freeFunc);
-        call.poll();
+        call.start();
         return call;
     }
 ''',
