@@ -9,13 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- C++: `disconnect_sync()` called while `connect_sync()` is still connecting
-  or authenticating did nothing, and the connection was established anyway.
-  It now aborts the attempt: `connect_sync()` returns `ClientClosed` (2010)
-  without waiting for the handshake to finish. A `disconnect()` or
-  `disconnect_sync()` during a `connect()` that replaces a connection the
-  server had closed cancels that `connect()` too, in every UniFFI binding
-  (C#, Go, Java and C++). ([#411](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/411))
+- C#, Go, Java and C++: `disconnect()` / `disconnect_sync()` during a
+  `connect()` that is still connecting or authenticating now aborts it, and
+  that `connect()` returns `ClientClosed` (2010) without waiting for the
+  handshake to finish. C++ `disconnect_sync()` used to do nothing there, and
+  a `connect()` replacing a connection the server had closed was not
+  cancelled in any of these bindings.
+  ([#411](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/411))
 
 ## [3.0.0] - Unreleased
 

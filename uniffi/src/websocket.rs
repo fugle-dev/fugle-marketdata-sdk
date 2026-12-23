@@ -1031,7 +1031,7 @@ impl WebSocketClient {
     /// The `Ok` of an opened connection carries what holds its
     /// `on_authenticated` back, for the caller to drop once the listener may
     /// use the connection (#405).
-    async fn connect_with_path(&self) -> (ConnectPath, Result<Option<ReleaseAuthenticated>, MarketDataError>) {
+    async fn connect_with_path(&self) -> (ConnectPath, Result<Option<Opened>, MarketDataError>) {
         use marketdata_core::MarketDataError as CoreError;
         // Read before the first await, as in `disconnect_impl`.
         let caller = std::thread::current().id();
@@ -1084,7 +1084,7 @@ impl WebSocketClient {
     async fn open_connection(
         &self,
         caller: std::thread::ThreadId,
-    ) -> Result<ReleaseAuthenticated, MarketDataError> {
+    ) -> Result<Opened, MarketDataError> {
         let mut config = self.endpoint_config()?;
         // Apply TLS customization if provided (custom CA / accept_invalid_certs).
         if let Some(ref tls) = self.tls_config {
@@ -1161,16 +1161,15 @@ impl WebSocketClient {
             let mut slot = lock_connection(&self.connection);
             slot.disconnect_requested = false;
             slot.pending = reader.clone();
-            #[cfg(feature = "cpp")]
-            {
-                slot.handshaking = Arc::downgrade(&core_ws);
-            }
+            slot.handshaking = Arc::downgrade(&core_ws);
         }
 
         // Connect to server
         let connected = core_ws.connect().await;
         #[cfg(test)]
         run_after_connected();
+        #[cfg(feature = "cpp")]
+        let (connection_ws, connection_reader) = (Arc::clone(&core_ws), reader.clone());
         let connection = Connection { ws: core_ws, stopping, reader, delivered };
 
         // Stored in one step, or given up in one step: a `disconnect()` that
@@ -1179,10 +1178,7 @@ impl WebSocketClient {
         let cancelled = {
             let mut slot = lock_connection(&self.connection);
             slot.pending = None;
-            #[cfg(feature = "cpp")]
-            {
-                slot.handshaking = std::sync::Weak::new();
-            }
+            slot.handshaking = std::sync::Weak::new();
             let cancelled = std::mem::take(&mut slot.disconnect_requested);
             match (connected.is_ok(), cancelled) {
                 (true, false) => {
@@ -1199,9 +1195,8 @@ impl WebSocketClient {
             cancelled
         };
 
-        // `disconnect_sync()` aborts the handshake through core, which
-        // reports a connect it had not yet begun as `ClientClosed`.
-        #[cfg(feature = "cpp")]
+        // `disconnect()` aborts the handshake through core, which reports a
+        // connect it had not yet begun as `ClientClosed`.
         let connected = connected.map_err(|e| match e {
             marketdata_core::MarketDataError::ClientClosed if cancelled => {
                 marketdata_core::MarketDataError::ConnectionAborted
@@ -1218,7 +1213,13 @@ impl WebSocketClient {
             return Err(marketdata_core::MarketDataError::ConnectionAborted.into());
         }
 
-        Ok(release_authenticated)
+        Ok(Opened {
+            release: release_authenticated,
+            #[cfg(feature = "cpp")]
+            ws: Arc::downgrade(&connection_ws),
+            #[cfg(feature = "cpp")]
+            reader: connection_reader,
+        })
     }
 
     /// Close `connection` and wait for its listener calls, unless `caller` is
@@ -1418,19 +1419,27 @@ impl WebSocketClient {
         Disconnect {
             taken,
             reader,
-            #[cfg(feature = "cpp")]
             handshaking: slot.handshaking.upgrade(),
         }
     }
 
     /// Close and wait for what [`begin_disconnect`](Self::begin_disconnect)
     /// found.
-    async fn finish_disconnect(&self, disconnect: Disconnect, caller: std::thread::ThreadId) {
-        // `connect_sync()` has no other way to hear of it before its
-        // handshake ends: core's `disconnect()` makes the `connect()` return
-        // `ConnectionAborted` at once (#411). The clone is dropped before the
-        // wait below, as the reader ends once the client is gone.
-        #[cfg(feature = "cpp")]
+    ///
+    /// Called from a listener method of either connection it found, it waits
+    /// for neither reader: that method may be what the other reader's
+    /// listener, or the `connect()` in flight, is waiting for.
+    async fn finish_disconnect(&self, mut disconnect: Disconnect, caller: std::thread::ThreadId) {
+        if disconnect.called_from_reader(caller) {
+            disconnect.reader = None;
+            if let Some(taken) = disconnect.taken.as_mut() {
+                taken.reader = None;
+            }
+        }
+        // A flag alone is only read once the handshake ends: core's
+        // `disconnect()` makes the `connect()` return `ConnectionAborted` at
+        // once (#411). The clone is dropped before the waits below, as the
+        // reader ends once the client is gone.
         if let Some(ws) = disconnect.handshaking {
             let _ = ws.disconnect().await;
         }
@@ -1513,6 +1522,11 @@ fn non_empty_ids(ids: Vec<String>) -> Result<Vec<String>, MarketDataError> {
     Ok(ids)
 }
 
+/// The longest `disconnect_sync()` waits for the `connect_sync()` it aborted
+/// to release the connect gate. Bounded, as yet another one may claim it.
+#[cfg(feature = "cpp")]
+const GATE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Sync (blocking) wrappers for C++ compatibility.
 /// Uses a persistent tokio runtime stored in the client to keep background tasks alive.
 #[cfg(feature = "cpp")]
@@ -1543,33 +1557,43 @@ impl WebSocketClient {
         }
         #[cfg(test)]
         run_after_connected();
-        // Store runtime to keep background tasks alive, unless there is no
-        // connection for it: a `disconnect_sync()` took it, or this connect
-        // failed or was aborted. Read under the runtime's lock, as
-        // `disconnect_sync()` takes both under it (#411).
-        let closing = {
+        let opened = match result {
+            Ok(Some(opened)) => opened,
+            // Failed or aborted: the stored runtime, if any, is another
+            // connection's. Nothing is left to run on this one, and dropping
+            // it would wait for a DNS lookup still under way.
+            result => {
+                rt.shutdown_background();
+                return result.map(drop);
+            }
+        };
+        // Store runtime to keep background tasks alive, if the connection is
+        // still the stored one: a `disconnect_sync()` may have taken it, and
+        // another `connect_sync()` stored its own since. Read under the
+        // runtime's lock, as `disconnect_sync()` takes both under it (#411).
+        {
             let mut guard = self
                 .sync_runtime
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let slot = lock_connection(&self.connection);
-            if slot.current.is_some() {
-                drop(slot);
+            let ours = lock_connection(&self.connection)
+                .current
+                .as_ref()
+                .is_some_and(|current| std::ptr::eq(Arc::as_ptr(&current.ws), opened.ws.as_ptr()));
+            if ours {
                 *guard = Some(rt);
                 // Only now, so `on_authenticated` can call the `*_sync`
                 // methods (#405).
-                return result.map(drop);
+                drop(opened.release);
+                return Ok(());
             }
-            slot.closing.clone()
-        };
-        // A `disconnect_sync()` after the connection was stored may still be
-        // closing it on this runtime: keep it until that is done. The reader
-        // is released first, as it may be holding `on_authenticated`.
-        let result = result.map(drop);
-        if result.is_ok() {
-            rt.block_on(Self::wait_for(closing, std::thread::current().id()));
         }
-        result
+        // It may still be closing on this runtime: keep it until that is
+        // done. The reader is released first, as it may be holding
+        // `on_authenticated`.
+        drop(opened.release);
+        rt.block_on(Self::wait_for(opened.reader, std::thread::current().id()));
+        Ok(())
     }
 
     /// Subscribe to a channel for one or more symbols (blocking).
@@ -1678,6 +1702,10 @@ impl WebSocketClient {
             }
             (self.begin_disconnect(), guard.take())
         };
+        // An aborted `connect_sync()` holds the connect gate a moment longer:
+        // wait for it, so a `connect_sync()` made next is not refused. Not
+        // from a listener method, which that connect may be waiting for.
+        let aborting = disconnect.handshaking.is_some() && !disconnect.called_from_reader(caller);
         // While `connect_sync()` runs, its runtime is not stored yet (#411).
         let rt = rt.map_or_else(
             || tokio::runtime::Builder::new_current_thread().enable_all().build(),
@@ -1687,6 +1715,12 @@ impl WebSocketClient {
         if let Ok(rt) = rt {
             rt.block_on(self.finish_disconnect(disconnect, caller));
             // Dropped to clean up
+        }
+        if aborting {
+            let deadline = std::time::Instant::now() + GATE_WAIT;
+            while self.connect_gate.is_busy() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
         }
     }
 }
@@ -1783,9 +1817,7 @@ struct ConnectionSlot {
     /// Cleared by the next `connect()`, so it never reaches a later one.
     disconnect_requested: bool,
     /// The core client of the `connect()` still handshaking, for
-    /// `disconnect_sync()` to abort it (#411). Weak, so it keeps no stream
-    /// open.
-    #[cfg(feature = "cpp")]
+    /// `disconnect()` to abort it (#411). Weak, so it keeps no stream open.
     handshaking: std::sync::Weak<CoreWebSocketClient>,
     /// Reader of the connection last given up, which is closed or closing, so
     /// waiting for it always ends. A connection still in use never lands here.
@@ -1799,8 +1831,28 @@ struct Disconnect {
     /// A reader to wait for besides that of `taken`.
     reader: Option<StreamReader>,
     /// The client of a handshake to abort.
-    #[cfg(feature = "cpp")]
     handshaking: Option<Arc<CoreWebSocketClient>>,
+}
+
+impl Disconnect {
+    /// Whether `caller` is the reader thread of a connection it found.
+    fn called_from_reader(&self, caller: std::thread::ThreadId) -> bool {
+        let taken = self.taken.as_ref().and_then(|taken| taken.reader.as_ref());
+        [taken, self.reader.as_ref()].into_iter().flatten().any(|reader| reader.thread == caller)
+    }
+}
+
+/// What a `connect()` opened.
+struct Opened {
+    /// Holds `on_authenticated` back until dropped (#405).
+    #[cfg_attr(not(feature = "cpp"), allow(dead_code))]
+    release: ReleaseAuthenticated,
+    /// Its core client, to tell it from a later `connect()`'s (#411).
+    #[cfg(feature = "cpp")]
+    ws: std::sync::Weak<CoreWebSocketClient>,
+    /// Its stream reader.
+    #[cfg(feature = "cpp")]
+    reader: Option<StreamReader>,
 }
 
 /// A connection whose `connect()` succeeded.
@@ -2120,6 +2172,17 @@ mod tests {
         /// The next `on_disconnected` calls `connect()` on `client`, blocking
         /// until it returns, and records `connect(ok)` or `connect(<code>)`.
         connect_on_disconnect: std::sync::atomic::AtomicBool,
+        /// `on_connected` calls `disconnect` on `client`, blocking until it
+        /// returns.
+        disconnect_on_connected: std::sync::atomic::AtomicBool,
+        /// Before `on_disconnected` connects, hold that connect between core
+        /// authenticating and storing until a `disconnect()` has asked it to
+        /// give the connection up.
+        hold_connect_on_disconnect: std::sync::atomic::AtomicBool,
+        /// `on_disconnected` calls `connect_sync` on `client` (C++ sync API
+        /// only).
+        #[cfg(feature = "cpp")]
+        connect_sync_on_disconnect: std::sync::atomic::AtomicBool,
         /// Milliseconds `on_connected` blocks, to hold up the reader.
         connected_delay_ms: std::sync::atomic::AtomicU64,
         /// `on_disconnected` calls `ping_sync` on `client` and records the
@@ -2158,6 +2221,10 @@ mod tests {
                 #[cfg(feature = "cpp")]
                 subscribe_sync_on_authenticated: std::sync::atomic::AtomicBool::new(false),
                 connect_on_disconnect: std::sync::atomic::AtomicBool::new(false),
+                disconnect_on_connected: std::sync::atomic::AtomicBool::new(false),
+                hold_connect_on_disconnect: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(feature = "cpp")]
+                connect_sync_on_disconnect: std::sync::atomic::AtomicBool::new(false),
                 connected_delay_ms: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "cpp")]
                 ping_sync_on_disconnect: std::sync::atomic::AtomicBool::new(false),
@@ -2213,6 +2280,23 @@ mod tests {
             });
         }
 
+        fn hold_connect_until_disconnect(&self) {
+            let client = self.client.get().cloned().expect("client");
+            AFTER_CONNECTED.with(|slot| {
+                *slot.borrow_mut() = Some(std::rc::Rc::new(move || {
+                    // Once only: `connect_sync()` runs the hook twice.
+                    AFTER_CONNECTED.with(|slot| *slot.borrow_mut() = None);
+                    let Some(client) = client.upgrade() else { return };
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    while !lock_connection(&client.connection).disconnect_requested
+                        && std::time::Instant::now() < deadline
+                    {
+                        std::thread::yield_now();
+                    }
+                }));
+            });
+        }
+
         fn events(&self) -> Vec<String> {
             self.events.lock().unwrap().clone()
         }
@@ -2263,6 +2347,9 @@ mod tests {
             }
             self.connected_count.fetch_add(1, Ordering::SeqCst);
             self.record("connected".to_string());
+            if self.disconnect_on_connected.swap(false, Ordering::SeqCst) {
+                self.disconnect_here();
+            }
             #[cfg(feature = "cpp")]
             if self.disconnect_sync_on_connected.swap(false, Ordering::SeqCst) {
                 let client = self.client.get().and_then(std::sync::Weak::upgrade).expect("client");
@@ -2313,6 +2400,17 @@ mod tests {
             }
             self.disconnected_count.fetch_add(1, Ordering::SeqCst);
             self.record(format!("disconnected({will_reconnect})"));
+            if self.hold_connect_on_disconnect.swap(false, Ordering::SeqCst) {
+                self.hold_connect_until_disconnect();
+            }
+            #[cfg(feature = "cpp")]
+            if self.connect_sync_on_disconnect.swap(false, Ordering::SeqCst) {
+                let client = self.client.get().and_then(std::sync::Weak::upgrade).expect("client");
+                self.record(match client.connect_sync() {
+                    Ok(()) => "connect(ok)".to_string(),
+                    Err(e) => format!("connect({})", error_code(&e)),
+                });
+            }
             if self.connect_on_disconnect.swap(false, Ordering::SeqCst) {
                 self.connect_here();
             }
@@ -3622,7 +3720,6 @@ mod tests {
     }
 
     /// Poll `listener` until `event` is recorded, off any runtime.
-    #[cfg(feature = "cpp")]
     fn wait_for_blocking(listener: &TestListener, event: &str) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !listener.events().iter().any(|e| e == event) {
@@ -3978,6 +4075,178 @@ mod tests {
         assert_client_closed(error);
         tokio::time::timeout(limit, disconnecting).await.expect("disconnect() returned").unwrap();
         assert!(client.client().is_none());
+    }
+
+    /// The old connection's `on_disconnected` blocks in `connect()`, and the
+    /// new one's `on_connected` blocks in `disconnect()`: neither reader may
+    /// be waited for from the other's listener method.
+    #[test]
+    fn disconnect_from_the_new_connections_listener_does_not_wait_for_the_old_reader() {
+        let server_rt = tokio::runtime::Runtime::new().unwrap();
+        let server = server_rt.block_on(MockWsServer::start_with_capacity(2));
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        let _ = listener.client.set(Arc::downgrade(&client));
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(client.connect_impl()).expect("connect");
+        listener.hold_connect_on_disconnect.store(true, Ordering::SeqCst);
+        listener.connect_on_disconnect.store(true, Ordering::SeqCst);
+        listener.disconnect_on_connected.store(true, Ordering::SeqCst);
+        // So that core has authenticated by the time it does.
+        listener.connected_delay_ms.store(300, Ordering::SeqCst);
+        server_rt.block_on(server.close_for(0, 1000, "bye"));
+
+        wait_for_blocking(&listener, "disconnect returned");
+        wait_for_blocking(&listener, "connect(2010)");
+        assert!(client.client().is_none());
+    }
+
+    /// The same with the C++ sync API.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn disconnect_sync_from_the_new_connections_listener_does_not_wait_for_the_old_reader() {
+        let server_rt = tokio::runtime::Runtime::new().unwrap();
+        let server = server_rt.block_on(MockWsServer::start_with_capacity(2));
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        let _ = listener.client.set(Arc::downgrade(&client));
+
+        client.connect_sync().expect("connect_sync");
+        listener.hold_connect_on_disconnect.store(true, Ordering::SeqCst);
+        listener.connect_sync_on_disconnect.store(true, Ordering::SeqCst);
+        listener.disconnect_sync_on_connected.store(true, Ordering::SeqCst);
+        // So that core has authenticated by the time it does.
+        listener.connected_delay_ms.store(300, Ordering::SeqCst);
+        server_rt.block_on(server.close_for(0, 1000, "bye"));
+
+        wait_for_blocking(&listener, "disconnect_sync returned");
+        wait_for_blocking(&listener, "connect(2010)");
+        assert!(client.client().is_none());
+    }
+
+    /// A `connect_sync()` held just before it stores its runtime, while its
+    /// connection is taken and a second `connect_sync()` succeeds, leaves
+    /// that one's runtime alone. `authenticate` is whether the first one's
+    /// handshake completes before the `disconnect_sync()`.
+    #[cfg(feature = "cpp")]
+    fn late_connect_sync_keeps_the_next_connection(authenticate: bool) {
+        let server_rt = tokio::runtime::Runtime::new().unwrap();
+        let server = server_rt.block_on(MockWsServer::start_with_capacity(2));
+        if !authenticate {
+            server.set_auth_response(serde_json::json!({"event": "pong"}));
+        }
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), None);
+
+        let (at_tx, at_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (first_tx, first_rx) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let client = Arc::clone(&client);
+            move || {
+                let calls = std::cell::Cell::new(0);
+                AFTER_CONNECTED.with(|slot| {
+                    *slot.borrow_mut() = Some(std::rc::Rc::new(move || {
+                        // The second call is `connect_sync()`'s own.
+                        calls.set(calls.get() + 1);
+                        if calls.get() == 2 {
+                            at_tx.send(()).unwrap();
+                            let _ = go_rx.recv_timeout(std::time::Duration::from_secs(20));
+                        }
+                    }));
+                });
+                let _ = first_tx.send(client.connect_sync());
+            }
+        });
+        if authenticate {
+            at_rx.recv_timeout(ABORT_LIMIT).expect("first connect_sync()");
+        } else {
+            wait_for_blocking(&listener, "connected");
+        }
+        // Waits for the first connection's reader, which may be waiting for
+        // the held `connect_sync()`.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let client = Arc::clone(&client);
+            move || {
+                client.disconnect_sync();
+                let _ = done_tx.send(());
+            }
+        });
+        if !authenticate {
+            at_rx.recv_timeout(ABORT_LIMIT).expect("first connect_sync()");
+        }
+        let deadline = std::time::Instant::now() + ABORT_LIMIT;
+        while client.client().is_some() || lock_connection(&client.connection).pending.is_some() {
+            assert!(std::time::Instant::now() < deadline, "not disconnected");
+            std::thread::yield_now();
+        }
+
+        server.set_auth_response(serde_json::json!({"event": "authenticated"}));
+        spawn_connect_sync(&client)
+            .recv_timeout(ABORT_LIMIT)
+            .expect("second connect_sync() returned")
+            .expect("second connect_sync()");
+        go_tx.send(()).unwrap();
+        let first = first_rx.recv_timeout(ABORT_LIMIT).expect("first connect_sync() returned");
+        assert_eq!(first.is_ok(), authenticate, "{first:?}");
+        done_rx.recv_timeout(ABORT_LIMIT).expect("disconnect_sync() returned");
+
+        client.measure_latency_sync(Some(2000)).expect("the second connection is working");
+        assert!(client.is_connected());
+        client.disconnect_sync();
+    }
+
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn an_aborted_connect_sync_keeps_the_next_connections_runtime() {
+        late_connect_sync_keeps_the_next_connection(false);
+    }
+
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn a_disconnected_connect_sync_keeps_the_next_connections_runtime() {
+        late_connect_sync_keeps_the_next_connection(true);
+    }
+
+    /// `disconnect()` ends a handshake the server never answers, with and
+    /// without a closed connection stored; it does not wait for the auth
+    /// timeout (10 s).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn disconnect_aborts_an_unanswered_handshake() {
+        let limit = std::time::Duration::from_secs(5);
+        for replacing in [false, true] {
+            let server = MockWsServer::start_with_capacity(2).await;
+            let listener = Arc::new(TestListener::new());
+            let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+            if replacing {
+                client.connect_impl().await.expect("connect");
+                server.close_for(0, 1000, "bye").await;
+                wait_closed(&client, true).await;
+            }
+            server.set_answer_auth(false);
+            let connecting = tokio::spawn({
+                let client = Arc::clone(&client);
+                async move { client.connect_impl().await }
+            });
+            let deadline = std::time::Instant::now() + limit;
+            while listener.connected_count.load(Ordering::SeqCst) < 1 + usize::from(replacing) {
+                assert!(std::time::Instant::now() < deadline, "no connection");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            tokio::time::timeout(limit, client.disconnect_impl())
+                .await
+                .unwrap_or_else(|_| panic!("disconnect() waited, replacing={replacing}"));
+            let error = tokio::time::timeout(limit, connecting)
+                .await
+                .expect("connect() returned")
+                .unwrap()
+                .expect_err("connect() aborted");
+            assert_client_closed(error);
+            assert!(client.client().is_none());
+            assert_eq!(Arc::strong_count(&listener), 2, "a stream reader is still running");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -54,7 +54,9 @@ jobs:
           cargo test --locked --all-features -p fugle-marketdata
 
       - name: Test UniFFI crate
-        run: cargo test --locked -p marketdata-uniffi
+        run: |
+          cargo test --locked -p marketdata-uniffi
+          cargo test --locked -p marketdata-uniffi --features cpp
 
       # The binding crates' own #[test]s (GIL handoff, callback registry,
       # option parsing) are not reachable from pytest or jest, and until #181
