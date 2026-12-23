@@ -16,18 +16,22 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 
 const PKG = path.resolve(__dirname, '..');
-/** A port nothing listens on: connect() fails at once with a transport error. */
+/**
+ * A server that drops every connection, so connect() fails at once. The error
+ * differs by platform: a connection reset or an unfinished handshake.
+ */
 let REFUSED;
+let refusing;
 
 beforeAll(async () => {
-  // A port just released rather than a fixed one, which a firewall dropping
-  // packets to it would turn into a long connect timeout instead.
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  REFUSED = `ws://127.0.0.1:${port}`;
+  // Held for the whole file: a port released here may be taken by the server
+  // of another test file, and connect() then succeeds.
+  refusing = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => refusing.listen(0, '127.0.0.1', resolve));
+  REFUSED = `ws://127.0.0.1:${refusing.address().port}`;
 });
+
+afterAll(() => new Promise((resolve) => refusing.close(resolve)));
 
 /** `rejectAuth`: answer auth with the server's rejection, as in ws-legacy-compat. */
 function startServer({ rejectAuth = false } = {}) {
@@ -138,9 +142,8 @@ describe('stock: which uses of a failed connect() reject unhandled', () => {
     ['an async function returning connect()', "(async () => ws.connect())().then(() => console.log('F'));", true],
   ])('unhandled: %s', async (_, body, withErrorListener) => {
     const result = await runChild('stock', REFUSED, `${withErrorListener ? ON_ERROR : ''}\n${body}`);
-    expect(result.code).toBe(1);
+    expect(result).toMatchObject({ code: 1, stderr: expect.stringMatching(/WebSocket error/) });
     expect(result.lines).not.toContain('F');
-    expect(result.stderr).toMatch(/Connection refused|transport error/i);
   });
 });
 

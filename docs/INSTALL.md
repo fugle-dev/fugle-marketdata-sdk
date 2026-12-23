@@ -142,11 +142,14 @@ low-level layer; see [bindings/go/README.md](../bindings/go/README.md).
 > any release.
 
 C++ has no package registry. Each release attaches one tarball per platform
-containing the headers and the UniFFI shared library.
+containing the headers and the UniFFI shared library (and, on `win-x64`, the
+MSVC import library).
+
+### macOS and Linux
 
 ```bash
 VERSION=3.0.0-rc.20
-PLATFORM=osx-arm64  # or linux-x64, linux-arm64, osx-x64, win-x64
+PLATFORM=osx-arm64  # or linux-x64, linux-arm64, osx-x64
 
 curl -LO "https://github.com/fugle-dev/fugle-marketdata-sdk/releases/download/v${VERSION}/fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
 tar -xzf "fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
@@ -162,6 +165,36 @@ c++ -std=c++20 -O2 \
 # Linux: export LD_LIBRARY_PATH="${SDK_DIR}/lib"
 ./my_app
 ```
+
+### Windows (MSVC)
+
+The `win-x64` tarball holds `lib\marketdata_uniffi.dll` and its import library
+`lib\marketdata_uniffi.dll.lib`. Download
+`fugle-marketdata-cpp-win-x64-<version>.tar.gz` from the release, then run the
+following in an "x64 Native Tools Command Prompt for VS" (Visual Studio 2019
+16.11 or later with the C++ tools):
+
+```bat
+tar -xzf fugle-marketdata-cpp-win-x64-<version>.tar.gz
+set SDK_DIR=fugle-marketdata-cpp-win-x64-<version>
+
+cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /I%SDK_DIR%\include ^
+    my_app.cpp %SDK_DIR%\include\marketdata_uniffi.cpp ^
+    /Fe:my_app.exe /link /LIBPATH:%SDK_DIR%\lib marketdata_uniffi.dll.lib
+
+set PATH=%CD%\%SDK_DIR%\lib;%PATH%
+my_app.exe
+```
+
+- `/std:c++20`: the headers use C++20 (`<bit>`).
+- `/utf-8`: the headers have UTF-8 comments, which MSVC otherwise reads in the
+  system code page.
+- `/EHsc`: errors are reported as C++ exceptions.
+- Instead of changing `PATH`, you can copy `marketdata_uniffi.dll` next to
+  `my_app.exe`. The DLL uses the Visual C++ runtime, so a machine without
+  Visual Studio needs the Microsoft Visual C++ Redistributable.
+
+### API
 
 The C++ API is **sync-only**: the `cpp` UniFFI feature strips async methods
 because `uniffi-bindgen-cpp` does not support them. See

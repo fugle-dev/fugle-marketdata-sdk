@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the delay before the next automatic reconnect, nor more than 5 seconds for
   its unanswered authentication
   ([#426](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/426)).
+- **C++: the `win-x64` tarball has the MSVC import library** (#401). It held
+  only `marketdata_uniffi.dll`, which MSVC cannot link against;
+  `lib\marketdata_uniffi.dll.lib` is now next to it, and
+  [docs/INSTALL.md](docs/INSTALL.md#c-1) shows the Windows build command.
 
 ## [3.0.0] - Unreleased
 

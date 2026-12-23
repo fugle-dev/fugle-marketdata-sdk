@@ -197,9 +197,9 @@ A manual run builds every platform and runs each publish job up to the
 upload: wheel checks for PyPI, `npm publish --dry-run` for every npm package,
 `dotnet pack` for NuGet plus an install-and-run smoke test of the package on
 `linux-x64` and `linux-arm64`, Go module assembly plus a static-link smoke test
-on both, a compile-link-run smoke test of both Linux C++ tarballs, and an
-Alpine smoke test of the musl wheel and addon (install, load, one TLS request)
-on x86_64 and aarch64. A real release runs every smoke test too; a failure
+on both, a compile-link-run smoke test of the Linux and Windows C++ tarballs,
+and an Alpine smoke test of the musl wheel and addon (install, load, one TLS
+request) on x86_64 and aarch64. A real release runs every smoke test too; a failure
 holds back every registry and the GitHub Release.
 Nothing is published, no tag is needed, and no GitHub Release is created.
 Running a `publish-*.yml` workflow by hand is likewise a rehearsal only: they

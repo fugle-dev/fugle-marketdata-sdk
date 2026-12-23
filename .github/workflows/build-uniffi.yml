@@ -149,6 +149,9 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             lib: marketdata_uniffi.dll
+            # MSVC links against the DLL's import library. Not to be confused
+            # with marketdata_uniffi.lib next to it, the static library.
+            implib: marketdata_uniffi.dll.lib
             rid: win-x64
 
     runs-on: ${{ matrix.os }}
@@ -195,11 +198,23 @@ jobs:
           [[ "$(printf '%s\n' "$max" GLIBC_2.17 | sort -V | tail -1)" == "GLIBC_2.17" ]] \
             || { echo "::error::$lib requires $max, expected <= GLIBC_2.17"; exit 1; }
 
+      # if-no-files-found below only fails when no path matches at all.
+      - name: Verify import library
+        if: matrix.implib
+        shell: bash
+        run: |
+          implib=target/${{ matrix.target }}/release/${{ matrix.implib }}
+          [[ -f "$implib" ]] || { echo "::error::$implib was not built"; exit 1; }
+
       - name: Upload native library artifact
         uses: actions/upload-artifact@v4
         with:
           name: uniffi-cpp-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/${{ matrix.lib }}
+          # Both files are in the same directory, so the artifact holds them
+          # at its root. The second line is empty on the other platforms.
+          path: |
+            target/${{ matrix.target }}/release/${{ matrix.lib }}
+            ${{ matrix.implib && format('target/{0}/release/{1}', matrix.target, matrix.implib) || '' }}
           if-no-files-found: error
           retention-days: 5
 
