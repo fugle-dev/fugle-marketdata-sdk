@@ -11,7 +11,14 @@ import time
 import pytest
 
 from fugle_marketdata import MarketDataError
-from tests.ws_loopback import TIMEOUT_S, InProcessLoopbackServer, product_ws
+from tests.ws_loopback import (
+    PANIC_ENV,
+    TIMEOUT_S,
+    InProcessLoopbackServer,
+    is_debug_build,
+    product_ws,
+    to_thread,
+)
 
 PRODUCTS = [pytest.param("stock", id="stock"), pytest.param("futopt", id="futopt")]
 
@@ -130,6 +137,93 @@ def test_disconnect_and_connect_in_the_callback(server, product):
     ws.connect()
     assert done == ["authenticated", "authenticated", "reconnected"]
     ws.disconnect()
+
+
+@pytest.fixture
+def slow_release(monkeypatch):
+    """Hold every ``connect()`` once the callbacks may run."""
+    if not is_debug_build():
+        pytest.skip("release build: no ws_slow_release")
+    monkeypatch.setenv(PANIC_ENV, "ws_slow_release")
+
+
+def reconnect_once(ws, done):
+    """In the first ``authenticated`` callback, disconnect and connect again."""
+
+    def again(frame):
+        if done:
+            return
+        done.append("called")
+        try:
+            ws.disconnect()
+            ws.connect()
+            done.append("reconnected")
+        except MarketDataError as e:
+            done.append(e)
+
+    ws.on("authenticated", again)
+
+
+# The outer connect used to refuse the inner one as `Already connected` until
+# it had returned from storing its connection (#452).
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_and_connect_in_the_callback_at_once(server, slow_release, product):
+    ws = product_ws(server.url, product)
+    done = []
+    reconnect_once(ws, done)
+    ws.connect()
+    assert done == ["called", "reconnected"]
+    assert ws.is_connected() is True
+    ws.disconnect()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+async def test_disconnect_and_connect_in_the_callback_of_connect_async(server, slow_release, product):
+    ws = product_ws(server.url, product)
+    done = []
+    reconnect_once(ws, done)
+    await ws.connect_async()
+    deadline = time.monotonic() + TIMEOUT_S
+    while len(done) < 2 and time.monotonic() < deadline:
+        await to_thread(time.sleep, 0.01)
+    assert done == ["called", "reconnected"]
+    assert ws.is_connected() is True
+    await ws.disconnect_async()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+async def test_connect_async_returning_leaves_the_inner_connect_alone(slow_release, monkeypatch, product):
+    # The outer connect returns while the one made in its callback is still
+    # authenticating, and must not give that one up (#452).
+    outer_returned = threading.Event()
+    auths = []
+
+    with InProcessLoopbackServer() as server:
+        replies = server._server._replies
+
+        def hold_the_second_auth(frame):
+            if frame.get("event") == "auth":
+                auths.append(frame)
+                if len(auths) == 2:
+                    outer_returned.wait(TIMEOUT_S)
+                    time.sleep(SLOW_S)
+            return replies(frame)
+
+        monkeypatch.setattr(server._server, "_replies", hold_the_second_auth)
+        ws = product_ws(server.url, product)
+        done = []
+        reconnect_once(ws, done)
+        await ws.connect_async()
+        outer_returned.set()
+        deadline = time.monotonic() + TIMEOUT_S
+        while len(done) < 2 and time.monotonic() < deadline:
+            await to_thread(time.sleep, 0.01)
+        assert done == ["called", "reconnected"]
+        assert ws.is_connected() is True
+        await ws.disconnect_async()
 
 
 @hard_timeout
