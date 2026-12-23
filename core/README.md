@@ -62,8 +62,9 @@ fn main() -> Result<(), marketdata_core::MarketDataError> {
     println!("\nCandles: {} entries", candles["data"].as_array().map_or(0, |a| a.len()));
 
     // Get FutOpt quote
+    let contract = "..."; // a `symbol` from `futopt().intraday().tickers()`
     let futopt_quote = client.futopt().intraday().quote()
-        .symbol("TXF202502")
+        .symbol(contract)
         .send()?;
     println!("\nFutures Quote: {:?}", futopt_quote["closePrice"].as_f64());
 

@@ -26,7 +26,8 @@ use crate::types;
 /// print(quote["lastPrice"])
 ///
 /// # Get futures quote
-/// futopt_quote = client.futopt.intraday.quote("TXFC4")
+/// contract = "..."  # a `symbol` from client.futopt.intraday.tickers()
+/// futopt_quote = client.futopt.intraday.quote(contract)
 /// ```
 #[pyclass]
 pub struct RestClient {
@@ -2375,7 +2376,7 @@ impl FutOptIntradayClient {
     /// Get intraday quote for a futures/options contract
     ///
     /// Args:
-    ///     symbol: Contract symbol (e.g., "TXFC4" for TAIEX futures)
+    ///     symbol: Contract symbol, as listed by `tickers()` (contracts expire)
     ///     after_hours: Whether to query after-hours session data (default: False)
     ///
     /// Returns:
@@ -2386,11 +2387,13 @@ impl FutOptIntradayClient {
     ///
     /// Example:
     ///     ```python
+    ///     contract = "..."  # a `symbol` from client.futopt.intraday.tickers()
+    ///
     ///     # Regular session
-    ///     quote = await client.futopt.intraday.quote_async("TXFC4")
+    ///     quote = await client.futopt.intraday.quote_async(contract)
     ///
     ///     # After-hours session
-    ///     ah_quote = await client.futopt.intraday.quote_async("TXFC4", after_hours=True)
+    ///     ah_quote = await client.futopt.intraday.quote_async(contract, after_hours=True)
     ///     ```
     #[pyo3(signature = (symbol, *, after_hours=None, **_extra))]
     pub fn quote_async<'py>(&self, py: Python<'py>, symbol: String, after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
@@ -2988,7 +2991,7 @@ impl FutOptHistoricalClient {
     /// Get historical candles for a FutOpt product
     ///
     /// Args:
-    ///     symbol: Product code (e.g., "TXF"); a contract code such as "TXFJ6" returns 400.
+    ///     symbol: Product code (e.g., "TXF"); a contract symbol returns 400.
     ///         2.x's `product=` keyword is accepted in its place
     ///     from_date: Start date (YYYY-MM-DD, or a datetime.date)
     ///     to_date: End date (YYYY-MM-DD, or a datetime.date)
@@ -3094,7 +3097,7 @@ impl FutOptHistoricalClient {
     /// Get one trading day's daily quotes for every contract of a FutOpt product
     ///
     /// Args:
-    ///     product: Product code (e.g., "TXF", "TXO"); a contract code such as "TXFJ6"
+    ///     product: Product code (e.g., "TXF", "TXO"); a contract symbol
     ///         returns 400. `symbol=` is accepted in its place
     ///     date: Trading date (YYYY-MM-DD, or a datetime.date); the server defaults to today
     ///     after_hours: Query the after-hours session (default: False)

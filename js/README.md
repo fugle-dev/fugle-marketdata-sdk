@@ -583,6 +583,17 @@ passed to the WebSocket `error` event carry the same fields
 | `requestId` | `string \| null` | `x-request-id` response header |
 | `headers` | `Record<string, string>` | HTTP response headers, lowercase names (REST) |
 
+`stack` says where the call was made:
+
+- errors thrown at once, by a constructor or `subscribe()` for example, and
+  errors rejected by `connect()`: always;
+- errors rejected by REST methods and `measureLatency()`: when the call is
+  awaited, directly or through further `async` functions. A function that does
+  `return call()` instead of `return await call()` is left out. With `.then()` or
+  `.catch()` alone, `stack` is only the message, as recording the caller would
+  slow down every call;
+- errors passed to the `error` event: never, as no call of yours led to them.
+
 When the server refuses the credentials, `connect()` rejects with `code` 2002,
 and the error also has the server's data, the argument of the
 `unauthenticated` event, as `data`. The

@@ -25,11 +25,12 @@
 //! let client = RestClient::new(Auth::SdkToken("my-token".to_string()));
 //!
 //! // Get quote for a futures contract
-//! let quote = client.futopt().intraday().quote().symbol("TXFC4").send()?;
+//! let contract = "..."; // a `symbol` from `intraday().tickers()`
+//! let quote = client.futopt().intraday().quote().symbol(contract).send()?;
 //!
 //! // Get after-hours quote
 //! let ah_quote = client.futopt().intraday().quote()
-//!     .symbol("TXFC4")
+//!     .symbol(contract)
 //!     .after_hours(true)
 //!     .send()?;
 //!

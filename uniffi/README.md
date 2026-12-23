@@ -64,7 +64,8 @@ Likewise generate C# through `make gen-csharp`, which runs
 `Message` (#492).
 Generate C++ through `make gen-cpp`, which runs `scripts/patch-cpp-bindings.py`
 to set `what()` and the missing field defaults (#442), refuse a null listener,
-catch everything a listener throws and put `info` on the base class (#490), and Java through
+catch everything a listener throws and put `info` on the base class (#490) and
+include `<unordered_map>` (#491), and Java through
 `make gen-java`, which runs `scripts/patch-java-bindings.py` so async calls hold
 no thread while they wait (#468) and `getMessage()` is the message alone (#492).
 
@@ -120,7 +121,7 @@ FugleRestClient client = FugleRestClient.builder()
     .build();
 
 // Get stock quote (returns JSON string)
-String quoteJson = client.getStockQuote("2330");
+String quoteJson = client.stock().intraday().getQuote("2330");
 
 // WebSocket with configuration
 ReconnectOptions reconnect = ReconnectOptions.builder()
@@ -163,7 +164,7 @@ FugleWebSocketClient ws = FugleWebSocketClient.builder()
 The Go binding uses functional options for idiomatic Go configuration:
 
 ```go
-import marketdata "github.com/user/fugle-marketdata-sdk/bindings/go/marketdata"
+import marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
 
 // Create client with API key
 client, err := marketdata.NewFugleRestClient(
@@ -187,7 +188,7 @@ client, err := marketdata.NewFugleRestClient(
 )
 
 // Get stock quote (returns JSON string)
-quoteJson, err := client.GetStockQuote("2330")
+quoteJson, err := client.Stock().Intraday().GetQuote("2330", nil)
 
 // WebSocket with configuration
 reconnect := marketdata.ReconnectConfig{
@@ -258,7 +259,7 @@ var client = new RestClient(new RestClientOptions
 });
 
 // Get stock quote (returns JSON string)
-string quoteJson = client.GetStockQuote("2330");
+string quoteJson = client.Stock.Intraday.GetQuote("2330");
 
 // WebSocket with configuration
 var reconnect = new ReconnectOptions
@@ -404,20 +405,25 @@ Errors are thrown as exceptions in target languages:
 
 ```java
 try {
-    String quote = client.getStockQuote("INVALID");
-} catch (MarketDataException.InvalidSymbol e) {
-    System.out.println("Invalid symbol: " + e.getMessage());
-} catch (MarketDataException.AuthError e) {
-    System.out.println("Authentication failed: " + e.getMessage());
+    String quote = client.stock().intraday().getQuote("2330");
+} catch (AuthException e) {
+    System.out.println("Rejected credentials: " + e.getMessage());
+} catch (FugleException e) {
+    System.out.println(e.getInfo().code() + " " + e.getMessage());
 }
 ```
 
 **Go:**
 
 ```go
-quote, err := client.GetStockQuote("INVALID")
+quote, err := client.Stock().Intraday().GetQuote("2330", nil)
 if err != nil {
-    log.Printf("Error: %v", err)
+    if errors.Is(err, marketdata.ErrMarketDataErrorAuthError) {
+        log.Fatalf("Rejected credentials: %v", err)
+    }
+    if info, ok := marketdata.ErrorInfoOf(err); ok {
+        log.Printf("%d %v", info.Code, err)
+    }
 }
 ```
 
@@ -426,15 +432,15 @@ if err != nil {
 ```csharp
 try
 {
-    var quote = client.GetStockQuote("INVALID");
+    var quote = client.Stock.Intraday.GetQuote("2330");
 }
-catch (InvalidSymbolException ex)
+catch (MarketDataException.AuthException ex)
 {
-    Console.WriteLine($"Invalid symbol: {ex.Message}");
+    Console.WriteLine($"Rejected credentials: {ex.Message}");
 }
-catch (AuthErrorException ex)
+catch (MarketDataException ex)
 {
-    Console.WriteLine($"Authentication failed: {ex.Message}");
+    Console.WriteLine($"{ex.GetInfo().Code} {ex.Message}");
 }
 ```
 
@@ -446,18 +452,24 @@ error codes.
 
 ### Error Types
 
+These are the Rust names. C# and Java end them in `Exception` instead of
+`Error`, as in `MarketDataException.AuthException`; Java's wrapper classes throw
+`FugleException` and its subclasses (`AuthException`, `ApiException`,
+`RateLimitException`).
+
 | Error Type | Description |
 |-----------|-------------|
-| `InvalidSymbol` | Invalid or unsupported symbol |
-| `DeserializationError` | JSON parsing failed |
-| `RuntimeError` | Internal runtime error |
+| `InvalidSymbol` | Invalid symbol |
+| `ParseError` | JSON parsing failed |
 | `ConfigError` | Configuration error |
 | `ConnectionError` | Network connection failed, or a WebSocket command sent while not connected |
 | `AuthError` | Authentication failed |
-| `ApiError` | API returned error response |
+| `RateLimitError` | API answered HTTP 429 |
+| `ApiError` | API returned another error response, or a parameter the SDK refused (code 1005) |
 | `TimeoutError` | Operation timed out |
 | `WebSocketError` | WebSocket protocol error |
-| `Other` | Other unexpected errors |
+| `ClientClosed` | The client is closed |
+| `Other` | Any other error, such as an internal one |
 
 ## Response Format
 

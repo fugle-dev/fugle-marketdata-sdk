@@ -93,7 +93,7 @@ cargo build --release -p marketdata-uniffi
 | --- | --- | --- |
 | Rust | `cargo test -p fugle-marketdata-core --all-features`, `cargo test -p fugle-marketdata --all-features`, `cargo test -p marketdata-uniffi` | See below for the binding crates |
 | Python | `make test-python` | Needs the virtualenv above. Skips integration tests and benchmarks, as CI does |
-| Node.js | `cd js && npm ci && npm run build:debug && npx jest --ci --testPathIgnorePatterns=integration --testPathIgnorePatterns=performance --testPathIgnorePatterns=benchmarks` | Same selection as CI |
+| Node.js | `(cd js && npm ci)`, then `make test-nodejs` | Skips integration tests, performance tests and benchmarks, as CI does |
 | C# | `make test-csharp` | See [C#: the native library path](#c-the-native-library-path) |
 | Go | `make test-go` | See [Go: `-race` and checkptr](#go--race-and-checkptr) |
 | Java | `cd bindings/java && ./gradlew test -PexcludeTags=integration -PrequireNative` | |

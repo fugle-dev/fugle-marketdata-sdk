@@ -3027,8 +3027,9 @@ impl StockWebSocketClient {
 ///   await ws.futopt.connect();
 ///
 ///   // Subscribe to channels
-///   ws.futopt.subscribe({ channel: 'trades', symbol: 'TXFC4' });
-///   ws.futopt.subscribe({ channel: 'books', symbol: 'MXFB4', afterHours: true });
+///   const contract = '...'; // a `symbol` from RestClient's futopt.intraday.tickers()
+///   ws.futopt.subscribe({ channel: 'trades', symbol: contract });
+///   ws.futopt.subscribe({ channel: 'books', symbol: contract, afterHours: true });
 /// }
 /// main().catch(console.error);
 /// ```

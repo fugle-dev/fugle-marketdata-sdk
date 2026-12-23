@@ -19,7 +19,10 @@ public class StreamMessage {
      */
     private String raw;
     /**
-     * Event type: "data", "subscribed", "error", "authenticated", "pong".
+     * The frame's `event`: "subscribed", "snapshot", "data", "heartbeat",
+     * "pong", "unsubscribed", "subscriptions" or "error". The first message
+     * of a connection is the server's "authenticated", which comes after
+     * `on_authenticated`.
      */
     private String event;
     /**

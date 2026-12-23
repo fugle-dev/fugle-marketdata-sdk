@@ -77,7 +77,6 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 # Matches the version tokio-tungstenite's rustls-tls-native-roots feature pulls in,
 # so cargo graph unifies rather than duplicating.
 rustls-native-certs = "0.8"
-exponential-backoff = "2.0"
 indexmap = "2.2"
 # Path-segment escaping for symbols. Already in the graph via `url`, so this
 # adds no new compilation unit.

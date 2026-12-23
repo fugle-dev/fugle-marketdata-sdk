@@ -553,15 +553,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exponential-backoff"
-version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08ab6e822495687a98e096a5c4baea819a52be3a849c80f861266373a5d2467f"
-dependencies = [
- "fastrand",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -630,7 +621,6 @@ dependencies = [
  "anyhow",
  "base64",
  "criterion",
- "exponential-backoff",
  "flate2",
  "futures-util",
  "indexmap",

@@ -15,7 +15,8 @@
 //! quote = client.stock.intraday.quote("2330")
 //!
 //! # Get futures quote
-//! futopt_quote = client.futopt.intraday.quote("TXFC4")
+//! contract = "..."  # a `symbol` from client.futopt.intraday.tickers()
+//! futopt_quote = client.futopt.intraday.quote(contract)
 //! ```
 //!
 //! # WebSocket Client Example (Python)

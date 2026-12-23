@@ -28,7 +28,10 @@ use marketdata_core::models as core;
 pub struct StreamMessage {
     /// The frame verbatim, as received on the wire.
     pub raw: String,
-    /// Event type: "data", "subscribed", "error", "authenticated", "pong".
+    /// The frame's `event`: "subscribed", "snapshot", "data", "heartbeat",
+    /// "pong", "unsubscribed", "subscriptions" or "error". The first message
+    /// of a connection is the server's "authenticated", which comes after
+    /// `on_authenticated`.
     pub event: String,
     /// Channel name, for data events.
     pub channel: Option<String>,

@@ -25,9 +25,9 @@ impl<'a> FutOptDailyRequestBuilder<'a> {
 
     /// Set the product code (required): the three-letter `"TXF"` or `"TXO"`.
     ///
-    /// This is the **product**, not a contract: a contract code such as
-    /// `"MXFJ6"` or `"TXO47700J6"` returns HTTP 400 telling you to pass the
-    /// product here and the month to [`contract_month`](Self::contract_month).
+    /// This is the **product**, not a contract: a contract symbol returns
+    /// HTTP 400 telling you to pass the product here and the month to
+    /// [`contract_month`](Self::contract_month).
     /// Without a contract month the response lists every contract listed that
     /// day (an option's full chain, or every futures month).
     pub fn product(mut self, product: &str) -> Self {

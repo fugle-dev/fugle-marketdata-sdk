@@ -63,7 +63,7 @@ fire-and-forget), `message_buffer` default is 4096, `Auth` /
 ### REST API
 
 ```rust,no_run
-use fugle_marketdata::{RestClient, Auth};
+use fugle_marketdata::{models::futopt::FutOptType, Auth, RestClient};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let client = RestClient::new(Auth::ApiKey(
@@ -82,11 +82,19 @@ let candles = client.stock().intraday().candles()
     .send()?;
 println!("Candles: {} entries", candles["data"].as_array().map_or(0, |a| a.len()));
 
-// FutOpt quote
-let futopt_quote = client.futopt().intraday().quote()
-    .symbol("TXFC4")
+// FutOpt quote. Contract symbols expire, so look up the TAIEX futures (TXF)
+// contracts listed today and take the nearest month.
+let txf = client.futopt().intraday().tickers()
+    .typ(FutOptType::Future)
+    .product("TXF")
+    .is_spread(false)
     .send()?;
-println!("Futures close price: {:?}", futopt_quote["closePrice"].as_f64());
+let front = txf["data"].as_array().into_iter().flatten()
+    .min_by_key(|t| t["settlementDate"].as_str())
+    .and_then(|t| t["symbol"].as_str())
+    .ok_or("no TXF contracts listed")?;
+let futopt_quote = client.futopt().intraday().quote().symbol(front).send()?;
+println!("{front} close price: {:?}", futopt_quote["closePrice"].as_f64());
 
 // Prefer static types? Declare your own with the fields you use and decode
 // into it (this needs `serde` and `serde_json` in your `Cargo.toml`).
@@ -101,6 +109,33 @@ println!("{}: {:?}", typed.symbol, typed.close_price);
 # Ok(())
 # }
 ```
+
+#### Calling REST from async code
+
+`RestClient` is blocking: `send()` holds its thread until the response has
+arrived. Called directly in a tokio task, it keeps every other task on that
+thread waiting. Run it on tokio's blocking threads instead; a clone of the
+client is cheap and shares its connections:
+
+```rust,ignore
+use fugle_marketdata::{Auth, RestClient};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = RestClient::new(Auth::ApiKey(std::env::var("FUGLE_API_KEY")?));
+
+    let rest = client.clone();
+    let quote = tokio::task::spawn_blocking(move || {
+        rest.stock().intraday().quote().symbol("2330").send()
+    })
+    .await??; // the task's error, then the request's
+    println!("TSMC close price: {:?}", quote["closePrice"].as_f64());
+    Ok(())
+}
+```
+
+A request already sent is not cancelled when its task is dropped or aborted; it
+ends by itself, at the latest after the [REST timeout](#rest-timeout).
 
 ### WebSocket Streaming (sync, default)
 
@@ -146,8 +181,10 @@ for _ in 0..10 {
     }
 }
 
-// Unsubscribe by server id(s) — accepts a single id or a batch.
-client.unsubscribe(["server-id-1", "server-id-2"])?;
+// Unsubscribe with the subscription's keys, or with the ids the server sent in
+// `subscribed`. Takes a list either way: put a single id in an array.
+client.unsubscribe(StockSubscription::new(Channel::Trades, "2330").keys())?;
+client.unsubscribe(["server-id"])?;
 
 client.disconnect()?;
 # Ok(())

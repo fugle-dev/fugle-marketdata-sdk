@@ -126,8 +126,8 @@ fn main() -> Result<(), marketdata_core::MarketDataError> {
     }
     println!();
 
-    // Note: FutOpt quote requires a valid contract symbol
-    // Example: TXF202502 (Taiwan Futures Feb 2025)
+    // Note: FutOpt quote requires the symbol of a contract
+    // that has not expired: take a `symbol` from `intraday().tickers()`
 
     println!("=== Complete ===");
     println!("REST API examples finished successfully.");

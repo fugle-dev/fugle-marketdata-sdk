@@ -25,6 +25,13 @@ pcb = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = pcb
 spec.loader.exec_module(pcb)
 
+INCLUDES = """#pragma once
+
+#include <type_traits>
+#include <variant>
+
+"""
+
 ENUMS = """enum class ErrorSourceKind: int32_t {
     kNetwork = 1
 };
@@ -86,6 +93,11 @@ struct ClientClosed: MarketDataError {
 } // namespace market_data_error
 struct WebSocketListener {
     virtual ~WebSocketListener() {}
+private:
+    struct UniffiCallbackInterface {
+        static inline UniffiVTableCallbackInterfaceWebSocketListener vtable = UniffiVTableCallbackInterfaceWebSocketListener {
+        };
+    };
 };
 namespace uniffi {
 struct FfiConverterBool {
@@ -148,7 +160,7 @@ std::shared_ptr<WebSocketClient> new_websocket_client(const std::string &key, co
 
 
 def header(records: list[str] = RECORDS) -> str:
-    return ENUMS + "".join(records) + REST
+    return INCLUDES + ENUMS + "".join(records) + REST
 
 
 class PatchTest(unittest.TestCase):
@@ -185,6 +197,7 @@ class PatchTest(unittest.TestCase):
             .replace("bool will_reconnect;", "bool will_reconnect = false;")
             .replace("overflow;", "overflow = MessageOverflowRecord::kDropNewest;")
             .replace("uint32_t buffer;", "uint32_t buffer = 0U;")
+            .replace("#include <variant>", "#include <unordered_map>\n#include <variant>")
             .replace(pcb.INFO, "")
             .replace(pcb.BASE_FRIEND, pcb.BASE_FRIEND + pcb.BASE_INFO)
         )
@@ -217,7 +230,7 @@ class PatchTest(unittest.TestCase):
     def test_declaration_order_does_not_matter(self) -> None:
         self.assertEqual(self.run_script(header())[0], 0)
         first = sorted(self.hpp.read_text(encoding="utf-8").splitlines())
-        code, out = self.run_script(REST + "".join(reversed(RECORDS)) + ENUMS)
+        code, out = self.run_script(INCLUDES + REST + "".join(reversed(RECORDS)) + ENUMS)
         self.assertEqual(code, 0, out)
         self.assertEqual(sorted(self.hpp.read_text(encoding="utf-8").splitlines()), first)
 
@@ -297,6 +310,43 @@ class PatchTest(unittest.TestCase):
             with self.subTest(new):
                 self.assertIn(old, SOURCE)
                 self.assert_refused(message, header(), SOURCE.replace(old, new))
+
+    def test_optional_or_nested_listener_is_refused(self) -> None:
+        # `Option<Arc<dyn WebSocketListener>>` and the like go through another
+        # converter, so no function would be seen to take a listener.
+        function = """std::shared_ptr<WebSocketClient> with_optional(%s listener) {
+    return lift(uniffi::FfiConverterOptionalInterfaceWebSocketListener::lower(listener));
+}
+"""
+        for kind in (
+            "std::optional<std::shared_ptr<WebSocketListener>>",
+            "const std::optional<std::shared_ptr<WebSocketListener>> &",
+            "const std::vector<std::shared_ptr<WebSocketListener>> &",
+            "const std::unordered_map<std::string, std::shared_ptr<WebSocketListener>> &",
+        ):
+            with self.subTest(kind):
+                self.assert_refused("inside another type", header(), SOURCE + function % kind)
+
+    def test_listener_in_a_record_is_refused(self) -> None:
+        for kind in ("std::shared_ptr<WebSocketListener>", "std::optional<std::shared_ptr<WebSocketListener>>"):
+            with self.subTest(kind):
+                source = header().replace("    uint32_t buffer;", f"    uint32_t buffer;\n    {kind} listener;")
+                self.assert_refused("listener", source)
+
+    def test_second_callback_interface_is_refused(self) -> None:
+        source = header() + "static inline UniffiVTableCallbackInterfaceTokenProvider vtable = UniffiVTableCallbackInterfaceTokenProvider {\n};\n"
+        self.assert_refused("only callback interface, found TokenProvider, WebSocketListener", source)
+
+    def test_no_callback_interface_is_refused(self) -> None:
+        self.assert_refused("only callback interface, found none", header().replace("UniffiVTableCallbackInterface", "VTable"))
+
+    def test_changed_includes_are_refused(self) -> None:
+        for old, new in (
+            ("#include <variant>\n", "#include <unordered_map>\n#include <variant>\n"),
+            ("#include <variant>\n", ""),
+        ):
+            with self.subTest(new):
+                self.assert_refused("<unordered_map>", header().replace(old, new))
 
     def test_new_exception_is_refused_until_read(self) -> None:
         source = header().replace("} // namespace market", "struct Extra: MarketDataError {\n};\n} // namespace market")

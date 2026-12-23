@@ -62,6 +62,7 @@ dotnet build
 using System.Text.Json;
 using FugleMarketData;
 using FugleMarketData.QueryModels;
+using FugleMarketData.QueryModels.FuOpt;
 using FugleMarketData.QueryModels.Stock.Intraday;
 
 // Create client with API key
@@ -107,10 +108,17 @@ foreach (var trade in trades.GetProperty("data").EnumerateArray())
         + $"Size: {trade.GetProperty("size").GetInt64()}");
 }
 
-// FutOpt (futures/options) data
+// FutOpt (futures/options) data: contract symbols expire, so look up the
+// TAIEX futures (TXF) contracts listed today and take the nearest month
+var txf = JsonDocument.Parse(
+    await client.FutOpt.Intraday.GetTickersAsync(FutOptType.Future,
+        new FugleMarketData.QueryModels.FuOpt.Intraday.TickersRequest { Product = "TXF", IsSpread = false })).RootElement;
+var front = txf.GetProperty("data").EnumerateArray()
+    .OrderBy(t => t.GetProperty("settlementDate").GetString(), StringComparer.Ordinal)
+    .First().GetProperty("symbol").GetString()!;
 var futoptQuote = JsonDocument.Parse(
-    await client.FutOpt.Intraday.GetQuoteAsync("TXFC4")).RootElement;
-Console.WriteLine($"Futures Price: {futoptQuote.GetProperty("closePrice").GetDouble()}");
+    await client.FutOpt.Intraday.GetQuoteAsync(front)).RootElement;
+Console.WriteLine($"{front} Price: {futoptQuote.GetProperty("closePrice").GetDouble()}");
 ```
 
 ### WebSocket Streaming
@@ -662,7 +670,7 @@ Moving from FubonNeo's `FugleMarketData` client:
 | an exception in a handler propagates | is caught and reported through `OnException` (code 3004), the stream continues |
 | `OnMessage` ran on a pump of its own, fed by an unbounded channel: a slow handler never held up the socket | handlers run on the SDK's callback thread: keep them short and hand slow work (a database write, say) to a queue or task of your own |
 | a slow handler lost nothing; memory grew instead | past 4096 unread messages new ones are dropped and reported through `OnMessagesDropped` (a no-op by default: attach a handler) and `Inner.MessagesDroppedTotal`. To keep everything as before, create the factory with `Create(new WebSocketClientOptions { SdkToken = token, MessageOverflow = MessageOverflow.Unbounded })` — memory then grows without bound. See [Receiving messages and backpressure](../../docs/configuration.md#receiving-messages-and-backpressure) |
-| `OnMessage` also received the `authenticated` frame | it does not: authentication is the SDK's, and `OnMessage` starts with the first frame after it |
+| `OnMessage` also received the `authenticated` frame | the same: it is the first message of a connection, after `OnConnected` |
 | `Create(token, mode, versions, baseUrl)` was the only factory | `Create(sdkToken, …)` and `CreateWithApiKey(apiKey, …)` as above, and also `Create(WebSocketClientOptions)`, for reconnect, health check, message queue and auth timeout settings; its `Endpoint` is ignored, `factory.Stock` / `factory.FutureOption` pick the endpoint |
 
 #### Reconnection
@@ -806,7 +814,7 @@ var options = new WebSocketClientOptions
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `Event` | `string` | Event type: "subscribed", "snapshot", "data", "heartbeat" |
+| `Event` | `string` | Event type: "authenticated", "subscribed", "snapshot", "data", "heartbeat", "pong", "unsubscribed", "subscriptions", "error" |
 | `Channel` | `string?` | Channel name |
 | `Symbol` | `string?` | Symbol code |
 | `DataJson` | `string?` | JSON data payload |

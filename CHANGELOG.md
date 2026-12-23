@@ -66,8 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Java's `RateLimitException` had only `HTTP 429: …`, and now has
   `API error (status 429): …`. Code that searches the text for a code or a
   status should read `GetInfo()`, `ErrorInfoOf(err)` or `getInfo()`, which are
-  unchanged, like the exception types, `errors.Is` and `errors.As`
-  ([fields](docs/errors.md#field-names-per-language))
+  unchanged, like the exception types, `errors.Is` and `errors.As`. In Go,
+  `NewFugleRestClient` and the methods of `StreamingClient` still put what
+  failed before the message, as in `subscribe failed: …`
+  ([fields](docs/errors.md#field-names-per-language),
+  [before and after](MIGRATION.md#c-go-and-java-from-300-rc20-or-earlier-the-text-of-an-error))
   ([#492](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/492)).
 - **C#, Java**: `WebSocketClient.Dispose()` and `FugleWebSocketClient.close()`,
   and so `using` and try-with-resources, now disconnect. The connection used to
@@ -146,6 +149,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Node.js**: the `stack` of an error rejected by a REST method, `connect()`
+  or `measureLatency()` now says where the call was made; it was the message
+  alone. For REST and `measureLatency()` this needs `await` in an `async`
+  function ([details](js/README.md#error-handling))
+  ([#491](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/491)).
+- Documentation: the futures examples no longer use expired contract symbols,
+  and show how to look up the current ones. The Rust README says how to call
+  REST from tokio and how to unsubscribe. The C# README said wrongly that
+  `OnMessage` of the event-style client does not get the `authenticated` frame
+  ([#491](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/491)).
+- **Rust**: the unused dependency `exponential-backoff` is removed
+  ([#491](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/491)).
+- **C++**: the header now includes `<unordered_map>`, without which it did not
+  compile with clang 14 and libc++ on Linux
+  ([#491](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/491)).
 - **C++**: a null `WebSocketListener` is now refused: every function that
   creates a WebSocket client **throws a `ConfigError` (code 1004) at once**
   when it is passed `nullptr`. The client used to be created, and the process

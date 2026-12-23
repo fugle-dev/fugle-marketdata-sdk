@@ -37,9 +37,8 @@ impl<'a> FutOptHistoricalCandlesRequestBuilder<'a> {
 
     /// Set the product code (required, e.g. `"TXF"`).
     ///
-    /// This is the **product**, not a contract: a contract code such as
-    /// `"TXFJ6"` returns HTTP 400. Pick the contract with
-    /// [`contract_month`](Self::contract_month).
+    /// This is the **product**, not a contract: a contract symbol returns
+    /// HTTP 400. Pick the contract with [`contract_month`](Self::contract_month).
     pub fn symbol(mut self, symbol: &str) -> Self {
         self.symbol = Some(symbol.to_string());
         self

@@ -90,7 +90,7 @@ export interface QuoteResponse {
   exchange?: string;
   /** Market (e.g., "TSE", "OTC") */
   market?: string;
-  /** Symbol (e.g., "2330" for stock, "TXFC4" for futures) */
+  /** Stock code (e.g., "2330"), or the contract symbol of a future or option */
   symbol: string;
   /** Security name */
   name?: string;
@@ -574,7 +574,7 @@ export interface FutOptQuoteResponse {
   exchange?: string;
   /** Market */
   market?: string;
-  /** Contract symbol (e.g., "TXFC4", "TXO18000C4") */
+  /** Contract symbol. Contracts expire: `futopt.intraday.tickers` lists the current ones. */
   symbol: string;
   /** Contract name. Dropped by the official SDK in 1.5.0; kept if present. */
   name?: string;
@@ -668,7 +668,7 @@ export interface FutOptTickerResponse {
   type?: string;
   /** Exchange code (TAIFEX) */
   exchange?: string;
-  /** Contract symbol (e.g., "TXFC4", "TXO18000C4") */
+  /** Contract symbol. Contracts expire: `futopt.intraday.tickers` lists the current ones. */
   symbol: string;
   /** Contract name (e.g., "臺股期貨 03", "臺指選擇權 18000C 03") */
   name?: string;
@@ -685,8 +685,7 @@ export interface FutOptTickerResponse {
   /** Whether dynamic price banding is enabled */
   isDynamicBanding?: boolean;
   /**
-   * Whether this is a spread (價差) contract. Spread symbols carry a `/`
-   * (e.g. "TXFC4/TXFD4").
+   * Whether this is a spread (價差) contract. Spread symbols carry a `/`.
    */
   isSpread?: boolean;
   /** Flow group for trading */
@@ -2135,8 +2134,8 @@ export interface RestFutOptIntradayTradesParams extends RestFutOptIntradaySymbol
 type FutOptHistoricalSession = 'REGULAR' | 'AFTERHOURS' | 'regular' | 'afterhours';
 
 /**
- * The product code for `futopt.historical.*` (e.g. `TXF`, not a contract such
- * as `TXFC4`), under the API's own name `product` or the legacy `symbol`.
+ * The product code for `futopt.historical.*` (e.g. `TXF`, not a contract
+ * symbol), under the API's own name `product` or the legacy `symbol`.
  */
 type FutOptHistoricalProduct =
   | { product: string; symbol?: never }
@@ -2252,7 +2251,7 @@ export declare class FutOptHistoricalClient {
   /**
    * Get historical candles for a futures/options product
    *
-   * @param symbol - Product code (e.g., "TXF"); a contract code such as "TXFJ6" returns 400
+   * @param symbol - Product code (e.g., "TXF"); a contract symbol returns 400
    * @param from - Start date (YYYY-MM-DD)
    * @param to - End date (YYYY-MM-DD)
    * @param timeframe - Timeframe ("D", "W", "M", "1", "5", "10", "15", "30", "60")
@@ -2266,7 +2265,7 @@ export declare class FutOptHistoricalClient {
   /**
    * Get one trading day's daily quotes for every contract of a futures/options product
    *
-   * @param product - Product code (e.g., "TXF", "TXO"); a contract code such as "TXFJ6" returns 400
+   * @param product - Product code (e.g., "TXF", "TXO"); a contract symbol returns 400
    * @param date - Trading date (YYYY-MM-DD); the server defaults to today
    * @param afterHours - Query the after-hours session
    * @param contractMonth - One month only: "YYYYMM", "YYYYMMWn" / "YYYYMMFn", a futures spread "YYYYMM/YYYYMM", or (futures only) "1!", "2!", "3!"
@@ -2280,29 +2279,30 @@ export declare class FutOptIntradayClient {
   /**
    * Get intraday quote for a futures/options contract
    *
-   * @param symbol - Contract symbol (e.g., "TXFC4" for TX futures, "TXO18000C4" for options)
+   * @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
    * @returns Promise resolving to Quote object with current price and volume data
    *
    * @example
    * ```javascript
    * const client = new RestClient({ apiKey: 'your-api-key' });
-   * const quote = await client.futopt.intraday.quote('TXFC4');
+   * const contract = '...'; // a `symbol` from client.futopt.intraday.tickers()
+   * const quote = await client.futopt.intraday.quote(contract);
    * console.log(quote.lastPrice);  // 17550.0
-   * console.log(quote.symbol);     // "TXFC4"
+   * console.log(quote.symbol);     // the contract asked for
    * ```
    */
   quote(symbol: string | RestFutOptIntradayQuoteParams): Promise<FutOptQuoteResponse>
   /**
    * Get intraday ticker for a futures/options contract
    *
-   * @param symbol - Contract symbol (e.g., "TXFC4")
+   * @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
    * @returns Promise resolving to Ticker object with last trade info
    */
   ticker(symbol: string | RestFutOptIntradayTickerParams): Promise<FutOptTickerResponse>
   /**
    * Get intraday candles for a futures/options contract
    *
-   * @param symbol - Contract symbol (e.g., "TXFC4")
+   * @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
    * @param timeframe - Candle timeframe: "1", "5", "10", "15", "30", "60" (minutes)
    * @returns Promise resolving to Candles response with OHLCV data
    */
@@ -2310,14 +2310,14 @@ export declare class FutOptIntradayClient {
   /**
    * Get intraday trades for a futures/options contract
    *
-   * @param symbol - Contract symbol (e.g., "TXFC4")
+   * @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
    * @returns Promise resolving to Trades response with recent trade history
    */
   trades(symbol: string | RestFutOptIntradayTradesParams): Promise<TradesResponse>
   /**
    * Get intraday volumes for a futures/options contract
    *
-   * @param symbol - Contract symbol (e.g., "TXFC4")
+   * @param symbol - Contract symbol, as listed by `tickers()` (contracts expire)
    * @returns Promise resolving to Volumes response with volume at each price level
    */
   volumes(symbol: string | RestFutOptIntradayVolumesParams): Promise<VolumesResponse>
@@ -2359,8 +2359,9 @@ export declare class FutOptIntradayClient {
  *   await ws.futopt.connect();
  *
  *   // Subscribe to channels
- *   ws.futopt.subscribe({ channel: 'trades', symbol: 'TXFC4' });
- *   ws.futopt.subscribe({ channel: 'books', symbol: 'MXFB4', afterHours: true });
+ *   const contract = '...'; // a `symbol` from RestClient's futopt.intraday.tickers()
+ *   ws.futopt.subscribe({ channel: 'trades', symbol: contract });
+ *   ws.futopt.subscribe({ channel: 'books', symbol: contract, afterHours: true });
  * }
  * main().catch(console.error);
  * ```
@@ -2544,7 +2545,8 @@ export declare class FutOptWebSocketClient {
  *   console.log(quote.lastPrice, quote.symbol);
  *
  *   // Access futures/options market data
- *   const futoptQuote = await client.futopt.intraday.quote('TXFC4');
+ *   const contract = '...'; // a `symbol` from client.futopt.intraday.tickers()
+ *   const futoptQuote = await client.futopt.intraday.quote(contract);
  *   console.log(futoptQuote.lastPrice, futoptQuote.symbol);
  * }
  * main().catch(console.error);

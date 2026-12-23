@@ -680,9 +680,9 @@ impl RestClient {
     /// documents is reachable without an SDK release.
     ///
     /// Each `path` element is one URL path segment and each query key and
-    /// value is percent-encoded, so a spread symbol such as `TXFC4/TXFD4`
-    /// stays a single segment. Auth and status handling are the same
-    /// as for the typed builders.
+    /// value is percent-encoded, so a spread symbol, which
+    /// carries a `/`, stays a single segment. Auth and status handling are the
+    /// same as for the typed builders.
     ///
     /// # Example
     /// ```no_run

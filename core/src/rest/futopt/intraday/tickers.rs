@@ -69,8 +69,8 @@ impl<'a> TickersRequestBuilder<'a> {
 
     /// Filter by whether the contract is a spread (價差) contract.
     ///
-    /// Spread symbols carry a `/` (e.g. `TXFC4/TXFD4`); the SDK escapes it
-    /// when the symbol goes into a path.
+    /// Spread symbols carry a `/`; the SDK escapes it when the
+    /// symbol goes into a path.
     pub fn is_spread(mut self, is_spread: bool) -> Self {
         self.is_spread = Some(is_spread);
         self

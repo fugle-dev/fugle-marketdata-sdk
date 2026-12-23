@@ -1777,6 +1777,51 @@ using var ws = new WebSocketClient("your-api-key", listener);
    `MarketDataException` for the errors the SDK reports. A bug in the native
    code (`PanicException`) is only caught by `catch (Exception)`.
 
+### C#, Go and Java from 3.0.0-rc.20 or earlier: the text of an error
+
+The text of an error is now its message alone; it used to list every field
+([#492](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/492)). For a
+symbol that does not exist:
+
+| | Before | Now |
+|---|---|---|
+| C# `ex.Message` | `@msg=HTTP 404: …, @info=ErrorInfo { Code = 2003, … }` | `API error (status 404): …` |
+| Go `err.Error()`, `%v`, `%s` | `MarketDataError: ApiError: Msg=HTTP 404: …, Info={2003 …}` | `API error (status 404): …` |
+| Java `e.getMessage()` | `msg=HTTP 404: …, info=tw.com.fugle.…ErrorInfo@1b2c3d` | `API error (status 404): …` |
+
+Code that only logs the text needs no change. Code that searches it should
+read the fields, which are the same as before:
+
+```csharp
+// Before
+catch (MarketDataException ex) when (ex.Message.Contains("HTTP 404")) { }
+
+// After
+catch (MarketDataException ex) when (ex.GetInfo().Status == 404) { }
+```
+
+```go
+// Before
+if strings.Contains(err.Error(), "HTTP 404") { /* ... */ }
+
+// After
+if info, ok := marketdata.ErrorInfoOf(err); ok && info.Status != nil && *info.Status == 404 { /* ... */ }
+```
+
+```java
+// Before
+if (e.getMessage().contains("HTTP 404")) { /* ... */ }
+
+// After: e is a FugleException
+if (Integer.valueOf(404).equals(e.getStatus())) { /* ... */ }
+```
+
+- Go: `NewFugleRestClient` and the methods of `StreamingClient` put what failed
+  before the message, as they did: `subscribe failed: …`. `ErrorInfoOf`,
+  `errors.Is` and `errors.As` see through it.
+- Java: the message of a `RateLimitException` was `HTTP 429: …` and is now
+  `API error (status 429): …`.
+
 ### C# and Java from 3.0.0-rc.20 or earlier: Dispose() and close() disconnect
 
 `Dispose()` (C#) and `close()` (Java) on a WebSocket client now close its

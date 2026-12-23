@@ -45,7 +45,7 @@ pub struct FutOptTicker {
     /// Exchange code (TAIFEX)
     pub exchange: Option<String>,
 
-    /// Contract symbol (e.g., "TXFC4", "TXO18000C4")
+    /// Contract symbol
     pub symbol: String,
 
     /// Contract name (e.g., "臺股期貨 03", "臺指選擇權 18000C 03")
@@ -78,8 +78,7 @@ pub struct FutOptTicker {
     #[serde(rename = "isDynamicBanding", default)]
     pub is_dynamic_banding: bool,
 
-    /// Whether this is a spread (價差) contract. Spread symbols carry a `/`
-    /// (e.g. `TXFC4/TXFD4`).
+    /// Whether this is a spread (價差) contract. Spread symbols carry a `/`.
     #[serde(rename = "isSpread", default)]
     pub is_spread: bool,
 

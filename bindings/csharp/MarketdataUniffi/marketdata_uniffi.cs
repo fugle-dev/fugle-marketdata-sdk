@@ -132,7 +132,10 @@ public record ErrorInfo(
 /// The frame verbatim, as received on the wire.
 /// </param>
 /// <param name="Event">
-/// Event type: "data", "subscribed", "error", "authenticated", "pong".
+/// The frame's `event`: "subscribed", "snapshot", "data", "heartbeat",
+/// "pong", "unsubscribed", "subscriptions" or "error". The first message
+/// of a connection is the server's "authenticated", which comes after
+/// `on_authenticated`.
 /// </param>
 /// <param name="Channel">
 /// Channel name, for data events.
@@ -165,7 +168,10 @@ public record StreamMessage(
     /// </summary>
     string Raw,
     /// <summary>
-    /// Event type: "data", "subscribed", "error", "authenticated", "pong".
+    /// The frame's `event`: "subscribed", "snapshot", "data", "heartbeat",
+    /// "pong", "unsubscribed", "subscriptions" or "error". The first message
+    /// of a connection is the server's "authenticated", which comes after
+    /// `on_authenticated`.
     /// </summary>
     string Event,
     /// <summary>

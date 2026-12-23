@@ -90,7 +90,7 @@ export interface QuoteResponse {
   exchange?: string;
   /** Market (e.g., "TSE", "OTC") */
   market?: string;
-  /** Symbol (e.g., "2330" for stock, "TXFC4" for futures) */
+  /** Stock code (e.g., "2330"), or the contract symbol of a future or option */
   symbol: string;
   /** Security name */
   name?: string;
@@ -574,7 +574,7 @@ export interface FutOptQuoteResponse {
   exchange?: string;
   /** Market */
   market?: string;
-  /** Contract symbol (e.g., "TXFC4", "TXO18000C4") */
+  /** Contract symbol. Contracts expire: `futopt.intraday.tickers` lists the current ones. */
   symbol: string;
   /** Contract name. Dropped by the official SDK in 1.5.0; kept if present. */
   name?: string;
@@ -668,7 +668,7 @@ export interface FutOptTickerResponse {
   type?: string;
   /** Exchange code (TAIFEX) */
   exchange?: string;
-  /** Contract symbol (e.g., "TXFC4", "TXO18000C4") */
+  /** Contract symbol. Contracts expire: `futopt.intraday.tickers` lists the current ones. */
   symbol: string;
   /** Contract name (e.g., "臺股期貨 03", "臺指選擇權 18000C 03") */
   name?: string;
@@ -685,8 +685,7 @@ export interface FutOptTickerResponse {
   /** Whether dynamic price banding is enabled */
   isDynamicBanding?: boolean;
   /**
-   * Whether this is a spread (價差) contract. Spread symbols carry a `/`
-   * (e.g. "TXFC4/TXFD4").
+   * Whether this is a spread (價差) contract. Spread symbols carry a `/`.
    */
   isSpread?: boolean;
   /** Flow group for trading */
@@ -2135,8 +2134,8 @@ export interface RestFutOptIntradayTradesParams extends RestFutOptIntradaySymbol
 type FutOptHistoricalSession = 'REGULAR' | 'AFTERHOURS' | 'regular' | 'afterhours';
 
 /**
- * The product code for `futopt.historical.*` (e.g. `TXF`, not a contract such
- * as `TXFC4`), under the API's own name `product` or the legacy `symbol`.
+ * The product code for `futopt.historical.*` (e.g. `TXF`, not a contract
+ * symbol), under the API's own name `product` or the legacy `symbol`.
  */
 type FutOptHistoricalProduct =
   | { product: string; symbol?: never }

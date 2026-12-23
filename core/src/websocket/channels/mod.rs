@@ -26,11 +26,13 @@
 //! use marketdata_core::models::futopt::FutOptChannel;
 //! use marketdata_core::websocket::channels::FutOptSubscription;
 //!
+//! let contract = "..."; // a `symbol` from REST `futopt().intraday().tickers()`
+//!
 //! // Subscribe to futures trades
-//! let sub = FutOptSubscription::new(FutOptChannel::Trades, "TXF202502");
+//! let sub = FutOptSubscription::new(FutOptChannel::Trades, contract);
 //!
 //! // Subscribe to after-hours trading
-//! let ah_sub = FutOptSubscription::new(FutOptChannel::Trades, "TXF202502")
+//! let ah_sub = FutOptSubscription::new(FutOptChannel::Trades, contract)
 //!     .with_after_hours(true);
 //! ```
 //!
