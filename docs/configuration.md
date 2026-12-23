@@ -10,6 +10,8 @@ This document provides comprehensive reference for all WebSocket configuration o
   (`new_with_config`, `new_with_options`, ...; C++ has no other): it keeps
   the error and `connect()` returns it. The C#, Go and Java wrappers use the
   fallible `new_with_credentials`, so they fail at construction.
+  A [custom root CA](#custom-root-ca) is also read later by a WebSocket
+  client, on `connect()`.
 - All config options have sensible defaults
 
 ---
@@ -964,6 +966,34 @@ default ports. It is never sent from an `https` address to an `http` one, and
 once a redirect has left it out it stays out. A user name or password in a
 `Location` is not used; one in your base URL follows the credential's rule.
 Any other 3xx response is an API error (code 2003).
+
+---
+
+## Custom root CA
+
+For a server whose certificate a private CA issued, give the client that CA's
+certificate. It is trusted in addition to the operating system's.
+
+| Language | Option |
+|---|---|
+| Python | `tls_ca_file` (a path) or `tls_root_cert_pem` (bytes) |
+| Node.js | `tlsRootCertPem` |
+| C# | `TlsRootCertPem` |
+| Go / Java / C++ | `TlsConfigRecord` (`RootCertPem` / `rootCertPem` / `root_cert_pem`) |
+| Rust | `TlsConfig::root_cert_pem` |
+
+It must be PEM with at least one `-----BEGIN CERTIFICATE-----` block; anything
+else in the file, such as a private key, is ignored. A DER file (often `.cer`
+or `.der`) has to be converted first:
+
+```bash
+openssl x509 -inform der -in a.cer -out a.pem
+```
+
+Content without a PEM certificate, or with one that cannot be read, is a
+configuration error (code 1004). `RestClient` reports it when it is created, a
+WebSocket client on `connect()`. The content is not read when certificate
+checks are turned off (`tls_accept_invalid_certs` and its counterparts).
 
 ---
 

@@ -1006,6 +1006,8 @@ pub struct RestClientOptions {
     pub base_url: Option<String>,
     /// Additional root CA (PEM bytes). Appended to the OS trust store;
     /// chains signed by either this CA or an OS-trusted root are accepted.
+    /// Bytes without a valid PEM certificate (a DER file, say) make the
+    /// constructor throw code 1004.
     pub tls_root_cert_pem: Option<napi::bindgen_prelude::Uint8Array>,
     /// Disable ALL TLS verification (chain + hostname + expiry).
     /// Dev/testing only — exposes MITM risk. Defaults to false.
@@ -1038,6 +1040,8 @@ pub struct WebSocketClientOptions {
     #[napi(ts_type = "HealthCheckOptions")]
     pub health_check: Option<HealthCheckInput>,
     /// Additional root CA (PEM bytes). Appended to the OS trust store.
+    /// Bytes without a valid PEM certificate (a DER file, say) make
+    /// `connect()` reject with code 1004.
     pub tls_root_cert_pem: Option<napi::bindgen_prelude::Uint8Array>,
     /// Disable ALL TLS verification (chain + hostname + expiry).
     /// Dev/testing only — exposes MITM risk. Defaults to false.
@@ -2569,6 +2573,7 @@ impl StockWebSocketClient {
                     // the authentication outcome settles the Promise (#23).
                     // Messages come through the same reader, in order (#68).
                     let dispatch_ended = Arc::new(AtomicBool::new(false));
+                    let not_started = Arc::new(std::sync::OnceLock::new());
                     spawn_stream_reader(
                         client.stream_receiver(),
                         sink.clone(),
@@ -2579,12 +2584,18 @@ impl StockWebSocketClient {
                         test_panic.clone(),
                         Arc::clone(&decision),
                         Arc::clone(&panic_reported),
+                        Arc::clone(&not_started),
                     );
 
-                    // Core's connect().await returns once authenticated. Its
-                    // failures were already emitted as `Unauthenticated` or
-                    // `Error`, which the forwarder turns into the rejection.
-                    if rt.block_on(client.connect()).is_err() {
+                    // Core's connect().await returns once authenticated. A
+                    // failure was already emitted as `Unauthenticated` or
+                    // `Error`, which the forwarder turns into the rejection,
+                    // unless the settings stopped it before it started (#459):
+                    // the forwarder then takes it from `not_started`.
+                    if let Err(error) = rt.block_on(client.connect()) {
+                        if matches!(error, marketdata_core::MarketDataError::ConfigError(_)) {
+                            let _ = not_started.set(error.info());
+                        }
                         ending.store(true, Ordering::SeqCst);
                         return;
                     }
@@ -3215,6 +3226,7 @@ impl FutOptWebSocketClient {
                     // the authentication outcome settles the Promise (#23).
                     // Messages come through the same reader, in order (#68).
                     let dispatch_ended = Arc::new(AtomicBool::new(false));
+                    let not_started = Arc::new(std::sync::OnceLock::new());
                     spawn_stream_reader(
                         client.stream_receiver(),
                         sink.clone(),
@@ -3225,12 +3237,18 @@ impl FutOptWebSocketClient {
                         test_panic.clone(),
                         Arc::clone(&decision),
                         Arc::clone(&panic_reported),
+                        Arc::clone(&not_started),
                     );
 
-                    // Core's connect().await returns once authenticated. Its
-                    // failures were already emitted as `Unauthenticated` or
-                    // `Error`, which the forwarder turns into the rejection.
-                    if rt.block_on(client.connect()).is_err() {
+                    // Core's connect().await returns once authenticated. A
+                    // failure was already emitted as `Unauthenticated` or
+                    // `Error`, which the forwarder turns into the rejection,
+                    // unless the settings stopped it before it started (#459):
+                    // the forwarder then takes it from `not_started`.
+                    if let Err(error) = rt.block_on(client.connect()) {
+                        if matches!(error, marketdata_core::MarketDataError::ConfigError(_)) {
+                            let _ = not_started.set(error.info());
+                        }
                         ending.store(true, Ordering::SeqCst);
                         return;
                     }
@@ -3532,6 +3550,7 @@ fn spawn_stream_reader(
     test_panic: Option<String>,
     decision: AuthDecision,
     panic_reported: Arc<AtomicBool>,
+    not_started: Arc<std::sync::OnceLock<ErrorInfo>>,
 ) {
     use marketdata_core::websocket::{ConnectionEvent, StreamItem};
 
@@ -3540,6 +3559,8 @@ fn spawn_stream_reader(
         // How a `connect()` still waiting when the stream closes settles
         // (#230): the reconnect's end if it gave up, else as aborted.
         let mut fallback = AuthOutcome::Failed(connect_aborted());
+        // Whether core reported the failed `connect()` itself.
+        let mut failure_reported = false;
         // An `Authenticated` whose settlement waits for its `authenticated`
         // frame to be queued for `message` (#381): the frame, and the outcome.
         let pending: RefCell<Option<(String, AuthOutcome)>> = RefCell::new(None);
@@ -3656,6 +3677,7 @@ fn spawn_stream_reader(
                             sink.emit("error", EventArgs::Error(info));
                             continue;
                         }
+                        failure_reported = true;
                         let rejection = AuthOutcome::Failed(Failure::Coded(info.clone()));
                         fire_and_settle(
                             &sink,
@@ -3749,6 +3771,18 @@ fn spawn_stream_reader(
             // only exits once told core stopped: shut the connection down
             // rather than leave it (and the process) running unobserved.
             dispatch_ended.store(true, Ordering::SeqCst);
+        }
+        // Core returned the failure without an event: report it as it reports
+        // any other `connect()` that fails (#459).
+        if let Some(info) = not_started.get().filter(|_| !failure_reported) {
+            fire_and_settle(
+                &sink,
+                "error",
+                EventArgs::Error(info.clone()),
+                &auth,
+                AuthOutcome::Failed(Failure::Coded(info.clone())),
+                Some(&ending),
+            );
         }
         // The stream closes once the worker has dropped the core client, so
         // every event is queued by now: a `connect()` that nothing settled

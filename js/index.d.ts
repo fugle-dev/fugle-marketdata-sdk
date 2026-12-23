@@ -3315,6 +3315,8 @@ export interface RestClientOptions {
   /**
    * Additional root CA (PEM bytes). Appended to the OS trust store;
    * chains signed by either this CA or an OS-trusted root are accepted.
+   * Bytes without a valid PEM certificate (a DER file, say) make the
+   * constructor throw code 1004.
    */
   tlsRootCertPem?: Uint8Array
   /**
@@ -3383,7 +3385,11 @@ export interface WebSocketClientOptions {
   reconnect?: ReconnectOptions
   /** Health check configuration (optional) */
   healthCheck?: HealthCheckOptions
-  /** Additional root CA (PEM bytes). Appended to the OS trust store. */
+  /**
+   * Additional root CA (PEM bytes). Appended to the OS trust store.
+   * Bytes without a valid PEM certificate (a DER file, say) make
+   * `connect()` reject with code 1004.
+   */
   tlsRootCertPem?: Uint8Array
   /**
    * Disable ALL TLS verification (chain + hostname + expiry).

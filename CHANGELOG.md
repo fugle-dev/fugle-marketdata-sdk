@@ -48,6 +48,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WebSocketErrorKind::TlsCertificate` (was `ConnectionError` and `Io`)
   ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
   ([#456](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/456)).
+- **All languages: a custom root CA without a PEM certificate is a
+  configuration error (1004)** instead of being ignored: a DER file, an empty
+  one, or only a private key. REST clients report it when created, WebSocket
+  clients on `connect()`. For a root CA the SDK cannot use, a malformed PEM
+  included, Python's `RestClient` now raises `ConfigError` instead of
+  `ValueError`, Node's `connect()` rejects with 1004 instead of 2010, and the
+  Rust sync `WebSocketClient` returns the error from `connect()` instead of
+  panicking when created
+  ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier))
+  ([#459](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/459)).
 - **Rust**: a client's stream now ends once the client is closed for good and
   everything queued has been read: after `disconnect()`,
   `shutdown_with_timeout()` or `force_close()`, a close no reconnect follows,

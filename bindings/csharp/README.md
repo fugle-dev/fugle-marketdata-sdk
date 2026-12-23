@@ -368,8 +368,9 @@ using var devClient = new RestClient(new RestClientOptions
 
 A malformed certificate in `TlsRootCertPem` is a `MarketDataException` with code
 1004: `RestClient` throws it from its constructor, `WebSocketClient` from
-`ConnectAsync()`. Only PEM is read: bytes without a `BEGIN CERTIFICATE` line,
-such as a DER file, add nothing. The event-style client takes both options through
+`ConnectAsync()`. So are bytes without a PEM certificate, such as a DER file
+(often `.cer`); convert it first:
+`openssl x509 -inform der -in a.cer -out a.pem`. The event-style client takes both options through
 `FugleWebsocketClientFactory.Create(WebSocketClientOptions)`.
 
 ## Proxy

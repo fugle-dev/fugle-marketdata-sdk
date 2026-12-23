@@ -17,7 +17,9 @@ public class TlsConfigRecord {
     /**
      * PEM-encoded additional root CA bytes. Appended to the OS trust
      * store; chains signed by either this CA or any OS-trusted root
-     * are accepted.
+     * are accepted. Bytes without a valid PEM certificate (a DER file,
+     * say) are a configuration error (code 1004): a REST client's
+     * constructor returns it, a WebSocket client's `connect()` does.
      */
     private byte[] rootCertPem;
     /**

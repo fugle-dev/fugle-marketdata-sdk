@@ -1,4 +1,5 @@
-//! How a certificate the client cannot accept is reported (#456).
+//! How a certificate the client cannot accept (#456) and a custom root
+//! certificate it cannot use (#459) are reported.
 
 #[path = "common/proxy.rs"]
 mod proxy_server;
@@ -6,7 +7,7 @@ mod proxy_server;
 use marketdata_core::proxy::ProxyConfig;
 use marketdata_core::tls::TlsConfig;
 use marketdata_core::websocket::{
-    ConnectionConfig, ConnectionEvent, ReconnectionConfig, StreamItem,
+    ConnectionConfig, ConnectionEvent, ConnectionState, ReconnectionConfig, StreamItem,
     StreamReceiver, WebSocketClient,
 };
 use marketdata_core::{Auth, AuthRequest, ErrorKind, MarketDataError, RestClient, RetryPolicy, WebSocketErrorKind};
@@ -26,6 +27,7 @@ const NAMES: &[&str] = &["127.0.0.1", "proxied.test"];
 struct Ca {
     issuer: Issuer<'static, KeyPair>,
     pem: String,
+    der: Vec<u8>,
 }
 
 impl Ca {
@@ -35,7 +37,7 @@ impl Ca {
         params.distinguished_name.push(DnType::CommonName, name);
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = params.self_signed(&key).unwrap();
-        Self { pem: cert.pem(), issuer: Issuer::new(params, key) }
+        Self { pem: cert.pem(), der: cert.der().to_vec(), issuer: Issuer::new(params, key) }
     }
 
     fn server(&self, names: &[&str], expired: bool) -> Arc<ServerConfig> {
@@ -215,6 +217,39 @@ fn reconnect_outlasts_a_rejected_certificate(
     });
 }
 
+/// Content without a single PEM certificate in it.
+fn without_a_certificate() -> [(&'static str, Vec<u8>); 4] {
+    [
+        ("DER", Ca::new("CA").der),
+        ("empty", Vec::new()),
+        ("private key only", KeyPair::generate().unwrap().serialize_pem().into_bytes()),
+        ("text", b"not a certificate".to_vec()),
+    ]
+}
+
+fn assert_needs_pem(case: &str, error: &MarketDataError) {
+    assert!(matches!(error, MarketDataError::ConfigError(_)), "{case}: {error:?}");
+    assert_eq!(error.info().code, 1004);
+    assert!(error.to_string().contains("BEGIN CERTIFICATE"), "{case}: {error}");
+}
+
+fn a_root_without_a_certificate_is_a_config_error(connect: impl Fn(ConnectionConfig) -> Connected) {
+    for (case, content) in without_a_certificate() {
+        let (result, _) =
+            connect(config("wss://127.0.0.1:1/", trusting(content), ProxyConfig::Disabled));
+        assert_needs_pem(case, &result.expect_err(case));
+    }
+}
+
+/// Only certificates count; a bundle may hold other things too.
+fn a_root_next_to_a_private_key_is_used(connect: impl Fn(ConnectionConfig) -> Connected) {
+    let ca = Ca::new("trusted CA");
+    let port = wss_server(vec![ca.server(NAMES, false)]);
+    let bundle = format!("{}{}", KeyPair::generate().unwrap().serialize_pem(), ca.pem);
+    let url = format!("wss://127.0.0.1:{port}/");
+    connect(config(&url, trusting(bundle), ProxyConfig::Disabled)).0.expect("trusted");
+}
+
 fn quote(url: &str, tls: TlsConfig, proxy: ProxyConfig) -> MarketDataError {
     RestClient::with_tls(Auth::ApiKey("test-key".into()), tls)
         .unwrap()
@@ -262,6 +297,14 @@ fn rest_other_handshake_failures_stay_connection_errors() {
     }
 }
 
+#[test]
+fn rest_root_without_a_certificate_is_a_config_error() {
+    for (case, content) in without_a_certificate() {
+        let result = RestClient::with_tls(Auth::ApiKey("test-key".into()), trusting(content));
+        assert_needs_pem(case, &result.err().expect(case));
+    }
+}
+
 /// Name each scenario as a test of one client.
 macro_rules! scenarios {
     ($connect:path, $with_stream:path) => {
@@ -276,6 +319,14 @@ macro_rules! scenarios {
         #[test]
         fn reconnect_outlasts_a_rejected_certificate() {
             super::reconnect_outlasts_a_rejected_certificate($with_stream);
+        }
+        #[test]
+        fn a_root_without_a_certificate_is_a_config_error() {
+            super::a_root_without_a_certificate_is_a_config_error($connect);
+        }
+        #[test]
+        fn a_root_next_to_a_private_key_is_used() {
+            super::a_root_next_to_a_private_key_is_used($connect);
         }
     };
 }
@@ -303,6 +354,23 @@ mod sync_client {
     }
 
     scenarios!(connect, with_stream);
+
+    /// The failed `connect()` leaves the client as it was, and says so again.
+    #[test]
+    fn a_bad_root_fails_every_connect() {
+        let bad = "-----BEGIN CERTIFICATE-----\nnot base64!!\n-----END CERTIFICATE-----\n";
+        let client =
+            WebSocketClient::new(config("wss://127.0.0.1:1/", trusting(bad), ProxyConfig::Disabled));
+        let stream = client.stream_receiver();
+        for _ in 0..2 {
+            let error = client.connect().expect_err("bad root");
+            assert!(matches!(error, MarketDataError::ConfigError(_)), "{error:?}");
+            assert_eq!(client.state(), ConnectionState::Disconnected);
+            assert!(!client.is_closed());
+        }
+        let event = stream.receive_timeout(Duration::from_millis(50));
+        assert!(matches!(event, Ok(None)), "no event: {event:?}");
+    }
 }
 
 #[cfg(feature = "tokio-comp")]
@@ -338,4 +406,22 @@ mod async_client {
     }
 
     scenarios!(connect, with_stream);
+
+    /// The failed `connect()` leaves the client as it was, and says so again.
+    #[test]
+    fn a_bad_root_fails_every_connect() {
+        let runtime = runtime();
+        let bad = "-----BEGIN CERTIFICATE-----\nnot base64!!\n-----END CERTIFICATE-----\n";
+        let client =
+            WebSocketClient::new(config("wss://127.0.0.1:1/", trusting(bad), ProxyConfig::Disabled));
+        let stream = client.stream_receiver();
+        for _ in 0..2 {
+            let error = runtime.block_on(client.connect()).expect_err("bad root");
+            assert!(matches!(error, MarketDataError::ConfigError(_)), "{error:?}");
+            assert_eq!(client.state(), ConnectionState::Disconnected);
+            assert!(!runtime.block_on(client.is_closed()));
+        }
+        let event = stream.receive_timeout(Duration::from_millis(50));
+        assert!(matches!(event, Ok(None)), "no event: {event:?}");
+    }
 }

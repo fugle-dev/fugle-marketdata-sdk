@@ -611,6 +611,11 @@ Same fields work on `WebSocketClient`. When neither field is set the
 client uses the OS trust store (rustls loads it via
 `rustls-native-certs`).
 
+`tlsRootCertPem` must be PEM. Convert a DER file (often `.cer`) first:
+`openssl x509 -inform der -in a.cer -out a.pem`. Content the SDK cannot use is an error with code
+1004: `RestClient` throws it from its constructor, `WebSocketClient` rejects
+`connect()` with it.
+
 ## Error Codes
 
 | Code | Error | Description |

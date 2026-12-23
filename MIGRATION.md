@@ -86,6 +86,24 @@ when `connect()` or `reconnect()` fails, or while a reconnect is in progress.
   `ConnectionError`) and `WebSocketErrorKind::TlsCertificate` for WebSocket
   (was `Io`).
 
+**A custom root CA must be PEM**
+([#459](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/459)).
+A file without a PEM certificate used to be ignored; it is now a configuration
+error (1004), when a REST client is created and on a WebSocket client's
+`connect()`. Convert a DER file:
+
+```bash
+openssl x509 -inform der -in a.cer -out a.pem
+```
+
+For a root CA the SDK cannot use, a malformed PEM included:
+
+- Python: `RestClient(...)` raises `ConfigError`, which is not a `ValueError`;
+  change an `except ValueError` around it.
+- Node: `connect()` rejects with 1004 instead of 2010, after an `error` event.
+- Rust: the sync `WebSocketClient` returns `ConfigError` from `connect()`;
+  creating it used to panic.
+
 ## Migrating from the legacy `fugle-marketdata` SDKs
 
 This SDK aims to be a near drop-in replacement for the original Fugle market

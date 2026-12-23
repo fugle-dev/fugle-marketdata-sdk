@@ -937,9 +937,11 @@ Every exception class is a `MarketDataError`: `ApiError` (with
 `RateLimitError` under it), `AuthError`, `ConfigError`, `ConnectionError`,
 `TimeoutError` and `WebSocketError`. None of them is a built-in `ValueError`.
 An invalid `ReconnectConfig` or `HealthCheckConfig` value and the credential
-rule raise `ConfigError` (code 1004); the other constructor keyword checks
-(`base_url`, TLS options, `message_buffer`, ...) and the REST argument checks
-keep their built-in `TypeError` / `ValueError`.
+rule raise `ConfigError` (code 1004), and so does a root CA without a valid PEM
+certificate (`RestClient` when created, a WebSocket client on `connect()`); the
+other constructor keyword checks (`base_url`, both TLS CA options given,
+`message_buffer`, ...) and the REST argument checks keep their built-in
+`TypeError` / `ValueError`.
 
 ### Error Codes
 
@@ -948,7 +950,7 @@ keep their built-in `TypeError` / `ValueError`.
 | 1001 | InvalidSymbol | Invalid or unsupported symbol |
 | 1002 | DeserializationError | JSON parsing failed |
 | 1003 | RuntimeError | Internal runtime error |
-| 1004 | ConfigError | Invalid configuration: not exactly one credential, or a `ReconnectConfig` / `HealthCheckConfig` value below its floor |
+| 1004 | ConfigError | Invalid configuration: not exactly one credential, or a `ReconnectConfig` / `HealthCheckConfig` value below its floor, or a root CA without a valid PEM certificate |
 | 1005 | InvalidParameter | Invalid or missing parameter (including an unknown WebSocket channel) |
 | 2001 | ConnectionError | A REST request cannot reach the server (DNS, connection refused, a TLS failure other than 2013), a WebSocket command is sent while the connection is down (not before `connect()` or after `disconnect()`: that is a `RuntimeError`), or the WebSocket auth handshake fails for a reason other than rejected credentials |
 | 2002 | AuthError | Authentication failed |

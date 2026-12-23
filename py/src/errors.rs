@@ -19,7 +19,7 @@ create_exception!(fugle_marketdata, RateLimitError, ApiError, "Rate limit exceed
 create_exception!(fugle_marketdata, AuthError, MarketDataError, "Authentication failed");
 
 // Configuration errors (core `ConfigError`, code 1004): credentials,
-// `ReconnectConfig`, `HealthCheckConfig`. Not a `ValueError` (#171).
+// `ReconnectConfig`, `HealthCheckConfig`, the TLS root CA. Not a `ValueError` (#171).
 create_exception!(fugle_marketdata, ConfigError, MarketDataError, "Invalid configuration");
 
 // Connection errors (core `ConnectionError`, code 2001): a REST request

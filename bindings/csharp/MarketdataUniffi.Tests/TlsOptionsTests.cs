@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Tasks;
 using FugleMarketData;
@@ -121,6 +122,23 @@ public class TlsOptionsTests
         Assert.AreEqual(1004, ex.GetInfo().Code);
     }
 
+    /// <summary>A certificate in DER has no PEM block (#459).</summary>
+    private static byte[] Der(TlsLoopbackServer server)
+    {
+        using var ca = X509Certificate2.CreateFromPem(Encoding.ASCII.GetString(server.CaPem));
+        return ca.RawData;
+    }
+
+    [TestMethod]
+    public void Rest_DerCa_ThrowsConfigError()
+    {
+        using var server = new TlsLoopbackServer();
+        var options = Rest("apiKey", null);
+        options.TlsRootCertPem = Der(server);
+
+        AssertBadPem(Assert.ThrowsException<MarketDataException.ConfigException>(() => new RestClient(options)));
+    }
+
     // ========== WebSocket ==========
 
     private static WebSocketClientOptions Ws(string baseUrl) => new()
@@ -183,6 +201,17 @@ public class TlsOptionsTests
         using var server = new TlsLoopbackServer();
         var options = Ws(server.WssUrl);
         options.TlsRootCertPem = BadPem;
+        using var client = new WebSocketClient(options, new TestWebSocketListener());
+
+        AssertBadPem(await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));
+    }
+
+    [TestMethod]
+    public async Task WebSocket_DerCa_ThrowsConfigErrorOnConnect()
+    {
+        using var server = new TlsLoopbackServer();
+        var options = Ws(server.WssUrl);
+        options.TlsRootCertPem = Der(server);
         using var client = new WebSocketClient(options, new TestWebSocketListener());
 
         AssertBadPem(await AssertEx.ThrowsAnyAsync(() => client.ConnectAsync()));

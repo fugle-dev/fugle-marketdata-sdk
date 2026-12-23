@@ -22,7 +22,9 @@ use crate::rest::fork_safe::PerProcess;
 pub struct TlsConfig {
     /// PEM-encoded additional root CA. Added to the rustls `RootCertStore`
     /// alongside the system trust store, so the client accepts chains
-    /// signed by either this CA or any OS-trusted root.
+    /// signed by either this CA or any OS-trusted root. Content without a
+    /// PEM certificate (DER, say) is a `ConfigError`; ignored when
+    /// `accept_invalid_certs` is set.
     pub root_cert_pem: Option<Vec<u8>>,
 
     /// Disable ALL TLS verification (chain + hostname + expiry + EKU).
@@ -88,8 +90,10 @@ fn system_root_store() -> &'static Arc<RootCertStore> {
     })
 }
 
-/// Parse the extra root CA PEM and check every certificate is usable as a
-/// trust anchor, so a bad CA fails at construction with a `ConfigError`.
+/// Parse the extra root CA PEM and check it has at least one certificate and
+/// every one is usable as a trust anchor, so a bad CA is a `ConfigError`
+/// rather than a rejected server certificate later. Used for REST and
+/// WebSocket alike.
 fn extra_root_certs(tls: &TlsConfig) -> Result<Vec<CertificateDer<'static>>, MarketDataError> {
     let Some(pem) = &tls.root_cert_pem else {
         return Ok(Vec::new());
@@ -104,6 +108,14 @@ fn extra_root_certs(tls: &TlsConfig) -> Result<Vec<CertificateDer<'static>>, Mar
         })?;
         certs.push(cert);
     }
+    // The parser skips whatever is not PEM (#459).
+    if certs.is_empty() {
+        return Err(MarketDataError::ConfigError(
+            "invalid TLS root cert PEM: no certificate found; expected PEM with a \
+             \"-----BEGIN CERTIFICATE-----\" block (DER is not accepted)"
+                .to_string(),
+        ));
+    }
     Ok(certs)
 }
 
@@ -117,7 +129,7 @@ fn extra_root_certs(tls: &TlsConfig) -> Result<Vec<CertificateDer<'static>>, Mar
 ///
 /// # Errors
 /// Returns [`MarketDataError::ConfigError`] when the extra root CA PEM is
-/// malformed or not a usable trust anchor.
+/// malformed, holds no certificate, or one that is not a usable trust anchor.
 pub(crate) fn build_ureq_tls_config(tls: &TlsConfig) -> Result<ureq::tls::TlsConfig, MarketDataError> {
     let builder = ureq::tls::TlsConfig::builder()
         .unversioned_rustls_crypto_provider(crypto_provider());
@@ -146,8 +158,8 @@ pub(crate) fn build_ureq_tls_config(tls: &TlsConfig) -> Result<ureq::tls::TlsCon
 /// TLS settings.
 ///
 /// # Errors
-/// Returns [`MarketDataError`] on parse, transport, protocol, deserialization,
-/// validation, or peer-initiated failures.
+/// Returns [`MarketDataError::ConfigError`] when the extra root CA PEM is
+/// malformed, holds no certificate, or one that is not a usable trust anchor.
 pub fn build_rustls_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, MarketDataError> {
     if tls.accept_invalid_certs {
         // DangerousClientConfigBuilder lives inline on the builder since
@@ -164,15 +176,10 @@ pub fn build_rustls_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, MarketD
     // Clone the cached system store so callers can't mutate it.
     let mut store = (**system_root_store()).clone();
 
-    if let Some(pem) = &tls.root_cert_pem {
-        for cert_result in CertificateDer::pem_slice_iter(pem) {
-            let cert = cert_result.map_err(|e| {
-                MarketDataError::ConfigError(format!("invalid TLS root cert PEM: {e}"))
-            })?;
-            store.add(cert).map_err(|e| {
-                MarketDataError::ConfigError(format!("failed to add root cert: {e}"))
-            })?;
-        }
+    for cert in extra_root_certs(tls)? {
+        store
+            .add(cert)
+            .map_err(|e| MarketDataError::ConfigError(format!("failed to add root cert: {e}")))?;
     }
 
     let config = ClientConfig::builder_with_provider(crypto_provider())
@@ -273,18 +280,21 @@ mod tests {
     }
 
     #[test]
-    fn invalid_pem_is_config_error() {
-        let cfg = TlsConfig {
+    fn a_root_without_a_certificate_is_config_error() {
+        let mut cfg = TlsConfig {
             root_cert_pem: Some(b"not a real pem".to_vec()),
             ..Default::default()
         };
-        // PEM parsing skips non-PEM text, so garbage returns 0 certs (not an
-        // error) — so the config builds but with no extra root added.
-        // That's acceptable: the surrounding "invalid PEM" contract was
-        // native-tls-specific. A clearly-invalid PEM that DOES look like
-        // a cert header would fail inside the iterator.
-        let cfg_ok = build_rustls_config(&cfg);
-        assert!(cfg_ok.is_ok(), "garbage non-PEM should parse to zero certs, not error");
+        for err in [build_rustls_config(&cfg).err(), build_ureq_tls_config(&cfg).err()] {
+            match err {
+                Some(MarketDataError::ConfigError(msg)) => assert!(msg.contains("PEM"), "{msg}"),
+                other => panic!("expected ConfigError, got {other:?}"),
+            }
+        }
+        // Nothing is verified, so the root is not looked at.
+        cfg.accept_invalid_certs = true;
+        assert!(build_rustls_config(&cfg).is_ok());
+        assert!(build_ureq_tls_config(&cfg).is_ok());
     }
 
     #[test]

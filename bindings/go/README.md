@@ -398,6 +398,10 @@ defaults). `WebSocketClientNewWithFullConfig(...)` also takes a
 `*WebSocketClient`, which delivers events to the `WebSocketListener` you pass
 instead of through `Messages()` / `Errors()`.
 
+`RootCertPem` must be PEM. Convert a DER file (often `.cer`) first:
+`openssl x509 -inform der -in a.cer -out a.pem`. Content the SDK cannot use is an error with code
+1004: a REST constructor returns it, a WebSocket client's `Connect()` does.
+
 ## Low-level generated API
 
 The package also exports the functions UniFFI generates from the Rust core:

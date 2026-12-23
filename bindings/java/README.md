@@ -234,6 +234,11 @@ RestClient devClient = MarketdataUniffi.newRestClientWithApiKeyAndTls(
 For WebSocket use `WebSocketClient.newWithFullConfig(...)` — same pattern,
 accepts a `TlsConfigRecord` (or `null`) plus reconnect/health check configs.
 
+`rootCertPem` must be PEM. Convert a DER file (often `.cer`) first:
+`openssl x509 -inform der -in a.cer -out a.pem`. Content the SDK cannot use is an error with code
+1004: a REST factory throws it, a WebSocket client's
+`connect()` fails with it.
+
 ## Proxy
 
 REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,

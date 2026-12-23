@@ -216,8 +216,9 @@ namespace FugleMarketData
         /// <summary>
         /// An extra root CA to trust, as the bytes of a PEM file (optional),
         /// for a server whose certificate a private CA issued. The operating
-        /// system's trust store still applies. A malformed certificate is
-        /// error code 1004, thrown when connecting.
+        /// system's trust store still applies. Bytes without a valid PEM
+        /// certificate (a DER file, say) are error code 1004,
+        /// thrown when connecting.
         /// </summary>
         public byte[]? TlsRootCertPem { get; set; }
 

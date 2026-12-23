@@ -201,7 +201,8 @@ class RestClient:
             TypeError: both TLS cert options set, or a base_url carrying a
                 version segment
             OSError: tls_ca_file path not readable
-            ValueError: tls_root_cert_pem contents not a valid PEM certificate
+            ConfigError: code 1004 if the root CA given holds no valid PEM
+                certificate (a DER file, say)
 
         Example:
             ```python
@@ -2082,8 +2083,11 @@ class WebSocketClient:
             TypeError: both TLS cert options set, or a base_url carrying a
                 version segment
             OSError: tls_ca_file path not readable
-            ValueError: tls_root_cert_pem contents not a valid PEM certificate,
-                an unknown message_overflow, or a message_buffer below 1
+            ValueError: an unknown message_overflow, or a message_buffer
+                below 1
+
+        A root CA without a valid PEM certificate is a ConfigError (code 1004)
+        from connect() / connect_async(), not from here.
 
         Example:
             ```python
