@@ -1444,9 +1444,18 @@ impl WebSocketClient {
         // Of a `connect()` still running: it gives up its connection instead
         // of storing it (#121). It may run beside a stored connection the
         // server had closed, which this call takes as well (#411).
-        let handshaking = slot.handshaking.take();
+        //
+        // Its claim is released here, in the same step: as with a stored
+        // connection taken, the client may connect again from now on, in
+        // `on_disconnected` too (#474).
+        let (handshaking, aborted) = match slot.handshaking.take() {
+            Some(Handshake { ws, reader, claim }) => {
+                drop(claim);
+                (Some(ws), reader)
+            }
+            None => (None, None),
+        };
         let readers = if taken.is_some() || handshaking.is_some() {
-            let aborted = handshaking.as_ref().and_then(|h| h.reader.clone());
             slot.closing = Closing {
                 stored: taken.as_ref().and_then(|taken| taken.reader.clone()),
                 aborted: aborted.clone(),
@@ -1467,13 +1476,8 @@ impl WebSocketClient {
         // `disconnect()` makes the `connect()` return `ConnectionAborted` at
         // once (#411). The clone is dropped before the waits below, as the
         // reader ends once the client is gone.
-        if let Some(Handshake { ws, claim, .. }) = disconnect.handshaking {
-            if let Some(ws) = ws.upgrade() {
-                let _ = ws.disconnect().await;
-            }
-            // Closed: the client may connect again, though the aborted
-            // `connect()` has yet to return (#474).
-            drop(claim);
+        if let Some(ws) = disconnect.handshaking.and_then(|ws| ws.upgrade()) {
+            let _ = ws.disconnect().await;
         }
         if let Some(connection) = disconnect.taken {
             self.close(connection, in_listener).await;
@@ -1944,8 +1948,8 @@ struct Disconnect {
     taken: Option<Connection>,
     /// The readers to wait for besides that of `taken`.
     readers: Closing,
-    /// A handshake to abort.
-    handshaking: Option<Handshake>,
+    /// The core client of a handshake to abort.
+    handshaking: Option<std::sync::Weak<CoreWebSocketClient>>,
 }
 
 /// What a `connect()` opened.
@@ -3764,29 +3768,38 @@ mod tests {
 
     /// #474: the client connects again while the aborted `connect()` has yet
     /// to settle; settling after, that one leaves the new connection alone.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn connect_right_after_aborting_a_connect() {
+    /// `authenticate` is whether core had connected it by then.
+    async fn connect_before_the_aborted_one_settles(authenticate: bool) {
         let server = MockWsServer::start_with_capacity(2).await;
-        server.set_auth_response(serde_json::json!({"event": "pong"}));
+        if !authenticate {
+            server.set_auth_response(serde_json::json!({"event": "pong"}));
+        }
         let listener = Arc::new(TestListener::new());
         let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
 
+        let (at_tx, mut at_rx) = tokio::sync::mpsc::unbounded_channel();
         let (resume, paused) = std::sync::mpsc::channel::<()>();
-        let first = std::thread::spawn({
+        let first = tokio::task::spawn_blocking({
             let client = Arc::clone(&client);
             move || {
-                // Once core has given up, before the entry is looked at.
+                // Once core is done, before the entry is looked at.
                 AFTER_CONNECTED.with(|slot| {
                     *slot.borrow_mut() = Some(std::rc::Rc::new(move || {
+                        let _ = at_tx.send(());
                         let _ = paused.recv_timeout(std::time::Duration::from_secs(20));
                     }));
                 });
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-                rt.block_on(client.connect_impl())
+                let result = rt.block_on(client.connect_impl());
+                AFTER_CONNECTED.with(|slot| *slot.borrow_mut() = None);
+                result
             }
         });
-        listener.wait_for("connected").await;
-        // Waits for the reader, which ends with the first `connect()`.
+        if authenticate {
+            at_rx.recv().await.expect("core connected");
+        } else {
+            listener.wait_for("connected").await;
+        }
         let disconnecting = tokio::spawn({
             let client = Arc::clone(&client);
             async move { client.disconnect_impl().await }
@@ -3802,11 +3815,94 @@ mod tests {
         client.connect_impl().await.expect("connect right after the abort");
         resume.send(()).unwrap();
         disconnecting.await.unwrap();
-        let first = tokio::task::spawn_blocking(move || first.join().unwrap()).await.unwrap();
-        assert_client_closed(first.expect_err("the first connect() was aborted"));
+        assert_client_closed(first.await.unwrap().expect_err("the first connect() was aborted"));
         assert!(client.is_connected(), "the new connection is gone");
         client.disconnect_impl().await;
         assert!(!client.is_connected());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_right_after_aborting_a_connect() {
+        connect_before_the_aborted_one_settles(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_right_after_aborting_a_connect_core_had_connected() {
+        connect_before_the_aborted_one_settles(true).await;
+    }
+
+    /// #474: `disconnect()` then `connect()` in a listener method of the
+    /// connection being opened, or `connect()` alone in the `on_disconnected`
+    /// of one aborted elsewhere.
+    fn connect_again_in_the_listener(in_disconnected: bool) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = Arc::new(rt.block_on(MockWsServer::start_with_capacity(2)));
+        server.set_auth_response(serde_json::json!({"event": "pong"}));
+        let listener = Arc::new(HookListener::default());
+        let client = hook_client(&server, &listener);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let handle = rt.handle().clone();
+        let hook: Hook = Box::new({
+            let server = Arc::clone(&server);
+            move |n, client: &Arc<WebSocketClient>| {
+                if n != 1 {
+                    return;
+                }
+                server.set_auth_response(serde_json::json!({"event": "authenticated"}));
+                if !in_disconnected {
+                    handle.block_on(client.disconnect_impl());
+                }
+                let _ = tx.lock().unwrap().send(handle.block_on(client.connect_impl()));
+            }
+        });
+        let slot = if in_disconnected { &listener.disconnected_hook } else { &listener.connected_hook };
+        assert!(slot.set(hook).is_ok());
+
+        let first = rt.spawn({
+            let client = Arc::clone(&client);
+            async move { client.connect_impl().await }
+        });
+        if in_disconnected {
+            until("not connected", || listener.connected.load(Ordering::SeqCst) == 1);
+            rt.block_on(client.disconnect_impl());
+        }
+        rx.recv_timeout(HOOK_LIMIT).expect("the hook returned").expect("connect in the listener");
+        assert_client_closed(rt.block_on(first).unwrap().expect_err("the first connect() was aborted"));
+        assert!(client.is_connected(), "the new connection is gone");
+        rt.block_on(client.disconnect_impl());
+    }
+
+    #[test]
+    fn abort_and_connect_in_on_connected() {
+        connect_again_in_the_listener(false);
+    }
+
+    #[test]
+    fn connect_in_on_disconnected_of_an_aborted_connect() {
+        connect_again_in_the_listener(true);
+    }
+
+    /// #474: the same for the `*_sync` methods, with no wait for the aborted
+    /// `connect_sync()` to return.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn connect_sync_right_after_aborting_a_connect_sync() {
+        let server_rt = tokio::runtime::Runtime::new().unwrap();
+        let server = server_rt.block_on(MockWsServer::start_with_capacity(2));
+        server.set_auth_response(serde_json::json!({"event": "pong"}));
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), None);
+
+        let connecting = spawn_connect_sync(&client);
+        wait_for_blocking(&listener, "connected");
+        server.set_auth_response(serde_json::json!({"event": "authenticated"}));
+        client.disconnect_sync();
+        client.connect_sync().expect("connect_sync right after the abort");
+        let first = connecting.recv_timeout(ABORT_LIMIT).expect("connect_sync() returned");
+        assert_client_closed(first.expect_err("the first connect_sync() was aborted"));
+        client.measure_latency_sync(Some(2000)).expect("the new connection is working");
+        client.disconnect_sync();
     }
 
     /// #474: the claim goes with a `connect()` dropped before it returns.
@@ -4552,8 +4648,8 @@ mod tests {
     const HOOK_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
     /// The old connection's `on_disconnected` disconnects while a new
-    /// `connect()` is handshaking, and the aborted one's does so too, once
-    /// that handshake is over: neither may wait for the other.
+    /// `connect()` is handshaking, and the aborted one's does so too: neither
+    /// may wait for the other.
     #[test]
     fn on_disconnected_of_two_connections_may_both_disconnect() {
         let server_rt = tokio::runtime::Runtime::new().unwrap();
@@ -4567,8 +4663,6 @@ mod tests {
             if n == 1 {
                 let listener = seen.upgrade().unwrap();
                 until("no new connection", || listener.connected.load(Ordering::SeqCst) == 2);
-            } else {
-                until("still handshaking", || lock_connection(&client.connection).handshaking.is_none());
             }
             disconnect_blocking(client);
             let _ = tx.lock().unwrap().send(n);

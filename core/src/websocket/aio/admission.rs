@@ -27,7 +27,8 @@
 //!    `connect_succeeded()`. Keep the [`ConnectClaim`] until the connection
 //!    is stored, or the connect has failed; only then drop it. Dropped
 //!    earlier, a second `connect()` would open a connection beside this one
-//!    (#119).
+//!    (#119). A `disconnect()` that aborts the connect may drop it at once,
+//!    if the aborted connect can then no longer store its connection (#474).
 
 use crate::websocket::aio::WebSocketClient;
 use crate::websocket::ConnectionEvent;
