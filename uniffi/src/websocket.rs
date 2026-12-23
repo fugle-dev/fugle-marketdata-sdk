@@ -1850,6 +1850,9 @@ fn spawn_stream_reader(
         .spawn(move || {
             // Dropped when the thread ends, however it ends.
             let _running = running;
+            // Dropped before it: a `disconnect()` that waited for this thread
+            // leaves it holding neither (#463).
+            let (listener, stream) = (listener, stream);
             // Dropped before it, so a `disconnect()` that waited for this
             // thread leaves no client behind.
             let _kept = ReleaseKept(kept);
@@ -3733,6 +3736,57 @@ mod tests {
         client.disconnect_impl().await;
     }
 
+    /// Takes a while to drop, and tells when it has.
+    struct SlowToDrop(Arc<AtomicBool>);
+
+    impl Drop for SlowToDrop {
+        fn drop(&mut self) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl WebSocketListener for SlowToDrop {
+        fn on_connected(&self) {}
+        fn on_authenticated(&self, _data_json: Option<String>) {}
+        fn on_unauthenticated(&self, _data_json: Option<String>) {}
+        fn on_disconnected(&self, _will_reconnect: bool) {}
+        fn on_message(&self, _message: StreamMessage) {}
+        fn on_error(&self, _error: ErrorInfo) {}
+        fn on_reconnecting(&self, _attempt: u32) {}
+        fn on_reconnect_failed(&self, _attempts: u32) {}
+        fn on_messages_dropped(&self, _count: u64) {}
+    }
+
+    /// #463: what `disconnect()` waits for comes after the reader has let go
+    /// of the listener.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_finished_reader_no_longer_holds_the_listener() {
+        let core = CoreWebSocketClient::new(marketdata_core::ConnectionConfig::fugle_stock(
+            AuthRequest::with_api_key("test-key"),
+        ));
+        let dropped = Arc::new(AtomicBool::new(false));
+        let (_release, released) = std::sync::mpsc::channel();
+        let reader = spawn_stream_reader(
+            1,
+            core.stream_receiver(),
+            Arc::new(SlowToDrop(Arc::clone(&dropped))),
+            Arc::default(),
+            Delivered::default(),
+            Arc::default(),
+            Arc::default(),
+            released,
+            KeptClient::default(),
+        )
+        .expect("the thread started");
+        assert!(!dropped.load(Ordering::SeqCst));
+        drop(core);
+        tokio::time::timeout(std::time::Duration::from_secs(5), reader.finished())
+            .await
+            .expect("the reader ended");
+        assert!(dropped.load(Ordering::SeqCst));
+    }
+
     /// The join runs on the stream reader, which `disconnect()` waits for.
     #[tokio::test(flavor = "multi_thread")]
     async fn disconnect_while_on_disconnected_waits_on_the_reconnect() {
@@ -4660,10 +4714,12 @@ mod tests {
         client.connect_impl().await.expect("connect");
         listener.wait_authenticated(1).await;
         let core = core_client(&client);
+        // The server may answer the close within the poll; the listener does not.
+        listener.disconnected_delay_ms.store(100, Ordering::SeqCst);
         // Polled once, then dropped.
         let mut disconnecting = Box::pin(client.disconnect_impl());
         std::future::poll_fn(|cx| {
-            assert!(std::future::Future::poll(disconnecting.as_mut(), cx).is_pending(), "did not wait for the server");
+            assert!(std::future::Future::poll(disconnecting.as_mut(), cx).is_pending(), "did not wait");
             std::task::Poll::Ready(())
         })
         .await;
