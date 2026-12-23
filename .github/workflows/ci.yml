@@ -455,7 +455,7 @@ jobs:
           }
           catch (MarketDataException ex)
           {
-              Console.WriteLine($"REST error lifted: code={ex.GetInfo().code}");
+              Console.WriteLine($"REST error lifted: code={ex.GetInfo().Code}");
           }
 
           // WS: the event client; subscribe before connect is core's "Not connected" (2001).
@@ -469,7 +469,7 @@ jobs:
           }
           catch (MarketDataException ex)
           {
-              var code = ex.GetInfo().code;
+              var code = ex.GetInfo().Code;
               if (code != 2001) throw new Exception($"expected 2001, got {code}");
               Console.WriteLine($"WS error lifted: code={code}");
           }
