@@ -557,7 +557,9 @@ shorter timeout. When it elapses the socket is closed, and frames not yet
 written are lost. A `subscribe()`, `unsubscribe()` or `send()` still waiting
 for room in the outbound queue returns `ConnectionError` (2001). Of several
 closes made at once, the timeout that elapses first closes the connection for
-all of them, and `force_close()` does so at once.
+all of them, and `force_close()` does so at once. Drop the future of a close
+you gave up on, for example one that lost a `select!`: polled and then set
+aside, it may hold up every later close, `force_close()` included.
 
 ### Tracing
 

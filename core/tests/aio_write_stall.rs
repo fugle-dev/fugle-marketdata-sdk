@@ -6,7 +6,7 @@
 use marketdata_core::aio::WebSocketClient;
 use marketdata_core::websocket::channels::StockSubscription;
 use marketdata_core::websocket::{ConnectionEvent, ConnectionState, DisconnectIntent, StreamItem};
-use marketdata_core::{AuthRequest, Channel, ConnectionConfig, MarketDataError};
+use marketdata_core::{AuthRequest, Channel, ConnectionConfig, MarketDataError, ReconnectionConfig};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -56,7 +56,9 @@ impl Close {
 
 /// Authenticates its one connection, then never reads from it again and
 /// keeps it open. Sends the client's address.
-fn deaf_server() -> (String, mpsc::Receiver<SocketAddr>) {
+///
+/// With `hangs_up`, it ends its own half of the connection after that long.
+fn deaf_server(hangs_up: Option<Duration>) -> (String, mpsc::Receiver<SocketAddr>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("ws://{}", listener.local_addr().expect("addr"));
     let (seen, address) = mpsc::channel();
@@ -66,6 +68,10 @@ fn deaf_server() -> (String, mpsc::Receiver<SocketAddr>) {
         let _ = ws.read(); // auth
         let _ = seen.send(client);
         let _ = ws.send(Message::Text(r#"{"event":"authenticated"}"#.into()));
+        if let Some(after) = hangs_up {
+            std::thread::sleep(after);
+            ws.get_ref().shutdown(std::net::Shutdown::Write).expect("shutdown");
+        }
         std::mem::forget(ws);
     });
     (url, address)
@@ -77,7 +83,7 @@ fn trades(symbol: String) -> StockSubscription {
 
 /// A connected client, and its end of the connection.
 async fn connected() -> (Arc<WebSocketClient>, SocketAddr) {
-    let (url, address) = deaf_server();
+    let (url, address) = deaf_server(None);
     let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
     let client = Arc::new(WebSocketClient::new(config));
     client.connect().await.expect("connect");
@@ -280,4 +286,99 @@ async fn force_close_ends_a_disconnect() {
 async fn many_closes_end_with_the_first_limit() {
     close_together(&[shutdown(10_000), Close::Disconnect, shutdown(500), shutdown(8000)]).await;
     close_together(&[shutdown(10_000), Close::Disconnect, Close::Force, shutdown(8000)]).await;
+}
+
+// ---- the client's tasks take a while to go ----
+
+/// A client connected on a runtime of its own, whose only thread is then
+/// kept busy for half a second: a task aborted there stays that long, and
+/// the client's socket with it.
+fn on_a_busy_runtime() -> (tokio::runtime::Runtime, Arc<WebSocketClient>, SocketAddr) {
+    let busy = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (client, socket) = busy.block_on(connected());
+    let (started, begun) = mpsc::channel();
+    busy.spawn(async move {
+        let _ = started.send(());
+        std::thread::sleep(Duration::from_millis(500));
+    });
+    begun.recv_timeout(WAIT).expect("busy");
+    (busy, client, socket)
+}
+
+#[test]
+fn a_shutdown_waits_for_the_tasks_it_aborts() {
+    let (_busy, client, socket) = on_a_busy_runtime();
+    let caller = tokio::runtime::Runtime::new().expect("runtime");
+    caller.block_on(shutdown(50).run(&client)).expect("close");
+    assert!(!socket_open(socket), "the client's socket is still open");
+}
+
+#[test]
+fn a_shutdown_waits_for_the_tasks_a_force_close_aborts() {
+    let (_busy, client, socket) = on_a_busy_runtime();
+    let caller = tokio::runtime::Runtime::new().expect("runtime");
+    caller.block_on(async {
+        let graceful = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move {
+                client.disconnect().await.expect("close");
+                socket_open(socket)
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let at = Instant::now();
+        client.force_close().await.expect("close");
+        assert!(at.elapsed() < Duration::from_millis(300), "force_close() waited: {:?}", at.elapsed());
+        let open = tokio::time::timeout(WAIT, graceful).await.expect("has not returned").expect("close");
+        assert!(!open, "the client's socket is still open");
+    });
+}
+
+// ---- calls made while a close waits for the server ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connecting_during_a_close_is_aborted() {
+    for _ in 0..10 {
+        let (client, _) = connected().await;
+        let closing = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { shutdown(300).run(&client).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        for result in [client.connect().await, client.reconnect().await] {
+            assert!(matches!(result, Err(MarketDataError::ConnectionAborted)), "{result:?}");
+        }
+        closing.await.expect("close").expect("close");
+        assert_closed(&client).await;
+    }
+}
+
+/// The connection is lost while its writer is stuck, and the client waits to
+/// reconnect: nothing is left to close gracefully.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_does_not_wait_for_the_writer_of_a_lost_connection() {
+    let (url, address) = deaf_server(Some(Duration::from_secs(1)));
+    let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+    let minute = Duration::from_secs(60);
+    let client = Arc::new(WebSocketClient::with_reconnection_config(
+        config,
+        ReconnectionConfig::new(5, minute, minute).expect("valid"),
+    ));
+    client.connect().await.expect("connect");
+    let socket = address.recv_timeout(WAIT).expect("a connection");
+    stall(&client, 0).await;
+    let deadline = Instant::now() + WAIT;
+    while !matches!(client.state(), ConnectionState::Reconnecting { .. }) {
+        assert!(Instant::now() < deadline, "{:?}", client.state());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let at = Instant::now();
+    client.disconnect().await.expect("close");
+    assert!(at.elapsed() < SLACK, "{:?}", at.elapsed());
+    assert!(!socket_open(socket), "the client's socket is still open");
 }

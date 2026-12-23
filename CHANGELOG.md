@@ -165,7 +165,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `disconnect()` still waits for that call. Java's does so when such calls
   occupy every thread of `ForkJoinPool.commonPool()`, about one per CPU core.
   In Rust, a close with a shorter timeout, or a `force_close()`, made during
-  another close now ends both; it used to wait for the first one
+  another close now ends both; it used to wait for the first one. When the
+  server reads but does not answer the Close frame, `disconnect()` now waits
+  for its whole timeout, as documented, instead of half of it: 5 seconds
+  instead of 2.5
   ([#458](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/458)).
 
 ## [3.0.0] - Unreleased
