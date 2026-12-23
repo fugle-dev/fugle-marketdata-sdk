@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from fugle_marketdata import MarketDataError
+from fugle_marketdata import AuthError, MarketDataError
 from tests.ws_loopback import (
     PANIC_ENV,
     TIMEOUT_S,
@@ -468,3 +468,205 @@ def test_connect_in_the_unauthenticated_callback_is_refused(server, monkeypatch,
         ws.connect()
     assert codes == [2011]
     assert ws.is_connected() is False
+
+
+# How long a callback waits, for the failed `connect()` to have got to waiting
+# for it.
+FAILED_S = 0.5
+
+
+# After `disconnect()` the next connect is let in, though the one that failed
+# still waits for its callbacks (#480).
+@hard_timeout
+@pytest.mark.parametrize("wait", [0, FAILED_S], ids=["at-once", "later"])
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_and_connect_in_the_unauthenticated_callback(server, product, wait):
+    for _ in range(1 if wait else 20):
+        server.reject_auth()
+        ws = product_ws(server.url, product)
+        done = []
+        finished = threading.Event()
+
+        def again(*_):
+            server.reject_auth(False)
+            time.sleep(wait)
+            try:
+                ws.disconnect()
+                ws.connect()
+                done.append("reconnected")
+            except MarketDataError as e:
+                done.append(e)
+            finished.set()
+
+        ws.on("unauthenticated", again)
+        with pytest.raises(AuthError):
+            ws.connect()
+        assert finished.wait(TIMEOUT_S)
+        assert done == ["reconnected"]
+        assert ws.is_connected() is True
+        ws.disconnect()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_and_connect_elsewhere_during_the_unauthenticated_callback(server, product):
+    server.reject_auth()
+    ws = product_ws(server.url, product)
+    running, reconnected = threading.Event(), threading.Event()
+    returned = []
+
+    def callback(*_):
+        running.set()
+        # `disconnect()` does not wait for this callback, as before.
+        returned.append(reconnected.wait(TIMEOUT_S))
+
+    ws.on("unauthenticated", callback)
+    raised = []
+
+    def connect():
+        try:
+            ws.connect()
+        except MarketDataError as e:
+            raised.append(type(e))
+
+    first = threading.Thread(target=connect, daemon=True)
+    first.start()
+    assert running.wait(TIMEOUT_S)
+    time.sleep(FAILED_S)
+    server.reject_auth(False)
+    ws.disconnect()
+    ws.connect()
+    # Not waiting for the callback any longer.
+    first.join(TIMEOUT_S / 2)
+    assert not first.is_alive()
+    assert raised == [AuthError]
+    reconnected.set()
+    assert ws.is_connected() is True
+    ws.disconnect()
+    assert returned == [True]
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+async def test_disconnect_and_connect_async_during_the_unauthenticated_callback(server, product):
+    server.reject_auth()
+    ws = product_ws(server.url, product)
+    running, reconnected = threading.Event(), threading.Event()
+
+    def callback(*_):
+        running.set()
+        reconnected.wait(TIMEOUT_S)
+
+    ws.on("unauthenticated", callback)
+    first = asyncio.ensure_future(ws.connect_async())
+    assert await to_thread(running.wait, TIMEOUT_S)
+    await asyncio.sleep(FAILED_S)
+    with pytest.raises(MarketDataError) as refused:
+        await ws.connect_async()
+    assert refused.value.args[1] == 2011
+    server.reject_auth(False)
+    await ws.disconnect_async()
+    await ws.connect_async()
+    # Not waiting for the callback any longer.
+    with pytest.raises(AuthError):
+        await asyncio.wait_for(first, TIMEOUT_S / 2)
+    reconnected.set()
+    assert ws.is_connected() is True
+    await ws.disconnect_async()
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_in_the_unauthenticated_callback(server, product):
+    # With no connect to follow, the failed one waits for the callback, as ever.
+    server.reject_auth()
+    ws = product_ws(server.url, product)
+    done = []
+
+    def callback(*_):
+        time.sleep(FAILED_S)
+        ws.disconnect()
+        time.sleep(FAILED_S)
+        done.append("returned")
+
+    ws.on("unauthenticated", callback)
+    with pytest.raises(AuthError):
+        ws.connect()
+    assert done == ["returned"]
+    ws.disconnect()
+
+
+# The failed connect returns meanwhile, whose claim is not to outlast what a
+# `disconnect()` finds.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_and_connect_elsewhere_as_the_unauthenticated_callback_ends(server, product):
+    ws = product_ws(server.url, product)
+    ended = threading.Event()
+    ws.on("unauthenticated", lambda *_: ended.set())
+    failures = []
+
+    def again():
+        ended.wait(TIMEOUT_S)
+        server.reject_auth(False)
+        try:
+            ws.disconnect()
+            ws.connect()
+        except MarketDataError as e:
+            failures.append(e)
+
+    for _ in range(100):
+        ended.clear()
+        server.reject_auth()
+        other = threading.Thread(target=again, daemon=True)
+        other.start()
+        with pytest.raises(AuthError):
+            ws.connect()
+        other.join(TIMEOUT_S)
+        assert not other.is_alive()
+        ws.disconnect()
+    assert failures == []
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_reconnecting_in_every_unauthenticated_callback_does_not_pile_up(server, product):
+    server.reject_auth()
+    ws = product_ws(server.url, product)
+    attempts = 20
+    lock = threading.Lock()
+    finished = threading.Event()
+    calls, codes = [], []
+    running = deepest = 0
+
+    def again(*_):
+        nonlocal running, deepest
+        with lock:
+            calls.append(1)
+            last = len(calls) == attempts
+            running += 1
+            deepest = max(deepest, running)
+        time.sleep(0.05)
+        if not last:
+            ws.disconnect()
+            try:
+                ws.connect()
+            except MarketDataError as e:
+                codes.append(type(e))
+        with lock:
+            running -= 1
+        if last:
+            finished.set()
+
+    ws.on("unauthenticated", again)
+    with pytest.raises(AuthError):
+        ws.connect()
+    # The first call did not wait for all the others.
+    assert len(calls) < attempts
+    assert finished.wait(TIMEOUT_S * 2)
+    ws.disconnect()
+    assert len(calls) == attempts
+    assert codes == [AuthError] * (attempts - 1)
+    # Each attempt waits for the next one's callback at most until that
+    # disconnects.
+    assert deepest <= 3

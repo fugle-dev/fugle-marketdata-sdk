@@ -660,6 +660,12 @@ A handler that forks and returns leaves the parent's `connect()` alone. In the
 child, that call raises `ConnectionError`: to stream there, call `connect()`
 again.
 
+The callbacks for a failed attempt, such as `unauthenticated`, run before
+`connect()` raises. To connect again in one of them, or from another thread
+while one runs, call `disconnect()` first, or `connect()` raises
+`WebSocketError` with code 2011. The failed call then raises once the new one
+begins, without waiting for the callback to end.
+
 As for REST, only a call on the main thread is interrupted, and this is tested
 on macOS and Linux, not yet on Windows. From Python 3.11 on, the first Ctrl+C
 does not interrupt a blocking `connect()` called under `asyncio.run()`, as

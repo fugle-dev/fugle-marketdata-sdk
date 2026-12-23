@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thread that kept the child from exiting, or to raise `PanicException`. The
   parent process is unaffected
   ([#510](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/510)).
+- **Python**: after `disconnect()`, a WebSocket client can always `connect()`
+  again at once, also in the `unauthenticated` or `error` callback of an attempt
+  that failed, or from another thread while that callback runs. It used to raise
+  `Already connected` (code 2011) now and then. Once the new `connect()`
+  begins, the failed one raises without waiting for the callback to end.
+  Without the `disconnect()`, the new one still raises 2011
+  ([#480](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/480)).
 
 ### Documentation
 

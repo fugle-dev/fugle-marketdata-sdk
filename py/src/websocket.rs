@@ -1583,22 +1583,80 @@ struct PendingConnect {
     /// Here for the same reason: a `disconnect()` called by a signal handler
     /// waits for the reader while the connect waits for the handler (#498).
     release: ReleaseAuthenticated,
+    /// Released when the reader ends.
+    reader_ended: Latch,
 }
 
-type PendingSlot = Arc<Mutex<Option<PendingConnect>>>;
+/// A `connect()` / `connect_async()` that failed by itself and waits for its
+/// callbacks before it raises. It goes on keeping other connects out: one that
+/// a callback makes on every failure is refused, or each would wait for the
+/// next, without end.
+///
+/// A `disconnect()` releases its claim, so that a new connect is let in (#480).
+/// That one takes the entry out and lets the failed one return without waiting
+/// any longer: so a callback that disconnects and connects again on every
+/// failure does not pile them up either.
+struct FailedConnect {
+    /// Only to tell whose entry this is.
+    client: std::sync::Weak<marketdata_core::aio::WebSocketClient>,
+    reader_thread: std::thread::JoinHandle<()>,
+    /// `None` after a `disconnect()`.
+    claim: Option<ConnectClaim>,
+    /// What the failed connect waits for: released when its reader has ended.
+    returns: Latch,
+}
+
+/// The connect in progress, or the last one while it waits for its callbacks:
+/// at most one of the two is set.
+#[derive(Default)]
+struct Pending {
+    connecting: Option<PendingConnect>,
+    failed: Option<FailedConnect>,
+}
+
+type PendingSlot = Arc<Mutex<Pending>>;
+
+/// Enter a connect that has been admitted. A failed one that still waits for
+/// its callbacks returns; the next `disconnect()` waits for those.
+fn enter_pending(
+    slot: &PendingSlot,
+    parked: &ParkedReaders,
+    connect: PendingConnect,
+) -> PyResult<()> {
+    let mut slot = slot.lock().map_err(lock_err)?;
+    if let Some(failed) = slot.failed.take() {
+        park_reader_thread(parked, failed.reader_thread, None);
+        failed.returns.release();
+    }
+    slot.connecting = Some(connect);
+    Ok(())
+}
 
 /// Take the pending entry of the connect establishing `client`. The entry may
 /// be that of a later connect, once a `disconnect()` has aborted this one.
 fn take_own_pending(
-    slot: &mut Option<PendingConnect>,
+    slot: &mut Pending,
     client: *const marketdata_core::aio::WebSocketClient,
 ) -> Option<PendingConnect> {
-    slot.take_if(|entry| std::ptr::eq(Arc::as_ptr(&entry.client), client))
+    slot.connecting.take_if(|entry| std::ptr::eq(Arc::as_ptr(&entry.client), client))
 }
 
-/// Clears the pending entry of a connect that ends without settling — a
-/// `connect_async()` cancelled, a panic — so its client, stream reader and
-/// claim do not outlive it.
+/// [`take_own_pending`] for a connect that has failed: its reader, or `None`
+/// once a new connect has taken the entry. The claim is released before this
+/// returns, not after a wait: a `disconnect()` no longer finds it here.
+fn take_own_failed(
+    slot: &PendingSlot,
+    client: &std::sync::Weak<marketdata_core::aio::WebSocketClient>,
+) -> Option<std::thread::JoinHandle<()>> {
+    let mut slot = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let failed = slot.failed.take_if(|entry| entry.client.ptr_eq(client))?;
+    drop(failed.claim);
+    Some(failed.reader_thread)
+}
+
+/// Clears the pending entry of a connect that ends without settling, or while
+/// it waits for its callbacks — a `connect_async()` cancelled, a panic — so its
+/// client, stream reader and claim do not outlive it.
 struct ClearPendingOnDrop {
     slot: PendingSlot,
     /// Weak: the client's stream is to close when the connect drops it.
@@ -1617,6 +1675,7 @@ impl Drop for ClearPendingOnDrop {
             self.slot.lock().ok().and_then(|mut slot| take_own_pending(&mut slot, self.client.as_ptr()));
         // After the lock is released.
         drop(entry);
+        drop(take_own_failed(&self.slot, &self.client));
     }
 }
 
@@ -1628,8 +1687,8 @@ struct CloseTarget {
     connecting: Option<Arc<marketdata_core::aio::WebSocketClient>>,
     /// The stop flag of the connect in progress's reader.
     connecting_stop: Option<Arc<AtomicBool>>,
-    /// The claim of the connect in progress; see
-    /// [`let_connects_in`](Self::let_connects_in).
+    /// The claim of the connect in progress, or of one that failed and waits
+    /// for its callbacks; see [`let_connects_in`](Self::let_connects_in).
     claim: Option<ConnectClaim>,
     /// Lets that reader go on; dropped with the claim.
     release: Option<ReleaseAuthenticated>,
@@ -1676,15 +1735,21 @@ fn take_close_target(
     if let Some(live) = live.as_mut() {
         live.disarm();
     }
+    let claim = pending.failed.as_mut().and_then(|failed| failed.claim.take());
     let mut target =
-        CloseTarget { live, connecting: None, connecting_stop: None, claim: None, release: None };
-    let reader = pending.take().map(|entry| {
+        CloseTarget { live, connecting: None, connecting_stop: None, claim, release: None };
+    let reader = pending.connecting.take().map(|entry| {
         target.connecting = Some(entry.client);
         target.connecting_stop = Some(entry.stop);
         target.claim = Some(entry.claim);
         target.release = Some(entry.release);
         entry.reader_thread
     });
+    if target.is_empty() {
+        // A failed connect at most, with nothing to deal with first. Under the
+        // lock, so another `disconnect()` returns only once connects are let in.
+        target.let_connects_in();
+    }
     Ok((target, reader))
 }
 
@@ -1694,10 +1759,10 @@ enum ConnectOutcome {
     /// keepalive of the lost connection it replaced, for the caller to
     /// release once its own keepalive runs (#383).
     Installed(Option<Latch>),
-    /// The connect failed on its own; the caller joins the reader, holding
-    /// the claim until then: a callback that connects again on every failure
-    /// is refused, or each would wait for the next, without end.
-    Failed(marketdata_core::MarketDataError, std::thread::JoinHandle<()>, ConnectClaim),
+    /// The connect failed on its own and is now the slot's
+    /// [`FailedConnect`]. The caller waits for the latch, then takes the entry
+    /// out again, unless a new connect has.
+    Failed(marketdata_core::MarketDataError, Latch),
     /// A `disconnect()` took the pending entry and closes the connection;
     /// it also joins the reader.
     Aborted(marketdata_core::MarketDataError),
@@ -1728,7 +1793,14 @@ fn settle_connect(
         return Ok(ConnectOutcome::Aborted(err));
     };
     if let Err(e) = result {
-        return Ok(ConnectOutcome::Failed(e, entry.reader_thread, entry.claim));
+        let returns = entry.reader_ended;
+        pending.failed = Some(FailedConnect {
+            client: Arc::downgrade(&entry.client),
+            reader_thread: entry.reader_thread,
+            claim: Some(entry.claim),
+            returns: returns.clone(),
+        });
+        return Ok(ConnectOutcome::Failed(e, returns));
     }
     let mut state = state.lock().map_err(lock_err)?;
     closed.store(false, Ordering::SeqCst);
@@ -1907,7 +1979,8 @@ fn wait_for_authenticated(py: Python<'_>, delivered: &Latch, pid: u32) -> PyResu
 /// The first `Authenticated` waits, without the GIL, for `released`: the
 /// `connect()` that started this thread has stored the connection by then, or
 /// given it up (#405). Later ones, of reconnects, do not wait. `delivered_first`
-/// is dropped once that first one and its message are delivered (#415).
+/// is dropped once that first one and its message are delivered (#415), and
+/// `ended` when the thread ends.
 fn spawn_stream_reader(
     name: &str,
     stream: Arc<marketdata_core::StreamReceiver>,
@@ -1922,6 +1995,7 @@ fn spawn_stream_reader(
     released: AuthenticatedReleased,
     delivered_first: Option<AuthenticatedDelivered>,
     idle: IdleRuntime,
+    ended: InFlight,
 ) -> PyResult<std::thread::JoinHandle<()>> {
     use crate::callback::EventType;
     use marketdata_core::websocket::{ConnectionEvent, StreamItem};
@@ -1929,6 +2003,8 @@ fn spawn_stream_reader(
     std::thread::Builder::new()
         .name(name.to_string())
         .spawn(move || {
+            // Moved in: dropped once all below is over, a panic included.
+            let _ended = ended;
             ON_STREAM_READER.with(|flag| flag.set(std::process::id()));
             // The kind of item being handled, to name the thread in a panic
             // report (#25).
@@ -2387,6 +2463,7 @@ impl AsyncConnect {
         let abandoned = Arc::new(AtomicBool::new(false));
         let delivered = Delivered::default();
         let (release_authenticated, released) = hold_authenticated();
+        let reader_ended = Latch::default();
         let reader_thread = spawn_stream_reader(
             reader_name,
             ws_client.stream_receiver(),
@@ -2402,16 +2479,18 @@ impl AsyncConnect {
             released,
             None,
             idle,
+            InFlight(reader_ended.clone()),
         )?;
 
         // From here a `disconnect()` aborts this connect (#143).
-        *pending.lock().map_err(lock_err)? = Some(PendingConnect {
+        enter_pending(&pending, &parked_readers, PendingConnect {
             client: Arc::clone(&ws_client),
             reader_thread,
             stop: Arc::clone(&stop),
             claim,
             release: release_authenticated,
-        });
+            reader_ended,
+        })?;
         let _clear_pending = ClearPendingOnDrop::new(&pending, &ws_client);
         let stop_on_drop = Arc::clone(&stop);
 
@@ -2449,10 +2528,13 @@ impl AsyncConnect {
                 }
                 Ok(())
             }
-            ConnectOutcome::Failed(e, reader_thread, _claim) => {
+            ConnectOutcome::Failed(e, returns) => {
                 // See `connect`: callbacks for the failure fire before we raise.
+                let own = Arc::downgrade(&ws_client);
                 drop(ws_client);
-                join_reader_thread_async(Some(reader_thread)).await;
+                // Not a join: a new connect may end the wait.
+                let _ = tokio::task::spawn_blocking(move || returns.wait()).await;
+                join_reader_thread_async(take_own_failed(&pending, &own)).await;
                 Err(errors::to_py_err(e))
             }
             ConnectOutcome::Aborted(e) => Err(errors::to_py_err(e)),
@@ -2603,7 +2685,8 @@ async fn close_connection(
 #[derive(Clone, Default)]
 struct Closing(Arc<Mutex<Vec<(u32, Latch)>>>);
 
-/// Releases a close's latch when it is over, however it ends.
+/// Releases the latch of a close, or of a stream reader, when it is over,
+/// however it ends.
 struct InFlight(Latch);
 
 impl Drop for InFlight {
@@ -2825,7 +2908,7 @@ impl Session {
             reconnect_conflict: marketdata_core::ReconnectConflictHandle::default(),
             closed: Arc::new(AtomicBool::new(false)),
             connect_gate: ConnectGate::default(),
-            pending: Arc::new(Mutex::new(None)),
+            pending: PendingSlot::default(),
             closing: Closing::default(),
             forked,
         }
@@ -3117,6 +3200,7 @@ impl ProductClient {
         // before its thread starts, that thread returns at once (#383).
         let keepalive = Latch::default();
         let (release_authenticated, released) = hold_authenticated();
+        let reader_ended = Latch::default();
         let await_authenticated = Latch::default();
         let delivered_first = AuthenticatedDelivered(await_authenticated.clone());
         let reader_thread = spawn_stream_reader(
@@ -3133,16 +3217,18 @@ impl ProductClient {
             released,
             Some(delivered_first),
             idle,
+            InFlight(reader_ended.clone()),
         )?;
 
         // From here a `disconnect()` aborts this connect (#143).
-        *session.pending.lock().map_err(lock_err)? = Some(PendingConnect {
+        enter_pending(&session.pending, &session.parked_readers, PendingConnect {
             client: Arc::clone(&ws_client),
             reader_thread,
             stop: Arc::clone(&stop),
             claim,
             release: release_authenticated,
-        });
+            reader_ended,
+        })?;
         let _clear_pending =
             OwnProcess::new(ClearPendingOnDrop::new(&session.pending, &ws_client));
 
@@ -3176,6 +3262,10 @@ impl ProductClient {
                 close_on_drop: None,
             },
         )?;
+        // Before a signal handler may fork: should this be the last reference,
+        // it is not for the child to drop.
+        let own = Arc::downgrade(&ws_client);
+        drop(ws_client);
         #[cfg(debug_assertions)]
         py.detach(|| inject_test_delay(test_panic.as_deref(), "ws_slow_release"));
         match outcome {
@@ -3201,12 +3291,14 @@ impl ProductClient {
                         self.close_interrupted(py, pid);
                     })
             }
-            ConnectOutcome::Failed(e, reader_thread, _claim) => {
+            ConnectOutcome::Failed(e, returns) => {
                 // Dropping the client closes the stream; the reader first
                 // delivers `unauthenticated` / `error`, so they fire before
-                // we raise.
-                drop(ws_client);
-                join_reader_thread(py, reader_thread);
+                // we raise, unless a new connect meanwhile ends the wait.
+                py.detach(|| returns.wait());
+                if let Some(reader) = take_own_failed(&session.pending, &own) {
+                    join_reader_thread(py, reader);
+                }
                 // What a signal handler raises goes before the error.
                 py.check_signals()?;
                 still_in(pid)?;
@@ -3337,6 +3429,8 @@ impl ProductClient {
         if self.nothing_since_fork()? {
             // Without the runtime the awaitables run on, which does not work
             // in a child of a parent that has used it (#424).
+            // Nothing to close, but a failed connect may keep others out.
+            take_close_target(&session.pending, &session.state)?;
             let event_loop = pyo3_async_runtimes::tokio::get_current_locals(py)?.event_loop(py);
             let done = event_loop.call_method0("create_future")?;
             done.call_method1("set_result", (py.None(),))?;
@@ -3355,12 +3449,19 @@ impl ProductClient {
     }
 
     /// In a forked child, with no connection of its own to close or wait for.
+    /// A connect that failed there counts as none, and so does a stream reader
+    /// that has ended.
     fn nothing_since_fork(&self) -> PyResult<bool> {
         let session = self.session();
         Ok(session.forked
-            && session.pending.lock().map_err(lock_err)?.is_none()
+            && session.pending.lock().map_err(lock_err)?.connecting.is_none()
             && session.state.lock().map_err(lock_err)?.is_none()
-            && session.parked_readers.lock().map_err(lock_err)?.is_empty()
+            && session
+                .parked_readers
+                .lock()
+                .map_err(lock_err)?
+                .iter()
+                .all(|reader| reader.handle.is_finished())
             && session.closing.in_flight().is_empty())
     }
 
