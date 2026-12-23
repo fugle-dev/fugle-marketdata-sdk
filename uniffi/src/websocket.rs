@@ -576,6 +576,22 @@ thread_local! {
     static READER_OF: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Sets [`READER_OF`] until dropped.
+struct Serving;
+
+impl Serving {
+    fn new(client_id: u64) -> Self {
+        READER_OF.set(client_id);
+        Self
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        READER_OF.set(0);
+    }
+}
+
 impl WebSocketClient {
     /// Create a new WebSocket client (internal constructor)
     fn new_internal(
@@ -1204,7 +1220,7 @@ impl WebSocketClient {
                 }
                 // What a later `disconnect()` waits for, once the
                 // handshake's reader has left `pending`.
-                (_, true) => slot.give_up(connection.reader.clone()),
+                (_, true) => slot.closing = connection.reader.clone(),
                 (false, false) => {}
             }
             cancelled
@@ -1266,21 +1282,18 @@ impl WebSocketClient {
         Self::wait_for(reader, in_listener).await;
     }
 
-    /// Wait until the `readers` have ended, unless this is called from one of
-    /// this client's listener methods.
+    /// Wait until `reader` has ended, unless this is called from one of this
+    /// client's listener methods.
     ///
     /// Such a call waits for no reader, its own or another connection's: that
     /// one's listener method may be in `disconnect()` too, or in a
     /// `connect()` this call ends, and two readers waiting on each other
     /// never end. This holds for the close of a `connect()` called there and
-    /// given up as well. What a caller outside the listener is promised stays
-    /// (#126, #278): every connection given up is kept in
-    /// [`ConnectionSlot::closing`] until its reader ends, whoever gave it up.
-    async fn wait_for(readers: impl IntoIterator<Item = StreamReader>, in_listener: bool) {
-        if !in_listener {
-            for reader in readers {
-                reader.finished().await;
-            }
+    /// given up as well. A caller outside the listener still waits for the
+    /// connection it closes, or the one last given up (#126, #278).
+    async fn wait_for(reader: Option<StreamReader>, in_listener: bool) {
+        if let Some(reader) = reader.filter(|_| !in_listener) {
+            reader.finished().await;
         }
     }
 
@@ -1421,8 +1434,8 @@ impl WebSocketClient {
     /// `connection` lock.
     ///
     /// The connection to close is handed over with the reader the other
-    /// callers are to wait for; or, with none to close, the readers this call
-    /// waits for are read in the same step, so a `connect()` begun afterwards
+    /// callers are to wait for; or, with none to close, the reader this call
+    /// waits for is read in the same step, so a `connect()` begun afterwards
     /// is not taken for one it has to wait on (#278).
     fn begin_disconnect(&self) -> Disconnect {
         let mut slot = lock_connection(&self.connection);
@@ -1435,17 +1448,19 @@ impl WebSocketClient {
         if taken.is_none() || pending.is_some() {
             slot.disconnect_requested = true;
         }
-        let readers = match &taken {
+        let reader = match &taken {
             Some(taken) => {
-                slot.give_up(taken.reader.clone());
-                pending.into_iter().collect()
+                slot.closing = taken.reader.clone();
+                pending
             }
-            // And those of the connections given up before.
-            None => slot.closing.iter().cloned().chain(pending).collect(),
+            // Else that of the connection last given up. Not of older ones:
+            // a listener method still running there may be waiting for
+            // something the caller holds.
+            None => pending.or_else(|| slot.closing.clone()),
         };
         Disconnect {
             taken,
-            readers,
+            reader,
             handshaking: slot.handshaking.upgrade(),
         }
     }
@@ -1466,7 +1481,7 @@ impl WebSocketClient {
             #[cfg(test)]
             run_after_nothing_to_close();
         }
-        Self::wait_for(disconnect.readers, in_listener).await;
+        Self::wait_for(disconnect.reader, in_listener).await;
     }
 
     /// Core's connection state of the current or last connection.
@@ -1792,7 +1807,9 @@ fn spawn_stream_reader(
         .spawn(move || {
             // Dropped when the thread ends, however it ends.
             let _running = running;
-            READER_OF.set(client_id);
+            // Dropped before it: what that wakes may run on this thread and
+            // is no listener method.
+            let _serving = Serving::new(client_id);
             let mut authenticated = false;
             let mut released = Some(released);
             let mut calls = ListenerCalls::new(listener.as_ref(), callback_failures);
@@ -1846,27 +1863,17 @@ struct ConnectionSlot {
     /// The core client of the `connect()` still handshaking, for
     /// `disconnect()` to abort it (#411). Weak, so it keeps no stream open.
     handshaking: std::sync::Weak<CoreWebSocketClient>,
-    /// Readers of the connections given up and still running, which are
-    /// closed or closing, so waiting for them always ends. A connection still
-    /// in use never lands here.
-    closing: Vec<StreamReader>,
-}
-
-impl ConnectionSlot {
-    /// Keep `reader`, of a connection given up, until it ends.
-    fn give_up(&mut self, reader: Option<StreamReader>) {
-        // An error is the sender dropped: the thread has ended.
-        self.closing.retain(|reader| reader.finished.has_changed().is_ok());
-        self.closing.extend(reader);
-    }
+    /// Reader of the connection last given up, which is closed or closing, so
+    /// waiting for it always ends. A connection still in use never lands here.
+    closing: Option<StreamReader>,
 }
 
 /// What a `disconnect()` found to do.
 struct Disconnect {
     /// The stored connection, to close.
     taken: Option<Connection>,
-    /// The readers to wait for besides that of `taken`.
-    readers: Vec<StreamReader>,
+    /// A reader to wait for besides that of `taken`.
+    reader: Option<StreamReader>,
     /// The client of a handshake to abort.
     handshaking: Option<Arc<CoreWebSocketClient>>,
 }
@@ -4855,8 +4862,8 @@ mod tests {
         until("disconnect() did not start", || {
             lock_connection(&client.connection).disconnect_requested || connecting.is_finished()
         });
-        // The handshake completes only now: `connect()` gives the connection
-        // up instead of storing it (#121).
+        // If it was not aborted already, the handshake completes now: `connect()`
+        // gives the connection up instead of storing it (#121).
         server.inject_frame(marketdata_core::models::streaming::StreamMessage::Authenticated).await;
 
         let error = tokio::time::timeout(std::time::Duration::from_secs(10), connecting)
