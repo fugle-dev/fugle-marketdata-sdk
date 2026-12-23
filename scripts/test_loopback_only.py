@@ -70,6 +70,11 @@ class LoopbackOnly(unittest.TestCase):
         done = python("import socket\nsocket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('169.254.169.254', 80))")
         self.assert_caught(done, "UDP to 169.254.169.254 port 80")
 
+    def test_a_local_proxy_does_not_hide_an_attempt(self):
+        code = "import urllib.request\ntry:\n    urllib.request.urlopen('http://api.example.com/')\nexcept OSError:\n    pass\n"
+        proxy = {"http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "ALL_PROXY": "http://127.0.0.1:9"}
+        self.assert_caught(python(code, env={**os.environ, **proxy}), "DNS lookup of api.example.com")
+
     def test_a_malformed_lookup_is_an_attempt(self):
         done = python("import socket\nsocket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('192.0.2.53', 53))")
         self.assert_caught(done, "a malformed packet")

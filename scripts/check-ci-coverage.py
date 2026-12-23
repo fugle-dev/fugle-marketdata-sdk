@@ -30,6 +30,15 @@ jest     every `js/tests/**/*.test.*` file matches jest.config.js `testMatch`.
 pytest   every `.py` under pytest's `testpaths` that defines tests matches
          `python_files`. Files the pytest command skips with `--ignore` are
          printed as notes, as for jest.
+network  every command that runs tests in a Linux job of a pull-request
+         workflow goes through scripts/loopback-only.py, which fails tests that
+         reach another machine (#488). That is: `cargo test`, `pytest`, `jest`,
+         `npm test`, `dotnet test`, `go test`, `gradlew test`, `ctest`,
+         `dotnet run`, and running a program the same job compiled with `-o`.
+         Commands that only compile (`cargo test --no-run`) are left alone, and
+         so are the tests of our own scripts (`scripts/test_*.py`), which do not
+         use the SDK. Jobs on Windows and macOS are skipped: the script needs
+         Linux. Any other exception is listed, with its reason, in UNGUARDED.
 scripts  every `scripts/test_*.py` is invoked by a pull-request workflow.
 paths    a workflow with an `on.<event>.paths` filter covers everything its
          steps read: the workflow file itself; every tracked file, directory
@@ -170,10 +179,12 @@ class Workflow:
             if isinstance(job.get("uses"), str) and job["uses"].startswith("./")
         }
 
-    def commands(self) -> list[tuple[str, list[str]]]:
+    def commands(self, only_job: str | None = None) -> list[tuple[str, list[str]]]:
         """Each command line of each `run:` step as (working-directory, words)."""
         out = []
-        for job in (self.doc.get("jobs") or {}).values():
+        for name, job in (self.doc.get("jobs") or {}).items():
+            if only_job not in (None, name):
+                continue
             job_cwd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", "")
             for step in job.get("steps") or []:
                 if not isinstance(step.get("run"), str):
@@ -383,6 +394,69 @@ def check_scripts_tests(workflows: list[Workflow]) -> list[str]:
     ]
 
 
+GUARD = "loopback-only.py"
+
+# Test commands that may run without the guard on Linux:
+# (workflow file, job id, text the command contains) -> why.
+UNGUARDED: dict[tuple[str, str, str], str] = {}
+
+
+def simple_commands(words: list[str]) -> list[list[str]]:
+    """A command line split at `;`, `&&`, `|`, `(` and the like."""
+    out: list[list[str]] = [[]]
+    for w in words:
+        if w and set(w) <= set("();|&"):
+            out.append([])
+        else:
+            out[-1].append(w)
+    return [c for c in out if c]
+
+
+def test_runner(words: list[str], built: set[str]) -> int | None:
+    """Where in a simple command the program that runs tests is, if any."""
+    for i, w in enumerate(words):
+        tool, rest = w.rsplit("/", 1)[-1], words[i + 1 :]
+        if w in built and "-o" not in words[:i]:
+            return i
+        if tool in ("pytest", "jest", "ctest") and "install" not in words[:i]:
+            return i
+        if tool == "cargo" and "test" in rest and "--no-run" not in rest:
+            return i
+        if tool == "npm" and any(r == "test" or r.startswith("test:") for r in rest):
+            return i
+        if (tool == "dotnet" and {"test", "run"} & set(rest)) or (tool == "go" and "test" in rest):
+            return i
+        if tool in ("gradlew", "gradle"):
+            tasks = [r.rsplit(":", 1)[-1] for j, r in enumerate(rest) if j == 0 or rest[j - 1] != "-x"]
+            if "test" in tasks or ({"build", "check"} & set(tasks) and "test" not in option_values(rest, "-x")):
+                return i
+    return None
+
+
+def check_network(workflows: list[Workflow]) -> list[str]:
+    errors, used = [], set()
+    for wf in pull_request_gate(workflows):
+        for job_id, job in (wf.doc.get("jobs") or {}).items():
+            # An expression that may pick Ubuntu, or that names no system, counts.
+            runs_on = str(job.get("runs-on", "")).lower()
+            if re.search("windows|macos", runs_on) and "ubuntu" not in runs_on:
+                continue
+            commands = [c for _, words in wf.commands(job_id) for c in simple_commands(words)]
+            # `dotnet new -o` names a directory, not a program.
+            built = {o for c in commands if "dotnet" not in c for o in option_values(c, "-o")}
+            for c in commands:
+                at = test_runner(c, built)
+                if at is None or any(w.rsplit("/", 1)[-1] == GUARD for w in c[:at]):
+                    continue
+                text = " ".join(c)
+                exceptions = {k for k in UNGUARDED if k[:2] == (wf.path, job_id) and k[2] in text}
+                used |= exceptions
+                if not exceptions:
+                    errors.append(f"[network] {wf.path} job `{job_id}` runs tests without scripts/{GUARD}: `{text}`")
+    errors += [f"[network] the exception {k} in UNGUARDED matches no command; remove it" for k in UNGUARDED if k not in used]
+    return errors
+
+
 def script_inputs(script: str) -> list[str] | str:
     """What `<script> inputs` prints, or an error message."""
     out = subprocess.run([sys.executable, script, "inputs"], cwd=ROOT, capture_output=True, text=True)
@@ -446,6 +520,7 @@ def main() -> int:
         "cargo": check_cargo,
         "jest": check_jest,
         "pytest": check_pytest,
+        "network": check_network,
         "scripts": check_scripts_tests,
         "paths": check_paths,
     }

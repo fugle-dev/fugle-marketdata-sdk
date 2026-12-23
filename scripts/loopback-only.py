@@ -29,7 +29,9 @@ otherwise 1; 125 if the namespace could not be set up (the command is not run),
 127 if the command could not be started.
 
 Install dependencies before, outside this script. The command keeps its user,
-environment, directory and standard streams.
+directory, standard streams and environment, except that the proxy variables
+(HTTP_PROXY and the like) are removed: a proxy on this machine would take the
+connections, and they would not be seen here.
 
 Linux only. Needs iproute2, /dev/net/tun and unprivileged user namespaces,
 which Ubuntu 24.04 and later restrict:
@@ -132,6 +134,8 @@ def start(command: list[str], uid: int, gid: int) -> int:
         write("/proc/self/gid_map", "%d 0 1" % gid)
         signal.signal(signal.SIGINT, signal.SIG_DFL)
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        for name in [n for n in os.environ if n.lower().endswith("_proxy")]:
+            del os.environ[name]
         status = 127
         os.execvp(command[0], command)
     except BaseException as e:

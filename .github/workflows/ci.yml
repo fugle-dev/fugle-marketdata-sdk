@@ -4,13 +4,6 @@ name: CI
 # also on macOS, the sync client's stalled writes also on Windows); the other
 # platforms are covered by the release builds and by the post-release install
 # matrix in verify-release.yml.
-#
-# On Linux the tests run under scripts/loopback-only.py, which fails them if
-# they try to reach anything but this machine (#488). Whatever a test command
-# downloads is therefore fetched in a step or command before it. Ubuntu
-# restricts the user namespaces the script needs, so each job that uses it
-# has an "Allow user namespaces" step. The macOS and Windows jobs run a part of
-# the same tests without it.
 on:
   pull_request:
   push:
@@ -27,6 +20,13 @@ env:
 permissions:
   contents: read
 
+# On Linux the tests run under scripts/loopback-only.py, which fails them if
+# they try to reach anything but this machine (#488); the `coverage` job checks
+# that none is left out. Whatever a test command downloads is therefore fetched
+# in a step or command before it. Ubuntu restricts the user namespaces the
+# script needs, so each job that uses it has an "Allow user namespaces" step.
+# The macOS and Windows jobs run without it, and so do java.yml and
+# benchmark.yml, which are started by hand.
 jobs:
   versions:
     name: Version tracks
@@ -300,6 +300,9 @@ jobs:
       # scripts/loopback-only.py.
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true'
+      # Or they may hand work to a build process left by an earlier step, which
+      # runs outside the script.
+      MSBUILDDISABLENODEREUSE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
