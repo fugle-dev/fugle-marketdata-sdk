@@ -281,6 +281,11 @@ struct WebSocketOptions {
 
 namespace detail {
 
+// Not a type that converts to a list as well, as some JSON values do.
+template <typename T>
+inline constexpr bool is_only_a_string =
+    std::is_convertible_v<T, std::string> && !std::is_convertible_v<T, std::vector<std::string>>;
+
 template <typename... Args> class Handler {
 public:
     using Fn = std::function<void(Args...)>;
@@ -561,9 +566,9 @@ public:
     void subscribe(const std::string &channel, const std::vector<std::string> &symbols, const SubscribeOptions &options = {}) { inner_->subscribe_sync(channel, symbols, options); }
     void unsubscribe(const std::string &channel, const std::vector<std::string> &symbols, const SubscribeOptions &options = {}) { inner_->unsubscribe_sync(channel, symbols, options); }
     // One symbol is a list too: subscribe("trades", {"2330"}).
-    template <typename PassSymbolsAsAList, std::enable_if_t<std::is_convertible_v<PassSymbolsAsAList, std::string>, int> = 0>
+    template <typename PassSymbolsAsAList, std::enable_if_t<detail::is_only_a_string<PassSymbolsAsAList>, int> = 0>
     void subscribe(const std::string &, PassSymbolsAsAList &&, const SubscribeOptions & = {}) = delete;
-    template <typename PassSymbolsAsAList, std::enable_if_t<std::is_convertible_v<PassSymbolsAsAList, std::string>, int> = 0>
+    template <typename PassSymbolsAsAList, std::enable_if_t<detail::is_only_a_string<PassSymbolsAsAList>, int> = 0>
     void unsubscribe(const std::string &, PassSymbolsAsAList &&, const SubscribeOptions & = {}) = delete;
     void unsubscribe_ids(const std::vector<std::string> &ids) { inner_->unsubscribe_ids_sync(ids); }
     void query_subscriptions() { inner_->query_subscriptions_sync(); }

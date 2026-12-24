@@ -38,9 +38,11 @@ c++ -std=c++20 -O2 -Wall -Wextra -Werror -isystem "${SDK_DIR}/include" \
 ```
 
 **Compile `marketdata_uniffi.cpp` into one module of a program only** (the
-executable or one DLL), and have the others use it from there. With a copy in
-each, messages are delivered to clients of the other copy. This matters when
-you embed the SDK in your own library: do not compile it into several DLLs.
+executable or one DLL). With a copy in each, messages are delivered to clients
+of the other copy, or the program aborts. This matters when you embed the SDK
+in your own library: do not compile it into several DLLs, and give the others
+an interface of your own rather than `fugle::marketdata` objects. On Windows
+they could not link to it anyway, since its functions are not exported.
 
 [`examples/`](examples) has two complete programs, one for
 [REST](examples/rest_example.cpp) and one for

@@ -42,6 +42,12 @@ template <typename S> concept SubscribesTo = requires(md::WebSocketClient &ws, S
 static_assert(!SubscribesTo<const char *>);
 static_assert(!SubscribesTo<std::string>);
 static_assert(SubscribesTo<std::vector<std::string>>);
+// As JSON libraries have: a value that converts to a string and to a list.
+struct JsonLike {
+    operator std::string() const;
+    operator std::vector<std::string>() const;
+};
+static_assert(SubscribesTo<JsonLike>);
 
 namespace {
 
