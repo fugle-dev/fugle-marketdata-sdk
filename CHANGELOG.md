@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names the parameter, and no request is sent. It used to be sent as 0. The
   `Async` methods report it through the future
   ([#506](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/506)).
+- **Python, Node.js**: WebSocket `subscribe()` and `unsubscribe()` now fail when
+  every symbol is blank, such as `""`, `" "` or `symbols: [""]`: `ValueError` in
+  Python (also from the `_async` methods), code 1005 in Node.js, the same as for
+  an empty list. They used to return as if they had worked, but
+  subscribed to nothing, so no data came. Nothing is sent now. If your symbols
+  come from a setting or a file that can be blank, check them first or handle
+  the error. Blank strings next to a real symbol, as in `["2330", ""]`, are still
+  dropped, and `unsubscribe()` by id is unchanged. C#, Go, Java and C++ already
+  did this ([#521](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/521)).
 
 ### Fixed
 

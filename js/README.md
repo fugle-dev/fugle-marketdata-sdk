@@ -640,7 +640,7 @@ client uses the OS trust store (rustls loads it via
 | 1002 | DeserializationError | Failed to parse a response or WebSocket frame |
 | 1003 | RuntimeError | Internal runtime error |
 | 1004 | ConfigError | Invalid configuration |
-| 1005 | InvalidParameter | Invalid or missing parameter (an unknown WebSocket channel or event name, missing or conflicting `subscribe()` / `unsubscribe()` fields, a REST argument value the SDK refuses before sending such as an unknown FutOpt `type` / `contractType` or the old `date` argument of `corporateActions`, or a key the REST endpoint does not take in the object form) |
+| 1005 | InvalidParameter | Invalid or missing parameter (an unknown WebSocket channel or event name, missing or conflicting `subscribe()` / `unsubscribe()` fields, only blank symbols, a REST argument value the SDK refuses before sending such as an unknown FutOpt `type` / `contractType` or the old `date` argument of `corporateActions`, or a key the REST endpoint does not take in the object form) |
 | 2001 | ConnectionError | Network connection failed |
 | 2002 | AuthError | Authentication failed |
 | 2003 | ApiError | API returned an error |
