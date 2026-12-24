@@ -4,14 +4,21 @@ This document is the reference for the WebSocket configuration options, and for 
 
 **Key Principles:**
 
-- All configuration validation happens at construction time (fail-fast)
-- Invalid configurations throw errors immediately, not at connection time.
-  The one exception is a generated UniFFI constructor that cannot fail
-  (`new_with_config`, `new_with_options`, ...; C++ has no other): it keeps
-  the error and `connect()` returns it. The C#, Go and Java wrappers use the
-  fallible `new_with_credentials`, so they fail at construction.
-  A [custom root CA](#custom-root-ca) is also read later by a WebSocket
-  client, on `connect()`.
+- Configuration is validated at construction time (fail-fast): an invalid one
+  throws an error immediately, not at connection time. The exceptions:
+  - A generated UniFFI constructor that cannot fail (`new_with_config`,
+    `new_with_options`, ...) keeps the error and `connect()` returns it. The
+    C#, Go and Java wrappers use the fallible `new_with_credentials`, so they
+    fail at construction; C++ has both kinds.
+  - A WebSocket `base_url` that includes the version (`.../v1.0`): in C#, Go,
+    Java and C++ the client is created, and `connect()` and the client's URL
+    (`Url` / `URL()` / `url()`) fail with code 1004. Node.js (code 1004) and
+    Python (`TypeError`) refuse it in the constructor. A REST client refuses
+    it when it is created, except in Rust, where `base_url()` reports it on the
+    first request and `try_base_url()` at once.
+  - An unknown streaming version is reported at that same point in C# and C++.
+  - A [custom root CA](#custom-root-ca) is read by a WebSocket client on
+    `connect()`.
 - All config options have sensible defaults
 
 ---
@@ -44,8 +51,10 @@ a reconnect config only to tune it or to turn it off.
   the C#, Go and Java wrappers raise it from the constructor, as does the
   generated `new_with_credentials`; the generated constructors that cannot
   fail (`new_with_config`, `new_with_options`, ...) return it from
-  `connect()`. Zero (or omitted) values take the defaults before
-  validation, so a zero-valued record is legal.
+  `connect()`.
+- Zero in C#, Go, Java and C++ means the default, like leaving the value out.
+  Python and Node.js check a zero delay like any other value, so it is code
+  1004; `max_attempts` 0 is unlimited in every language.
 
 **Backoff Strategy:** Exponential backoff with random jitter. The base delay
 doubles on each attempt until hitting the `max_delay_ms` cap, and each wait
@@ -256,11 +265,11 @@ Between `WithReconnect` and `WithoutReconnect`, the last option given wins.
 using FugleMarketData;
 
 // Default: auto-reconnect on, unlimited attempts
-using var client = new WebSocketClient(
+using var withDefaults = new WebSocketClient(
     new WebSocketClientOptions { ApiKey = "your-api-key" }, listener);
 
 // Custom reconnect configuration
-using var client = new WebSocketClient(new WebSocketClientOptions
+using var tuned = new WebSocketClient(new WebSocketClientOptions
 {
     ApiKey = "your-api-key",
     Reconnect = new ReconnectOptions
@@ -272,7 +281,7 @@ using var client = new WebSocketClient(new WebSocketClientOptions
 }, listener);
 
 // Turn auto-reconnect off
-using var client = new WebSocketClient(new WebSocketClientOptions
+using var withoutReconnect = new WebSocketClient(new WebSocketClientOptions
 {
     ApiKey = "your-api-key",
     Reconnect = new ReconnectOptions { Enabled = false },
@@ -321,7 +330,8 @@ See the [migration guide](../MIGRATION.md#drop-in-compatible-no-changes-needed).
 **Constraints:**
 
 - A value below its minimum is a configuration error (code 1004), whether or
-  not its mode is in use.
+  not its mode is in use. Zero is below it in Python and Node.js; in C#, Go,
+  Java and C++ zero means the default.
 - In passive mode, `heartbeat_timeout_ms` values below the server's 30 s
   heartbeat period cause repeated false disconnects.
 
@@ -667,19 +677,19 @@ Every client reads the socket on a thread of its own and queues what arrives
 for your code. When your code falls behind, the queue fills; what happens then
 is set by these options:
 
-| Option | Python | Node.js | C# | Go | Java | Rust | Default |
-|---|---|---|---|---|---|---|---|
-| Unread messages held | `message_buffer` | `messageBuffer` | `MessageBuffer` | `WithMessageBuffer(n)` | `messageBuffer(n)` | `message_buffer` | 4096 |
-| When it is full | `message_overflow` | `messageOverflow` | `MessageOverflow` | `WithMessageOverflow(...)` | `messageOverflow(...)` | `message_overflow` | drop newest |
-| Longest a message may wait | `message_max_age_ms` | `messageMaxAgeMs` | `MessageMaxAgeMs` | `WithMessageMaxAge(d)` | `messageMaxAge(Duration)` | `message_max_age` | no limit |
+| Option | Python | Node.js | C# | Go | Java | C++ (`MessageQueueConfigRecord`) | Rust | Default |
+|---|---|---|---|---|---|---|---|---|
+| Unread messages held | `message_buffer` | `messageBuffer` | `MessageBuffer` | `WithMessageBuffer(n)` | `messageBuffer(n)` | `buffer` | `message_buffer` | 4096 |
+| When it is full | `message_overflow` | `messageOverflow` | `MessageOverflow` | `WithMessageOverflow(...)` | `messageOverflow(...)` | `overflow` | `message_overflow` | drop newest |
+| Longest a message may wait | `message_max_age_ms` | `messageMaxAgeMs` | `MessageMaxAgeMs` | `WithMessageMaxAge(d)` | `messageMaxAge(Duration)` | `max_age_ms` | `message_max_age` | no limit |
 
 The values of the second option:
 
-| | Python | Node.js | C# | Go | Java | Rust |
-|---|---|---|---|---|---|---|
-| drop newest | `"drop_newest"` | `'dropNewest'` | `DropNewest` | `MessageOverflowDropNewest` | `DROP_NEWEST` | `DropNewest` |
-| drop oldest | `"drop_oldest"` | `'dropOldest'` | `DropOldest` | `MessageOverflowDropOldest` | `DROP_OLDEST` | `DropOldest` |
-| unbounded | `"unbounded"` | `'unbounded'` | `Unbounded` | `MessageOverflowUnbounded` | `UNBOUNDED` | `Unbounded` |
+| | Python | Node.js | C# | Go | Java | C++ (`MessageOverflowRecord`) | Rust |
+|---|---|---|---|---|---|---|---|
+| drop newest | `"drop_newest"` | `'dropNewest'` | `DropNewest` | `MessageOverflowDropNewest` | `DROP_NEWEST` | `kDropNewest` | `DropNewest` |
+| drop oldest | `"drop_oldest"` | `'dropOldest'` | `DropOldest` | `MessageOverflowDropOldest` | `DROP_OLDEST` | `kDropOldest` | `DropOldest` |
+| unbounded | `"unbounded"` | `'unbounded'` | `Unbounded` | `MessageOverflowUnbounded` | `UNBOUNDED` | `kUnbounded` | `Unbounded` |
 
 - With **drop newest** the queue keeps the messages it holds and discards new
   ones until your code catches up.
@@ -697,7 +707,11 @@ The values of the second option:
   less is a configuration error: code 1004 in Python (`ConfigError`),
   Node.js and Go, `ArgumentOutOfRangeException` in C#,
   `IllegalArgumentException` in Java (which also refuses less than 1 ms, as
-  Go does), and a panic of the Rust builder.
+  Go does), and a panic of the Rust builder. In C++ zero means no limit.
+- The number of **unread messages held** must be at least 1. Zero is a
+  `ValueError` in Python, code 1004 in Node.js and Go,
+  `ArgumentOutOfRangeException` in C#, `IllegalArgumentException` in Java and
+  a panic of the Rust builder. In C++ zero means the default.
 
 Each drop is counted, and reported: `messages_dropped` / `messagesDropped` /
 `OnMessagesDropped` (the first drop at once, then at most once a second), and
@@ -887,17 +901,17 @@ client, err := marketdata.NewFugleRestClient(
 using FugleMarketData;
 
 // API key authentication
-var client = new RestClient(new RestClientOptions {
+var withApiKey = new RestClient(new RestClientOptions {
     ApiKey = "your-api-key"
 });
 
 // Bearer token authentication
-var client = new RestClient(new RestClientOptions {
+var withBearerToken = new RestClient(new RestClientOptions {
     BearerToken = "your-bearer-token"
 });
 
 // SDK token authentication
-var client = new RestClient(new RestClientOptions {
+var withSdkToken = new RestClient(new RestClientOptions {
     SdkToken = "your-sdk-token"
 });
 ```
@@ -1124,12 +1138,12 @@ client = RestClient(api_key="key")
 
 ### ReconnectConfig Errors
 
-**"initial_delay_ms must be >= 100ms (got {value}ms)"**
+**"initial_delay must be >= 100ms (got {value}ms)"**
 
 - **Cause:** `initial_delay_ms` less than minimum 100ms
 - **Solution:** Use at least 100ms delay
 
-**"max_delay_ms ({value}ms) must be >= initial_delay_ms ({value}ms)"**
+**"max_delay ({value}ms) must be >= initial_delay ({value}ms)"**
 
 - **Cause:** `max_delay_ms` less than `initial_delay_ms`
 - **Solution:** Ensure `max_delay_ms` >= `initial_delay_ms`
@@ -1147,7 +1161,7 @@ const ws = new WebSocketClient({
 const ws = new WebSocketClient({
   apiKey: 'key',
   reconnect: { initialDelayMs: 5000, maxDelayMs: 2000 }
-  // Error: max_delay_ms must be >= initial_delay_ms
+  // Error: max_delay (2000ms) must be >= initial_delay (5000ms)
 });
 ```
 
@@ -1205,4 +1219,4 @@ Quick reference of all default values:
 
 - [MIGRATION.md](../MIGRATION.md) - Migration guide from v0.2.x
 - [CHANGELOG.md](../CHANGELOG.md) - Full changelog with version history
-- `examples/` directory - Working code examples for all languages
+- Example programs: [Go](../bindings/go/examples), [Java](../bindings/java/examples), [C++](../bindings/cpp/examples) and [Rust core](../core/examples); for the other languages, see their READMEs

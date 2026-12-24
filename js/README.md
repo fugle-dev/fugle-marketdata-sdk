@@ -12,7 +12,7 @@ npm install @fugle/marketdata@next   # 3.x pre-release
 Prebuilt native addons are published for macOS (x64, arm64), Linux glibc and
 musl (x64, arm64) and Windows x64. npm installs the matching one automatically.
 On other platforms the package installs but fails to load; see
-[Unsupported platforms](../docs/INSTALL.md#unsupported-platforms).
+[Unsupported platforms](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/INSTALL.md#unsupported-platforms).
 
 ### From source
 
@@ -41,9 +41,14 @@ async function main() {
   // Get futures quote: contract symbols expire, so look up the TAIEX futures
   // (TXF) contracts listed today and take the nearest month
   const txf = await client.futopt.intraday.tickers({ type: 'FUTURE', product: 'TXF', isSpread: false });
-  const front = txf.data.reduce((a, b) => (b.settlementDate < a.settlementDate ? b : a)).symbol;
-  const futoptQuote = await client.futopt.intraday.quote(front);
-  console.log(`${front} Price:`, futoptQuote.closePrice);
+  // The list can be empty, for example early in the morning
+  const [front] = txf.data.sort((a, b) => a.settlementDate.localeCompare(b.settlementDate));
+  if (!front) {
+    console.log('No TXF contracts listed now');
+  } else {
+    const futoptQuote = await client.futopt.intraday.quote(front.symbol);
+    console.log(`${front.symbol} Price:`, futoptQuote.closePrice);
+  }
 }
 
 main().catch(console.error);
@@ -124,13 +129,13 @@ Three authentication methods are supported:
 const { RestClient } = require('@fugle/marketdata');
 
 // 1. API Key (most common)
-const client = new RestClient({ apiKey: 'your-api-key' });
+const withApiKey = new RestClient({ apiKey: 'your-api-key' });
 
 // 2. Bearer Token
-const client = new RestClient({ bearerToken: 'your-bearer-token' });
+const withBearerToken = new RestClient({ bearerToken: 'your-bearer-token' });
 
 // 3. SDK Token
-const client = new RestClient({ sdkToken: 'your-sdk-token' });
+const withSdkToken = new RestClient({ sdkToken: 'your-sdk-token' });
 ```
 
 ### Changing credentials
@@ -162,7 +167,7 @@ Auto-reconnect is on by default: after an unexpected drop the client
 reconnects with exponential backoff, without an attempt limit (waits capped
 at `maxDelayMs`), and subscribes again. There is no need to subscribe again from an
 `authenticated` listener; see
-[Subscriptions after a reconnect](../docs/configuration.md#subscriptions-after-a-reconnect).
+[Subscriptions after a reconnect](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-reconnect).
 Pass `reconnect` to tune it:
 
 ```javascript
@@ -194,7 +199,7 @@ To turn it off: `new WebSocketClient({ apiKey: 'your-key', reconnect: { enabled:
 waits for the reconnect and resolves with its `authenticated` data once the
 subscriptions have been re-sent (#230). So 1.x code that calls `connect()`
 and subscribes again from a `disconnect` listener keeps working; the repeated
-subscriptions are harmless ([migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default)).
+subscriptions are harmless ([migration guide §5](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#5-auto-reconnect-is-on-by-default)).
 It rejects if the reconnect does not come back — code 2010 on `disconnect()`
 or when the connection ends without reconnecting, 3005 when the attempts run
 out, 2002 when the credentials are rejected — so give
@@ -251,8 +256,15 @@ const fast = new WebSocketClient({
   healthCheck: { probeEnabled: true, idleProbeAfterMs: 5000, probeTimeoutMs: 5000 },
 });
 
-// Round trip on demand, in milliseconds (default timeout 5000)
-const rtt = await fast.stock.measureLatency();
+async function main() {
+  await fast.stock.connect();
+  // Round trip on demand, in milliseconds (default timeout 5000)
+  const rtt = await fast.stock.measureLatency();
+  console.log(`${rtt} ms`);
+  fast.stock.disconnect();
+}
+
+main().catch(console.error);
 ```
 
 **HealthCheckOptions:**
@@ -279,7 +291,7 @@ if that was a worker, a `process.on('warning')` listener on the main thread
 does not see it, and no later client warns.
 
 Probing does not detect a half-open connection (the server still sends, our
-writes no longer arrive). See [docs/configuration.md](../docs/configuration.md#healthcheckconfig--healthcheckoptions)
+writes no longer arrive). See [docs/configuration.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#healthcheckconfig--healthcheckoptions)
 for the trade-offs and the server cost of short probe intervals.
 
 ### Message Queue
@@ -312,7 +324,7 @@ messages that have waited longer than that, with any `messageOverflow`. With
 either set, at most 256 frames wait for `message` listeners on top of the
 queue, so the bound holds. A `messagesDropped` for dropped queued messages
 arrives in their place, as the next event. See
-[Receiving messages and backpressure](../docs/configuration.md#receiving-messages-and-backpressure).
+[Receiving messages and backpressure](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#receiving-messages-and-backpressure).
 
 While a listener keeps delivery held up, events can be lost too: the SDK holds
 up to 1024 unread events (connection events, errors and `messagesDropped`
@@ -525,17 +537,22 @@ const { RestClient } = require('@fugle/marketdata');
 
 const client = new RestClient({ apiKey: 'your-api-key' });
 
-try {
-  const quote = await client.stock.intraday.quote('2330');
-} catch (e) {
-  if (e.code === 2002) {
-    console.log('Authentication failed', e.status, e.body);
-  } else if (e.sourceKind === 'rate_limit') {
-    console.log('Throttled; retry after', e.headers['retry-after']);
-  } else {
-    console.error('Error:', e.code, e.message);
+async function main() {
+  try {
+    const quote = await client.stock.intraday.quote('2330');
+    console.log(quote.closePrice);
+  } catch (e) {
+    if (e.code === 2002) {
+      console.log('Authentication failed', e.status, e.body);
+    } else if (e.sourceKind === 'rate_limit') {
+      console.log('Throttled; retry after', e.headers['retry-after']);
+    } else {
+      console.error('Error:', e.code, e.message);
+    }
   }
 }
+
+main();
 ```
 
 `ping()`, `subscribe()`, `unsubscribe()` and `subscriptions()` throw an error

@@ -73,6 +73,8 @@ func main() {
 	messageCount := 0
 	timeout := time.After(30 * time.Second) // 30 秒後自動結束
 
+	errs := client.Errors()
+
 	for {
 		select {
 		case msg, ok := <-client.Messages():
@@ -83,7 +85,11 @@ func main() {
 			messageCount++
 			printMessage(msg)
 
-		case err := <-client.Errors():
+		case err, ok := <-errs:
+			if !ok {
+				errs = nil // 已關閉，不再選它；迴圈由 Messages() 結束
+				continue
+			}
 			fmt.Printf("錯誤: %v\n", err)
 
 		case <-sigChan:

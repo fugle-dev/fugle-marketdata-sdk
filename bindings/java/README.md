@@ -7,17 +7,14 @@ Java bindings for Fugle Market Data API. Built with UniFFI for native integratio
 ### From Source
 
 ```bash
-# 1. Build the native library
-cd uniffi
-cargo build --release
+# 1. Build the native library, from the root of this repository
+cargo build --release -p marketdata-uniffi
 
 # 2. Build Java bindings with Gradle
 cd bindings/java
 ./gradlew build
 
-# 3. Set library path when running
-export LD_LIBRARY_PATH=../../target/release:$LD_LIBRARY_PATH  # Linux/macOS
-# OR for JNA
+# 3. Tell JNA where the native library is when running
 java -Djna.library.path=../../target/release YourApp
 ```
 
@@ -109,12 +106,17 @@ for (JsonNode contract : txf.get("data")) {
         front = contract.get("symbol").asText();
     }
 }
-JsonNode futoptQuote = mapper.readTree(client.futopt().intraday().getQuote(front));
-System.out.printf("%s Price: %.2f%n", front, futoptQuote.get("closePrice").asDouble());
+// The list can be empty, for example early in the morning
+if (front == null) {
+    System.out.println("No TXF contracts listed now");
+} else {
+    JsonNode futoptQuote = mapper.readTree(client.futopt().intraday().getQuote(front));
+    System.out.printf("%s Price: %.2f%n", front, futoptQuote.get("closePrice").asDouble());
 
-// After-hours session for a FutOpt contract
-JsonNode futoptAfterHours = mapper.readTree(client.futopt().intraday().getQuote(front,
-    new AfterHoursParams(true)));
+    // After-hours session for a FutOpt contract
+    JsonNode futoptAfterHours = mapper.readTree(client.futopt().intraday().getQuote(front,
+        new AfterHoursParams(true)));
+}
 ```
 
 Every REST method's optional filters live in one generated `*Params` record per
@@ -569,7 +571,7 @@ CompletableFuture<Void> querySubscriptions()                                    
 // Message polling (pull mode)
 StreamMessage poll(long timeout, TimeUnit unit)  // Blocking poll with timeout
 StreamMessage poll()                             // Non-blocking poll (may return null)
-StreamMessage take()                             // Blocks until a message arrives
+StreamMessage take()                             // Blocks until a message arrives; does not end when the client is closed
 
 // Error handling
 boolean hasErrors()                           // Check if errors exist
@@ -592,6 +594,11 @@ public class StreamMessage {
     String dataJson()      // JSON data payload (may be null)
 }
 ```
+
+`take()` keeps waiting after `disconnect()` or `close()`, since no message comes
+any more. In a loop that has to end, use `poll(timeout, unit)` and check
+`isClosed()`, which is `true` after `disconnect()`, or interrupt the thread.
+After `close()`, `isClosed()` throws `FugleException`.
 
 #### Channels
 
@@ -635,6 +642,9 @@ runs there (or on the calling thread, if the call has already completed).
 - Two of them, started by the first call that returns a `CompletableFuture`,
   poll for all calls and never end. In an application server that redeploys
   your application, they keep its old class loader from being unloaded.
+- On a virtual thread, use the `Async` methods and `join()`. The blocking ones
+  wait inside a native call, which holds the carrier thread: with as many
+  requests waiting as there are carrier threads, no other virtual thread runs.
 - `cancel()` only cancels the future you hold: the request or call itself goes
   on. Only `disconnect()` is given up with it.
 
@@ -687,12 +697,15 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 | 2002 | AuthError | Authentication failed |
 | 2003 | ApiError | API returned error response |
 | 2010 | ClientClosed | Client has been closed |
+| 2011 | AlreadyConnected | `connect()` called while connected, or while another one is in progress |
 | 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `code` |
 | 2013 | ConnectionError / WebSocketError | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `sourceKind` is `AUTH`. Same variant as 2001 (REST) and 3002 (WebSocket), told apart by `code`; automatic reconnect keeps retrying |
 | 3001 | TimeoutError | Operation timed out |
 | 3002 | WebSocketError | WebSocket connect, read or write failed |
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an error: `onDisconnected` reports it, and `lastDisconnect()` has intent `NETWORK`, no code and the reason `Heartbeat timeout after …` |
 | 3004 | CallbackFailed | A listener method threw (`onError` only) |
+| 3005 | ReconnectFailed | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `connect()` that was waiting for that reconnect (2002 after a rejection); the listener gets `onReconnectFailed` |
+| 3006 | ReconnectConflict | A warning, not a failure: `connect()` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`onError`, or `pollError()` in pull mode, only) |
 | 9999 | Other | Unexpected error |
 
 ## Examples

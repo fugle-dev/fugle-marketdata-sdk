@@ -245,7 +245,7 @@ let health = HealthCheckConfig::with_probe(Duration::from_secs(5), Duration::fro
 
 `HealthCheckConfig::from_parts` builds a config from all five settings with
 validation; the language bindings convert into it. See
-[docs/configuration.md](../docs/configuration.md#healthcheckconfig--healthcheckoptions)
+[docs/configuration.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#healthcheckconfig--healthcheckoptions)
 for the trade-offs, what probing does not cover, and the server cost.
 
 **Migration from 2.x:** `interval × max_missed_pongs` collapsed into a single
@@ -413,7 +413,7 @@ See the [API documentation](https://docs.rs/marketdata-core) for complete detail
 
 ## Examples
 
-See the [examples/](examples/) directory:
+See the [examples/](https://github.com/fugle-dev/fugle-marketdata-sdk/tree/main/core/examples) directory:
 
 - `rest_basic.rs` - REST API usage
 - `websocket_basic.rs` - WebSocket streaming
