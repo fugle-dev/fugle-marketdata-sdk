@@ -403,7 +403,7 @@ impl MessageIterator {
     /// event loop closes is dropped silently, and its wait ends within
     /// about a second.
     fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        exit_gate::while_inside(|| self.anext(py)).unwrap_or_else(|| exit_gate::never_done(py))
+        exit_gate::while_inside(|| self.anext(py)).unwrap_or_else(|| exit_gate::pending(py))
     }
 
     /// `__anext__` waits currently on the blocking pool, over all iterators.

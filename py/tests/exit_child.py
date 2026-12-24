@@ -55,15 +55,17 @@ BUSY_LOOP = textwrap.dedent("""
     import asyncio, sys, threading, time
     inside = threading.Event()
     busy_in = None
+    def be_busy():
+        inside.set()
+        end = time.monotonic() + 0.3
+        while time.monotonic() < end:
+            pass
     class Loop(asyncio.SelectorEventLoop):
         def busy(self, method):
             global busy_in
             if busy_in == method:
                 busy_in = None
-                inside.set()
-                end = time.monotonic() + 0.3
-                while time.monotonic() < end:
-                    pass
+                be_busy()
         def create_future(self):
             self.busy("create_future")
             return super().create_future()

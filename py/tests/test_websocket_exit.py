@@ -283,6 +283,92 @@ def test_exit_waits_for_a_daemon_thread_in_python_code_messages_called(server, w
         assert_clean(result)
 
 
+ON_IN_DAEMON_THREAD = BUSY_LOOP + textwrap.dedent("""
+    import inspect
+    from fugle_marketdata import WebSocketClient
+    ws = WebSocketClient(api_key="k", base_url=sys.argv[1]).stock
+    def busy(callback):
+        be_busy()
+        return False
+    inspect.iscoroutinefunction = busy
+    threading.Thread(target=lambda: ws.on("message", on_message), daemon=True).start()
+    assert inside.wait(15)
+""")
+
+# `connect()` starts a thread that keeps the program running.
+CONNECT_IN_DAEMON_THREAD = BUSY_LOOP + textwrap.dedent("""
+    from fugle_marketdata import WebSocketClient
+    ws = WebSocketClient(api_key="k", base_url=sys.argv[1]).stock
+    start = threading.Thread.start
+    def busy_start(thread):
+        if "keepalive" in thread.name:
+            be_busy()
+            return  # not started, or the program would go on
+        start(thread)
+    threading.Thread.start = busy_start
+    threading.Thread(target=ws.connect, daemon=True).start()
+    assert inside.wait(15)
+""")
+
+
+@pytest.mark.timeout(120, method="thread")
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param(ON_IN_DAEMON_THREAD, id="on"),
+        pytest.param(CONNECT_IN_DAEMON_THREAD, id="connect"),
+    ],
+)
+def test_exit_waits_for_a_daemon_thread_in_python_code_a_method_called(server, script):
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: run_child(script, server.url), range(RUNS)))
+    for result in results:
+        assert_clean(result)
+
+
+@pytest.mark.timeout(60, method="thread")
+def test_wait_of_a_daemon_thread_stays_pending_after_the_exit_handler():
+    """One from before the exit, with its message arriving after; and a new one
+    is a future too, not a coroutine."""
+    script = textwrap.dedent("""
+        def registered_before_import():
+            async def subscribe():
+                await ws.subscribe_async(SUBSCRIPTION)
+            asyncio.run(subscribe())  # answered with a message
+            time.sleep(0.3)
+            exited.set()
+            assert checked.wait(15)
+            print("done", old.done(), new.done(), asyncio.isfuture(new), flush=True)
+        atexit.register(registered_before_import)
+
+        from fugle_marketdata import WebSocketClient
+        ws = WebSocketClient(api_key="k", base_url=sys.argv[1]).stock
+        waiting, exited, checked = threading.Event(), threading.Event(), threading.Event()
+        def daemon():
+            async def main():
+                global old, new
+                await ws.connect_async()
+                messages = ws.messages()
+                old = messages.__anext__()
+                while old.done():
+                    old = messages.__anext__()
+                waiting.set()
+                while not exited.is_set():
+                    await asyncio.sleep(0.01)
+                new = messages.__anext__()
+                await asyncio.sleep(0.1)
+                checked.set()
+                await asyncio.sleep(60)
+            asyncio.run(main())
+        threading.Thread(target=daemon, daemon=True).start()
+        assert waiting.wait(15)
+    """)
+    with InProcessLoopbackServer() as server:
+        result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1] == "done False False True\n"
+
+
 @pytest.mark.timeout(60, method="thread")
 def test_daemon_thread_gets_no_messages_after_the_exit_handler():
     """A daemon thread goes on running its event loop while the program exits.
