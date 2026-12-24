@@ -146,16 +146,21 @@ pub(crate) fn frame_auth(auth: AuthRequest) -> Result<String, MarketDataError> {
     serde_json::to_string(&msg).map_err(|e| MarketDataError::DeserializationError { source: e })
 }
 
-/// `symbols` normalized, or `InvalidParameter` when nothing is left (#526):
-/// the frame would name no symbol. Normalized again here because the field is
-/// public and may have been set after `new()`.
-fn named_symbols(symbols: Symbols) -> Result<Symbols, MarketDataError> {
-    match symbols.normalized() {
-        Symbols::Many(v) if v.is_empty() => Err(MarketDataError::invalid_parameter(
+/// `InvalidParameter` when `symbols` is empty or all blank (#526): the frame
+/// would name no symbol. Only checks, so that what is sent and stored still
+/// matches the subscription's `keys()`.
+fn require_symbol(symbols: &Symbols) -> Result<(), MarketDataError> {
+    let named = match symbols {
+        Symbols::Single(s) => !s.trim().is_empty(),
+        Symbols::Many(v) => v.iter().any(|s| !s.trim().is_empty()),
+    };
+    if named {
+        Ok(())
+    } else {
+        Err(MarketDataError::invalid_parameter(
             "symbols",
             "at least one symbol is required",
-        )),
-        symbols => Ok(symbols),
+        ))
     }
 }
 
@@ -166,13 +171,14 @@ fn named_symbols(symbols: Symbols) -> Result<Symbols, MarketDataError> {
 pub(crate) fn frame_subscribe(
     sub: StockSubscription,
 ) -> Result<(String, Vec<SubscribeRequest>), MarketDataError> {
+    require_symbol(&sub.symbols)?;
     let mut wire_req = SubscribeRequest {
         channel: sub.channel.as_str().to_string(),
         ..Default::default()
     };
-    match named_symbols(sub.symbols)? {
-        Symbols::Single(s) => wire_req.symbol = Some(s),
-        Symbols::Many(v) => wire_req.symbols = Some(v),
+    match &sub.symbols {
+        Symbols::Single(s) => wire_req.symbol = Some(s.clone()),
+        Symbols::Many(v) => wire_req.symbols = Some(v.clone()),
     }
     if sub.intraday_odd_lot {
         wire_req.intraday_odd_lot = Some(true);
@@ -190,13 +196,14 @@ pub(crate) fn frame_subscribe(
 pub(crate) fn frame_subscribe_futopt(
     sub: FutOptSubscription,
 ) -> Result<(String, Vec<SubscribeRequest>), MarketDataError> {
+    require_symbol(&sub.symbols)?;
     let mut wire_req = SubscribeRequest {
         channel: sub.channel.as_str().to_string(),
         ..Default::default()
     };
-    match named_symbols(sub.symbols)? {
-        Symbols::Single(s) => wire_req.symbol = Some(s),
-        Symbols::Many(v) => wire_req.symbols = Some(v),
+    match &sub.symbols {
+        Symbols::Single(s) => wire_req.symbol = Some(s.clone()),
+        Symbols::Many(v) => wire_req.symbols = Some(v.clone()),
     }
     if sub.after_hours {
         wire_req.after_hours = Some(true);

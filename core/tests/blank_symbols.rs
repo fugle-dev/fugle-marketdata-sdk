@@ -108,7 +108,7 @@ async fn async_blank_calls_are_refused_and_send_nothing() {
         let futopt = FutOptSubscription::new(FutOptChannel::Trades, symbols);
         assert_no_symbol(client.subscribe_futopt(futopt).await);
     }
-    // A field changed after `new()`, which normalized it.
+    // The field is public: blank after `new()` is refused too.
     let mut stock = StockSubscription::new(Channel::Trades, "2330");
     stock.symbols = Symbols::Single(" ".into());
     assert_no_symbol(client.subscribe(stock).await);
@@ -116,13 +116,15 @@ async fn async_blank_calls_are_refused_and_send_nothing() {
 
     let stock = StockSubscription::new(Channel::Trades, ["", "2330", " "]);
     client.subscribe(stock).await.expect("subscribe");
-    let mut futopt = FutOptSubscription::new(FutOptChannel::Trades, "TXFA4");
-    futopt.symbols = Symbols::Many(vec![" ".into(), "TXFA4".into()]);
+    let futopt = FutOptSubscription::new(FutOptChannel::Trades, [" ", "TXFA4"]);
     client
         .subscribe_futopt(futopt)
         .await
         .expect("subscribe futopt");
 
+    // A refused call leaves the subscriptions there are alone.
+    let blank = StockSubscription::new(Channel::Trades, "");
+    assert_no_symbol(client.subscribe(blank).await);
     assert_eq!(client.subscription_count(), 2);
     assert_eq!(next_frames(&mut frames, 2).await, expected_frames());
 }
@@ -157,10 +159,11 @@ async fn sync_blank_calls_are_refused_and_send_nothing() {
 
         let stock = StockSubscription::new(Channel::Trades, ["", "2330", " "]);
         client.subscribe(stock).expect("subscribe");
-        let mut futopt = FutOptSubscription::new(FutOptChannel::Trades, "TXFA4");
-        futopt.symbols = Symbols::Many(vec![" ".into(), "TXFA4".into()]);
+        let futopt = FutOptSubscription::new(FutOptChannel::Trades, [" ", "TXFA4"]);
         client.subscribe_futopt(futopt).expect("subscribe futopt");
 
+        // A refused call leaves the subscriptions there are alone.
+        refused();
         assert_eq!(client.subscription_count(), 2);
         client
     })
