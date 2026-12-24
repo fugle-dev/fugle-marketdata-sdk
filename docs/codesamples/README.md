@@ -12,13 +12,15 @@ from `main`, so that the samples match a published SDK.
 
 ## Add or change a sample
 
-1. `endpoints.json` maps each endpoint key to a slug, in output order. A new
-   endpoint needs a line here.
+1. `endpoints.json` maps each endpoint key, in output order, to a `slug` and
+   the `request` its samples send. A new endpoint needs an entry here and a
+   line in `EXPECTED` in `scripts/build-codesamples.py`.
 2. The source of a sample is `python/<slug>.py`, `node/<slug>.js`,
    `csharp/<slug>.cs` or `go/<slug>/main.go`. It is a complete program that
    makes one call and prints the result, with the API key written
-   `YOUR_API_KEY`. Where an SDK has no method for an endpoint, leave the file
-   out.
+   `YOUR_API_KEY`. Every endpoint needs all four; where an SDK has no method
+   for one, leave the file out and list the pair in `MISSING` in
+   `scripts/build-codesamples.py`.
 3. Use the same parameter values in every language, taken from the endpoint's
    documentation page, so that the response example there matches.
 
@@ -29,8 +31,12 @@ python3 scripts/build-codesamples.py          # write codesamples.json
 python3 scripts/build-codesamples.py --check  # what CI runs
 ```
 
-CI also compiles or runs every sample without calling the real API. To do the
-same locally, from the repository root:
+CI also runs every sample against a local server, never the real API. A sample
+must exit 0, write nothing to stderr and send exactly the recorded `request`
+(parameter order aside). Where an SDK is known to send something else, that
+request is listed in `EXCEPTIONS` in `scripts/check-codesamples-run.py`. C#
+and Go are run from copies pointed at the server; the sources are also compiled
+as they are. To do the same locally, from the repository root:
 
 ```sh
 # Python, in an environment with the SDK installed (`maturin develop` in py/)
@@ -43,4 +49,6 @@ python3 scripts/check-codesamples-run.py node
 # C# and Go, after `cargo build --release -p marketdata-uniffi`
 scripts/check-codesamples-csharp.sh
 (cd docs/codesamples/go && go vet ./... && go build ./...)
+python3 scripts/check-codesamples-run.py csharp
+python3 scripts/check-codesamples-run.py go
 ```

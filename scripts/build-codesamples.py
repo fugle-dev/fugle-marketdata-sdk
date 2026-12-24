@@ -24,6 +24,46 @@ LANGS = {
 # Files in the language directories that are not samples.
 SUPPORT = {"go/go.mod", "node/tsconfig.json"}
 
+# The endpoints of the API reference (#547), kept here as well as in
+# endpoints.json so that dropping one there is an error.
+EXPECTED = (
+    "GET /v1.0/stock/intraday/tickers",
+    "GET /v1.0/stock/intraday/ticker/{symbol}",
+    "GET /v1.0/stock/intraday/quote/{symbol}",
+    "GET /v1.0/stock/intraday/candles/{symbol}",
+    "GET /v1.0/stock/intraday/trades/{symbol}",
+    "GET /v1.0/stock/intraday/volumes/{symbol}",
+    "GET /v1.0/stock/snapshot/quotes/{market}",
+    "GET /v1.0/stock/snapshot/movers/{market}",
+    "GET /v1.0/stock/snapshot/actives/{market}",
+    "GET /v1.0/stock/historical/candles/{symbol}",
+    "GET /v1.0/stock/historical/stats/{symbol}",
+    "GET /v1.0/stock/technical/sma/{symbol}",
+    "GET /v1.0/stock/technical/rsi/{symbol}",
+    "GET /v1.0/stock/technical/kdj/{symbol}",
+    "GET /v1.0/stock/technical/macd/{symbol}",
+    "GET /v1.0/stock/technical/bb/{symbol}",
+    "GET /v1.0/stock/corporate-actions/dividends",
+    "GET /v1.0/stock/corporate-actions/capital-changes",
+    "GET /v1.0/stock/corporate-actions/listing-applicants",
+    "GET /v1.0/stock/ownership/etf-holdings/{symbol}",
+    "GET /v1.0/stock/ownership/institutional-trades/{symbol}",
+    "GET /v1.0/stock/ownership/tdcc-distribution/{symbol}",
+    "GET /v1.0/stock/ownership/director-holdings/{symbol}",
+    "GET /v1.0/futopt/intraday/products",
+    "GET /v1.0/futopt/intraday/tickers",
+    "GET /v1.0/futopt/intraday/ticker/{symbol}",
+    "GET /v1.0/futopt/intraday/quote/{symbol}",
+    "GET /v1.0/futopt/intraday/candles/{symbol}",
+    "GET /v1.0/futopt/intraday/trades/{symbol}",
+    "GET /v1.0/futopt/intraday/volumes/{symbol}",
+    "GET /v1.0/futopt/historical/candles/{product}",
+    "GET /v1.0/futopt/historical/daily/{product}",
+)
+# (key, lang) pairs no SDK supports. Every other endpoint needs all of LANGS.
+MISSING = set()
+PLACEHOLDERS = {"symbol", "market", "product"}
+
 # What is passed as a credential in any of the four languages.
 CREDENTIAL = re.compile(
     r"""(?:api_key\s*=|apiKey\s*:|RestClient\(|WithApiKey\()\s*(['"])(.*?)\1"""
@@ -37,6 +77,9 @@ def load_endpoints():
 
 
 def stray_files(slugs):
+    for path in sorted(DIR.iterdir()):
+        if path.is_dir() and path.name not in LANGS:
+            yield f"{path.name}/"
     expected = {pattern.format(slug) for _, pattern in LANGS.values() for slug in slugs}
     for lang in LANGS:
         for path in sorted((DIR / lang).rglob("*")):
@@ -47,7 +90,8 @@ def stray_files(slugs):
 
 def build(endpoints):
     samples = {}
-    for key, slug in endpoints.items():
+    for key, endpoint in endpoints.items():
+        slug = endpoint["slug"]
         entries = []
         for lang, (label, pattern) in LANGS.items():
             path = DIR / pattern.format(slug)
@@ -57,6 +101,28 @@ def build(endpoints):
         if entries:
             samples[key] = entries
     return samples
+
+
+def check_endpoints(samples, endpoints):
+    for key in EXPECTED:
+        if key not in endpoints:
+            yield f"{key}: missing from endpoints.json"
+    for key, endpoint in endpoints.items():
+        if key not in EXPECTED:
+            yield f"{key}: not an endpoint of the API reference"
+        method, _, path = key.partition(" ")
+        if method != "GET":
+            yield f"{key}: the method must be GET"
+        for name in re.findall(r"\{([^}]*)\}", path):
+            if name not in PLACEHOLDERS:
+                yield f"{key}: unknown path parameter {{{name}}}"
+        template = re.sub(r"\\\{\w+\\\}", "[^/?]+", re.escape(path))
+        if not re.fullmatch(template + r"(\?.*)?", endpoint["request"]):
+            yield f"{key}: request {endpoint['request']} is not a request to this endpoint"
+        langs = {entry["lang"] for entry in samples.get(key, [])}
+        for lang in LANGS:
+            if lang not in langs and (key, lang) not in MISSING:
+                yield f"{key}: no {lang} sample"
 
 
 def validate(samples, endpoints):
@@ -86,7 +152,9 @@ def main():
     samples = build(endpoints)
     text = json.dumps(samples, indent=2, ensure_ascii=False) + "\n"
 
-    errors = [f"{name}: no such slug in endpoints.json" for name in stray_files(endpoints.values())]
+    slugs = [endpoint["slug"] for endpoint in endpoints.values()]
+    errors = [f"{name}: not a sample of any endpoint" for name in stray_files(slugs)]
+    errors += check_endpoints(samples, endpoints)
     errors += validate(samples, endpoints)
     if check:
         committed = OUTPUT.read_text(encoding="utf-8") if OUTPUT.is_file() else ""

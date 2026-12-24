@@ -1,34 +1,130 @@
 {
-  "GET /v1.0/stock/intraday/tickers": "stock-intraday-tickers",
-  "GET /v1.0/stock/intraday/ticker/{symbol}": "stock-intraday-ticker",
-  "GET /v1.0/stock/intraday/quote/{symbol}": "stock-intraday-quote",
-  "GET /v1.0/stock/intraday/candles/{symbol}": "stock-intraday-candles",
-  "GET /v1.0/stock/intraday/trades/{symbol}": "stock-intraday-trades",
-  "GET /v1.0/stock/intraday/volumes/{symbol}": "stock-intraday-volumes",
-  "GET /v1.0/stock/snapshot/quotes/{market}": "stock-snapshot-quotes",
-  "GET /v1.0/stock/snapshot/movers/{market}": "stock-snapshot-movers",
-  "GET /v1.0/stock/snapshot/actives/{market}": "stock-snapshot-actives",
-  "GET /v1.0/stock/historical/candles/{symbol}": "stock-historical-candles",
-  "GET /v1.0/stock/historical/stats/{symbol}": "stock-historical-stats",
-  "GET /v1.0/stock/technical/sma/{symbol}": "stock-technical-sma",
-  "GET /v1.0/stock/technical/rsi/{symbol}": "stock-technical-rsi",
-  "GET /v1.0/stock/technical/kdj/{symbol}": "stock-technical-kdj",
-  "GET /v1.0/stock/technical/macd/{symbol}": "stock-technical-macd",
-  "GET /v1.0/stock/technical/bb/{symbol}": "stock-technical-bb",
-  "GET /v1.0/stock/corporate-actions/dividends": "stock-corporate-actions-dividends",
-  "GET /v1.0/stock/corporate-actions/capital-changes": "stock-corporate-actions-capital-changes",
-  "GET /v1.0/stock/corporate-actions/listing-applicants": "stock-corporate-actions-listing-applicants",
-  "GET /v1.0/stock/ownership/etf-holdings/{symbol}": "stock-ownership-etf-holdings",
-  "GET /v1.0/stock/ownership/institutional-trades/{symbol}": "stock-ownership-institutional-trades",
-  "GET /v1.0/stock/ownership/tdcc-distribution/{symbol}": "stock-ownership-tdcc-distribution",
-  "GET /v1.0/stock/ownership/director-holdings/{symbol}": "stock-ownership-director-holdings",
-  "GET /v1.0/futopt/intraday/products": "futopt-intraday-products",
-  "GET /v1.0/futopt/intraday/tickers": "futopt-intraday-tickers",
-  "GET /v1.0/futopt/intraday/ticker/{symbol}": "futopt-intraday-ticker",
-  "GET /v1.0/futopt/intraday/quote/{symbol}": "futopt-intraday-quote",
-  "GET /v1.0/futopt/intraday/candles/{symbol}": "futopt-intraday-candles",
-  "GET /v1.0/futopt/intraday/trades/{symbol}": "futopt-intraday-trades",
-  "GET /v1.0/futopt/intraday/volumes/{symbol}": "futopt-intraday-volumes",
-  "GET /v1.0/futopt/historical/candles/{product}": "futopt-historical-candles",
-  "GET /v1.0/futopt/historical/daily/{product}": "futopt-historical-daily"
+  "GET /v1.0/stock/intraday/tickers": {
+    "slug": "stock-intraday-tickers",
+    "request": "/v1.0/stock/intraday/tickers?type=EQUITY&exchange=TWSE&isNormal=true"
+  },
+  "GET /v1.0/stock/intraday/ticker/{symbol}": {
+    "slug": "stock-intraday-ticker",
+    "request": "/v1.0/stock/intraday/ticker/2330"
+  },
+  "GET /v1.0/stock/intraday/quote/{symbol}": {
+    "slug": "stock-intraday-quote",
+    "request": "/v1.0/stock/intraday/quote/2330"
+  },
+  "GET /v1.0/stock/intraday/candles/{symbol}": {
+    "slug": "stock-intraday-candles",
+    "request": "/v1.0/stock/intraday/candles/2330"
+  },
+  "GET /v1.0/stock/intraday/trades/{symbol}": {
+    "slug": "stock-intraday-trades",
+    "request": "/v1.0/stock/intraday/trades/2330"
+  },
+  "GET /v1.0/stock/intraday/volumes/{symbol}": {
+    "slug": "stock-intraday-volumes",
+    "request": "/v1.0/stock/intraday/volumes/2330"
+  },
+  "GET /v1.0/stock/snapshot/quotes/{market}": {
+    "slug": "stock-snapshot-quotes",
+    "request": "/v1.0/stock/snapshot/quotes/TSE"
+  },
+  "GET /v1.0/stock/snapshot/movers/{market}": {
+    "slug": "stock-snapshot-movers",
+    "request": "/v1.0/stock/snapshot/movers/TSE?direction=up&change=percent"
+  },
+  "GET /v1.0/stock/snapshot/actives/{market}": {
+    "slug": "stock-snapshot-actives",
+    "request": "/v1.0/stock/snapshot/actives/TSE?trade=value"
+  },
+  "GET /v1.0/stock/historical/candles/{symbol}": {
+    "slug": "stock-historical-candles",
+    "request": "/v1.0/stock/historical/candles/0050?from=2023-02-06&to=2023-02-08&fields=open,high,low,close,volume,change"
+  },
+  "GET /v1.0/stock/historical/stats/{symbol}": {
+    "slug": "stock-historical-stats",
+    "request": "/v1.0/stock/historical/stats/0050"
+  },
+  "GET /v1.0/stock/technical/sma/{symbol}": {
+    "slug": "stock-technical-sma",
+    "request": "/v1.0/stock/technical/sma/2330?from=2024-08-01&to=2024-08-10&timeframe=D&period=5"
+  },
+  "GET /v1.0/stock/technical/rsi/{symbol}": {
+    "slug": "stock-technical-rsi",
+    "request": "/v1.0/stock/technical/rsi/2330?from=2024-08-01&to=2024-08-10&timeframe=D&period=6"
+  },
+  "GET /v1.0/stock/technical/kdj/{symbol}": {
+    "slug": "stock-technical-kdj",
+    "request": "/v1.0/stock/technical/kdj/2330?from=2024-08-01&to=2024-08-10&timeframe=D&rPeriod=9&kPeriod=3&dPeriod=3"
+  },
+  "GET /v1.0/stock/technical/macd/{symbol}": {
+    "slug": "stock-technical-macd",
+    "request": "/v1.0/stock/technical/macd/2330?from=2024-08-01&to=2024-08-10&timeframe=D&fast=12&slow=26&signal=9"
+  },
+  "GET /v1.0/stock/technical/bb/{symbol}": {
+    "slug": "stock-technical-bb",
+    "request": "/v1.0/stock/technical/bb/2330?from=2024-08-01&to=2024-08-10&timeframe=D&period=20"
+  },
+  "GET /v1.0/stock/corporate-actions/dividends": {
+    "slug": "stock-corporate-actions-dividends",
+    "request": "/v1.0/stock/corporate-actions/dividends?start_date=2025-08-26&end_date=2026-01-08"
+  },
+  "GET /v1.0/stock/corporate-actions/capital-changes": {
+    "slug": "stock-corporate-actions-capital-changes",
+    "request": "/v1.0/stock/corporate-actions/capital-changes?start_date=2025-01-01&end_date=2026-01-09"
+  },
+  "GET /v1.0/stock/corporate-actions/listing-applicants": {
+    "slug": "stock-corporate-actions-listing-applicants",
+    "request": "/v1.0/stock/corporate-actions/listing-applicants?start_date=2025-01-07&end_date=2026-01-07"
+  },
+  "GET /v1.0/stock/ownership/etf-holdings/{symbol}": {
+    "slug": "stock-ownership-etf-holdings",
+    "request": "/v1.0/stock/ownership/etf-holdings/0050?from=2026-05-21&to=2026-05-21"
+  },
+  "GET /v1.0/stock/ownership/institutional-trades/{symbol}": {
+    "slug": "stock-ownership-institutional-trades",
+    "request": "/v1.0/stock/ownership/institutional-trades/2330?from=2026-08-13&to=2026-08-13"
+  },
+  "GET /v1.0/stock/ownership/tdcc-distribution/{symbol}": {
+    "slug": "stock-ownership-tdcc-distribution",
+    "request": "/v1.0/stock/ownership/tdcc-distribution/2330?from=2026-08-07&to=2026-08-07"
+  },
+  "GET /v1.0/stock/ownership/director-holdings/{symbol}": {
+    "slug": "stock-ownership-director-holdings",
+    "request": "/v1.0/stock/ownership/director-holdings/2330?from=2026-07&to=2026-08"
+  },
+  "GET /v1.0/futopt/intraday/products": {
+    "slug": "futopt-intraday-products",
+    "request": "/v1.0/futopt/intraday/products?type=FUTURE&exchange=TAIFEX&contractType=S"
+  },
+  "GET /v1.0/futopt/intraday/tickers": {
+    "slug": "futopt-intraday-tickers",
+    "request": "/v1.0/futopt/intraday/tickers?type=FUTURE&exchange=TAIFEX&product=TXF"
+  },
+  "GET /v1.0/futopt/intraday/ticker/{symbol}": {
+    "slug": "futopt-intraday-ticker",
+    "request": "/v1.0/futopt/intraday/ticker/TXF1!"
+  },
+  "GET /v1.0/futopt/intraday/quote/{symbol}": {
+    "slug": "futopt-intraday-quote",
+    "request": "/v1.0/futopt/intraday/quote/TXF1!"
+  },
+  "GET /v1.0/futopt/intraday/candles/{symbol}": {
+    "slug": "futopt-intraday-candles",
+    "request": "/v1.0/futopt/intraday/candles/TXF1!?timeframe=30"
+  },
+  "GET /v1.0/futopt/intraday/trades/{symbol}": {
+    "slug": "futopt-intraday-trades",
+    "request": "/v1.0/futopt/intraday/trades/TXF1!"
+  },
+  "GET /v1.0/futopt/intraday/volumes/{symbol}": {
+    "slug": "futopt-intraday-volumes",
+    "request": "/v1.0/futopt/intraday/volumes/CDF1!"
+  },
+  "GET /v1.0/futopt/historical/candles/{product}": {
+    "slug": "futopt-historical-candles",
+    "request": "/v1.0/futopt/historical/candles/TXF?contractMonth=1!&from=2026-08-17&to=2026-08-21&fields=open,high,low,close,volume,change"
+  },
+  "GET /v1.0/futopt/historical/daily/{product}": {
+    "slug": "futopt-historical-daily",
+    "request": "/v1.0/futopt/historical/daily/TXF?date=2026-10-02"
+  }
 }

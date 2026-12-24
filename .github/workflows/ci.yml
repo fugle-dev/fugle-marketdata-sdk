@@ -131,6 +131,8 @@ jobs:
       - run: python3 scripts/test_patch_go_bindings.py
       # codesamples.json matches its source files (#547).
       - run: python3 scripts/build-codesamples.py --check
+      - run: python3 scripts/test_build_codesamples.py
+      - run: python3 scripts/test_check_codesamples_run.py
       # The script `make gen-csharp` runs on uniffi-bindgen-cs's output (#435).
       - run: python3 scripts/test_patch_csharp_bindings.py
       # The script `make gen-java` runs on uniffi-bindgen-java's output (#468).
@@ -697,7 +699,7 @@ jobs:
           CGO_ENABLED: '1'
         run: ../../../scripts/loopback-only.py go test -short -gcflags=-d=checkptr ./...
 
-      # The documentation code samples (#547). Built only: they call the real API.
+      # The documentation code samples (#547), as they are.
       - name: C# code samples compile
         run: scripts/check-codesamples-csharp.sh
       - name: Go code samples compile
@@ -707,6 +709,17 @@ jobs:
         run: |
           go vet ./...
           go build ./...
+      # Then copies of them pointed at a local server. Built first, outside
+      # loopback-only.py, and run under it.
+      - name: C# and Go code samples run
+        env:
+          CGO_ENABLED: '1'
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
+        run: |
+          for lang in csharp go; do
+            python3 scripts/check-codesamples-run.py "$lang" --build "$RUNNER_TEMP/codesamples-$lang"
+            scripts/loopback-only.py python3 scripts/check-codesamples-run.py "$lang" --prebuilt "$RUNNER_TEMP/codesamples-$lang"
+          done
 
       # The benchmark implements WebSocketListener directly, so an interface
       # change breaks it; nothing else compiles it. It needs the compiled SDK

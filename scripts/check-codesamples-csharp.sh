@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
 # Compile each C# code sample (#547) as its own program, as a reader would:
 # top-level statements allow one sample per project.
+#
+#   scripts/check-codesamples-csharp.sh                        the samples
+#   scripts/check-codesamples-csharp.sh <sources> <work dir>   other copies of
+#       them, keeping the build (check-codesamples-run.py)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+if [ $# -eq 2 ]; then
+  sources="$1"
+  work="$2"
+  mkdir -p "$work"
+else
+  sources="$root/docs/codesamples/csharp"
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+fi
 
 projects=()
-for sample in "$root"/docs/codesamples/csharp/*.cs; do
+for sample in "$sources"/*.cs; do
   name="$(basename "$sample" .cs)"
-  mkdir "$work/$name"
+  mkdir -p "$work/$name"
   cat > "$work/$name/$name.csproj" <<XML
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
