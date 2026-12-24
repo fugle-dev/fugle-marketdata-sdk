@@ -6,6 +6,7 @@ child processes against a loopback server. The crash tests repeat theirs, as a
 crash is a matter of timing; the others look at what still runs once the SDK's
 ``atexit`` handler has, and do not depend on it.
 """
+import os
 import signal
 import sys
 import textwrap
@@ -326,6 +327,28 @@ def test_exit_waits_for_a_daemon_thread_in_python_code_a_method_called(server, s
         assert_clean(result)
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork on Windows")
+@pytest.mark.timeout(60, method="thread")
+def test_child_forked_in_python_code_a_method_called_does_not_wait_at_exit(server):
+    script = textwrap.dedent("""
+        import inspect, os
+        from fugle_marketdata import WebSocketClient
+        def fork(callback):
+            global child
+            child = os.fork()
+            if child == 0:
+                raise SystemExit(0)
+            return False
+        inspect.iscoroutinefunction = fork
+        started = time.monotonic()
+        WebSocketClient(api_key="k", base_url=sys.argv[1]).stock.on("message", on_message)
+        _, status = os.waitpid(child, 0)
+        print(status, time.monotonic() - started < 0.9, flush=True)
+    """)
+    result = run_child(script, server.url)
+    assert result[:2] == (0, "0 True\n"), result[2]
+
+
 @pytest.mark.timeout(60, method="thread")
 def test_wait_of_a_daemon_thread_stays_pending_after_the_exit_handler():
     """One from before the exit, with its message arriving after; and a new one
@@ -349,9 +372,10 @@ def test_wait_of_a_daemon_thread_stays_pending_after_the_exit_handler():
                 global old, new
                 await ws.connect_async()
                 messages = ws.messages()
+                async for message in messages:
+                    if message["event"] == "authenticated":
+                        break  # the last one before the subscription
                 old = messages.__anext__()
-                while old.done():
-                    old = messages.__anext__()
                 waiting.set()
                 while not exited.is_set():
                     await asyncio.sleep(0.01)

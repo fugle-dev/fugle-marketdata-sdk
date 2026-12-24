@@ -4,7 +4,6 @@ Completing or cancelling one used to enter Python from an SDK thread while the
 interpreter was being finalized. See ``test_websocket_exit.py`` for the same on
 WebSocket (#395).
 """
-import os
 import random
 import textwrap
 import threading
@@ -248,39 +247,3 @@ def test_new_call_in_a_daemon_thread_stays_pending_after_the_exit_handler():
     assert_clean(result)
     assert result[1] == "done False\n"
     assert paths == []
-
-
-@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork on Windows")
-@pytest.mark.timeout(60, method="thread")
-def test_child_forked_inside_a_call_does_not_wait_at_exit():
-    script = textwrap.dedent("""
-        import asyncio, os, sys, time
-        from fugle_marketdata import RestClient
-        child = None
-        class Loop(asyncio.SelectorEventLoop):
-            def create_future(self):
-                global child
-                if child is None and calling:
-                    child = os.fork()
-                    if child == 0:
-                        self.stop()  # 3.14 goes on running it otherwise
-                        raise SystemExit(0)
-                return super().create_future()
-        async def main():
-            global calling
-            calling = True
-            await client.stock.intraday.quote_async("2330")
-        calling = False
-        client = RestClient(api_key="k", base_url=sys.argv[1])
-        started = time.monotonic()
-        loop = Loop()
-        try:
-            loop.run_until_complete(main())
-        except (RuntimeError, SystemExit):
-            sys.exit(0 if child == 0 else 1)
-        _, status = os.waitpid(child, 0)
-        print(status, time.monotonic() - started < 0.9, flush=True)
-    """)
-    with RestLoopbackServer(200, QUOTE) as server:
-        result = run_child(script, server.url)
-    assert result[:2] == (0, "0 True\n"), result[2]

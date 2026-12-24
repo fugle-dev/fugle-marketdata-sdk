@@ -105,8 +105,8 @@ candidates straight to 3.0.0.
   `Aborted`). It could happen as the thread started an `_async` call or a
   `messages()` wait or received the result of one, and, less likely, in a
   blocking REST call, `connect()` or `on()`. The exit waits up to a second for
-  the thread to be done with that step. A call that a daemon thread starts once
-  the program is exiting never completes, as before, and an `_async` one is no
+  the thread to be done with that step. An `_async` call that a daemon thread
+  starts once the program is exiting never completes, as before, and is no
   longer sent either (#549).
 
 ## [3.0.0-rc.23] - 2026-12-24
