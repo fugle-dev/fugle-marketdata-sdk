@@ -500,9 +500,23 @@ jobs:
           mv "fugle-marketdata-cpp-${RID}-${VERSION}" sdk
           echo "SDK_DIR=$PWD/sdk" >> "$GITHUB_ENV"
 
+      # Releases up to 3.0.0-rc.23 have no fugle_marketdata.hpp, and can still be
+      # verified: the tarball decides which program is built.
       - name: Compile, link and run
         if: runner.os != 'Windows'
         run: |
+          if [[ -f "$SDK_DIR/include/fugle_marketdata.hpp" ]]; then
+          cat > smoke.cpp <<'CPP'
+          #include <cstdio>
+          #include "fugle_marketdata.hpp"
+          int main() {
+              fugle::marketdata::RestClient rest({.api_key = "smoke-test-token"});
+              if (rest.base_url().empty()) return 1;
+              printf("OK: C++ headers compile and the shared library links\n");
+              return 0;
+          }
+          CPP
+          else
           cat > smoke.cpp <<'CPP'
           #include <cstdio>
           #include "marketdata_uniffi.hpp"
@@ -511,16 +525,29 @@ jobs:
               return 0;
           }
           CPP
+          fi
           c++ -std=c++20 -O2 -I"$SDK_DIR/include" smoke.cpp "$SDK_DIR/include/marketdata_uniffi.cpp" \
               -L"$SDK_DIR/lib" -lmarketdata_uniffi -o smoke
           LD_LIBRARY_PATH="$SDK_DIR/lib" ./smoke
 
-      # Unlike the Linux program this one calls into the library: with /O2 an
-      # unused import is dropped, and the DLL would never be loaded.
+      # The program calls into the library: with /O2 an unused import is
+      # dropped, and the DLL would never be loaded.
       - name: Write the program (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
+          if [[ -f "$SDK_DIR/include/fugle_marketdata.hpp" ]]; then
+          cat > smoke.cpp <<'CPP'
+          #include <cstdio>
+          #include "fugle_marketdata.hpp"
+          int main() {
+              fugle::marketdata::RestClient rest({.api_key = "smoke-test-token"});
+              if (rest.base_url().empty()) return 1;
+              printf("OK: C++ headers compile and the shared library links\n");
+              return 0;
+          }
+          CPP
+          else
           cat > smoke.cpp <<'CPP'
           #include <cstdio>
           #include "marketdata_uniffi.hpp"
@@ -531,6 +558,7 @@ jobs:
               return 0;
           }
           CPP
+          fi
 
       - name: Compile, link and run (MSVC)
         if: runner.os == 'Windows'

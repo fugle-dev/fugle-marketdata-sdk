@@ -75,7 +75,14 @@ QUEUE = """struct MessageQueueConfigRecord {
 };
 """
 
-RECORDS = [ERROR_INFO, DISCONNECT_INFO, QUEUE]
+# The user fills this one: its optional fields are defaulted.
+CREDENTIALS = """struct CredentialsRecord {
+    std::optional<std::string> api_key;
+    std::optional<std::string> sdk_token = std::nullopt;
+};
+"""
+
+RECORDS = [ERROR_INFO, DISCONNECT_INFO, QUEUE, CREDENTIALS]
 
 REST = """struct MarketDataError: std::runtime_error {
     friend uniffi::FfiConverterMarketDataError;
@@ -109,6 +116,8 @@ struct FfiConverterTypeErrorInfo {
 struct FfiConverterTypeDisconnectInfo {
 };
 struct FfiConverterTypeMessageQueueConfigRecord {
+};
+struct FfiConverterTypeCredentialsRecord {
 };
 }
 """
@@ -197,12 +206,13 @@ class PatchTest(unittest.TestCase):
             .replace("bool will_reconnect;", "bool will_reconnect = false;")
             .replace("overflow;", "overflow = MessageOverflowRecord::kDropNewest;")
             .replace("uint32_t buffer;", "uint32_t buffer = 0U;")
+            .replace("api_key;", "api_key = std::nullopt;")
             .replace("#include <variant>", "#include <unordered_map>\n#include <variant>")
             .replace(pcb.INFO, "")
             .replace(pcb.BASE_FRIEND, pcb.BASE_FRIEND + pcb.BASE_INFO)
         )
         self.assertEqual(self.hpp.read_text(encoding="utf-8"), expected)
-        self.assertIn("added 6 field defaults and patched 2 exceptions", out)
+        self.assertIn("added 7 field defaults and patched 2 exceptions", out)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted([pcb.HPP_FILE, pcb.CPP_FILE]))
 
     def test_sets_what_after_info_is_read(self) -> None:

@@ -247,6 +247,22 @@ jobs:
             else
               echo "::notice::This runner cannot run $arch programs; the test is linked but not run"
             fi
+            # The hand-written header over the generated code (#538).
+            c++ -std=c++20 -O2 -arch "$arch" -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              tests/cpp/wrapper_api.cpp bindings/cpp/marketdata_uniffi.cpp \
+              -L"$dir" -lmarketdata_uniffi -Wl,-rpath,"$dir" \
+              -o "$RUNNER_TEMP/wrapper-api-$arch"
+            c++ -std=c++20 -O2 -arch "$arch" -pthread -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              tests/cpp/wrapper_lifecycle.cpp bindings/cpp/marketdata_uniffi.cpp \
+              -L"$dir" -lmarketdata_uniffi -Wl,-rpath,"$dir" \
+              -o "$RUNNER_TEMP/wrapper-lifecycle-$arch"
+            c++ -std=c++20 -O2 -arch "$arch" -shared -fPIC -fvisibility=hidden -undefined dynamic_lookup \
+              -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              tests/cpp/wrapper_plugin.cpp -o "$RUNNER_TEMP/wrapper-plugin-$arch.so"
+            if arch "-$arch" /usr/bin/true 2>/dev/null; then
+              arch "-$arch" "$RUNNER_TEMP/wrapper-api-$arch"
+              arch "-$arch" "$RUNNER_TEMP/wrapper-lifecycle-$arch" "$RUNNER_TEMP/wrapper-plugin-$arch.so"
+            fi
           done
 
       # if-no-files-found below only fails when no path matches at all.
@@ -256,6 +272,25 @@ jobs:
         run: |
           implib=target/${{ matrix.target }}/release/${{ matrix.implib }}
           [[ -f "$implib" ]] || { echo "::error::$implib was not built"; exit 1; }
+
+      # The only MSVC build of the hand-written header's tests before a release
+      # is packed (#538); ci.yml runs on Linux. They talk to 127.0.0.1 only.
+      - name: C++ wrapper tests (MSVC)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          if not defined VSDIR echo ::error::No Visual Studio with the C++ tools found& exit /b 1
+          rem Keep vcvars64.bat from changing directory.
+          set "VSCMD_START_DIR=%CD%"
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "LIBDIR=target\${{ matrix.target }}\release"
+          cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /Ibindings\cpp\wrapper /Ibindings\cpp tests\cpp\wrapper_api.cpp bindings\cpp\marketdata_uniffi.cpp /Fo%RUNNER_TEMP%\ /Fe:%RUNNER_TEMP%\wrapper_api.exe /link /LIBPATH:%LIBDIR% marketdata_uniffi.dll.lib || exit /b 1
+          set "PATH=%CD%\%LIBDIR%;%PATH%"
+          %RUNNER_TEMP%\wrapper_api.exe || exit /b 1
+          cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /Ibindings\cpp\wrapper /Ibindings\cpp tests\cpp\wrapper_lifecycle.cpp bindings\cpp\marketdata_uniffi.cpp /Fo%RUNNER_TEMP%\ /Fe:%RUNNER_TEMP%\wrapper_lifecycle.exe /link /LIBPATH:%LIBDIR% marketdata_uniffi.dll.lib ws2_32.lib || exit /b 1
+          %RUNNER_TEMP%\wrapper_lifecycle.exe || exit /b 1
 
       - name: Upload native library artifact
         uses: actions/upload-artifact@v4
@@ -292,6 +327,12 @@ jobs:
           cargo build --locked -p marketdata-uniffi --features cpp
           scripts/gen-cpp-bindings.sh target/debug/${{ matrix.lib }} bindings/cpp
           scripts/check-cpp-bindings.sh
+
+      # Next to the generated files, after they were compared: the artifact
+      # stays flat, and release.yml copies all of it into include/.
+      - name: Add the hand-written header
+        if: matrix.rid == 'linux-x64'
+        run: cp bindings/cpp/wrapper/fugle_marketdata.hpp bindings/cpp/
 
       - name: Upload C++ header artifact
         if: matrix.rid == 'linux-x64'

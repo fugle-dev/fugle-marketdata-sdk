@@ -1,7 +1,7 @@
 // A zero-initialized config record must be the full default (#158).
 //
-// C++ has no wrapper over the generated records, so `ReconnectConfigRecord{}`
-// is what users write. When `enabled` was a plain `bool`, `Record{}` meant
+// `ReconnectConfigRecord{}` is what users write, with the generated API and
+// with the hand-written header over it, whose options are these records. When `enabled` was a plain `bool`, `Record{}` meant
 // `enabled = false` and silently turned auto-reconnect and health check off.
 //
 // The checks are split between two tests:

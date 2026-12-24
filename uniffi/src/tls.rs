@@ -10,6 +10,7 @@
 /// (loaded by `rustls-native-certs`). Provide `root_cert_pem` to pin
 /// an additional CA, or set `accept_invalid_certs` to disable all
 /// verification (dev/testing only — exposes MITM risk).
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct TlsConfigRecord {
     /// PEM-encoded additional root CA bytes. Appended to the OS trust

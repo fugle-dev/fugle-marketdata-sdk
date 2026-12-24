@@ -8,8 +8,9 @@ This document is the reference for the WebSocket configuration options, and for 
   throws an error immediately, not at connection time. The exceptions:
   - A generated UniFFI constructor that cannot fail (`new_with_config`,
     `new_with_options`, ...) keeps the error and `connect()` returns it. The
-    C#, Go and Java wrappers use the fallible `new_with_credentials`, so they
-    fail at construction; C++ has both kinds.
+    C#, Go and Java wrappers and C++'s `fugle::marketdata::WebSocketClient` use
+    the fallible `new_with_credentials`, so they fail at construction; the
+    generated C++ API has both kinds.
   - A WebSocket `base_url` that includes the version (`.../v1.0`): in C#, Go,
     Java and C++ the client is created, and `connect()` and the client's URL
     (`Url` / `URL()` / `url()`) fail with code 1004. Node.js (code 1004) and
@@ -313,11 +314,20 @@ using var withoutReconnect = new WebSocketClient(new WebSocketClientOptions
 
 #### C++
 
-The generated `ReconnectConfigRecord` is passed as-is: pass `std::nullopt` or
-`ReconnectConfigRecord{}` for the defaults, or a record with `.enabled = false`
-to turn auto-reconnect off. `enabled` is a `std::optional<bool>` that is unset
-by default, meaning "use default" (on), and zero numeric fields mean "use
-default" too.
+`md::ReconnectOptions` is the generated `ReconnectConfigRecord` (`md` is
+`fugle::marketdata`, from `fugle_marketdata.hpp`).
+Leave `reconnect` out for the defaults, or set `.enabled = false` to turn
+auto-reconnect off. `enabled` is a `std::optional<bool>` that is unset by
+default, meaning "use default" (on), and zero numeric fields mean "use default"
+too.
+
+```cpp
+md::WebSocketClient tuned({.api_key = "your-api-key"},
+    {.reconnect = md::ReconnectOptions{.max_attempts = 10, .initial_delay_ms = 2000, .max_delay_ms = 120000}});
+
+md::WebSocketClient without_reconnect({.api_key = "your-api-key"},
+    {.reconnect = md::ReconnectOptions{.enabled = false}});
+```
 
 ---
 
@@ -600,12 +610,20 @@ using var client = new WebSocketClient(new WebSocketClientOptions
 }, listener);
 ```
 
-#### C++ / generated constructors
+#### C++
 
-`WebSocketClient::new_with_credentials(..., message_queue, connection)` and
-`new_with_options(..., message_queue, connection)` take an optional
-`ConnectionConfigRecord { auth_timeout_ms }` as their last argument; pass
-`std::nullopt` / `null` / `nil` to keep the default.
+```cpp
+md::WebSocketClient ws({.api_key = "your-api-key"},
+    {.connection = md::ConnectionOptions{.auth_timeout_ms = 15000}});
+```
+
+#### Generated constructors
+
+With the generated C++ API, `WebSocketClient::new_with_credentials(...,
+message_queue, connection)` and `new_with_options(..., message_queue,
+connection)` take an optional `ConnectionConfigRecord { auth_timeout_ms }` as
+their last argument; pass `std::nullopt` to keep the default. The generated Go
+and Java constructors do the same with `nil` / `null`.
 
 ---
 
@@ -665,8 +683,7 @@ FugleRestClient client = FugleRestClient.builder()
 ```
 
 ```cpp
-auto client = marketdata_uniffi::new_rest_client_with_options(
-    {.api_key = "your-api-key"}, {.request_timeout_ms = 60000});
+md::RestClient client({.api_key = "your-api-key"}, {.request_timeout_ms = 60000});
 ```
 
 ```rust
@@ -700,7 +717,7 @@ Every client reads the socket on a thread of its own and queues what arrives
 for your code. When your code falls behind, the queue fills; what happens then
 is set by these options:
 
-| Option | Python | Node.js | C# | Go | Java | C++ (`MessageQueueConfigRecord`) | Rust | Default |
+| Option | Python | Node.js | C# | Go | Java | C++ (`MessageQueueOptions`) | Rust | Default |
 |---|---|---|---|---|---|---|---|---|
 | Unread messages held | `message_buffer` | `messageBuffer` | `MessageBuffer` | `WithMessageBuffer(n)` | `messageBuffer(n)` | `buffer` | `message_buffer` | 4096 |
 | When it is full | `message_overflow` | `messageOverflow` | `MessageOverflow` | `WithMessageOverflow(...)` | `messageOverflow(...)` | `overflow` | `message_overflow` | drop newest |
@@ -708,7 +725,7 @@ is set by these options:
 
 The values of the second option:
 
-| | Python | Node.js | C# | Go | Java | C++ (`MessageOverflowRecord`) | Rust |
+| | Python | Node.js | C# | Go | Java | C++ (`MessageOverflow`) | Rust |
 |---|---|---|---|---|---|---|---|
 | drop newest | `"drop_newest"` | `'dropNewest'` | `DropNewest` | `MessageOverflowDropNewest` | `DROP_NEWEST` | `kDropNewest` | `DropNewest` |
 | drop oldest | `"drop_oldest"` | `'dropOldest'` | `DropOldest` | `MessageOverflowDropOldest` | `DROP_OLDEST` | `kDropOldest` | `DropOldest` |
@@ -784,7 +801,7 @@ moves the point where dropping starts:
 |---|---|---|
 | Rust `stream()` / `stream_receiver()` | none | 4096 |
 | Python `message` / `raw_message` callbacks | none | 4096 |
-| C#, C++ listener; Go `WithListener`; Java with a listener | none: callbacks run on the SDK's thread | 4096 |
+| C#, C++ handlers; Go `WithListener`; Java with a listener | none: callbacks run on the SDK's thread | 4096 |
 | Go `Messages()` | the channel, `WithChannelBuffer(n)` (100) | 4196 |
 | Node.js `message` listeners | frames in flight to the JS thread, `messageBuffer` | 8192 |
 | Python `messages()` iterator | the iterator's queue, `message_buffer` | 8192 |
@@ -819,7 +836,8 @@ A client delivers each message once, to one consumer:
   delivers through `poll()` / `take()`, which throw in callback mode.
 - **Node.js**: `message` listeners only. A message that arrives while no
   `message` listener is registered is not delivered later.
-- **C#, C++**: listeners only.
+- **C#**: listeners only. **C++**: handlers (or the generated listener)
+  only.
 
 ---
 
@@ -943,6 +961,17 @@ var withSdkToken = new RestClient(new RestClientOptions {
 });
 ```
 
+#### C++
+
+```cpp
+md::RestClient with_api_key({.api_key = "your-api-key"});
+md::RestClient with_bearer_token({.bearer_token = "your-bearer-token"});
+md::RestClient with_sdk_token({.sdk_token = "your-sdk-token"});
+
+// Custom base URL (optional)
+md::RestClient custom({.api_key = "your-api-key"}, {.base_url = "https://custom.api.url"});
+```
+
 ### Changing credentials
 
 A token that expires — such as an SDK token, valid for two days — can be
@@ -1000,8 +1029,8 @@ client.setCredentials(Credentials.sdkToken(newToken)); // FugleRestClient
 ```
 
 ```cpp
-ws->set_credentials(CredentialsRecord{std::nullopt, std::nullopt, new_token});
-rest->set_credentials(CredentialsRecord{std::nullopt, std::nullopt, new_token});
+ws.set_credentials({.sdk_token = new_token});   // md::WebSocketClient
+rest.set_credentials({.sdk_token = new_token}); // md::RestClient
 ```
 
 In Rust a client whose reconnect was rejected is closed: build a new one,
@@ -1112,7 +1141,8 @@ certificate. It is trusted in addition to the operating system's.
 | Python | `tls_ca_file` (a path) or `tls_root_cert_pem` (bytes) |
 | Node.js | `tlsRootCertPem` |
 | C# | `TlsRootCertPem` |
-| Go / Java / C++ | `TlsConfigRecord` (`RootCertPem` / `rootCertPem` / `root_cert_pem`) |
+| Go / Java | `TlsConfigRecord` (`RootCertPem` / `rootCertPem`) |
+| C++ | `TlsOptions` (`root_cert_pem`), in `tls` of `RestOptions` or `WebSocketOptions` |
 | Rust | `TlsConfig::root_cert_pem` |
 
 It must be PEM with at least one `-----BEGIN CERTIFICATE-----` block. Keep only

@@ -490,13 +490,24 @@ jobs:
             # includes marketdata_uniffi_scaffolding.hpp, which the tarballs
             # for 3.0.0-rc.1 were missing.
             cp cpp-libs/uniffi-cpp-headers/* "$stage/include/"
+            [[ -f "$stage/include/fugle_marketdata.hpp" ]] \
+              || { echo "::error::fugle_marketdata.hpp is missing from the headers"; exit 1; }
             cp "cpp-libs/${artifact}/${libfile}" "$stage/lib/"
             cat > "$stage/README.md" <<EOF
           # fugle-marketdata-cpp ${VERSION} / ${rid}
 
           Usage and examples: https://github.com/fugle-dev/fugle-marketdata-sdk/blob/v${VERSION}/bindings/cpp/README.md
 
-          See docs/INSTALL.md#c-1 for full setup. TL;DR:
+          See docs/INSTALL.md#c-1 for full setup. TL;DR, with this in my_app.cpp:
+
+              #include "fugle_marketdata.hpp"
+
+              #include <iostream>
+
+              int main() {
+                  fugle::marketdata::RestClient rest({.api_key = "your-api-key"});
+                  std::cout << rest.stock.intraday.quote("2330") << '\\n';
+              }
 
           EOF
             if [[ "$rid" == win-* ]]; then
@@ -577,8 +588,10 @@ jobs:
           file "$sdk/lib/libmarketdata_uniffi.so"
           cat > "$work/smoke.cpp" <<'CPP'
           #include <cstdio>
-          #include "marketdata_uniffi.hpp"
+          #include "fugle_marketdata.hpp"
           int main() {
+              fugle::marketdata::RestClient rest({.api_key = "smoke-test-token"});
+              if (rest.base_url().empty()) return 1;
               printf("OK: C++ headers compile and the shared library links\n");
               return 0;
           }
@@ -587,8 +600,8 @@ jobs:
               -L"$sdk/lib" -lmarketdata_uniffi -Wl,-rpath,"$sdk/lib" -o "$work/smoke"
           "$work/smoke"
 
-      # Unlike the Linux program this one calls into the library: with /O2 an
-      # unused import is dropped, and the DLL would never be loaded.
+      # The program calls into the library: with /O2 an unused import is
+      # dropped, and the DLL would never be loaded.
       - name: Unpack the tarball (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -602,10 +615,10 @@ jobs:
           ls -la smoke/sdk/include smoke/sdk/lib
           cat > smoke/smoke.cpp <<'CPP'
           #include <cstdio>
-          #include "marketdata_uniffi.hpp"
+          #include "fugle_marketdata.hpp"
           int main() {
-              auto client = marketdata_uniffi::new_rest_client_with_api_key("smoke-test-token");
-              if (!client) return 1;
+              fugle::marketdata::RestClient rest({.api_key = "smoke-test-token"});
+              if (rest.base_url().empty()) return 1;
               printf("OK: C++ headers compile and the shared library links\n");
               return 0;
           }
