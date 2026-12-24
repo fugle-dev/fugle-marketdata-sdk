@@ -9,8 +9,8 @@ The protocol mirrors ``js/tests/ws-worker.test.js``: ``auth`` is acked with
 Close frame (1001, ``LIMIT_CLOSE_REASON``) for ``LIMITED_API_KEY``, (1013) for
 ``LIMITED_1013_API_KEY``, (1001, ``RESTART_CLOSE_REASON``) for ``RESTARTING_API_KEY``; ``subscribe`` is answered with ``subscribed`` plus one
 ``data`` frame. The ``subscribed`` ack echoes ``intradayOddLot`` / ``afterHours``
-and marks them in the id, as ``<channel>-<symbol>[-odd][-ah]``. With ``flood`` it keeps sending ``data`` frames until the peer
-closes. With ``burst_on_close`` it answers the client's Close with that many
+and marks them in the id, as ``<channel>-<symbol>[-odd][-ah]``. With ``flood`` it keeps sending ``data`` frames until either
+side closes. With ``burst_on_close`` it answers the client's Close with that many
 ``data`` frames before its own Close: frames written after ``disconnect()``
 started, and read by the client before the close completes.
 

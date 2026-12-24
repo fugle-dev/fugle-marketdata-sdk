@@ -196,18 +196,38 @@ ENDED = textwrap.dedent("""
     def fds():
         return len(os.listdir("/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"))
 
+    def thread_names():
+        if not os.path.isdir("/proc/self/task"):
+            return threads()
+        names = {}
+        for task in os.listdir("/proc/self/task"):
+            try:
+                with open("/proc/self/task/%s/comm" % task) as comm:
+                    name = comm.read().strip()
+            except OSError:
+                continue  # it has just ended
+            names[name] = names.get(name, 0) + 1
+        return names
+
     kept = []
+    delivered = [0]
+
+    def deliver(msg, ws):
+        delivered[0] += 1
 
     def cycle(srv):
-        ws = make()
+        # Small, so that the flood fills it and an idle iterator holds the reader.
+        ws = make(message_buffer=8) if mode == "idle-iterator" else make()
         ended = threading.Event()
         ws.on("disconnect", lambda *a: ended.set() if mode != "given-up" else None)
         ws.on("error", lambda *a: None)
         if mode == "given-up":
             ws.on("disconnect", lambda *a: None)
             ws.on("reconnect", lambda *a: None)
-        # The callbacks refer to the client.
-        ws.on("message", lambda msg, ws=ws: None)
+        # The callbacks refer to the client. With a `message` callback nothing
+        # is handed to an iterator.
+        if mode != "idle-iterator":
+            ws.on("message", lambda msg, ws=ws: deliver(msg, ws))
         if mode == "rejected":
             srv.reject_auth()
         if mode == "refused":
@@ -234,9 +254,10 @@ ENDED = textwrap.dedent("""
                 wait(lambda: ws.is_closed(), "the end")
                 srv.refuse_connections(False)
             else:
-                if mode == "idle-iterator":
+                if mode in ("idle-iterator", "flood"):
                     ws.subscribe(subscription)
-                    kept.append(ws.messages())
+                    if mode == "idle-iterator":
+                        kept.append(ws.messages())
                     time.sleep(0.05)
                 srv.close_connections(1000, "bye")
                 if mode != "idle-iterator":
@@ -245,7 +266,7 @@ ENDED = textwrap.dedent("""
         if not mode.endswith("collected"):
             kept.append(ws)
 
-    with InProcessLoopbackServer(flood=mode == "idle-iterator") as srv:
+    with InProcessLoopbackServer(flood=mode in ("idle-iterator", "flood")) as srv:
         url = srv.url
         for _ in range(5):
             cycle(srv)
@@ -265,7 +286,14 @@ ENDED = textwrap.dedent("""
         deadline = time.monotonic() + 10
         while not flat() and time.monotonic() < deadline:
             time.sleep(0.1)
-        say("flat" if flat() else "grew %r -> %r" % (base, (threads(), fds())))
+        if flat():
+            say("flat")
+        else:
+            # Messages still being delivered: slow. None: stuck.
+            before = delivered[0]
+            time.sleep(1)
+            say("grew %r -> %r, %d messages in the last second, threads %r"
+                % (base, (threads(), fds()), delivered[0] - before, thread_names()))
         if mode.endswith("collected"):
             say("live %d" % live())
         say("problems %r" % problems)
@@ -285,6 +313,7 @@ ENDED = textwrap.dedent("""
         "async",
         "async-collected",
         "idle-iterator",
+        "flood",
     ],
 )
 def test_an_ended_connection_keeps_no_thread_or_descriptor(end):
