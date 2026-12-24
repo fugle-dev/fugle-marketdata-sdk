@@ -275,9 +275,7 @@ public class WebSocketCloseTest {
             client.close();
             assertTrue(System.nanoTime() - start < 2_000_000_000L, "close() waited");
             assertTrue(listener.ended.await(10, TimeUnit.SECONDS), "the connection is still open");
-            for (CompletableFuture<Void> call : waiting) {
-                assertThrows(ExecutionException.class, () -> call.get(5, TimeUnit.SECONDS));
-            }
+            WaitingCallsTest.assertAllEnd(waiting);
             gate.countDown();
             assertTrue(server.awaitClientsGone(5000), "the connection is still open");
         } finally {
