@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - Unreleased
+
+> **Draft.** Nothing in this section is released yet: it is the summary the
+> stable release will carry, and its date is filled in when 3.0.0 is tagged.
+> The release-candidate entries below list every change rc by rc.
+
+Every package is version 3.0.0, from one `v3.0.0` tag. C#, Go and C++ are
+offered from 3.0 (there is no 1.x or 2.x), and the Rust crates go from 0.9
+straight to 3.0; from now on they all share the version number.
+
+### Python and Node.js 3.0.0, compared with `fugle-marketdata` 2.x and `@fugle/marketdata` 1.x
+
+The full guide, with a before/after for each difference, is
+[MIGRATION.md](MIGRATION.md#migrating-from-the-legacy-fugle-marketdata-sdks).
+It compares 3.0 with 2.8.0 / 1.8.0.
+
+- **One Rust core under both packages.** Networking, reconnection and
+  parsing are shared, so Python and Node.js behave the same. Most call sites
+  run unchanged: the constructors, the REST namespaces and parameters, and
+  WebSocket `subscribe` / `unsubscribe` and events keep their 2.x / 1.x
+  shapes ([drop-in list](MIGRATION.md#drop-in-compatible-no-changes-needed)).
+- **Native packages.** Prebuilt for Linux (glibc and musl) x64 / arm64, macOS
+  x64 / arm64 and Windows x64; Python 3.8+ and Node.js 18+. The Node.js
+  package no longer runs in a browser or front-end bundle. On other
+  platforms, pin `fugle-marketdata<3` / `@fugle/marketdata@<3`
+  ([supported platforms](MIGRATION.md#supported-platforms)).
+- **The changes most upgrades run into**
+  ([summary](MIGRATION.md#the-five-changes-most-upgrades-run-into)):
+  auto-reconnect and the health check are on by default; errors have
+  different types and messages, and Node.js REST rejects on an HTTP error
+  instead of resolving the error body; the Python `message` callback gets a
+  `dict`; past 4096 unread messages the client drops new ones unless
+  `message_overflow` / `messageOverflow` says otherwise.
+- **Other defaults** ([table](MIGRATION.md#defaults-that-changed)): a 10 s
+  authentication timeout and a 30 s REST request timeout.
+- **Mistakes fail at the call.** An unknown REST parameter, client option or
+  WebSocket channel raises (Python) or throws / rejects (Node.js) instead of
+  being ignored.
+- **`base_url` / `baseUrl` is the host and path prefix only**, as in 2.5+ /
+  1.5+: the SDK appends the version segment, and the WebSocket version comes
+  from `version`. Code written for Python 2.4 / Node 1.4 must drop `/v1.0`
+  ([§22](MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10)).
+- **The legacy plumbing is gone**: `get_client()`, `request()`, `options`,
+  the 2.x submodules and the 1.x `lib/**` paths
+  ([§19](MIGRATION.md#19-the-legacy-clients-plumbing-is-gone-get_client-request-options)).
+- **New**: the `indices` channel, connection state and latency,
+  `reconnect` and `messages_dropped` / `messagesDropped` events, Python
+  `_async` REST methods and the `messages()` iterator, and changing
+  credentials on a live client
+  ([list](MIGRATION.md#new-things-the-legacy-sdks-did-not-have)).
+
+How long 2.x and 1.x are maintained is in the
+[support policy](docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x).
+
+### C#, Go and C++ 3.0.0
+
+Their first stable release; the earlier pre-releases were numbered 0.1.0-rc.1
+to 0.2.0-rc.N. The three languages run on the same Rust
+core as Python and Node.js, with the same reconnect, health check, message
+queue options and [error codes](docs/errors.md).
+
+- **C#**: [`Fugle.MarketData`](bindings/csharp/README.md) on NuGet, for
+  .NET Standard 2.0, .NET 8 and .NET 10.
+- **Go**: [`github.com/fugle-dev/fugle-marketdata-go/v3`](bindings/go/README.md),
+  linked statically against a prebuilt library; Go 1.23.4+ with cgo.
+- **C++**: experimental. Tarballs attached to the GitHub Release; sync API
+  only, C++20 ([install](docs/INSTALL.md#c-1)).
+- **Java** is not published ([bindings/java/README.md](bindings/java/README.md)).
+- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64
+  ([support policy](docs/support-policy.md#platforms)).
+
+Code written against a 0.x pre-release: the **Breaking** sections under
+[Unreleased] and in the entries below list every change since.
+
+### Rust crates 3.0.0
+
+`fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
+candidates straight to 3.0.0.
+
+## [3.0.0-rc.22] - 2026-12-24
+
 ### Breaking
 
 - **Java**: `historical()`, `snapshot()`, `technical()` and
@@ -112,85 +193,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and are skipped without `FUGLE_API_KEY`. On Linux, CI runs the tests under
   `scripts/loopback-only.py`, which fails them if they try to reach another
   machine ([#488](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/488)).
-
-## [3.0.0] - Unreleased
-
-> **Draft.** Nothing in this section is released yet: it is the summary the
-> stable release will carry, and its date is filled in when 3.0.0 is tagged.
-> The release-candidate entries below list every change rc by rc.
-
-Every package is version 3.0.0, from one `v3.0.0` tag. C#, Go and C++ are
-offered from 3.0 (there is no 1.x or 2.x), and the Rust crates go from 0.9
-straight to 3.0; from now on they all share the version number.
-
-### Python and Node.js 3.0.0, compared with `fugle-marketdata` 2.x and `@fugle/marketdata` 1.x
-
-The full guide, with a before/after for each difference, is
-[MIGRATION.md](MIGRATION.md#migrating-from-the-legacy-fugle-marketdata-sdks).
-It compares 3.0 with 2.8.0 / 1.8.0.
-
-- **One Rust core under both packages.** Networking, reconnection and
-  parsing are shared, so Python and Node.js behave the same. Most call sites
-  run unchanged: the constructors, the REST namespaces and parameters, and
-  WebSocket `subscribe` / `unsubscribe` and events keep their 2.x / 1.x
-  shapes ([drop-in list](MIGRATION.md#drop-in-compatible-no-changes-needed)).
-- **Native packages.** Prebuilt for Linux (glibc and musl) x64 / arm64, macOS
-  x64 / arm64 and Windows x64; Python 3.8+ and Node.js 18+. The Node.js
-  package no longer runs in a browser or front-end bundle. On other
-  platforms, pin `fugle-marketdata<3` / `@fugle/marketdata@<3`
-  ([supported platforms](MIGRATION.md#supported-platforms)).
-- **The changes most upgrades run into**
-  ([summary](MIGRATION.md#the-five-changes-most-upgrades-run-into)):
-  auto-reconnect and the health check are on by default; errors have
-  different types and messages, and Node.js REST rejects on an HTTP error
-  instead of resolving the error body; the Python `message` callback gets a
-  `dict`; past 4096 unread messages the client drops new ones unless
-  `message_overflow` / `messageOverflow` says otherwise.
-- **Other defaults** ([table](MIGRATION.md#defaults-that-changed)): a 10 s
-  authentication timeout and a 30 s REST request timeout.
-- **Mistakes fail at the call.** An unknown REST parameter, client option or
-  WebSocket channel raises (Python) or throws / rejects (Node.js) instead of
-  being ignored.
-- **`base_url` / `baseUrl` is the host and path prefix only**, as in 2.5+ /
-  1.5+: the SDK appends the version segment, and the WebSocket version comes
-  from `version`. Code written for Python 2.4 / Node 1.4 must drop `/v1.0`
-  ([§22](MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10)).
-- **The legacy plumbing is gone**: `get_client()`, `request()`, `options`,
-  the 2.x submodules and the 1.x `lib/**` paths
-  ([§19](MIGRATION.md#19-the-legacy-clients-plumbing-is-gone-get_client-request-options)).
-- **New**: the `indices` channel, connection state and latency,
-  `reconnect` and `messages_dropped` / `messagesDropped` events, Python
-  `_async` REST methods and the `messages()` iterator, and changing
-  credentials on a live client
-  ([list](MIGRATION.md#new-things-the-legacy-sdks-did-not-have)).
-
-How long 2.x and 1.x are maintained is in the
-[support policy](docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x).
-
-### C#, Go and C++ 3.0.0
-
-Their first stable release; the earlier pre-releases were numbered 0.1.0-rc.1
-to 0.2.0-rc.N. The three languages run on the same Rust
-core as Python and Node.js, with the same reconnect, health check, message
-queue options and [error codes](docs/errors.md).
-
-- **C#**: [`Fugle.MarketData`](bindings/csharp/README.md) on NuGet, for
-  .NET Standard 2.0, .NET 8 and .NET 10.
-- **Go**: [`github.com/fugle-dev/fugle-marketdata-go/v3`](bindings/go/README.md),
-  linked statically against a prebuilt library; Go 1.23.4+ with cgo.
-- **C++**: experimental. Tarballs attached to the GitHub Release; sync API
-  only, C++20 ([install](docs/INSTALL.md#c-1)).
-- **Java** is not published ([bindings/java/README.md](bindings/java/README.md)).
-- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64
-  ([support policy](docs/support-policy.md#platforms)).
-
-Code written against a 0.x pre-release: the **Breaking** sections under
-[Unreleased] and in the entries below list every change since.
-
-### Rust crates 3.0.0
-
-`fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
-candidates straight to 3.0.0.
 
 ## [3.0.0-rc.21] - 2026-12-23
 
