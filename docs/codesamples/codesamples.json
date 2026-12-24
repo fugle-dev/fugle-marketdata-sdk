@@ -1,0 +1,706 @@
+{
+  "GET /v1.0/stock/intraday/tickers": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.tickers(type='EQUITY', exchange='TWSE', is_normal=True)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.intraday.tickers({ type: 'EQUITY', exchange: 'TWSE', isNormal: true });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.Intraday;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Intraday.GetTickersAsync(\n    TickersType.Equity,\n    new TickersRequest { Exchange = ExchangeType.TWSE, IsNormal = true });\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetTickers(\"EQUITY\", &marketdata.StockTickersParams{\n\t\tExchange: marketdata.String(\"TWSE\"),\n\t\tIsNormal: marketdata.Bool(true),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/intraday/ticker/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.ticker('2330')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.intraday.ticker({ symbol: '2330' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Intraday.GetTickerAsync(\"2330\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetTicker(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/intraday/quote/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.quote('2330')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.intraday.quote({ symbol: '2330' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Intraday.GetQuoteAsync(\"2330\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetQuote(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/intraday/candles/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.candles('2330')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.intraday.candles({ symbol: '2330' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Intraday.GetCandlesAsync(\"2330\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetCandles(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/intraday/trades/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.trades('2330')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.intraday.trades({ symbol: '2330' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Intraday.GetTradesAsync(\"2330\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetTrades(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/intraday/volumes/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.volumes('2330')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.intraday.volumes({ symbol: '2330' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Intraday.GetVolumesAsync(\"2330\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetVolumes(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/snapshot/quotes/{market}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.quotes('TSE')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.snapshot.quotes({ market: 'TSE' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Snapshot.GetQuotesAsync(MarketType.TSE);\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Snapshot().GetQuotes(\"TSE\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/snapshot/movers/{market}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.movers('TSE', 'up', 'percent')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.snapshot.movers({ market: 'TSE', direction: 'up', change: 'percent' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Snapshot.GetMoversAsync(MarketType.TSE, DirectionType.Up, ChangeType.Percent);\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Snapshot().GetMovers(\"TSE\", \"up\", \"percent\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/snapshot/actives/{market}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.actives('TSE', 'value')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.snapshot.actives({ market: 'TSE', trade: 'value' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Snapshot.GetActivesAsync(MarketType.TSE, TradeType.Value);\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Snapshot().GetActives(\"TSE\", \"value\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/historical/candles/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.historical.candles(\n    '0050',\n    from_date='2023-02-06',\n    to_date='2023-02-08',\n    fields='open,high,low,close,volume,change',\n)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.historical.candles({\n    symbol: '0050',\n    from: '2023-02-06',\n    to: '2023-02-08',\n    fields: 'open,high,low,close,volume,change',\n  });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels;\nusing FugleMarketData.QueryModels.Stock.History;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Historical.GetCandlesAsync(\"0050\", new HistoryCandlesRequest\n{\n    From = new DateTime(2023, 2, 6),\n    To = new DateTime(2023, 2, 8),\n    Fields = FieldsType.Open | FieldsType.High | FieldsType.Low\n        | FieldsType.Close | FieldsType.Volume | FieldsType.Change,\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Historical().GetCandles(\"0050\", &marketdata.StockHistoricalCandlesParams{\n\t\tFrom:   marketdata.String(\"2023-02-06\"),\n\t\tTo:     marketdata.String(\"2023-02-08\"),\n\t\tFields: marketdata.String(\"open,high,low,close,volume,change\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/historical/stats/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.historical.stats('0050')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.historical.stats({ symbol: '0050' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Historical.GetStatsAsync(\"0050\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Historical().GetStats(\"0050\")\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/technical/sma/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.sma(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    period=5,\n)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.technical.sma({\n    symbol: '2330',\n    from: '2024-08-01',\n    to: '2024-08-10',\n    timeframe: 'D',\n    period: 5,\n  });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.History;\nusing FugleMarketData.QueryModels.Stock.Technical;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Technical.GetSmaAsync(\"2330\", new SmaRequest\n{\n    From = new DateTime(2024, 8, 1),\n    To = new DateTime(2024, 8, 10),\n    TimeFrame = HistoryTimeFrame.Day,\n    Period = 5,\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetSma(\"2330\", 5, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/technical/rsi/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.rsi(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    period=6,\n)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.technical.rsi({\n    symbol: '2330',\n    from: '2024-08-01',\n    to: '2024-08-10',\n    timeframe: 'D',\n    period: 6,\n  });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.History;\nusing FugleMarketData.QueryModels.Stock.Technical;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Technical.GetRsiAsync(\"2330\", new RsiRequest\n{\n    From = new DateTime(2024, 8, 1),\n    To = new DateTime(2024, 8, 10),\n    TimeFrame = HistoryTimeFrame.Day,\n    Period = 6,\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetRsi(\"2330\", 6, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/technical/kdj/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.kdj(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    r_period=9,\n    k_period=3,\n    d_period=3,\n)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.technical.kdj({\n    symbol: '2330',\n    from: '2024-08-01',\n    to: '2024-08-10',\n    timeframe: 'D',\n    rPeriod: 9,\n    kPeriod: 3,\n    dPeriod: 3,\n  });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.History;\nusing FugleMarketData.QueryModels.Stock.Technical;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Technical.GetKdjAsync(\"2330\", new KdjRequest\n{\n    From = new DateTime(2024, 8, 1),\n    To = new DateTime(2024, 8, 10),\n    TimeFrame = HistoryTimeFrame.Day,\n    RPeriod = 9,\n    KPeriod = 3,\n    DPeriod = 3,\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetKdj(\"2330\", 9, 3, 3, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/technical/macd/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.macd(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    fast=12,\n    slow=26,\n    signal=9,\n)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.technical.macd({\n    symbol: '2330',\n    from: '2024-08-01',\n    to: '2024-08-10',\n    timeframe: 'D',\n    fast: 12,\n    slow: 26,\n    signal: 9,\n  });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.History;\nusing FugleMarketData.QueryModels.Stock.Technical;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Technical.GetMacdAsync(\"2330\", new MacdRequest\n{\n    From = new DateTime(2024, 8, 1),\n    To = new DateTime(2024, 8, 10),\n    TimeFrame = HistoryTimeFrame.Day,\n    Fast = 12,\n    Slow = 26,\n    Signal = 9,\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetMacd(\"2330\", 12, 26, 9, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/technical/bb/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.bb(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    period=20,\n)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.technical.bb({\n    symbol: '2330',\n    from: '2024-08-01',\n    to: '2024-08-10',\n    timeframe: 'D',\n    period: 20,\n  });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.History;\nusing FugleMarketData.QueryModels.Stock.Technical;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Technical.GetBbAsync(\"2330\", new BbRequest\n{\n    From = new DateTime(2024, 8, 1),\n    To = new DateTime(2024, 8, 10),\n    TimeFrame = HistoryTimeFrame.Day,\n    Period = 20,\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetBb(\"2330\", 20, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/corporate-actions/dividends": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.corporate_actions.dividends(start_date='2025-08-26', end_date='2026-01-08')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.corporateActions.dividends({ start_date: '2025-08-26', end_date: '2026-01-08' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.CorporateActions;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.CorporateActions.GetDividendsAsync(new CorporateActionsRequest\n{\n    StartDate = new DateTime(2025, 8, 26),\n    EndDate = new DateTime(2026, 1, 8),\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().CorporateActions().GetDividends(&marketdata.CorporateActionsParams{\n\t\tStartDate: marketdata.String(\"2025-08-26\"),\n\t\tEndDate:   marketdata.String(\"2026-01-08\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/corporate-actions/capital-changes": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.corporate_actions.capital_changes(start_date='2025-01-01', end_date='2026-01-09')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.corporateActions.capitalChanges({ start_date: '2025-01-01', end_date: '2026-01-09' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.CorporateActions;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.CorporateActions.GetCapitalChangesAsync(new CorporateActionsRequest\n{\n    StartDate = new DateTime(2025, 1, 1),\n    EndDate = new DateTime(2026, 1, 9),\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().CorporateActions().GetCapitalChanges(&marketdata.CorporateActionsParams{\n\t\tStartDate: marketdata.String(\"2025-01-01\"),\n\t\tEndDate:   marketdata.String(\"2026-01-09\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/corporate-actions/listing-applicants": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.corporate_actions.listing_applicants(start_date='2025-01-07', end_date='2026-01-07')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.corporateActions.listingApplicants({ start_date: '2025-01-07', end_date: '2026-01-07' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.CorporateActions;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.CorporateActions.GetListingApplicantsAsync(new CorporateActionsRequest\n{\n    StartDate = new DateTime(2025, 1, 7),\n    EndDate = new DateTime(2026, 1, 7),\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().CorporateActions().GetListingApplicants(&marketdata.CorporateActionsParams{\n\t\tStartDate: marketdata.String(\"2025-01-07\"),\n\t\tEndDate:   marketdata.String(\"2026-01-07\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/ownership/etf-holdings/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.etf_holdings('0050', from_date='2026-05-21', to_date='2026-05-21')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.ownership.etfHoldings({ symbol: '0050', from: '2026-05-21', to: '2026-05-21' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.Ownership;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Ownership.GetEtfHoldingsAsync(\"0050\", new OwnershipRequest\n{\n    From = new DateTime(2026, 5, 21),\n    To = new DateTime(2026, 5, 21),\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetEtfHoldings(\"0050\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-05-21\"),\n\t\tTo:   marketdata.String(\"2026-05-21\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/ownership/institutional-trades/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.institutional_trades('2330', from_date='2026-08-13', to_date='2026-08-13')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.ownership.institutionalTrades({ symbol: '2330', from: '2026-08-13', to: '2026-08-13' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.Ownership;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Ownership.GetInstitutionalTradesAsync(\"2330\", new OwnershipRequest\n{\n    From = new DateTime(2026, 8, 13),\n    To = new DateTime(2026, 8, 13),\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetInstitutionalTrades(\"2330\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-08-13\"),\n\t\tTo:   marketdata.String(\"2026-08-13\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/ownership/tdcc-distribution/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.tdcc_distribution('2330', from_date='2026-08-07', to_date='2026-08-07')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.ownership.tdccDistribution({ symbol: '2330', from: '2026-08-07', to: '2026-08-07' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.Ownership;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Ownership.GetTdccDistributionAsync(\"2330\", new OwnershipRequest\n{\n    From = new DateTime(2026, 8, 7),\n    To = new DateTime(2026, 8, 7),\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetTdccDistribution(\"2330\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-08-07\"),\n\t\tTo:   marketdata.String(\"2026-08-07\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/stock/ownership/director-holdings/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.director_holdings('2330', from_date='2026-07', to_date='2026-08')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.stock.ownership.directorHoldings({ symbol: '2330', from: '2026-07', to: '2026-08' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.Stock.Ownership;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.Stock.Ownership.GetDirectorHoldingsAsync(\"2330\", new OwnershipRequest\n{\n    From = new DateTime(2026, 7, 1),\n    To = new DateTime(2026, 8, 1),\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetDirectorHoldings(\"2330\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-07\"),\n\t\tTo:   marketdata.String(\"2026-08\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/intraday/products": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.products('FUTURE', exchange='TAIFEX', contract_type='S')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.intraday.products({ type: 'FUTURE', exchange: 'TAIFEX', contractType: 'S' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.FuOpt;\nusing FugleMarketData.QueryModels.FuOpt.Intraday;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Intraday.GetProductsAsync(\n    FutOptType.Future,\n    new ProductsRequest { Exchange = FutOptExchangeType.TaiFex, ContractType = ContractType.S });\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetProducts(\"FUTURE\", &marketdata.FutOptProductsParams{\n\t\tExchange:     marketdata.String(\"TAIFEX\"),\n\t\tContractType: marketdata.String(\"S\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/intraday/tickers": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.tickers('FUTURE', exchange='TAIFEX', product='TXF')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.intraday.tickers({ type: 'FUTURE', exchange: 'TAIFEX', product: 'TXF' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.FuOpt;\nusing FugleMarketData.QueryModels.FuOpt.Intraday;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Intraday.GetTickersAsync(\n    FutOptType.Future,\n    new TickersRequest { Exchange = FutOptExchangeType.TaiFex, Product = \"TXF\" });\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetTickers(\"FUTURE\", &marketdata.FutOptTickersParams{\n\t\tExchange: marketdata.String(\"TAIFEX\"),\n\t\tProduct:  marketdata.String(\"TXF\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/intraday/ticker/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.ticker('TXF1!')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.intraday.ticker({ symbol: 'TXF1!' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Intraday.GetTickerAsync(\"TXF1!\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetTicker(\"TXF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/intraday/quote/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.quote('TXF1!')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.intraday.quote({ symbol: 'TXF1!' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Intraday.GetQuoteAsync(\"TXF1!\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetQuote(\"TXF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/intraday/candles/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.candles('TXF1!', timeframe='30')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.intraday.candles({ symbol: 'TXF1!', timeframe: '30' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.FuOpt.Intraday;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Intraday.GetCandlesAsync(\n    \"TXF1!\",\n    new CandlesRequest { TimeFrame = CandlesTimeFrame.ThirtyMin });\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetCandles(\"TXF1!\", &marketdata.FutOptCandlesParams{\n\t\tTimeframe: marketdata.String(\"30\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/intraday/trades/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.trades('TXF1!')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.intraday.trades({ symbol: 'TXF1!' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Intraday.GetTradesAsync(\"TXF1!\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetTrades(\"TXF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/intraday/volumes/{symbol}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.volumes('CDF1!')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.intraday.volumes({ symbol: 'CDF1!' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Intraday.GetVolumesAsync(\"CDF1!\");\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetVolumes(\"CDF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/historical/candles/{product}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.historical.candles(\n    'TXF',\n    contract_month='1!',\n    from_date='2026-08-17',\n    to_date='2026-08-21',\n    fields='open,high,low,close,volume,change',\n)\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.historical.candles({\n    product: 'TXF',\n    contractMonth: '1!',\n    from: '2026-08-17',\n    to: '2026-08-21',\n    fields: 'open,high,low,close,volume,change',\n  });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.FuOpt.Historical;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Historical.GetCandlesAsync(\"TXF\", new HistoricalCandlesRequest\n{\n    ContractMonth = \"1!\",\n    From = new DateTime(2026, 8, 17),\n    To = new DateTime(2026, 8, 21),\n    Fields = HistoricalFieldsType.Open | HistoricalFieldsType.High | HistoricalFieldsType.Low\n        | HistoricalFieldsType.Close | HistoricalFieldsType.Volume | HistoricalFieldsType.Change,\n});\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Historical().GetCandles(\"TXF\", &marketdata.FutOptHistoricalCandlesParams{\n\t\tContractMonth: marketdata.String(\"1!\"),\n\t\tFrom:          marketdata.String(\"2026-08-17\"),\n\t\tTo:            marketdata.String(\"2026-08-21\"),\n\t\tFields:        marketdata.String(\"open,high,low,close,volume,change\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ],
+  "GET /v1.0/futopt/historical/daily/{product}": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.historical.daily('TXF', date='2026-10-02')\nprint(result)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { RestClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new RestClient({ apiKey: 'YOUR_API_KEY' });\n  const result = await client.futopt.historical.daily({ product: 'TXF', date: '2026-10-02' });\n  console.log(result);\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing FugleMarketData;\nusing FugleMarketData.QueryModels.FuOpt.Historical;\n\nusing var client = new RestClient(\"YOUR_API_KEY\");\nvar result = await client.FutOpt.Historical.GetDailyAsync(\"TXF\", new DailyRequest { Date = new DateTime(2026, 10, 2) });\nConsole.WriteLine(result);\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Historical().GetDaily(\"TXF\", &marketdata.FutOptDailyParams{\n\t\tDate: marketdata.String(\"2026-10-02\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    }
+  ]
+}
