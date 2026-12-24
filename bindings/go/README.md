@@ -158,7 +158,10 @@ func main() {
         } `json:"data"`
     }
     json.Unmarshal([]byte(candles), &candleList)
-    for i, candle := range candleList.Data[:3] {
+    for i, candle := range candleList.Data {
+        if i == 3 {
+            break
+        }
         fmt.Printf("  [%d] %s: O=%.2f H=%.2f L=%.2f C=%.2f\n",
             i+1, candle.Date, candle.Open, candle.High, candle.Low, candle.Close)
     }
@@ -175,7 +178,7 @@ func main() {
         } `json:"data"`
     }
     json.Unmarshal([]byte(trades), &tradeList)
-    for i, trade := range tradeList.Data[:5] {
+    for i, trade := range tradeList.Data {
         fmt.Printf("  [%d] Price: %.2f, Size: %d\n", i+1, trade.Price, trade.Size)
     }
 
@@ -202,8 +205,10 @@ func main() {
         } `json:"data"`
     }
     json.Unmarshal([]byte(contracts), &txf)
+    // The list can be empty, for example early in the morning
     if len(txf.Data) == 0 {
-        log.Fatal("no TXF contracts listed")
+        fmt.Println("No TXF contracts listed now")
+        return
     }
     front := txf.Data[0]
     for _, t := range txf.Data {
@@ -286,6 +291,8 @@ func main() {
     messageCount := 0
     timeout := time.After(10 * time.Second)
 
+    errs := client.Errors()
+
     for {
         select {
         case msg, ok := <-client.Messages():
@@ -299,7 +306,11 @@ func main() {
                 fmt.Printf("[%d] %s: %s\n", messageCount, *msg.Channel, *msg.Symbol)
             }
 
-        case err := <-client.Errors():
+        case err, ok := <-errs:
+            if !ok {
+                errs = nil // closed: stop selecting it, Messages() ends the loop
+                continue
+            }
             fmt.Printf("Error: %v\n", err)
 
         case <-sigChan:
@@ -783,12 +794,21 @@ client, err := marketdata.NewFugleWebSocketClient(
 
 ```go
 type StreamMessage struct {
-    Event    string   // Event type: "authenticated", "subscribed", "snapshot", "data", "heartbeat", ...
-    Channel  *string  // Channel name (may be nil)
-    Symbol   *string  // Symbol code (may be nil)
-    DataJson *string  // JSON data payload (may be nil)
+    Raw          string   // The frame exactly as the server sent it
+    Event        string   // Event type: "authenticated", "subscribed", "snapshot", "data", "heartbeat", "error", ...
+    Channel      *string  // Channel name (may be nil)
+    Symbol       *string  // Symbol code (may be nil)
+    Id           *string  // Subscription id, on "snapshot" and "data" events (may be nil)
+    DataJson     *string  // JSON data payload (may be nil)
+    ErrorCode    *int32   // Server error code, on "error" events (may be nil)
+    ErrorMessage *string  // Error message, on "error" events (may be nil)
 }
 ```
+
+An "error" event is the server's answer to a request it refused, such as a
+`Subscribe` past the subscription limit. It arrives on `Messages()` (or
+`OnMessage`), not on `Errors()` (or `OnError`), which reports the SDK's own
+errors.
 
 #### Channels
 
@@ -818,7 +838,10 @@ if err != nil {
     if info, ok := marketdata.ErrorInfoOf(err); ok {
         log.Printf("Error [%d] %v: %s", info.Code, info.SourceKind, info.Message)
         if info.Status != nil {
-            log.Printf("HTTP %d: %s", *info.Status, *info.Body)
+            log.Printf("HTTP %d", *info.Status)
+        }
+        if info.Body != nil { // nil if the body could not be read
+            log.Printf("Body: %s", *info.Body)
         }
     }
     return
@@ -843,23 +866,31 @@ SDK or a `*StreamError` read from `StreamingClient.Errors()`:
 
 ### Error Codes
 
-| Code | Error Type | Description |
-|------|------------|-------------|
-| 1001 | InvalidSymbol | Invalid or unsupported symbol |
-| 1002 | DeserializationError | JSON parsing failed |
-| 1003 | RuntimeError | Internal runtime error |
-| 1004 | ConfigError | Configuration error |
-| 1005 | InvalidParameter | Invalid or missing parameter (including an unknown WebSocket channel) |
-| 2001 | ConnectionError | Network connection failed, or a WebSocket command sent while not connected |
-| 2002 | AuthError | Authentication failed |
-| 2003 | ApiError | API returned error response |
-| 2010 | ClientClosed | Client has been closed |
-| 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `code` |
-| 2013 | ConnectionError / WebSocketError | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `SourceKind` is `ErrorSourceKindAuth`. Same variant as 2001 (REST) and 3002 (WebSocket), told apart by `code`; automatic reconnect keeps retrying |
-| 3001 | TimeoutError | Operation timed out |
-| 3002 | WebSocketError | WebSocket connect, read or write failed |
-| 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not sent to `Errors()`: the connection drops (and reconnects if enabled) and `LastDisconnect()` has intent `DisconnectIntentNetwork`, no code and the reason `Heartbeat timeout after …` |
-| 9999 | Other | Unexpected error |
+A returned error wraps a `*marketdata.MarketDataError`. `errors.As` also finds
+the variant in it, a pointer to `MarketDataError` followed by the name below:
+`*marketdata.MarketDataErrorConnectionError`, for example.
+
+| Code | Variant | Description |
+|------|---------|-------------|
+| 1001 | `InvalidSymbol` | Invalid or unsupported symbol |
+| 1002 | `ParseError` | JSON parsing failed |
+| 1003 | `Other` | Internal runtime error |
+| 1004 | `ConfigError` | Configuration error |
+| 1005 | `ApiError` | Invalid or missing parameter (including an unknown WebSocket channel) |
+| 2001 | `ConnectionError` | Network connection failed, or a WebSocket command sent while not connected |
+| 2002 | `AuthError` | Authentication failed |
+| 2003 | `ApiError`, or `RateLimitError` for HTTP 429 | API returned error response |
+| 2010 | `ClientClosed` | Client has been closed |
+| 2011 | `WebSocketError` | `Connect()` called while connected, or while another one is in progress |
+| 2012 | `ConnectionError` | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `code` |
+| 2013 | `ConnectionError` / `WebSocketError` | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `SourceKind` is `ErrorSourceKindAuth`. Same variant as 2001 (REST) and 3002 (WebSocket), told apart by `code`; automatic reconnect keeps retrying |
+| 3001 | `TimeoutError` | Operation timed out |
+| 3002 | `WebSocketError` | WebSocket connect, read or write failed |
+| 3003 | — | No inbound WebSocket frame within the heartbeat window. Not sent to `Errors()`: the connection drops (and reconnects if enabled) and `LastDisconnect()` has intent `DisconnectIntentNetwork`, no code and the reason `Heartbeat timeout after …` |
+| 3004 | — | A listener method panicked (`WithListener`, `OnError` only) |
+| 3005 | `WebSocketError` | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Returned by a `Connect()` that was waiting for that reconnect (2002 after a rejection); a listener gets `OnReconnectFailed`, `Errors()` an error without a code |
+| 3006 | — | A warning, not a failure: `Connect()` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`WithListener`, `OnError` only) |
+| 9999 | `Other` | Unexpected error |
 
 ## Examples
 
@@ -988,6 +1019,8 @@ func main() {
     messageCount := 0
     timeout := time.After(30 * time.Second)
 
+    errs := client.Errors()
+
     for {
         select {
         case msg, ok := <-client.Messages():
@@ -998,7 +1031,11 @@ func main() {
             messageCount++
             printMessage(msg, messageCount)
 
-        case err := <-client.Errors():
+        case err, ok := <-errs:
+            if !ok {
+                errs = nil // closed: stop selecting it, Messages() ends the loop
+                continue
+            }
             fmt.Printf("Error: %v\n", err)
 
         case <-sigChan:

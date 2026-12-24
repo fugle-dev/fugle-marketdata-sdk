@@ -85,8 +85,12 @@ npm install @fugle/marketdata@next
 ```javascript
 const { RestClient } = require('@fugle/marketdata');
 
-const client = new RestClient({ apiKey: 'your-api-key' });
-console.log(await client.stock.intraday.quote({ symbol: '2330' }));
+async function main() {
+  const client = new RestClient({ apiKey: 'your-api-key' });
+  console.log(await client.stock.intraday.quote({ symbol: '2330' }));
+}
+
+main().catch(console.error);
 ```
 
 ## C\#

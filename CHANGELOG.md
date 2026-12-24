@@ -52,7 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `error` callback of that attempt, or from another thread while the callback
   runs. It used to raise `Already connected` (code 2011) now and then. Once the
   new `connect()` begins, the failed one raises without waiting for the callback
-  to end. Without the `disconnect()`, the new one still raises 2011
+  to end. Without the `disconnect()`, the new one still raises 2011. Do not
+  wait in a callback for another thread that is calling `disconnect()`: except
+  in the callbacks of a failed `connect()`, that call waits for the callback,
+  so neither goes on
   ([#480](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/480)).
 - **C#**: a garbage collection while a WebSocket is connected no longer crashes
   the process at the next callback. It affected .NET 6, and .NET 8 and 10 when
@@ -74,6 +77,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list named `tryPoll()` and `getSubscriptions()`, which are `poll()` and
   `querySubscriptions()`. `./gradlew javadoc` no longer fails
   ([#505](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/505)).
+- Examples that failed when copied now work: the first REST example in every
+  README when no TXF contract is listed, which is the case early in the morning;
+  the Node.js examples that used `await` next to `require`; the C# and Node.js
+  ones that declared a variable twice; Go's, which read a missing HTTP body and
+  went on reading `Errors()` after it was closed; and Java's build steps and
+  listener. Corrected where the documentation differed from the SDK: the error
+  codes and exception classes in `docs/errors.md` and the C#, Go and Java
+  READMEs, what a zero or a versioned `base_url` does in each language, the
+  fields of `StreamMessage`, and that C# `SubscribeAsync` does not wait for the
+  server's answer. New: disconnect a C++ client before it is destroyed; on Java
+  virtual threads use the `Async` methods, and `take()` does not end when the
+  client is closed. Links in the published READMEs work on the package sites
+  ([#520](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/520)).
 - **Python**: Ctrl+C during a blocking REST call or WebSocket `connect()` is
   now tested on Windows too; it needed no change
   ([#510](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/510)).

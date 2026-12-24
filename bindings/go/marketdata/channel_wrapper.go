@@ -25,6 +25,7 @@
 //	    log.Fatal(err)
 //	}
 //
+//	errs := client.Errors()
 //	for {
 //	    select {
 //	    case msg, ok := <-client.Messages():
@@ -35,7 +36,11 @@
 //	        if msg.Symbol != nil {
 //	            fmt.Printf("Got: %s %s\n", msg.Event, *msg.Symbol)
 //	        }
-//	    case err := <-client.Errors():
+//	    case err, ok := <-errs:
+//	        if !ok {
+//	            errs = nil // closed: stop selecting it, Messages() ends the loop
+//	            continue
+//	        }
 //	        log.Println(err)
 //	    }
 //	}

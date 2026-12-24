@@ -92,6 +92,32 @@ client->disconnect_sync();
 - A null listener is refused with a `ConfigError` (code 1004) by every function
   that takes one.
 
+### Disconnect before the client is destroyed
+
+Call `disconnect_sync()` before the last `shared_ptr` to the client goes away
+and before the program ends. It returns once the listener has handled the
+remaining events. Destroying the client does not wait: the listener may still
+be called afterwards, for the messages already received, when what it uses may
+be gone. To disconnect on every path, exceptions included, let an object do it:
+
+```cpp
+class Connection {
+public:
+    explicit Connection(std::shared_ptr<WebSocketClient> c) : client(std::move(c)) {}
+    ~Connection() { client->disconnect_sync(); }
+    Connection(const Connection &) = delete;
+    Connection &operator=(const Connection &) = delete;
+
+    const std::shared_ptr<WebSocketClient> client;
+};
+
+Connection connection(WebSocketClient::new_with_endpoint(
+    "your-api-key", std::make_shared<MyListener>(), WebSocketEndpoint::kStock));
+connection.client->connect_sync();
+```
+
+Declare it after everything the listener uses, so that it is destroyed first.
+
 ## Errors
 
 A call that fails throws a subclass of `MarketDataError`, which is a

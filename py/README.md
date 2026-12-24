@@ -97,9 +97,13 @@ for trade in trades['data'][:5]:
 # FutOpt (futures/options) data: contract symbols expire, so look up the
 # TAIEX futures (TXF) contracts listed today and take the nearest month
 txf = client.futopt.intraday.tickers(type="FUTURE", product="TXF", is_spread=False)
-front = min(txf['data'], key=lambda t: t['settlementDate'])['symbol']
-futopt_quote = client.futopt.intraday.quote(front)
-print(f"{front} Price: {futopt_quote['closePrice']}")
+# The list can be empty, for example early in the morning
+front = min(txf['data'], key=lambda t: t['settlementDate'], default=None)
+if front is None:
+    print("No TXF contracts listed now")
+else:
+    futopt_quote = client.futopt.intraday.quote(front['symbol'])
+    print(f"{front['symbol']} Price: {futopt_quote['closePrice']}")
 ```
 
 A `RestClient` may be used in a forked child process (the `fork` start method
@@ -681,6 +685,12 @@ way:
   `connect()` and then `disconnect()` again: the last call waits for the
   callback to end, so neither goes on.
 
+Do not wait in any other callback for another thread that is calling
+`disconnect()`, not even for that one call: it waits for the callback to end, so
+neither goes on. That includes `connect` while the connection is being opened,
+and `unauthenticated` and `error` once it has been up, also during an automatic
+reconnect. Calling `disconnect()` in the callback itself is fine.
+
 As for REST, only a call on the main thread is interrupted, and this is tested
 on macOS, Linux and Windows. From Python 3.11 on, the first Ctrl+C
 does not interrupt a blocking `connect()` called under `asyncio.run()`, as
@@ -907,7 +917,7 @@ messages that have waited longer than that, with any `message_overflow`.
 With either set, a `messages()` iterator holds at most 256 messages of its
 own, so the bound holds. A `messages_dropped` for dropped queued messages
 arrives in their place, as the next callback. See
-[Receiving messages and backpressure](../docs/configuration.md#receiving-messages-and-backpressure).
+[Receiving messages and backpressure](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#receiving-messages-and-backpressure).
 
 #### Channels
 

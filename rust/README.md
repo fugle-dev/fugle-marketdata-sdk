@@ -44,13 +44,13 @@ cargo add fugle-marketdata@=3.0.0-rc.21 --features tokio-comp,metrics
 newer `metrics` version, and your recorder has to be built against the same
 one for the counters to reach it.
 
-Upgrading from 0.6? See [MIGRATION-0.7.md](../MIGRATION-0.7.md). Zero
+Upgrading from 0.6? See [MIGRATION-0.7.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.7.md). Zero
 breaking changes; four opt-in additions (`metrics` feature, multi-client
 mock, transport-drop intent injection, REST/WebSocket dual-host docs)
 plus doc/hygiene improvements (`WebSocketErrorKind::Http` mapping table,
 `tracing_compat` internal-macro doc, `cargo public-api` snapshot).
 
-Upgrading from 0.3? See [MIGRATION-0.4.md](../MIGRATION-0.4.md). The
+Upgrading from 0.3? See [MIGRATION-0.4.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.4.md). The
 notable defaults that changed: `ReconnectionConfig::default().enabled` is
 now `true`, `disconnect()` is now a graceful 5 s drain (not
 fire-and-forget), `message_buffer` default is 4096, `Auth` /
@@ -89,12 +89,16 @@ let txf = client.futopt().intraday().tickers()
     .product("TXF")
     .is_spread(false)
     .send()?;
+// The list can be empty, for example early in the morning.
 let front = txf["data"].as_array().into_iter().flatten()
     .min_by_key(|t| t["settlementDate"].as_str())
-    .and_then(|t| t["symbol"].as_str())
-    .ok_or("no TXF contracts listed")?;
-let futopt_quote = client.futopt().intraday().quote().symbol(front).send()?;
-println!("{front} close price: {:?}", futopt_quote["closePrice"].as_f64());
+    .and_then(|t| t["symbol"].as_str());
+if let Some(front) = front {
+    let futopt_quote = client.futopt().intraday().quote().symbol(front).send()?;
+    println!("{front} close price: {:?}", futopt_quote["closePrice"].as_f64());
+} else {
+    println!("No TXF contracts listed now");
+}
 
 // Prefer static types? Declare your own with the fields you use and decode
 // into it (this needs `serde` and `serde_json` in your `Cargo.toml`).
@@ -297,7 +301,7 @@ and `reconnect()` return `ClientClosed` (2010). Create a new client instead.
 
 The async client lives under `fugle_marketdata::aio::` and is only available
 when the `tokio-comp` feature is enabled. Upgrading from 0.2: see
-[MIGRATION-0.3.md](../MIGRATION-0.3.md).
+[MIGRATION-0.3.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.3.md).
 
 ## Authentication
 
@@ -358,7 +362,7 @@ Node / Go / Java / C++ / C#) when the caller configures nothing (#149).
 
 After a reconnect the SDK restores the stored subscriptions itself. There is
 no need to subscribe again on `ConnectionEvent::Authenticated`; see
-[Subscriptions after a reconnect](../docs/configuration.md#subscriptions-after-a-reconnect).
+[Subscriptions after a reconnect](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-reconnect).
 
 ```rust,no_run
 use fugle_marketdata::websocket::ReconnectionConfig;
@@ -398,7 +402,7 @@ detection at 35s and send no ping while the server's heartbeat is on time;
 lower `idle_probe_after` for faster detection at the cost of a ping in every
 quiet gap. Probing does not detect a half-open connection (the server still
 sends, our writes no longer arrive). See
-[docs/configuration.md](../docs/configuration.md#healthcheckconfig--healthcheckoptions)
+[docs/configuration.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#healthcheckconfig--healthcheckoptions)
 for the trade-offs and the server cost.
 
 ```rust,no_run
@@ -471,7 +475,7 @@ prefix only** — the SDK appends the version segment. A base URL that already
 ends in a version segment is rejected.
 
 > **Changed in 0.8.0.** 0.6.0–0.7.x required the opposite (the version segment
-> had to be included). See [MIGRATION-0.8.md](../MIGRATION-0.8.md).
+> had to be included). See [MIGRATION-0.8.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.8.md).
 
 REST — chainable setter:
 
@@ -673,7 +677,7 @@ with `ConnectionConfig::builder(...).message_buffer(N)`, or never drop with
 growing while your consumer lags. To stay close to the latest data instead,
 drop the oldest unread message with `.message_overflow(MessageOverflow::DropOldest)`,
 or bound how long a message may wait with `.message_max_age(Duration)`; see
-[Receiving messages and backpressure](../docs/configuration.md#receiving-messages-and-backpressure).
+[Receiving messages and backpressure](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#receiving-messages-and-backpressure).
 
 ## Error Handling
 
@@ -755,6 +759,6 @@ and types. A minor release may change a `DEFAULT_*` value and may lower a
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/rust/LICENSE-APACHE) or [MIT license](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/rust/LICENSE-MIT) at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

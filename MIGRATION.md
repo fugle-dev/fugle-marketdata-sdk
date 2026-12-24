@@ -311,8 +311,8 @@ arguments (`quote_async`, `etf_holdings_async`, `daily_async`, ...).
 
 **From an earlier 3.0 release candidate only**: these methods and the WebSocket
 `*_async` ones (`connect_async`, `disconnect_async`, `subscribe_async`,
-`measure_latency_async`) return a coroutine instead of an `asyncio.Future`. 2.x
-had none of them. `asyncio.create_task()`, `TaskGroup.create_task()` and
+`unsubscribe_async`, `measure_latency_async`) return a coroutine instead of an
+`asyncio.Future`. 2.x had none of them. `asyncio.create_task()`, `TaskGroup.create_task()` and
 `asyncio.run()` now take them; `await`, `asyncio.gather()` and
 `asyncio.wait_for()` need no change. The differences:
 
@@ -400,9 +400,9 @@ Values are checked by type too, where 2.x sent whatever it got through
 `urlencode`: `timeframe` must be a `str` (`timeframe=5` raises `TypeError`;
 write `"5"`) and `limit` / `offset` an `int` (`limit="5"` raises). The ones
 2.x code is most likely to trip on: `symbol` must be a `str` (`symbol=2330`
-raises), dates are `str` too (`from_=date(2024, 1, 1)` raises; use
-`.isoformat()`), and so is `contractMonth`; numbers such as `period`, `fast`
-or `gt` must not be strings; `isTrial=1` is not a `bool`.
+raises), and so must `contractMonth`; a date is a `'YYYY-MM-DD'` `str` or a
+`datetime.date`, but a `datetime.datetime` raises (pass its `.date()`); numbers
+such as `period`, `fast` or `gt` must not be strings; `isTrial=1` is not a `bool`.
 
 #### 2a. Python WebSocket `subscribe` / `unsubscribe` accept dict OR positional
 
@@ -2077,5 +2077,7 @@ Both tools support `--dry-run` for previewing changes before applying them.
 If you encounter migration issues:
 
 1. Check [docs/configuration.md](docs/configuration.md) for configuration reference
-2. Review code examples in the `examples/` directory
+2. Review the example programs for [Go](bindings/go/examples),
+   [Java](bindings/java/examples), [C++](bindings/cpp/examples) and
+   [Rust core](core/examples), or the README of your language
 3. File an issue on GitHub with your migration error

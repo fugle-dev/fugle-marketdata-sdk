@@ -113,12 +113,21 @@ foreach (var trade in trades.GetProperty("data").EnumerateArray())
 var txf = JsonDocument.Parse(
     await client.FutOpt.Intraday.GetTickersAsync(FutOptType.Future,
         new FugleMarketData.QueryModels.FuOpt.Intraday.TickersRequest { Product = "TXF", IsSpread = false })).RootElement;
+// The list can be empty, for example early in the morning
 var front = txf.GetProperty("data").EnumerateArray()
     .OrderBy(t => t.GetProperty("settlementDate").GetString(), StringComparer.Ordinal)
-    .First().GetProperty("symbol").GetString()!;
-var futoptQuote = JsonDocument.Parse(
-    await client.FutOpt.Intraday.GetQuoteAsync(front)).RootElement;
-Console.WriteLine($"{front} Price: {futoptQuote.GetProperty("closePrice").GetDouble()}");
+    .Select(t => t.GetProperty("symbol").GetString())
+    .FirstOrDefault();
+if (front is null)
+{
+    Console.WriteLine("No TXF contracts listed now");
+}
+else
+{
+    var futoptQuote = JsonDocument.Parse(
+        await client.FutOpt.Intraday.GetQuoteAsync(front)).RootElement;
+    Console.WriteLine($"{front} Price: {futoptQuote.GetProperty("closePrice").GetDouble()}");
+}
 ```
 
 ### WebSocket Streaming
@@ -435,7 +444,7 @@ using var client = new RestClient(new RestClientOptions
 
 REST and WebSocket go through the HTTP proxy in `HTTPS_PROXY` / `HTTP_PROXY`,
 except for hosts in `NO_PROXY` and loopback addresses. The variables are read
-once per process. See [Proxy](../../docs/configuration.md#proxy) for the rules and limits.
+once per process. See [Proxy](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#proxy) for the rules and limits.
 
 ## API Reference
 
@@ -688,7 +697,7 @@ Moving from FubonNeo's `FugleMarketData` client:
 | reconnect: none | on by default (`OnClose` → `OnDisconnected` → `OnReconnecting` → `OnConnected`); off via `new FugleWebsocketStockClient(new WebSocketClientOptions { …, Reconnect = new ReconnectOptions { Enabled = false } })` |
 | an exception in a handler propagates | is caught and reported through `OnException` (code 3004), the stream continues |
 | `OnMessage` ran on a pump of its own, fed by an unbounded channel: a slow handler never held up the socket | handlers run on the SDK's callback thread: keep them short and hand slow work (a database write, say) to a queue or task of your own |
-| a slow handler lost nothing; memory grew instead | past 4096 unread messages new ones are dropped and reported through `OnMessagesDropped` (a no-op by default: attach a handler) and `Inner.MessagesDroppedTotal`. To keep everything as before, create the factory with `Create(new WebSocketClientOptions { SdkToken = token, MessageOverflow = MessageOverflow.Unbounded })` — memory then grows without bound. See [Receiving messages and backpressure](../../docs/configuration.md#receiving-messages-and-backpressure) |
+| a slow handler lost nothing; memory grew instead | past 4096 unread messages new ones are dropped and reported through `OnMessagesDropped` (a no-op by default: attach a handler) and `Inner.MessagesDroppedTotal`. To keep everything as before, create the factory with `Create(new WebSocketClientOptions { SdkToken = token, MessageOverflow = MessageOverflow.Unbounded })` — memory then grows without bound. See [Receiving messages and backpressure](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#receiving-messages-and-backpressure) |
 | `OnMessage` also received the `authenticated` frame | the same: it is the first message of a connection, after `OnConnected` |
 | `Create(token, mode, versions, baseUrl)` was the only factory | `Create(sdkToken, …)` and `CreateWithApiKey(apiKey, …)` as above, and also `Create(WebSocketClientOptions)`, for reconnect, health check, message queue and auth timeout settings; its `Endpoint` is ignored, `factory.Stock` / `factory.FutureOption` pick the endpoint |
 
@@ -700,7 +709,7 @@ again once it is back. Only a normal close (code 1000) and rejected
 credentials (the server's `error` code 1000, on a live connection or on a
 reconnect attempt) are final; every other close reconnects, whatever its code
 (#201). There is no need to subscribe again from `OnAuthenticated`; see
-[Subscriptions after a reconnect](../../docs/configuration.md#subscriptions-after-a-reconnect).
+[Subscriptions after a reconnect](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-reconnect).
 Configure it with `WebSocketClientOptions.Reconnect`:
 
 ```csharp
@@ -748,7 +757,7 @@ stays at 35 s and no ping is sent while the server's heartbeat is on time;
 lowering `IdleProbeAfterMs` detects faster at the cost of pinging the server
 more often. Probing does not detect a half-open connection (the server still
 sends, but our writes no longer reach it). See
-[HealthCheckConfig / HealthCheckOptions](../../docs/configuration.md#healthcheckconfig--healthcheckoptions)
+[HealthCheckConfig / HealthCheckOptions](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#healthcheckconfig--healthcheckoptions)
 for the full trade-offs and estimated server cost.
 
 `PingAsync` is fire-and-forget, as in the old SDK, with the pong delivered to
@@ -786,7 +795,7 @@ the oldest unread message to make room for each new one, and
 `MessageMaxAgeMs` drops messages that have waited longer than that, with any
 overflow policy. `OnMessagesDropped` for dropped queued messages comes in
 their place, as the next callback. See
-[Receiving messages and backpressure](../../docs/configuration.md#receiving-messages-and-backpressure).
+[Receiving messages and backpressure](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#receiving-messages-and-backpressure).
 
 #### Streaming protocol version
 
@@ -833,10 +842,19 @@ var options = new WebSocketClientOptions
 
 | Property | Type | Description |
 |----------|------|-------------|
+| `Raw` | `string` | The frame exactly as the server sent it |
 | `Event` | `string` | Event type: "authenticated", "subscribed", "snapshot", "data", "heartbeat", "pong", "unsubscribed", "subscriptions", "error" |
 | `Channel` | `string?` | Channel name |
 | `Symbol` | `string?` | Symbol code |
+| `Id` | `string?` | Subscription id, on "snapshot" and "data" events |
 | `DataJson` | `string?` | JSON data payload |
+| `ErrorCode` | `int?` | Server error code, on "error" events |
+| `ErrorMessage` | `string?` | Error message, on "error" events |
+
+An "error" event is the server's answer to a request it refused, such as a
+`SubscribeAsync` past the subscription limit. It arrives through
+`IWebSocketListener.OnMessage`, not `OnError`, which reports the SDK's own
+errors. The event-style `FugleWebsocketClient` raises its `OnError` for it too.
 
 #### Channels
 
@@ -897,24 +915,30 @@ kinds of failure are not a `MarketDataException`:
 
 ### Error Codes
 
-| Code | Error Type | Description |
-|------|------------|-------------|
-| 1001 | InvalidSymbol | Invalid or unsupported symbol |
-| 1002 | DeserializationError | JSON parsing failed |
-| 1003 | RuntimeError | Internal runtime error |
-| 1004 | ConfigError | Configuration error |
-| 1005 | InvalidParameter | Invalid or missing parameter (including an unknown WebSocket channel) |
-| 2001 | ConnectionError | Network connection failed, or a WebSocket command sent while not connected |
-| 2002 | AuthError | Authentication failed |
-| 2003 | ApiError | API returned error response |
-| 2010 | ClientClosed | Client has been closed |
-| 2012 | ConnectionError | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same variant as 2001, told apart by `Code` |
-| 2013 | ConnectionError / WebSocketError | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `SourceKind` is `Auth`. Same variant as 2001 (REST) and 3002 (WebSocket), told apart by `Code`; automatic reconnect keeps retrying |
-| 3001 | TimeoutError | Operation timed out |
-| 3002 | WebSocketError | WebSocket connect, read or write failed |
-| 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an error: `OnDisconnected` reports it, and `LastDisconnect` has intent Network, no code and the reason `Heartbeat timeout after …` |
-| 3004 | CallbackFailed | A listener method threw (`OnError` only) |
-| 9999 | Other | Unexpected error |
+The exceptions are nested classes of `MarketDataException`, for example
+`MarketDataException.ConnectionException`.
+
+| Code | Exception | Description |
+|------|-----------|-------------|
+| 1001 | `InvalidSymbol` | Invalid or unsupported symbol |
+| 1002 | `ParseException` | JSON parsing failed |
+| 1003 | `Other` | Internal runtime error |
+| 1004 | `ConfigException` | Configuration error |
+| 1005 | `ApiException` | Invalid or missing parameter (including an unknown WebSocket channel) |
+| 2001 | `ConnectionException` | Network connection failed, or a WebSocket command sent while not connected |
+| 2002 | `AuthException` | Authentication failed |
+| 2003 | `ApiException`, or `RateLimitException` for HTTP 429 | API returned error response |
+| 2010 | `ClientClosed` | Client has been closed |
+| 2011 | `WebSocketException` | `ConnectAsync` called while connected, or while another one is in progress |
+| 2012 | `ConnectionException` | The server refused the WebSocket connection because the account is at its connection limit; automatic reconnect keeps retrying. Same class as 2001, told apart by `Code` |
+| 2013 | `ConnectionException` / `WebSocketException` | The server's certificate was rejected (expired, for another host name, or from an issuer that is not trusted), by REST or WebSocket; `SourceKind` is `Auth`. Same class as 2001 (REST) and 3002 (WebSocket), told apart by `Code`; automatic reconnect keeps retrying |
+| 3001 | `TimeoutException` | Operation timed out |
+| 3002 | `WebSocketException` | WebSocket connect, read or write failed |
+| 3003 | — | No inbound WebSocket frame within the heartbeat window. Not reported as an error: `OnDisconnected` reports it, and `LastDisconnect` has intent Network, no code and the reason `Heartbeat timeout after …` |
+| 3004 | — | A listener method threw (`OnError` only) |
+| 3005 | `WebSocketException` | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `ConnectAsync` that was waiting for that reconnect (2002 after a rejection); the listener gets `OnReconnectFailed` |
+| 3006 | — | A warning, not a failure: `ConnectAsync` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`OnError` only) |
+| 9999 | `Other` | Unexpected error |
 
 ## Examples
 

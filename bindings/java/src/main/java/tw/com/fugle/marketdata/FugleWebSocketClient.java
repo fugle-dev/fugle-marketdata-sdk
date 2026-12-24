@@ -40,6 +40,15 @@ import java.util.logging.Logger;
  *     public void onError(ErrorInfo error) {
  *         System.err.println("Error: " + error.message());
  *     }
+ *     public void onReconnecting(Integer attempt) {
+ *         System.out.println("Reconnecting, attempt " + attempt);
+ *     }
+ *     public void onReconnectFailed(Integer attempts) {
+ *         System.err.println("Gave up after " + attempts + " attempts");
+ *     }
+ *     public void onMessagesDropped(Long count) {
+ *         System.err.println("Dropped " + count + " messages");
+ *     }
  * };
  *
  * try (FugleWebSocketClient client = FugleWebSocketClient.builder()
@@ -480,7 +489,9 @@ public class FugleWebSocketClient implements AutoCloseable {
     /**
      * Take the next message (blocking).
      *
-     * <p>Only available in pull mode (when listener was not provided).
+     * <p>Only available in pull mode (when listener was not provided). It keeps
+     * waiting after {@link #disconnect()} or {@link #close()}: in a loop that has
+     * to end, use {@link #poll(long, TimeUnit)}.
      *
      * @return Next message (blocks until available)
      * @throws InterruptedException if interrupted while waiting
