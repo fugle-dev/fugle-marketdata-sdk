@@ -9,10 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Go**: a program using the module links again on Linux distributions with a
+- **Go**: a program using the module now links on Linux distributions with a
   glibc older than 2.38, such as Debian 12, Ubuntu 22.04 and the `golang:1.23`
-  image. `go build` failed there with ``undefined reference to
-  `__isoc23_strtol'``, although glibc 2.17 is the documented minimum. The
+  image. With 3.0.0-rc.22 and earlier, `go build` failed there with
+  ``undefined reference to `__isoc23_strtol'``, although glibc 2.17 is the
+  documented minimum (#533). The
   static libraries are now built against glibc 2.17, and CI links and runs a
   Go program on that version.
 
