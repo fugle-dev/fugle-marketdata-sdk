@@ -2417,6 +2417,10 @@ class StockWebSocketClient:
         (the server's and Node's name); give one.
 
         ``params`` is the 2.x name of the first argument; give one of the two.
+
+        Raises:
+            ValueError: If the list of symbols is empty or every symbol is
+                blank. Nothing is sent.
         """
         ...
 
@@ -2432,6 +2436,9 @@ class StockWebSocketClient:
 
         Accepts the same dual-shape input as :meth:`subscribe`. See its
         docstring for details. Without an await nothing is sent.
+
+        Raises:
+            ValueError: As :meth:`subscribe`, by the call itself, before any await.
         """
         ...
 
@@ -2470,6 +2477,10 @@ class StockWebSocketClient:
         Naming a channel together with an id raises ``MarketDataError`` 1005.
 
         ``params`` is the 2.x name of ``subscription_id``; give one of the two.
+
+        Raises:
+            ValueError: If the list of symbols or ids is empty, or every
+                symbol is blank. Nothing is sent.
         """
         ...
 
@@ -2491,6 +2502,9 @@ class StockWebSocketClient:
 
         Accepts the same shapes as :meth:`unsubscribe`, without the 2.x name
         ``params``. Without an await nothing is sent.
+
+        Raises:
+            ValueError: As :meth:`unsubscribe`, by the call itself, before any await.
         """
         ...
 
@@ -2889,6 +2903,10 @@ class FutOptWebSocketClient:
 
         Both ``afterHours`` (camelCase) and ``after_hours`` keys are accepted
         in dict form.
+
+        Raises:
+            ValueError: If the list of symbols is empty or every symbol is
+                blank. Nothing is sent.
         """
         ...
 
@@ -2904,6 +2922,9 @@ class FutOptWebSocketClient:
 
         Accepts the same dual-shape input as :meth:`subscribe`. See its
         docstring for details. Without an await nothing is sent.
+
+        Raises:
+            ValueError: As :meth:`subscribe`, by the call itself, before any await.
         """
         ...
 
@@ -2933,6 +2954,10 @@ class FutOptWebSocketClient:
         Naming a channel together with an id raises ``MarketDataError`` 1005.
 
         ``params`` is the 2.x name of ``subscription_id``; give one of the two.
+
+        Raises:
+            ValueError: If the list of symbols or ids is empty, or every
+                symbol is blank. Nothing is sent.
         """
         ...
 
@@ -2955,6 +2980,9 @@ class FutOptWebSocketClient:
 
         Accepts the same shapes as :meth:`unsubscribe`, without the 2.x name
         ``params``. Without an await nothing is sent.
+
+        Raises:
+            ValueError: As :meth:`unsubscribe`, by the call itself, before any await.
         """
         ...
 

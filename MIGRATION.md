@@ -1037,6 +1037,10 @@ except MarketDataError as e:
     ...
 ```
 
+`subscribe()` and `unsubscribe()` also fail when the symbols are an empty list
+or all blank (`""`, `[" "]`): Python raises `ValueError`, Node throws code
+`1005`. Check symbols that come from a setting or a file first.
+
 #### 15. Python WebSocket callbacks run one at a time on one thread
 
 Each client (`ws.stock`, `ws.futopt`) delivers all of its callbacks —

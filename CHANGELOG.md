@@ -31,8 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Python, Node.js**: WebSocket `subscribe()` and `unsubscribe()` now fail when
   every symbol is blank, such as `""`, `" "` or `symbols: [""]`: `ValueError` in
   Python (also from the `_async` methods), code 1005 in Node.js, the same as for
-  an empty list. They used to return as if they had worked, but
-  subscribed to nothing, so no data came. Nothing is sent now. If your symbols
+  an empty list. They used to return as if they had worked: `subscribe()` sent
+  an empty list and subscribed to nothing, so no data came, and `unsubscribe()`
+  sent nothing. If your symbols
   come from a setting or a file that can be blank, check them first or handle
   the error. Blank strings next to a real symbol, as in `["2330", ""]`, are still
   dropped, and `unsubscribe()` by id is unchanged. C#, Go, Java and C++ already
