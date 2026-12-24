@@ -31,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Node.js**: a `worker_threads` worker that ends (`worker.terminate()`,
+  `process.exit()` in the worker, or an uncaught exception) no longer takes the
+  whole process down with `SIGABRT` when one of its REST requests or
+  `measureLatency()` calls was still waiting for the response. Its WebSocket
+  connections are now closed at once and not reconnected; they used to stay
+  open, and reconnect, until the process ended. Other workers and the main
+  thread are not affected
+  ([#519](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/519)).
 - **Python**: when a signal handler forks during a blocking WebSocket
   `connect()` and returns, that call now always raises `ConnectionError` in the
   child process, which can then connect itself or exit. If the connection had

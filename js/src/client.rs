@@ -7,8 +7,8 @@ use crate::errors::{BuildError, Settled};
 use crate::options::{ExtraArg, JsVal};
 use crate::websocket::RestClientOptions;
 use napi_derive::napi;
-use napi::bindgen_prelude::{FromNapiValue, TypeName, ValueType};
-use napi::sys;
+use napi::bindgen_prelude::{FromNapiValue, PromiseRaw, TypeName, ValueType};
+use napi::{sys, Env};
 use marketdata_core::rest::params::EndpointSpec;
 use serde_json::{Map, Value};
 
@@ -610,8 +610,11 @@ impl StockOwnershipClient {
     /// await client.stock.ownership.etfHoldings({ symbol: '0050', from: '2026-01-01', sort: 'desc' });
     /// ```
     #[napi(ts_return_type = "Promise<EtfHoldingsResponse>", ts_args_type = "params: EtfHoldingsParams")]
-    pub async fn etf_holdings(&self, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        ownership(&self.inner, "stock.ownership.etfHoldings", "etf-holdings", params, extra).await
+    pub fn etf_holdings<'env>(&self, env: &'env Env, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
+        let inner = self.inner.clone();
+        env.spawn_future(async move {
+            ownership(&inner, "stock.ownership.etfHoldings", "etf-holdings", params, extra).await
+        })
     }
 
     /// Get daily trading by the three major institutional investors (foreign, investment trust, dealer).
@@ -621,8 +624,11 @@ impl StockOwnershipClient {
     /// await client.stock.ownership.institutionalTrades({ symbol: '2330', from: '2026-01-01', sort: 'desc' });
     /// ```
     #[napi(ts_return_type = "Promise<InstitutionalTradesResponse>", ts_args_type = "params: InstitutionalTradesParams")]
-    pub async fn institutional_trades(&self, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        ownership(&self.inner, "stock.ownership.institutionalTrades", "institutional-trades", params, extra).await
+    pub fn institutional_trades<'env>(&self, env: &'env Env, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
+        let inner = self.inner.clone();
+        env.spawn_future(async move {
+            ownership(&inner, "stock.ownership.institutionalTrades", "institutional-trades", params, extra).await
+        })
     }
 
     /// Get monthly holdings and pledges disclosed by directors and supervisors.
@@ -632,8 +638,11 @@ impl StockOwnershipClient {
     /// await client.stock.ownership.directorHoldings({ symbol: '2330', from: '2026-01-01', sort: 'desc' });
     /// ```
     #[napi(ts_return_type = "Promise<DirectorHoldingsResponse>", ts_args_type = "params: DirectorHoldingsParams")]
-    pub async fn director_holdings(&self, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        ownership(&self.inner, "stock.ownership.directorHoldings", "director-holdings", params, extra).await
+    pub fn director_holdings<'env>(&self, env: &'env Env, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
+        let inner = self.inner.clone();
+        env.spawn_future(async move {
+            ownership(&inner, "stock.ownership.directorHoldings", "director-holdings", params, extra).await
+        })
     }
 
     /// Get the weekly TDCC shareholder distribution by holding-size bracket.
@@ -643,8 +652,11 @@ impl StockOwnershipClient {
     /// await client.stock.ownership.tdccDistribution({ symbol: '2330', from: '2026-01-01', sort: 'desc' });
     /// ```
     #[napi(ts_return_type = "Promise<TdccDistributionResponse>", ts_args_type = "params: TdccDistributionParams")]
-    pub async fn tdcc_distribution(&self, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        ownership(&self.inner, "stock.ownership.tdccDistribution", "tdcc-distribution", params, extra).await
+    pub fn tdcc_distribution<'env>(&self, env: &'env Env, params: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
+        let inner = self.inner.clone();
+        env.spawn_future(async move {
+            ownership(&inner, "stock.ownership.tdccDistribution", "tdcc-distribution", params, extra).await
+        })
     }
 }
 
@@ -699,50 +711,51 @@ impl StockIntradayClient {
         ts_return_type = "Promise<QuoteResponse>",
         ts_args_type = "symbol: string | RestStockIntradayQuoteParams, oddLot?: boolean | undefined | null"
     )]
-    pub async fn quote(&self, symbol: Option<RestArg>, odd_lot: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.intraday.quote",
-            &["stock", "intraday", "quote"],
-            ("symbol", &symbol),
-            // The positional flag also applies to the object form (below),
-            // so it is never "unused" there.
-            &[("oddLot", false)],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let odd_lot = take!(pos_bool("stock.intraday.quote", "oddLot", odd_lot));
-        let (symbol, effective_odd_lot) = match take!(RestArg::required("stock.intraday.quote", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(symbol) => (symbol, odd_lot),
-            RestArg::Params(mut params) => {
-                // The positional flag still applies to the object form unless
-                // the object already sets `type` under any spelling; the
-                // table turns `oddLot` into `type=oddlot`.
-                let path = ["stock", "intraday", "quote"];
-                let spec = EndpointSpec::for_path(&path).expect("quote is in the table");
-                let sets_type = params
-                    .iter()
-                    .any(|(k, v)| !v.is_null() && spec.resolve(k).is_some_and(|r| r.spec.name == "type"));
-                if odd_lot == Some(true) && !sets_type {
-                    params.insert("oddLot".to_string(), Value::Bool(true));
-                }
-                return get_with_params(&self.inner, &path, params).await;
-            }
-        };
-
+    pub fn quote<'env>(&self, env: &'env Env, symbol: Option<RestArg>, odd_lot: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
-
-        // Use spawn_blocking since core uses synchronous HTTP (ureq)
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.quote().symbol(&symbol);
-            if let Some(ol) = effective_odd_lot {
-                builder = builder.odd_lot(ol);
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.intraday.quote",
+                &["stock", "intraday", "quote"],
+                ("symbol", &symbol),
+                // The positional flag also applies to the object form (below),
+                // so it is never "unused" there.
+                &[("oddLot", false)],
+                extra,
+            ) {
+                return Ok(rejected);
             }
-            builder.send()
-        }).await)
+            let odd_lot = take!(pos_bool("stock.intraday.quote", "oddLot", odd_lot));
+            let (symbol, effective_odd_lot) = match take!(RestArg::required("stock.intraday.quote", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(symbol) => (symbol, odd_lot),
+                RestArg::Params(mut params) => {
+                    // The positional flag still applies to the object form unless
+                    // the object already sets `type` under any spelling; the
+                    // table turns `oddLot` into `type=oddlot`.
+                    let path = ["stock", "intraday", "quote"];
+                    let spec = EndpointSpec::for_path(&path).expect("quote is in the table");
+                    let sets_type = params
+                        .iter()
+                        .any(|(k, v)| !v.is_null() && spec.resolve(k).is_some_and(|r| r.spec.name == "type"));
+                    if odd_lot == Some(true) && !sets_type {
+                        params.insert("oddLot".to_string(), Value::Bool(true));
+                    }
+                    return get_with_params(&inner, &path, params).await;
+                }
+            };
+
+            // Use spawn_blocking since core uses synchronous HTTP (ureq)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let intraday = stock.intraday();
+                let mut builder = intraday.quote().symbol(&symbol);
+                if let Some(ol) = effective_odd_lot {
+                    builder = builder.odd_lot(ol);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get intraday ticker for a stock symbol
@@ -753,27 +766,28 @@ impl StockIntradayClient {
         ts_return_type = "Promise<TickerResponse>",
         ts_args_type = "symbol: string | RestStockIntradayTickerParams"
     )]
-    pub async fn ticker(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.intraday.ticker",
-            &["stock", "intraday", "ticker"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("stock.intraday.ticker", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "intraday", "ticker"], params).await,
-        };
-
+    pub fn ticker<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.intraday.ticker",
+                &["stock", "intraday", "ticker"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("stock.intraday.ticker", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "ticker"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.stock().intraday().ticker().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.stock().intraday().ticker().symbol(&symbol).send()
+            }).await)
+        })
     }
 
     /// Get intraday candles for a stock symbol
@@ -785,34 +799,35 @@ impl StockIntradayClient {
         ts_return_type = "Promise<CandlesResponse>",
         ts_args_type = "symbol: string | RestStockIntradayCandlesParams, timeframe?: string | undefined | null"
     )]
-    pub async fn candles(&self, symbol: Option<RestArg>, timeframe: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.intraday.candles",
-            &["stock", "intraday", "candles"],
-            ("symbol", &symbol),
-            &[("timeframe", timeframe.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let timeframe = take!(pos_string("stock.intraday.candles", "timeframe", timeframe));
-        let symbol = match take!(RestArg::required("stock.intraday.candles", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "intraday", "candles"], params).await,
-        };
-
+    pub fn candles<'env>(&self, env: &'env Env, symbol: Option<RestArg>, timeframe: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
-
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.candles().symbol(&symbol);
-            if let Some(tf) = &timeframe {
-                builder = builder.timeframe(tf);
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.intraday.candles",
+                &["stock", "intraday", "candles"],
+                ("symbol", &symbol),
+                &[("timeframe", timeframe.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
             }
-            builder.send()
-        }).await)
+            let timeframe = take!(pos_string("stock.intraday.candles", "timeframe", timeframe));
+            let symbol = match take!(RestArg::required("stock.intraday.candles", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "candles"], params).await,
+            };
+
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let intraday = stock.intraday();
+                let mut builder = intraday.candles().symbol(&symbol);
+                if let Some(tf) = &timeframe {
+                    builder = builder.timeframe(tf);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get intraday trades for a stock symbol
@@ -823,27 +838,28 @@ impl StockIntradayClient {
         ts_return_type = "Promise<TradesResponse>",
         ts_args_type = "symbol: string | RestStockIntradayTradesParams"
     )]
-    pub async fn trades(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.intraday.trades",
-            &["stock", "intraday", "trades"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("stock.intraday.trades", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "intraday", "trades"], params).await,
-        };
-
+    pub fn trades<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.intraday.trades",
+                &["stock", "intraday", "trades"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("stock.intraday.trades", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "trades"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.stock().intraday().trades().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.stock().intraday().trades().symbol(&symbol).send()
+            }).await)
+        })
     }
 
     /// Get intraday volumes for a stock symbol
@@ -854,27 +870,28 @@ impl StockIntradayClient {
         ts_return_type = "Promise<VolumesResponse>",
         ts_args_type = "symbol: string | RestStockIntradayVolumesParams"
     )]
-    pub async fn volumes(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.intraday.volumes",
-            &["stock", "intraday", "volumes"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("stock.intraday.volumes", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "intraday", "volumes"], params).await,
-        };
-
+    pub fn volumes<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.intraday.volumes",
+                &["stock", "intraday", "volumes"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("stock.intraday.volumes", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "volumes"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.stock().intraday().volumes().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.stock().intraday().volumes().symbol(&symbol).send()
+            }).await)
+        })
     }
 
     /// Get batch ticker list for a security type
@@ -889,54 +906,56 @@ impl StockIntradayClient {
         ts_return_type = "Promise<TickersResponse>",
         ts_args_type = "type: string | RestStockIntradayTickersParams, exchange?: string | undefined | null, market?: string | undefined | null, industry?: string | undefined | null, isNormal?: boolean | undefined | null"
     )]
-    pub async fn tickers(
+    pub fn tickers<'env>(
         &self,
+        env: &'env Env,
         r#type: Option<RestArg>,
         exchange: Option<PosArg>,
         market: Option<PosArg>,
         industry: Option<PosArg>,
         is_normal: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.intraday.tickers",
-            &["stock", "intraday", "tickers"],
-            ("type", &r#type),
-            &[("exchange", exchange.is_some()), ("market", market.is_some()), ("industry", industry.is_some()), ("isNormal", is_normal.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let exchange = take!(pos_string("stock.intraday.tickers", "exchange", exchange));
-        let market = take!(pos_string("stock.intraday.tickers", "market", market));
-        let industry = take!(pos_string("stock.intraday.tickers", "industry", industry));
-        let is_normal = take!(pos_bool("stock.intraday.tickers", "isNormal", is_normal));
-        let r#type = match take!(RestArg::required("stock.intraday.tickers", r#type, "type")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "intraday", "tickers"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.intraday.tickers",
+                &["stock", "intraday", "tickers"],
+                ("type", &r#type),
+                &[("exchange", exchange.is_some()), ("market", market.is_some()), ("industry", industry.is_some()), ("isNormal", is_normal.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let exchange = take!(pos_string("stock.intraday.tickers", "exchange", exchange));
+            let market = take!(pos_string("stock.intraday.tickers", "market", market));
+            let industry = take!(pos_string("stock.intraday.tickers", "industry", industry));
+            let is_normal = take!(pos_bool("stock.intraday.tickers", "isNormal", is_normal));
+            let r#type = match take!(RestArg::required("stock.intraday.tickers", r#type, "type")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "tickers"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.tickers().typ(&r#type);
-            if let Some(e) = &exchange {
-                builder = builder.exchange(e);
-            }
-            if let Some(m) = &market {
-                builder = builder.market(m);
-            }
-            if let Some(i) = &industry {
-                builder = builder.industry(i);
-            }
-            if let Some(n) = is_normal {
-                builder = builder.is_normal(n);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let intraday = stock.intraday();
+                let mut builder = intraday.tickers().typ(&r#type);
+                if let Some(e) = &exchange {
+                    builder = builder.exchange(e);
+                }
+                if let Some(m) = &market {
+                    builder = builder.market(m);
+                }
+                if let Some(i) = &industry {
+                    builder = builder.industry(i);
+                }
+                if let Some(n) = is_normal {
+                    builder = builder.is_normal(n);
+                }
+                builder.send()
+            }).await)
+        })
     }
 }
 
@@ -959,49 +978,51 @@ impl StockHistoricalClient {
         ts_return_type = "Promise<HistoricalCandlesResponse>",
         ts_args_type = "symbol: string | RestStockHistoricalCandlesParams, from?: string | undefined | null, to?: string | undefined | null, timeframe?: string | undefined | null"
     )]
-    pub async fn candles(
+    pub fn candles<'env>(
         &self,
+        env: &'env Env,
         symbol: Option<RestArg>,
         from: Option<PosArg>,
         to: Option<PosArg>,
         timeframe: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.historical.candles",
-            &["stock", "historical", "candles"],
-            ("symbol", &symbol),
-            &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let from = take!(pos_string("stock.historical.candles", "from", from));
-        let to = take!(pos_string("stock.historical.candles", "to", to));
-        let timeframe = take!(pos_string("stock.historical.candles", "timeframe", timeframe));
-        let symbol = match take!(RestArg::required("stock.historical.candles", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "historical", "candles"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.historical.candles",
+                &["stock", "historical", "candles"],
+                ("symbol", &symbol),
+                &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let from = take!(pos_string("stock.historical.candles", "from", from));
+            let to = take!(pos_string("stock.historical.candles", "to", to));
+            let timeframe = take!(pos_string("stock.historical.candles", "timeframe", timeframe));
+            let symbol = match take!(RestArg::required("stock.historical.candles", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "historical", "candles"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let hist = stock.historical();
-            let mut builder = hist.candles().symbol(&symbol);
-            if let Some(f) = from {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let hist = stock.historical();
+                let mut builder = hist.candles().symbol(&symbol);
+                if let Some(f) = from {
+                    builder = builder.from(&f);
+                }
+                if let Some(t) = to {
+                    builder = builder.to(&t);
+                }
+                if let Some(tf) = timeframe {
+                    builder = builder.timeframe(&tf);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get historical stats for a stock symbol
@@ -1012,27 +1033,28 @@ impl StockHistoricalClient {
         ts_return_type = "Promise<StatsResponse>",
         ts_args_type = "symbol: string | RestStockHistoricalStatsParams"
     )]
-    pub async fn stats(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.historical.stats",
-            &["stock", "historical", "stats"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("stock.historical.stats", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "historical", "stats"], params).await,
-        };
-
+    pub fn stats<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.historical.stats",
+                &["stock", "historical", "stats"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("stock.historical.stats", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "historical", "stats"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.stock().historical().stats().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.stock().historical().stats().symbol(&symbol).send()
+            }).await)
+        })
     }
 }
 
@@ -1053,34 +1075,35 @@ impl StockSnapshotClient {
         ts_return_type = "Promise<SnapshotQuotesResponse>",
         ts_args_type = "market: string | RestStockSnapshotQuotesParams, typeFilter?: string | undefined | null"
     )]
-    pub async fn quotes(&self, market: Option<RestArg>, type_filter: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.snapshot.quotes",
-            &["stock", "snapshot", "quotes"],
-            ("market", &market),
-            &[("typeFilter", type_filter.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let type_filter = take!(pos_string("stock.snapshot.quotes", "typeFilter", type_filter));
-        let market = match take!(RestArg::required("stock.snapshot.quotes", market, "market")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "snapshot", "quotes"], params).await,
-        };
-
+    pub fn quotes<'env>(&self, env: &'env Env, market: Option<RestArg>, type_filter: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
-
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let snap = stock.snapshot();
-            let mut builder = snap.quotes().market(&market);
-            if let Some(tf) = type_filter {
-                builder = builder.type_filter(&tf);
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.snapshot.quotes",
+                &["stock", "snapshot", "quotes"],
+                ("market", &market),
+                &[("typeFilter", type_filter.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
             }
-            builder.send()
-        }).await)
+            let type_filter = take!(pos_string("stock.snapshot.quotes", "typeFilter", type_filter));
+            let market = match take!(RestArg::required("stock.snapshot.quotes", market, "market")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "snapshot", "quotes"], params).await,
+            };
+
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let snap = stock.snapshot();
+                let mut builder = snap.quotes().market(&market);
+                if let Some(tf) = type_filter {
+                    builder = builder.type_filter(&tf);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get movers (top gainers/losers) for a market
@@ -1093,44 +1116,46 @@ impl StockSnapshotClient {
         ts_return_type = "Promise<MoversResponse>",
         ts_args_type = "market: string | RestStockSnapshotMoversParams, direction?: string | undefined | null, change?: string | undefined | null"
     )]
-    pub async fn movers(
+    pub fn movers<'env>(
         &self,
+        env: &'env Env,
         market: Option<RestArg>,
         direction: Option<PosArg>,
         change: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.snapshot.movers",
-            &["stock", "snapshot", "movers"],
-            ("market", &market),
-            &[("direction", direction.is_some()), ("change", change.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let direction = take!(pos_string("stock.snapshot.movers", "direction", direction));
-        let change = take!(pos_string("stock.snapshot.movers", "change", change));
-        let market = match take!(RestArg::required("stock.snapshot.movers", market, "market")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "snapshot", "movers"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.snapshot.movers",
+                &["stock", "snapshot", "movers"],
+                ("market", &market),
+                &[("direction", direction.is_some()), ("change", change.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let direction = take!(pos_string("stock.snapshot.movers", "direction", direction));
+            let change = take!(pos_string("stock.snapshot.movers", "change", change));
+            let market = match take!(RestArg::required("stock.snapshot.movers", market, "market")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "snapshot", "movers"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let snap = stock.snapshot();
-            let mut builder = snap.movers().market(&market);
-            if let Some(d) = direction {
-                builder = builder.direction(&d);
-            }
-            if let Some(c) = change {
-                builder = builder.change(&c);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let snap = stock.snapshot();
+                let mut builder = snap.movers().market(&market);
+                if let Some(d) = direction {
+                    builder = builder.direction(&d);
+                }
+                if let Some(c) = change {
+                    builder = builder.change(&c);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get most actively traded stocks for a market
@@ -1142,34 +1167,35 @@ impl StockSnapshotClient {
         ts_return_type = "Promise<ActivesResponse>",
         ts_args_type = "market: string | RestStockSnapshotActivesParams, trade?: string | undefined | null"
     )]
-    pub async fn actives(&self, market: Option<RestArg>, trade: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.snapshot.actives",
-            &["stock", "snapshot", "actives"],
-            ("market", &market),
-            &[("trade", trade.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let trade = take!(pos_string("stock.snapshot.actives", "trade", trade));
-        let market = match take!(RestArg::required("stock.snapshot.actives", market, "market")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "snapshot", "actives"], params).await,
-        };
-
+    pub fn actives<'env>(&self, env: &'env Env, market: Option<RestArg>, trade: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
-
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let snap = stock.snapshot();
-            let mut builder = snap.actives().market(&market);
-            if let Some(t) = trade {
-                builder = builder.trade(&t);
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.snapshot.actives",
+                &["stock", "snapshot", "actives"],
+                ("market", &market),
+                &[("trade", trade.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
             }
-            builder.send()
-        }).await)
+            let trade = take!(pos_string("stock.snapshot.actives", "trade", trade));
+            let market = match take!(RestArg::required("stock.snapshot.actives", market, "market")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "snapshot", "actives"], params).await,
+            };
+
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let snap = stock.snapshot();
+                let mut builder = snap.actives().market(&market);
+                if let Some(t) = trade {
+                    builder = builder.trade(&t);
+                }
+                builder.send()
+            }).await)
+        })
     }
 }
 
@@ -1193,54 +1219,56 @@ impl StockTechnicalClient {
         ts_return_type = "Promise<SmaResponse>",
         ts_args_type = "symbol: string | RestStockTechnicalSmaParams, from?: string | undefined | null, to?: string | undefined | null, timeframe?: string | undefined | null, period?: number | undefined | null"
     )]
-    pub async fn sma(
+    pub fn sma<'env>(
         &self,
+        env: &'env Env,
         symbol: Option<RestArg>,
         from: Option<PosArg>,
         to: Option<PosArg>,
         timeframe: Option<PosArg>,
         period: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.technical.sma",
-            &["stock", "technical", "sma"],
-            ("symbol", &symbol),
-            &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("period", period.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let from = take!(pos_string("stock.technical.sma", "from", from));
-        let to = take!(pos_string("stock.technical.sma", "to", to));
-        let timeframe = take!(pos_string("stock.technical.sma", "timeframe", timeframe));
-        let period = take!(pos_u32("stock.technical.sma", "period", period));
-        let symbol = match take!(RestArg::required("stock.technical.sma", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "technical", "sma"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.technical.sma",
+                &["stock", "technical", "sma"],
+                ("symbol", &symbol),
+                &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("period", period.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let from = take!(pos_string("stock.technical.sma", "from", from));
+            let to = take!(pos_string("stock.technical.sma", "to", to));
+            let timeframe = take!(pos_string("stock.technical.sma", "timeframe", timeframe));
+            let period = take!(pos_u32("stock.technical.sma", "period", period));
+            let symbol = match take!(RestArg::required("stock.technical.sma", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "sma"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let tech = stock.technical();
-            let mut builder = tech.sma().symbol(&symbol);
-            if let Some(f) = from {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            if let Some(p) = period {
-                builder = builder.period(p);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let tech = stock.technical();
+                let mut builder = tech.sma().symbol(&symbol);
+                if let Some(f) = from {
+                    builder = builder.from(&f);
+                }
+                if let Some(t) = to {
+                    builder = builder.to(&t);
+                }
+                if let Some(tf) = timeframe {
+                    builder = builder.timeframe(&tf);
+                }
+                if let Some(p) = period {
+                    builder = builder.period(p);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get RSI (Relative Strength Index) for a stock
@@ -1255,54 +1283,56 @@ impl StockTechnicalClient {
         ts_return_type = "Promise<RsiResponse>",
         ts_args_type = "symbol: string | RestStockTechnicalRsiParams, from?: string | undefined | null, to?: string | undefined | null, timeframe?: string | undefined | null, period?: number | undefined | null"
     )]
-    pub async fn rsi(
+    pub fn rsi<'env>(
         &self,
+        env: &'env Env,
         symbol: Option<RestArg>,
         from: Option<PosArg>,
         to: Option<PosArg>,
         timeframe: Option<PosArg>,
         period: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.technical.rsi",
-            &["stock", "technical", "rsi"],
-            ("symbol", &symbol),
-            &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("period", period.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let from = take!(pos_string("stock.technical.rsi", "from", from));
-        let to = take!(pos_string("stock.technical.rsi", "to", to));
-        let timeframe = take!(pos_string("stock.technical.rsi", "timeframe", timeframe));
-        let period = take!(pos_u32("stock.technical.rsi", "period", period));
-        let symbol = match take!(RestArg::required("stock.technical.rsi", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "technical", "rsi"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.technical.rsi",
+                &["stock", "technical", "rsi"],
+                ("symbol", &symbol),
+                &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("period", period.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let from = take!(pos_string("stock.technical.rsi", "from", from));
+            let to = take!(pos_string("stock.technical.rsi", "to", to));
+            let timeframe = take!(pos_string("stock.technical.rsi", "timeframe", timeframe));
+            let period = take!(pos_u32("stock.technical.rsi", "period", period));
+            let symbol = match take!(RestArg::required("stock.technical.rsi", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "rsi"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let tech = stock.technical();
-            let mut builder = tech.rsi().symbol(&symbol);
-            if let Some(f) = from {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            if let Some(p) = period {
-                builder = builder.period(p);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let tech = stock.technical();
+                let mut builder = tech.rsi().symbol(&symbol);
+                if let Some(f) = from {
+                    builder = builder.from(&f);
+                }
+                if let Some(t) = to {
+                    builder = builder.to(&t);
+                }
+                if let Some(tf) = timeframe {
+                    builder = builder.timeframe(&tf);
+                }
+                if let Some(p) = period {
+                    builder = builder.period(p);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get KDJ (Stochastic Oscillator) for a stock
@@ -1319,8 +1349,9 @@ impl StockTechnicalClient {
         ts_return_type = "Promise<KdjResponse>",
         ts_args_type = "symbol: string | RestStockTechnicalKdjParams, from?: string | undefined | null, to?: string | undefined | null, timeframe?: string | undefined | null, rPeriod?: number | undefined | null, kPeriod?: number | undefined | null, dPeriod?: number | undefined | null"
     )]
-    pub async fn kdj(
+    pub fn kdj<'env>(
         &self,
+        env: &'env Env,
         symbol: Option<RestArg>,
         from: Option<PosArg>,
         to: Option<PosArg>,
@@ -1329,54 +1360,55 @@ impl StockTechnicalClient {
         k_period: Option<PosArg>,
         d_period: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.technical.kdj",
-            &["stock", "technical", "kdj"],
-            ("symbol", &symbol),
-            &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("rPeriod", r_period.is_some()), ("kPeriod", k_period.is_some()), ("dPeriod", d_period.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let from = take!(pos_string("stock.technical.kdj", "from", from));
-        let to = take!(pos_string("stock.technical.kdj", "to", to));
-        let timeframe = take!(pos_string("stock.technical.kdj", "timeframe", timeframe));
-        let r_period = take!(pos_u32("stock.technical.kdj", "rPeriod", r_period));
-        let k_period = take!(pos_u32("stock.technical.kdj", "kPeriod", k_period));
-        let d_period = take!(pos_u32("stock.technical.kdj", "dPeriod", d_period));
-        let symbol = match take!(RestArg::required("stock.technical.kdj", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "technical", "kdj"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.technical.kdj",
+                &["stock", "technical", "kdj"],
+                ("symbol", &symbol),
+                &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("rPeriod", r_period.is_some()), ("kPeriod", k_period.is_some()), ("dPeriod", d_period.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let from = take!(pos_string("stock.technical.kdj", "from", from));
+            let to = take!(pos_string("stock.technical.kdj", "to", to));
+            let timeframe = take!(pos_string("stock.technical.kdj", "timeframe", timeframe));
+            let r_period = take!(pos_u32("stock.technical.kdj", "rPeriod", r_period));
+            let k_period = take!(pos_u32("stock.technical.kdj", "kPeriod", k_period));
+            let d_period = take!(pos_u32("stock.technical.kdj", "dPeriod", d_period));
+            let symbol = match take!(RestArg::required("stock.technical.kdj", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "kdj"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let tech = stock.technical();
-            let mut builder = tech.kdj().symbol(&symbol);
-            if let Some(f) = from {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            if let Some(p) = r_period {
-                builder = builder.r_period(p);
-            }
-            if let Some(p) = k_period {
-                builder = builder.k_period(p);
-            }
-            if let Some(p) = d_period {
-                builder = builder.d_period(p);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let tech = stock.technical();
+                let mut builder = tech.kdj().symbol(&symbol);
+                if let Some(f) = from {
+                    builder = builder.from(&f);
+                }
+                if let Some(t) = to {
+                    builder = builder.to(&t);
+                }
+                if let Some(tf) = timeframe {
+                    builder = builder.timeframe(&tf);
+                }
+                if let Some(p) = r_period {
+                    builder = builder.r_period(p);
+                }
+                if let Some(p) = k_period {
+                    builder = builder.k_period(p);
+                }
+                if let Some(p) = d_period {
+                    builder = builder.d_period(p);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get MACD (Moving Average Convergence Divergence) for a stock
@@ -1393,8 +1425,9 @@ impl StockTechnicalClient {
         ts_return_type = "Promise<MacdResponse>",
         ts_args_type = "symbol: string | RestStockTechnicalMacdParams, from?: string | undefined | null, to?: string | undefined | null, timeframe?: string | undefined | null, fast?: number | undefined | null, slow?: number | undefined | null, signal?: number | undefined | null"
     )]
-    pub async fn macd(
+    pub fn macd<'env>(
         &self,
+        env: &'env Env,
         symbol: Option<RestArg>,
         from: Option<PosArg>,
         to: Option<PosArg>,
@@ -1403,54 +1436,55 @@ impl StockTechnicalClient {
         slow: Option<PosArg>,
         signal: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.technical.macd",
-            &["stock", "technical", "macd"],
-            ("symbol", &symbol),
-            &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("fast", fast.is_some()), ("slow", slow.is_some()), ("signal", signal.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let from = take!(pos_string("stock.technical.macd", "from", from));
-        let to = take!(pos_string("stock.technical.macd", "to", to));
-        let timeframe = take!(pos_string("stock.technical.macd", "timeframe", timeframe));
-        let fast = take!(pos_u32("stock.technical.macd", "fast", fast));
-        let slow = take!(pos_u32("stock.technical.macd", "slow", slow));
-        let signal = take!(pos_u32("stock.technical.macd", "signal", signal));
-        let symbol = match take!(RestArg::required("stock.technical.macd", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "technical", "macd"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.technical.macd",
+                &["stock", "technical", "macd"],
+                ("symbol", &symbol),
+                &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("fast", fast.is_some()), ("slow", slow.is_some()), ("signal", signal.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let from = take!(pos_string("stock.technical.macd", "from", from));
+            let to = take!(pos_string("stock.technical.macd", "to", to));
+            let timeframe = take!(pos_string("stock.technical.macd", "timeframe", timeframe));
+            let fast = take!(pos_u32("stock.technical.macd", "fast", fast));
+            let slow = take!(pos_u32("stock.technical.macd", "slow", slow));
+            let signal = take!(pos_u32("stock.technical.macd", "signal", signal));
+            let symbol = match take!(RestArg::required("stock.technical.macd", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "macd"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let tech = stock.technical();
-            let mut builder = tech.macd().symbol(&symbol);
-            if let Some(f) = from {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            if let Some(f) = fast {
-                builder = builder.fast(f);
-            }
-            if let Some(s) = slow {
-                builder = builder.slow(s);
-            }
-            if let Some(s) = signal {
-                builder = builder.signal(s);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let tech = stock.technical();
+                let mut builder = tech.macd().symbol(&symbol);
+                if let Some(f) = from {
+                    builder = builder.from(&f);
+                }
+                if let Some(t) = to {
+                    builder = builder.to(&t);
+                }
+                if let Some(tf) = timeframe {
+                    builder = builder.timeframe(&tf);
+                }
+                if let Some(f) = fast {
+                    builder = builder.fast(f);
+                }
+                if let Some(s) = slow {
+                    builder = builder.slow(s);
+                }
+                if let Some(s) = signal {
+                    builder = builder.signal(s);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get Bollinger Bands for a stock
@@ -1465,54 +1499,56 @@ impl StockTechnicalClient {
         ts_return_type = "Promise<BbResponse>",
         ts_args_type = "symbol: string | RestStockTechnicalBbParams, from?: string | undefined | null, to?: string | undefined | null, timeframe?: string | undefined | null, period?: number | undefined | null"
     )]
-    pub async fn bb(
+    pub fn bb<'env>(
         &self,
+        env: &'env Env,
         symbol: Option<RestArg>,
         from: Option<PosArg>,
         to: Option<PosArg>,
         timeframe: Option<PosArg>,
         period: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "stock.technical.bb",
-            &["stock", "technical", "bb"],
-            ("symbol", &symbol),
-            &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("period", period.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let from = take!(pos_string("stock.technical.bb", "from", from));
-        let to = take!(pos_string("stock.technical.bb", "to", to));
-        let timeframe = take!(pos_string("stock.technical.bb", "timeframe", timeframe));
-        let period = take!(pos_u32("stock.technical.bb", "period", period));
-        let symbol = match take!(RestArg::required("stock.technical.bb", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["stock", "technical", "bb"], params).await,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "stock.technical.bb",
+                &["stock", "technical", "bb"],
+                ("symbol", &symbol),
+                &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("period", period.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let from = take!(pos_string("stock.technical.bb", "from", from));
+            let to = take!(pos_string("stock.technical.bb", "to", to));
+            let timeframe = take!(pos_string("stock.technical.bb", "timeframe", timeframe));
+            let period = take!(pos_u32("stock.technical.bb", "period", period));
+            let symbol = match take!(RestArg::required("stock.technical.bb", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "bb"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let tech = stock.technical();
-            let mut builder = tech.bb().symbol(&symbol);
-            if let Some(f) = from {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            if let Some(p) = period {
-                builder = builder.period(p);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let tech = stock.technical();
+                let mut builder = tech.bb().symbol(&symbol);
+                if let Some(f) = from {
+                    builder = builder.from(&f);
+                }
+                if let Some(t) = to {
+                    builder = builder.to(&t);
+                }
+                if let Some(tf) = timeframe {
+                    builder = builder.timeframe(&tf);
+                }
+                if let Some(p) = period {
+                    builder = builder.period(p);
+                }
+                builder.send()
+            }).await)
+        })
     }
 }
 
@@ -1572,47 +1608,49 @@ impl StockCorporateActionsClient {
         ts_return_type = "Promise<CapitalChangesResponse>",
         ts_args_type = "startDate?: string | RestStockCorporateActionsCapitalChangesParams | undefined | null, endDate?: string | undefined | null"
     )]
-    pub async fn capital_changes(
+    pub fn capital_changes<'env>(
         &self,
+        env: &'env Env,
         start_date: Option<RestArg>,
         end_date: Option<PosArg>,
         legacy_third_arg: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = reject_legacy_date_args("capitalChanges", &start_date, &end_date, &legacy_third_arg) {
-            return Ok(rejected);
-        }
-        if let Some(rejected) = unused_args(
-            "stock.corporateActions.capitalChanges",
-            &["stock", "corporate-actions", "capital-changes"],
-            ("startDate", &start_date),
-            &[("endDate", end_date.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let end_date = take!(pos_string("stock.corporateActions.capitalChanges", "endDate", end_date));
-        let start_date = match start_date {
-            Some(RestArg::Positional(start_date)) => Some(start_date),
-            Some(RestArg::Invalid(_)) => unreachable!("refused by unused_args"),
-            Some(RestArg::Params(params)) => return get_with_params(&self.inner, &["stock", "corporate-actions", "capital-changes"], params).await,
-            None => None,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = reject_legacy_date_args("capitalChanges", &start_date, &end_date, &legacy_third_arg) {
+                return Ok(rejected);
+            }
+            if let Some(rejected) = unused_args(
+                "stock.corporateActions.capitalChanges",
+                &["stock", "corporate-actions", "capital-changes"],
+                ("startDate", &start_date),
+                &[("endDate", end_date.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let end_date = take!(pos_string("stock.corporateActions.capitalChanges", "endDate", end_date));
+            let start_date = match start_date {
+                Some(RestArg::Positional(start_date)) => Some(start_date),
+                Some(RestArg::Invalid(_)) => unreachable!("refused by unused_args"),
+                Some(RestArg::Params(params)) => return get_with_params(&inner, &["stock", "corporate-actions", "capital-changes"], params).await,
+                None => None,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let ca = stock.corporate_actions();
-            let mut builder = ca.capital_changes();
-            if let Some(sd) = start_date {
-                builder = builder.start_date(&sd);
-            }
-            if let Some(ed) = end_date {
-                builder = builder.end_date(&ed);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let ca = stock.corporate_actions();
+                let mut builder = ca.capital_changes();
+                if let Some(sd) = start_date {
+                    builder = builder.start_date(&sd);
+                }
+                if let Some(ed) = end_date {
+                    builder = builder.end_date(&ed);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get dividend announcements
@@ -1624,47 +1662,49 @@ impl StockCorporateActionsClient {
         ts_return_type = "Promise<DividendsResponse>",
         ts_args_type = "startDate?: string | RestStockCorporateActionsDividendsParams | undefined | null, endDate?: string | undefined | null"
     )]
-    pub async fn dividends(
+    pub fn dividends<'env>(
         &self,
+        env: &'env Env,
         start_date: Option<RestArg>,
         end_date: Option<PosArg>,
         legacy_third_arg: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = reject_legacy_date_args("dividends", &start_date, &end_date, &legacy_third_arg) {
-            return Ok(rejected);
-        }
-        if let Some(rejected) = unused_args(
-            "stock.corporateActions.dividends",
-            &["stock", "corporate-actions", "dividends"],
-            ("startDate", &start_date),
-            &[("endDate", end_date.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let end_date = take!(pos_string("stock.corporateActions.dividends", "endDate", end_date));
-        let start_date = match start_date {
-            Some(RestArg::Positional(start_date)) => Some(start_date),
-            Some(RestArg::Invalid(_)) => unreachable!("refused by unused_args"),
-            Some(RestArg::Params(params)) => return get_with_params(&self.inner, &["stock", "corporate-actions", "dividends"], params).await,
-            None => None,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = reject_legacy_date_args("dividends", &start_date, &end_date, &legacy_third_arg) {
+                return Ok(rejected);
+            }
+            if let Some(rejected) = unused_args(
+                "stock.corporateActions.dividends",
+                &["stock", "corporate-actions", "dividends"],
+                ("startDate", &start_date),
+                &[("endDate", end_date.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let end_date = take!(pos_string("stock.corporateActions.dividends", "endDate", end_date));
+            let start_date = match start_date {
+                Some(RestArg::Positional(start_date)) => Some(start_date),
+                Some(RestArg::Invalid(_)) => unreachable!("refused by unused_args"),
+                Some(RestArg::Params(params)) => return get_with_params(&inner, &["stock", "corporate-actions", "dividends"], params).await,
+                None => None,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let ca = stock.corporate_actions();
-            let mut builder = ca.dividends();
-            if let Some(sd) = start_date {
-                builder = builder.start_date(&sd);
-            }
-            if let Some(ed) = end_date {
-                builder = builder.end_date(&ed);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let ca = stock.corporate_actions();
+                let mut builder = ca.dividends();
+                if let Some(sd) = start_date {
+                    builder = builder.start_date(&sd);
+                }
+                if let Some(ed) = end_date {
+                    builder = builder.end_date(&ed);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get IPO listing applicants
@@ -1676,47 +1716,49 @@ impl StockCorporateActionsClient {
         ts_return_type = "Promise<ListingApplicantsResponse>",
         ts_args_type = "startDate?: string | RestStockCorporateActionsListingApplicantsParams | undefined | null, endDate?: string | undefined | null"
     )]
-    pub async fn listing_applicants(
+    pub fn listing_applicants<'env>(
         &self,
+        env: &'env Env,
         start_date: Option<RestArg>,
         end_date: Option<PosArg>,
         legacy_third_arg: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = reject_legacy_date_args("listingApplicants", &start_date, &end_date, &legacy_third_arg) {
-            return Ok(rejected);
-        }
-        if let Some(rejected) = unused_args(
-            "stock.corporateActions.listingApplicants",
-            &["stock", "corporate-actions", "listing-applicants"],
-            ("startDate", &start_date),
-            &[("endDate", end_date.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let end_date = take!(pos_string("stock.corporateActions.listingApplicants", "endDate", end_date));
-        let start_date = match start_date {
-            Some(RestArg::Positional(start_date)) => Some(start_date),
-            Some(RestArg::Invalid(_)) => unreachable!("refused by unused_args"),
-            Some(RestArg::Params(params)) => return get_with_params(&self.inner, &["stock", "corporate-actions", "listing-applicants"], params).await,
-            None => None,
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = reject_legacy_date_args("listingApplicants", &start_date, &end_date, &legacy_third_arg) {
+                return Ok(rejected);
+            }
+            if let Some(rejected) = unused_args(
+                "stock.corporateActions.listingApplicants",
+                &["stock", "corporate-actions", "listing-applicants"],
+                ("startDate", &start_date),
+                &[("endDate", end_date.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let end_date = take!(pos_string("stock.corporateActions.listingApplicants", "endDate", end_date));
+            let start_date = match start_date {
+                Some(RestArg::Positional(start_date)) => Some(start_date),
+                Some(RestArg::Invalid(_)) => unreachable!("refused by unused_args"),
+                Some(RestArg::Params(params)) => return get_with_params(&inner, &["stock", "corporate-actions", "listing-applicants"], params).await,
+                None => None,
+            };
 
-        Ok(Settled::blocking(move || {
-            let stock = inner.stock();
-            let ca = stock.corporate_actions();
-            let mut builder = ca.listing_applicants();
-            if let Some(sd) = start_date {
-                builder = builder.start_date(&sd);
-            }
-            if let Some(ed) = end_date {
-                builder = builder.end_date(&ed);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let stock = inner.stock();
+                let ca = stock.corporate_actions();
+                let mut builder = ca.listing_applicants();
+                if let Some(sd) = start_date {
+                    builder = builder.start_date(&sd);
+                }
+                if let Some(ed) = end_date {
+                    builder = builder.end_date(&ed);
+                }
+                builder.send()
+            }).await)
+        })
     }
 }
 
@@ -1778,27 +1820,28 @@ impl FutOptIntradayClient {
         ts_return_type = "Promise<FutOptQuoteResponse>",
         ts_args_type = "symbol: string | RestFutOptIntradayQuoteParams"
     )]
-    pub async fn quote(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.intraday.quote",
-            &["futopt", "intraday", "quote"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("futopt.intraday.quote", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["futopt", "intraday", "quote"], params).await,
-        };
-
+    pub fn quote<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.intraday.quote",
+                &["futopt", "intraday", "quote"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("futopt.intraday.quote", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "quote"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.futopt().intraday().quote().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.futopt().intraday().quote().symbol(&symbol).send()
+            }).await)
+        })
     }
 
     /// Get intraday ticker for a futures/options contract
@@ -1809,27 +1852,28 @@ impl FutOptIntradayClient {
         ts_return_type = "Promise<FutOptTickerResponse>",
         ts_args_type = "symbol: string | RestFutOptIntradayTickerParams"
     )]
-    pub async fn ticker(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.intraday.ticker",
-            &["futopt", "intraday", "ticker"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("futopt.intraday.ticker", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["futopt", "intraday", "ticker"], params).await,
-        };
-
+    pub fn ticker<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.intraday.ticker",
+                &["futopt", "intraday", "ticker"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("futopt.intraday.ticker", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "ticker"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.futopt().intraday().ticker().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.futopt().intraday().ticker().symbol(&symbol).send()
+            }).await)
+        })
     }
 
     /// Get intraday candles for a futures/options contract
@@ -1841,34 +1885,35 @@ impl FutOptIntradayClient {
         ts_return_type = "Promise<CandlesResponse>",
         ts_args_type = "symbol: string | RestFutOptIntradayCandlesParams, timeframe?: string | undefined | null"
     )]
-    pub async fn candles(&self, symbol: Option<RestArg>, timeframe: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.intraday.candles",
-            &["futopt", "intraday", "candles"],
-            ("symbol", &symbol),
-            &[("timeframe", timeframe.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let timeframe = take!(pos_string("futopt.intraday.candles", "timeframe", timeframe));
-        let symbol = match take!(RestArg::required("futopt.intraday.candles", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["futopt", "intraday", "candles"], params).await,
-        };
-
+    pub fn candles<'env>(&self, env: &'env Env, symbol: Option<RestArg>, timeframe: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
-
-        Ok(Settled::blocking(move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.candles().symbol(&symbol);
-            if let Some(tf) = &timeframe {
-                builder = builder.timeframe(tf);
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.intraday.candles",
+                &["futopt", "intraday", "candles"],
+                ("symbol", &symbol),
+                &[("timeframe", timeframe.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
             }
-            builder.send()
-        }).await)
+            let timeframe = take!(pos_string("futopt.intraday.candles", "timeframe", timeframe));
+            let symbol = match take!(RestArg::required("futopt.intraday.candles", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "candles"], params).await,
+            };
+
+            Ok(Settled::blocking(move || {
+                let futopt = inner.futopt();
+                let intraday = futopt.intraday();
+                let mut builder = intraday.candles().symbol(&symbol);
+                if let Some(tf) = &timeframe {
+                    builder = builder.timeframe(tf);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get intraday trades for a futures/options contract
@@ -1879,27 +1924,28 @@ impl FutOptIntradayClient {
         ts_return_type = "Promise<TradesResponse>",
         ts_args_type = "symbol: string | RestFutOptIntradayTradesParams"
     )]
-    pub async fn trades(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.intraday.trades",
-            &["futopt", "intraday", "trades"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("futopt.intraday.trades", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["futopt", "intraday", "trades"], params).await,
-        };
-
+    pub fn trades<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.intraday.trades",
+                &["futopt", "intraday", "trades"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("futopt.intraday.trades", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "trades"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.futopt().intraday().trades().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.futopt().intraday().trades().symbol(&symbol).send()
+            }).await)
+        })
     }
 
     /// Get intraday volumes for a futures/options contract
@@ -1910,27 +1956,28 @@ impl FutOptIntradayClient {
         ts_return_type = "Promise<VolumesResponse>",
         ts_args_type = "symbol: string | RestFutOptIntradayVolumesParams"
     )]
-    pub async fn volumes(&self, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.intraday.volumes",
-            &["futopt", "intraday", "volumes"],
-            ("symbol", &symbol),
-            &[],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let symbol = match take!(RestArg::required("futopt.intraday.volumes", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["futopt", "intraday", "volumes"], params).await,
-        };
-
+    pub fn volumes<'env>(&self, env: &'env Env, symbol: Option<RestArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.intraday.volumes",
+                &["futopt", "intraday", "volumes"],
+                ("symbol", &symbol),
+                &[],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let symbol = match take!(RestArg::required("futopt.intraday.volumes", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "volumes"], params).await,
+            };
 
-        Ok(Settled::blocking(move || {
-            inner.futopt().intraday().volumes().symbol(&symbol).send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                inner.futopt().intraday().volumes().symbol(&symbol).send()
+            }).await)
+        })
     }
 
     /// Get batch ticker list for a FutOpt contract type
@@ -1944,86 +1991,88 @@ impl FutOptIntradayClient {
         ts_return_type = "Promise<FutOptTickersResponse>",
         ts_args_type = "type: FutOptType | RestFutOptIntradayTickersParams, exchange?: string | undefined | null, afterHours?: boolean | undefined | null, contractType?: ContractType | undefined | null, isSpread?: boolean | undefined | null"
     )]
-    pub async fn tickers(
+    pub fn tickers<'env>(
         &self,
+        env: &'env Env,
         typ: Option<RestArg>,
         exchange: Option<PosArg>,
         after_hours: Option<PosArg>,
         contract_type: Option<PosArg>,
         is_spread: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.intraday.tickers",
-            &["futopt", "intraday", "tickers"],
-            ("type", &typ),
-            &[("exchange", exchange.is_some()), ("afterHours", after_hours.is_some()), ("contractType", contract_type.is_some()), ("isSpread", is_spread.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let exchange = take!(pos_string("futopt.intraday.tickers", "exchange", exchange));
-        let after_hours = take!(pos_bool("futopt.intraday.tickers", "afterHours", after_hours));
-        let contract_type = take!(pos_string("futopt.intraday.tickers", "contractType", contract_type));
-        let is_spread = take!(pos_bool("futopt.intraday.tickers", "isSpread", is_spread));
-        let typ = match take!(RestArg::required("futopt.intraday.tickers", typ, "type")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["futopt", "intraday", "tickers"], params).await,
-        };
-
-        use marketdata_core::models::futopt::{ContractType, FutOptType};
-
-        let fut_opt_type = match typ.to_uppercase().as_str() {
-            "FUTURE" => FutOptType::Future,
-            "OPTION" => FutOptType::Option,
-            _ => {
-                return Ok(Settled::invalid_argument(format!(
-                    "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
-                    typ
-                )))
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
+        let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.intraday.tickers",
+                &["futopt", "intraday", "tickers"],
+                ("type", &typ),
+                &[("exchange", exchange.is_some()), ("afterHours", after_hours.is_some()), ("contractType", contract_type.is_some()), ("isSpread", is_spread.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
             }
-        };
+            let exchange = take!(pos_string("futopt.intraday.tickers", "exchange", exchange));
+            let after_hours = take!(pos_bool("futopt.intraday.tickers", "afterHours", after_hours));
+            let contract_type = take!(pos_string("futopt.intraday.tickers", "contractType", contract_type));
+            let is_spread = take!(pos_bool("futopt.intraday.tickers", "isSpread", is_spread));
+            let typ = match take!(RestArg::required("futopt.intraday.tickers", typ, "type")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "tickers"], params).await,
+            };
 
-        let ct_enum = if let Some(ct) = contract_type {
-            Some(match ct.to_uppercase().as_str() {
-                "I" | "INDEX" => ContractType::Index,
-                "R" | "RATE" => ContractType::Rate,
-                "B" | "BOND" => ContractType::Bond,
-                "C" | "CURRENCY" => ContractType::Currency,
-                "S" | "STOCK" => ContractType::Stock,
-                "E" | "ETF" => ContractType::Etf,
+            use marketdata_core::models::futopt::{ContractType, FutOptType};
+
+            let fut_opt_type = match typ.to_uppercase().as_str() {
+                "FUTURE" => FutOptType::Future,
+                "OPTION" => FutOptType::Option,
                 _ => {
                     return Ok(Settled::invalid_argument(format!(
-                        "Invalid contractType '{}': must be I/R/B/C/S/E",
-                        ct
+                        "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
+                        typ
                     )))
                 }
-            })
-        } else {
-            None
-        };
+            };
 
-        let inner = self.inner.clone();
+            let ct_enum = if let Some(ct) = contract_type {
+                Some(match ct.to_uppercase().as_str() {
+                    "I" | "INDEX" => ContractType::Index,
+                    "R" | "RATE" => ContractType::Rate,
+                    "B" | "BOND" => ContractType::Bond,
+                    "C" | "CURRENCY" => ContractType::Currency,
+                    "S" | "STOCK" => ContractType::Stock,
+                    "E" | "ETF" => ContractType::Etf,
+                    _ => {
+                        return Ok(Settled::invalid_argument(format!(
+                            "Invalid contractType '{}': must be I/R/B/C/S/E",
+                            ct
+                        )))
+                    }
+                })
+            } else {
+                None
+            };
 
-        Ok(Settled::blocking(move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.tickers().typ(fut_opt_type);
-            if let Some(e) = &exchange {
-                builder = builder.exchange(e);
-            }
-            if after_hours.unwrap_or(false) {
-                builder = builder.after_hours(true);
-            }
-            if let Some(ct) = ct_enum {
-                builder = builder.contract_type(ct);
-            }
-            if let Some(sp) = is_spread {
-                builder = builder.is_spread(sp);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let futopt = inner.futopt();
+                let intraday = futopt.intraday();
+                let mut builder = intraday.tickers().typ(fut_opt_type);
+                if let Some(e) = &exchange {
+                    builder = builder.exchange(e);
+                }
+                if after_hours.unwrap_or(false) {
+                    builder = builder.after_hours(true);
+                }
+                if let Some(ct) = ct_enum {
+                    builder = builder.contract_type(ct);
+                }
+                if let Some(sp) = is_spread {
+                    builder = builder.is_spread(sp);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get product list for futures/options
@@ -2035,66 +2084,67 @@ impl FutOptIntradayClient {
         ts_return_type = "Promise<ProductsResponse>",
         ts_args_type = "type: FutOptType | RestFutOptIntradayProductsParams, contractType?: ContractType | undefined | null"
     )]
-    pub async fn products(&self, typ: Option<RestArg>, contract_type: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.intraday.products",
-            &["futopt", "intraday", "products"],
-            ("type", &typ),
-            &[("contractType", contract_type.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let contract_type = take!(pos_string("futopt.intraday.products", "contractType", contract_type));
-        let typ = match take!(RestArg::required("futopt.intraday.products", typ, "type")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => return get_with_params(&self.inner, &["futopt", "intraday", "products"], params).await,
-        };
-
-        use marketdata_core::models::futopt::{ContractType, FutOptType};
-
-        // Parse typ parameter before spawn_blocking
-        let fut_opt_type = match typ.to_uppercase().as_str() {
-            "FUTURE" => FutOptType::Future,
-            "OPTION" => FutOptType::Option,
-            _ => {
-                return Ok(Settled::invalid_argument(format!(
-                    "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
-                    typ
-                )))
+    pub fn products<'env>(&self, env: &'env Env, typ: Option<RestArg>, contract_type: Option<PosArg>, extra: Option<ExtraArg>) -> napi::Result<PromiseRaw<'env, Settled>> {
+        let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.intraday.products",
+                &["futopt", "intraday", "products"],
+                ("type", &typ),
+                &[("contractType", contract_type.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
             }
-        };
+            let contract_type = take!(pos_string("futopt.intraday.products", "contractType", contract_type));
+            let typ = match take!(RestArg::required("futopt.intraday.products", typ, "type")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "products"], params).await,
+            };
 
-        // Parse optional contract type
-        let ct_enum = if let Some(ct) = contract_type {
-            Some(match ct.to_uppercase().as_str() {
-                "I" | "INDEX" => ContractType::Index,
-                "R" | "RATE" => ContractType::Rate,
-                "B" | "BOND" => ContractType::Bond,
-                "C" | "CURRENCY" => ContractType::Currency,
-                "S" | "STOCK" => ContractType::Stock,
-                "E" | "ETF" => ContractType::Etf,
+            use marketdata_core::models::futopt::{ContractType, FutOptType};
+
+            // Parse typ parameter before spawn_blocking
+            let fut_opt_type = match typ.to_uppercase().as_str() {
+                "FUTURE" => FutOptType::Future,
+                "OPTION" => FutOptType::Option,
                 _ => {
                     return Ok(Settled::invalid_argument(format!(
-                        "Invalid contractType '{}': must be I/R/B/C/S/E",
-                        ct
+                        "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
+                        typ
                     )))
                 }
-            })
-        } else {
-            None
-        };
+            };
 
-        let inner = self.inner.clone();
+            // Parse optional contract type
+            let ct_enum = if let Some(ct) = contract_type {
+                Some(match ct.to_uppercase().as_str() {
+                    "I" | "INDEX" => ContractType::Index,
+                    "R" | "RATE" => ContractType::Rate,
+                    "B" | "BOND" => ContractType::Bond,
+                    "C" | "CURRENCY" => ContractType::Currency,
+                    "S" | "STOCK" => ContractType::Stock,
+                    "E" | "ETF" => ContractType::Etf,
+                    _ => {
+                        return Ok(Settled::invalid_argument(format!(
+                            "Invalid contractType '{}': must be I/R/B/C/S/E",
+                            ct
+                        )))
+                    }
+                })
+            } else {
+                None
+            };
 
-        Ok(Settled::blocking(move || {
-            let mut builder = inner.futopt().intraday().products().typ(fut_opt_type);
-            if let Some(ct) = ct_enum {
-                builder = builder.contract_type(ct);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let mut builder = inner.futopt().intraday().products().typ(fut_opt_type);
+                if let Some(ct) = ct_enum {
+                    builder = builder.contract_type(ct);
+                }
+                builder.send()
+            }).await)
+        })
     }
 }
 
@@ -2125,8 +2175,9 @@ impl FutOptHistoricalClient {
         ts_args_type = "symbol: string | RestFutOptHistoricalCandlesParams, from?: string | undefined | null, to?: string | undefined | null, timeframe?: string | undefined | null, afterHours?: boolean | undefined | null, contractMonth?: string | undefined | null, fields?: string | undefined | null, sort?: 'asc' | 'desc' | undefined | null"
     )]
     #[allow(clippy::too_many_arguments, reason = "positional JS signature; the object form covers the same params")]
-    pub async fn candles(
+    pub fn candles<'env>(
         &self,
+        env: &'env Env,
         symbol: Option<RestArg>,
         from: Option<PosArg>,
         to: Option<PosArg>,
@@ -2136,60 +2187,61 @@ impl FutOptHistoricalClient {
         fields: Option<PosArg>,
         sort: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.historical.candles",
-            &["futopt", "historical", "candles"],
-            ("symbol", &symbol),
-            &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("afterHours", after_hours.is_some()), ("contractMonth", contract_month.is_some()), ("fields", fields.is_some()), ("sort", sort.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let from = take!(pos_string("futopt.historical.candles", "from", from));
-        let to = take!(pos_string("futopt.historical.candles", "to", to));
-        let timeframe = take!(pos_string("futopt.historical.candles", "timeframe", timeframe));
-        let after_hours = take!(pos_bool("futopt.historical.candles", "afterHours", after_hours));
-        let contract_month = take!(pos_string("futopt.historical.candles", "contractMonth", contract_month));
-        let fields = take!(pos_string("futopt.historical.candles", "fields", fields));
-        let sort = take!(pos_string("futopt.historical.candles", "sort", sort));
-        let symbol = match take!(RestArg::required("futopt.historical.candles", symbol, "symbol")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => {
-                return get_with_params(&self.inner, &["futopt", "historical", "candles"], params).await;
-            }
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.historical.candles",
+                &["futopt", "historical", "candles"],
+                ("symbol", &symbol),
+                &[("from", from.is_some()), ("to", to.is_some()), ("timeframe", timeframe.is_some()), ("afterHours", after_hours.is_some()), ("contractMonth", contract_month.is_some()), ("fields", fields.is_some()), ("sort", sort.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let from = take!(pos_string("futopt.historical.candles", "from", from));
+            let to = take!(pos_string("futopt.historical.candles", "to", to));
+            let timeframe = take!(pos_string("futopt.historical.candles", "timeframe", timeframe));
+            let after_hours = take!(pos_bool("futopt.historical.candles", "afterHours", after_hours));
+            let contract_month = take!(pos_string("futopt.historical.candles", "contractMonth", contract_month));
+            let fields = take!(pos_string("futopt.historical.candles", "fields", fields));
+            let sort = take!(pos_string("futopt.historical.candles", "sort", sort));
+            let symbol = match take!(RestArg::required("futopt.historical.candles", symbol, "symbol")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => {
+                    return get_with_params(&inner, &["futopt", "historical", "candles"], params).await;
+                }
+            };
 
-        Ok(Settled::blocking(move || {
-            let futopt = inner.futopt();
-            let hist = futopt.historical();
-            let mut builder = hist.candles().symbol(&symbol);
-            if let Some(f) = from {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            if let Some(ah) = after_hours {
-                builder = builder.after_hours(ah);
-            }
-            if let Some(cm) = contract_month {
-                builder = builder.contract_month(&cm);
-            }
-            if let Some(f) = fields {
-                builder = builder.fields(&f);
-            }
-            if let Some(s) = sort {
-                builder = builder.sort(&s);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let futopt = inner.futopt();
+                let hist = futopt.historical();
+                let mut builder = hist.candles().symbol(&symbol);
+                if let Some(f) = from {
+                    builder = builder.from(&f);
+                }
+                if let Some(t) = to {
+                    builder = builder.to(&t);
+                }
+                if let Some(tf) = timeframe {
+                    builder = builder.timeframe(&tf);
+                }
+                if let Some(ah) = after_hours {
+                    builder = builder.after_hours(ah);
+                }
+                if let Some(cm) = contract_month {
+                    builder = builder.contract_month(&cm);
+                }
+                if let Some(f) = fields {
+                    builder = builder.fields(&f);
+                }
+                if let Some(s) = sort {
+                    builder = builder.sort(&s);
+                }
+                builder.send()
+            }).await)
+        })
     }
 
     /// Get one trading day's daily quotes for every contract of a futures/options product
@@ -2203,51 +2255,53 @@ impl FutOptHistoricalClient {
         ts_return_type = "Promise<FutOptDailyResponse>",
         ts_args_type = "product: string | RestFutOptHistoricalDailyParams, date?: string | undefined | null, afterHours?: boolean | undefined | null, contractMonth?: string | undefined | null"
     )]
-    pub async fn daily(
+    pub fn daily<'env>(
         &self,
+        env: &'env Env,
         product: Option<RestArg>,
         date: Option<PosArg>,
         after_hours: Option<PosArg>,
         contract_month: Option<PosArg>,
         extra: Option<ExtraArg>,
-    ) -> napi::Result<Settled> {
-        if let Some(rejected) = unused_args(
-            "futopt.historical.daily",
-            &["futopt", "historical", "daily"],
-            ("product", &product),
-            &[("date", date.is_some()), ("afterHours", after_hours.is_some()), ("contractMonth", contract_month.is_some())],
-            extra,
-        ) {
-            return Ok(rejected);
-        }
-        let date = take!(pos_string("futopt.historical.daily", "date", date));
-        let after_hours = take!(pos_bool("futopt.historical.daily", "afterHours", after_hours));
-        let contract_month = take!(pos_string("futopt.historical.daily", "contractMonth", contract_month));
-        let product = match take!(RestArg::required("futopt.historical.daily", product, "product")) {
-            RestArg::Invalid(_) => unreachable!("refused by unused_args"),
-            RestArg::Positional(value) => value,
-            RestArg::Params(params) => {
-                return get_with_params(&self.inner, &["futopt", "historical", "daily"], params).await;
-            }
-        };
-
+    ) -> napi::Result<PromiseRaw<'env, Settled>> {
         let inner = self.inner.clone();
+        env.spawn_future(async move {
+            if let Some(rejected) = unused_args(
+                "futopt.historical.daily",
+                &["futopt", "historical", "daily"],
+                ("product", &product),
+                &[("date", date.is_some()), ("afterHours", after_hours.is_some()), ("contractMonth", contract_month.is_some())],
+                extra,
+            ) {
+                return Ok(rejected);
+            }
+            let date = take!(pos_string("futopt.historical.daily", "date", date));
+            let after_hours = take!(pos_bool("futopt.historical.daily", "afterHours", after_hours));
+            let contract_month = take!(pos_string("futopt.historical.daily", "contractMonth", contract_month));
+            let product = match take!(RestArg::required("futopt.historical.daily", product, "product")) {
+                RestArg::Invalid(_) => unreachable!("refused by unused_args"),
+                RestArg::Positional(value) => value,
+                RestArg::Params(params) => {
+                    return get_with_params(&inner, &["futopt", "historical", "daily"], params).await;
+                }
+            };
 
-        Ok(Settled::blocking(move || {
-            let futopt = inner.futopt();
-            let hist = futopt.historical();
-            let mut builder = hist.daily().product(&product);
-            if let Some(d) = date {
-                builder = builder.date(&d);
-            }
-            if let Some(ah) = after_hours {
-                builder = builder.after_hours(ah);
-            }
-            if let Some(cm) = contract_month {
-                builder = builder.contract_month(&cm);
-            }
-            builder.send()
-        }).await)
+            Ok(Settled::blocking(move || {
+                let futopt = inner.futopt();
+                let hist = futopt.historical();
+                let mut builder = hist.daily().product(&product);
+                if let Some(d) = date {
+                    builder = builder.date(&d);
+                }
+                if let Some(ah) = after_hours {
+                    builder = builder.after_hours(ah);
+                }
+                if let Some(cm) = contract_month {
+                    builder = builder.contract_month(&cm);
+                }
+                builder.send()
+            }).await)
+        })
     }
 }
 
