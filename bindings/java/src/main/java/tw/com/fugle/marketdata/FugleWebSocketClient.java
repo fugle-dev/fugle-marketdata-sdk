@@ -269,12 +269,13 @@ public class FugleWebSocketClient implements AutoCloseable {
 
     /**
      * Send a ping message to the server. Fire-and-forget: the returned future
-     * completes once the ping is sent, and the pong (if any) arrives later
-     * via the message callback or pull queue. See {@link #measureLatency()}
-     * for an awaitable round-trip measurement.
+     * completes once the ping is queued to be sent, and the pong (if any)
+     * arrives later via the message callback or pull queue. A ping still
+     * queued when the connection closes may be lost. See
+     * {@link #measureLatency()} for an awaitable round-trip measurement.
      *
      * @param state Optional state string echoed back in the pong response (nullable)
-     * @return CompletableFuture that completes when the ping is sent
+     * @return CompletableFuture that completes when the ping is queued
      */
     public CompletableFuture<Void> ping(String state) {
         return open().ping(state)
@@ -306,7 +307,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * Query the server for current subscriptions.
      * The response arrives via the message callback or pull queue.
      *
-     * @return CompletableFuture that completes when the query is sent
+     * @return CompletableFuture that completes when the query is queued
      */
     public CompletableFuture<Void> querySubscriptions() {
         return open().querySubscriptions()
@@ -318,7 +319,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      *
      * @param channel Channel name (e.g., "trades", "candles", "books")
      * @param symbol Symbol to subscribe (e.g., "2330")
-     * @return CompletableFuture that completes when subscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, a "subscribed" or "error" message
      * @throws ApiException if subscription fails
      */
     public CompletableFuture<Void> subscribe(String channel, String symbol) {
@@ -335,7 +337,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @param channel Channel name (e.g., "trades", "candles", "books")
      * @param symbol Contract symbol to subscribe
      * @param afterHours Whether to subscribe to the after-hours session
-     * @return CompletableFuture that completes when subscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, a "subscribed" or "error" message
      * @throws ApiException if subscription fails
      */
     public CompletableFuture<Void> subscribe(String channel, String symbol, boolean afterHours) {
@@ -356,7 +359,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      *
      * @param channel Channel name (e.g., "trades", "candles", "books")
      * @param symbols Symbols to subscribe (e.g., {@code List.of("2330", "2317")})
-     * @return CompletableFuture that completes when subscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, a "subscribed" or "error" message
      * @throws ApiException if subscription fails
      */
     public CompletableFuture<Void> subscribe(String channel, List<String> symbols) {
@@ -373,7 +377,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @param channel Channel name (e.g., "trades", "candles", "books")
      * @param symbols Symbols to subscribe (e.g., {@code List.of("2330", "2317")})
      * @param opts Subscribe options, or null for the defaults
-     * @return CompletableFuture that completes when subscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, a "subscribed" or "error" message
      * @throws ApiException if subscription fails
      */
     public CompletableFuture<Void> subscribe(String channel, List<String> symbols, SubscribeOptions opts) {
@@ -386,7 +391,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      *
      * @param channel Channel name
      * @param symbol Symbol to unsubscribe
-     * @return CompletableFuture that completes when unsubscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, an "unsubscribed" or "error" message
      */
     public CompletableFuture<Void> unsubscribe(String channel, String symbol) {
         return unsubscribeSession(channel, symbol, null);
@@ -402,7 +408,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @param channel Channel name
      * @param symbol Symbol to unsubscribe
      * @param afterHours The value passed to {@code subscribe}
-     * @return CompletableFuture that completes when unsubscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, an "unsubscribed" or "error" message
      */
     public CompletableFuture<Void> unsubscribe(String channel, String symbol, boolean afterHours) {
         return unsubscribeSession(channel, symbol, afterHours);
@@ -419,7 +426,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      *
      * @param channel Channel name
      * @param symbols Symbols to unsubscribe
-     * @return CompletableFuture that completes when unsubscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, an "unsubscribed" or "error" message
      */
     public CompletableFuture<Void> unsubscribe(String channel, List<String> symbols) {
         return unsubscribe(channel, symbols, null);
@@ -434,7 +442,8 @@ public class FugleWebSocketClient implements AutoCloseable {
      * @param channel Channel name
      * @param symbols Symbols to unsubscribe
      * @param opts The options passed to {@code subscribe}
-     * @return CompletableFuture that completes when unsubscribed
+     * @return CompletableFuture that completes when the request is queued,
+     *     without waiting for the server's answer, an "unsubscribed" or "error" message
      */
     public CompletableFuture<Void> unsubscribe(String channel, List<String> symbols, SubscribeOptions opts) {
         return open().unsubscribe(channel, symbols, opts)
@@ -448,7 +457,7 @@ public class FugleWebSocketClient implements AutoCloseable {
      * with error 1005.
      *
      * @param ids Server subscription ids
-     * @return CompletableFuture that completes when the unsubscribe is sent
+     * @return CompletableFuture that completes when the unsubscribe is queued
      */
     public CompletableFuture<Void> unsubscribe(List<String> ids) {
         return open().unsubscribeIds(ids)

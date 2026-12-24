@@ -523,7 +523,7 @@ namespace FugleMarketData
         /// <param name="channel">Channel name: "trades", "candles", "books", "aggregates", plus "indices" on the Stock endpoint</param>
         /// <param name="symbol">Symbol to subscribe (e.g., "2330" for TSMC)</param>
         /// <param name="afterHours">After-hours (盤後) session. FutOpt endpoint only: on the Stock endpoint any non-null value is error 1005</param>
-        /// <returns>Task that completes once the request is sent or, during an automatic reconnect, recorded for the next connection. The server's answer, a "subscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
+        /// <returns>Task that completes once the request is queued to be sent or, during an automatic reconnect, recorded for the next connection. The server's answer, a "subscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
         public Task SubscribeAsync(string channel, string symbol, bool? afterHours = null) =>
             SubscribeAsync(channel, new[] { symbol }, afterHours.HasValue ? new SubscribeOptions { AfterHours = afterHours } : null);
 
@@ -537,7 +537,7 @@ namespace FugleMarketData
         /// <param name="channel">Channel name: "trades", "candles", "books", "aggregates", plus "indices" on the Stock endpoint</param>
         /// <param name="symbols">Symbols to subscribe; at least one is required</param>
         /// <param name="options">Endpoint-specific options: <see cref="SubscribeOptions.AfterHours"/> (FutOpt only) or <see cref="SubscribeOptions.IntradayOddLot"/> (Stock only)</param>
-        /// <returns>Task that completes once the request is sent or, during an automatic reconnect, recorded for the next connection. The server's answer, a "subscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
+        /// <returns>Task that completes once the request is queued to be sent or, during an automatic reconnect, recorded for the next connection. The server's answer, a "subscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
         public Task SubscribeAsync(string channel, IEnumerable<string> symbols, SubscribeOptions? options = null)
         {
             if (symbols == null)
@@ -551,7 +551,7 @@ namespace FugleMarketData
         /// <param name="channel">Channel name</param>
         /// <param name="symbol">Symbol to unsubscribe</param>
         /// <param name="afterHours">The same value as the <c>SubscribeAsync</c> call: an after-hours subscription is separate from the regular one</param>
-        /// <returns>Task that completes once the request is sent or, during an automatic reconnect, recorded for the next connection. The server's answer, an "unsubscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
+        /// <returns>Task that completes once the request is queued to be sent or, during an automatic reconnect, recorded for the next connection. The server's answer, an "unsubscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
         public Task UnsubscribeAsync(string channel, string symbol, bool? afterHours = null) =>
             UnsubscribeAsync(channel, new[] { symbol }, afterHours.HasValue ? new SubscribeOptions { AfterHours = afterHours } : null);
 
@@ -561,7 +561,7 @@ namespace FugleMarketData
         /// <param name="channel">Channel name</param>
         /// <param name="symbols">Symbols to unsubscribe; at least one is required</param>
         /// <param name="options">The same options as the matching <c>SubscribeAsync</c> call</param>
-        /// <returns>Task that completes once the request is sent or, during an automatic reconnect, recorded for the next connection. The server's answer, an "unsubscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
+        /// <returns>Task that completes once the request is queued to be sent or, during an automatic reconnect, recorded for the next connection. The server's answer, an "unsubscribed" or "error" event, arrives through <see cref="IWebSocketListener.OnMessage"/></returns>
         public Task UnsubscribeAsync(string channel, IEnumerable<string> symbols, SubscribeOptions? options = null)
         {
             if (symbols == null)
@@ -574,7 +574,7 @@ namespace FugleMarketData
         /// A reconnect does not restore these subscriptions.
         /// </summary>
         /// <param name="ids">Server subscription ids; an empty list is error 1005</param>
-        /// <returns>Task that completes when the unsubscribe is sent</returns>
+        /// <returns>Task that completes when the unsubscribe is queued</returns>
         public Task UnsubscribeAsync(IEnumerable<string> ids)
         {
             if (ids == null)
@@ -630,12 +630,13 @@ namespace FugleMarketData
 
         /// <summary>
         /// Send a ping message to the server. Fire-and-forget: the task
-        /// completes once the ping is sent, and the pong (if any) arrives
-        /// later via the message callback. See <see cref="MeasureLatencyAsync"/>
+        /// completes once the ping is queued to be sent, and the pong (if any)
+        /// arrives later via the message callback. A ping still queued when the
+        /// connection closes may be lost. See <see cref="MeasureLatencyAsync"/>
         /// for an awaitable round-trip measurement.
         /// </summary>
         /// <param name="state">Optional state string echoed back in the pong response</param>
-        /// <returns>Task that completes when the ping is sent</returns>
+        /// <returns>Task that completes when the ping is queued</returns>
         public Task PingAsync(string? state = null) => Call(inner => inner.Ping(state));
 
         /// <summary>
@@ -650,7 +651,7 @@ namespace FugleMarketData
         /// Query the server for current subscriptions.
         /// The response arrives via the OnMessage callback.
         /// </summary>
-        /// <returns>Task that completes when the query is sent</returns>
+        /// <returns>Task that completes when the query is queued</returns>
         public Task QuerySubscriptionsAsync() => Call(inner => inner.QuerySubscriptions());
 
         /// <summary>
