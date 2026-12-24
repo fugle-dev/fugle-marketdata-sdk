@@ -146,8 +146,11 @@ impl SubscribeRequest {
     /// The input runs through [`Symbols::normalized`] before being attached
     /// to the request, so duplicate symbols collapse to one subscription
     /// and whitespace-only differences are squashed. Empty inputs produce a
-    /// request with no symbols attached (the dispatch path treats this as
-    /// a no-op on the wire).
+    /// request with no symbols attached, which is not checked here or by the
+    /// client's `send`. The client's `subscribe` and `subscribe_futopt` take a
+    /// [`StockSubscription`](crate::StockSubscription) or
+    /// [`FutOptSubscription`](crate::FutOptSubscription) instead, and refuse
+    /// one that names no symbol.
     pub fn with_symbols(channel: Channel, symbols: impl Into<Symbols>) -> Self {
         let spec = symbols.into().normalized();
         let mut req = Self {

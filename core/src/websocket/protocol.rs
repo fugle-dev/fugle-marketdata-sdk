@@ -146,6 +146,24 @@ pub(crate) fn frame_auth(auth: AuthRequest) -> Result<String, MarketDataError> {
     serde_json::to_string(&msg).map_err(|e| MarketDataError::DeserializationError { source: e })
 }
 
+/// `InvalidParameter` when `symbols` is empty or all blank (#526): the frame
+/// would name no symbol. Only checks, so that what is sent and stored still
+/// matches the subscription's `keys()`.
+fn require_symbol(symbols: &Symbols) -> Result<(), MarketDataError> {
+    let named = match symbols {
+        Symbols::Single(s) => !s.trim().is_empty(),
+        Symbols::Many(v) => v.iter().any(|s| !s.trim().is_empty()),
+    };
+    if named {
+        Ok(())
+    } else {
+        Err(MarketDataError::invalid_parameter(
+            "symbols",
+            "at least one symbol is required",
+        ))
+    }
+}
+
 /// Build the wire `SubscribeRequest` and the per-symbol expansion rows from a
 /// `StockSubscription`. The wire request is sent as one frame; the expansion
 /// list is what `SubscriptionManager` stores so each symbol gets its own
@@ -153,6 +171,7 @@ pub(crate) fn frame_auth(auth: AuthRequest) -> Result<String, MarketDataError> {
 pub(crate) fn frame_subscribe(
     sub: StockSubscription,
 ) -> Result<(String, Vec<SubscribeRequest>), MarketDataError> {
+    require_symbol(&sub.symbols)?;
     let mut wire_req = SubscribeRequest {
         channel: sub.channel.as_str().to_string(),
         ..Default::default()
@@ -177,6 +196,7 @@ pub(crate) fn frame_subscribe(
 pub(crate) fn frame_subscribe_futopt(
     sub: FutOptSubscription,
 ) -> Result<(String, Vec<SubscribeRequest>), MarketDataError> {
+    require_symbol(&sub.symbols)?;
     let mut wire_req = SubscribeRequest {
         channel: sub.channel.as_str().to_string(),
         ..Default::default()
