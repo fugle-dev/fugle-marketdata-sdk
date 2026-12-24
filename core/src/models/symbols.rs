@@ -21,7 +21,8 @@
 //! path (`SubscribeRequest::with_symbols` and the channel-specific
 //! `*Subscription::new`) runs `.normalized()` internally so duplicate
 //! symbols collapse to one subscription before reaching
-//! `SubscriptionManager`.
+//! `SubscriptionManager`. When nothing is left, the client's `subscribe` and
+//! `subscribe_futopt` fail with `InvalidParameter`.
 //!
 //! # Case-sensitivity policy
 //!

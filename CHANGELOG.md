@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **Rust**: WebSocket `subscribe()` and `subscribe_futopt()`, on both the sync
+  and the async client, now fail with `InvalidParameter` (code 1005) when they
+  name no symbol: `""`, a string of only spaces, a list of those or an empty
+  list. They used to return `Ok` after sending `"symbols": []`, so no data came.
+  Nothing is sent or recorded now. If your symbols come from a setting or a file
+  that can be blank, check them first or handle the error. Blank entries next to
+  a real symbol are dropped, and `unsubscribe()` is unchanged
+  ([#526](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/526)).
+
 ### Fixed
 
 - **Go**: a program using the module now links on Linux distributions with a

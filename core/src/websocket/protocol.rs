@@ -146,6 +146,19 @@ pub(crate) fn frame_auth(auth: AuthRequest) -> Result<String, MarketDataError> {
     serde_json::to_string(&msg).map_err(|e| MarketDataError::DeserializationError { source: e })
 }
 
+/// `symbols` normalized, or `InvalidParameter` when nothing is left (#526):
+/// the frame would name no symbol. Normalized again here because the field is
+/// public and may have been set after `new()`.
+fn named_symbols(symbols: Symbols) -> Result<Symbols, MarketDataError> {
+    match symbols.normalized() {
+        Symbols::Many(v) if v.is_empty() => Err(MarketDataError::invalid_parameter(
+            "symbols",
+            "at least one symbol is required",
+        )),
+        symbols => Ok(symbols),
+    }
+}
+
 /// Build the wire `SubscribeRequest` and the per-symbol expansion rows from a
 /// `StockSubscription`. The wire request is sent as one frame; the expansion
 /// list is what `SubscriptionManager` stores so each symbol gets its own
@@ -157,9 +170,9 @@ pub(crate) fn frame_subscribe(
         channel: sub.channel.as_str().to_string(),
         ..Default::default()
     };
-    match &sub.symbols {
-        Symbols::Single(s) => wire_req.symbol = Some(s.clone()),
-        Symbols::Many(v) => wire_req.symbols = Some(v.clone()),
+    match named_symbols(sub.symbols)? {
+        Symbols::Single(s) => wire_req.symbol = Some(s),
+        Symbols::Many(v) => wire_req.symbols = Some(v),
     }
     if sub.intraday_odd_lot {
         wire_req.intraday_odd_lot = Some(true);
@@ -181,9 +194,9 @@ pub(crate) fn frame_subscribe_futopt(
         channel: sub.channel.as_str().to_string(),
         ..Default::default()
     };
-    match &sub.symbols {
-        Symbols::Single(s) => wire_req.symbol = Some(s.clone()),
-        Symbols::Many(v) => wire_req.symbols = Some(v.clone()),
+    match named_symbols(sub.symbols)? {
+        Symbols::Single(s) => wire_req.symbol = Some(s),
+        Symbols::Many(v) => wire_req.symbols = Some(v),
     }
     if sub.after_hours {
         wire_req.after_hours = Some(true);

@@ -1179,6 +1179,10 @@ impl WebSocketClient {
     /// # Errors
     ///
     /// Returns `ClientClosed` if the client has been closed or is being closed.
+    ///
+    /// `InvalidParameter` (1005) if `sub` names no symbol: every entry blank,
+    /// or an empty list. Nothing is sent or recorded then. Blank entries next
+    /// to a symbol are dropped.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.subscribe", skip(self, sub))
@@ -1211,6 +1215,10 @@ impl WebSocketClient {
     /// Returns `ClientClosed` if the client has been closed or is being closed,
     /// and [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
+    ///
+    /// `InvalidParameter` (1005) if `sub` names no symbol: every entry blank,
+    /// or an empty list. Nothing is sent or recorded then. Blank entries next
+    /// to a symbol are dropped.
     pub async fn subscribe_futopt(
         &self,
         sub: crate::websocket::channels::FutOptSubscription,
