@@ -53,9 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs. It used to raise `Already connected` (code 2011) now and then. Once the
   new `connect()` begins, the failed one raises without waiting for the callback
   to end. Without the `disconnect()`, the new one still raises 2011. Do not
-  wait in a callback for another thread that is calling `disconnect()`: except
-  in the callbacks of a failed `connect()`, that call waits for the callback,
-  so neither goes on
+  wait in any callback for another thread that is calling `disconnect()`: that
+  call may be waiting for the callback, and then neither goes on. Call
+  `disconnect()` and `connect()` in the callback itself, or in a thread it does
+  not wait for
   ([#480](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/480)).
 - **C#**: a garbage collection while a WebSocket is connected no longer crashes
   the process at the next callback. It affected .NET 6, and .NET 8 and 10 when

@@ -681,15 +681,14 @@ way:
 - Ctrl+C at the failed call raises `KeyboardInterrupt`, but does not close the
   connection the callback is making or has made. Call `disconnect()` to stop
   that one.
-- Do not wait in the callback for a thread that calls `disconnect()`,
-  `connect()` and then `disconnect()` again: the last call waits for the
-  callback to end, so neither goes on.
+- Call `disconnect()` and `connect()` in the callback itself, or start a thread
+  that does and return without waiting for it.
 
-Do not wait in any other callback for another thread that is calling
-`disconnect()`, not even for that one call: it waits for the callback to end, so
-neither goes on. That includes `connect` while the connection is being opened,
-and `unauthenticated` and `error` once it has been up, also during an automatic
-reconnect. Calling `disconnect()` in the callback itself is fine.
+Never wait in a callback, whichever it is, for another thread that is calling
+`disconnect()`, with `Thread.join()` for example: that call may be waiting for
+the callback to end, and then neither goes on. This includes `unauthenticated`
+and `error` when the first `connect()` fails: that `connect()` still raises, so
+the program looks fine while the callback and the other thread hang.
 
 As for REST, only a call on the main thread is interrupted, and this is tested
 on macOS, Linux and Windows. From Python 3.11 on, the first Ctrl+C
