@@ -260,7 +260,8 @@ ENDED = textwrap.dedent("""
                         kept.append(ws.messages())
                     time.sleep(0.05)
                 srv.close_connections(1000, "bye")
-                if mode != "idle-iterator":
+                # A flood is left to finish later, so that many overlap.
+                if mode not in ("idle-iterator", "flood"):
                     assert ended.wait(10)
         # Kept, so that nothing is owed to the garbage collector.
         if not mode.endswith("collected"):
@@ -286,10 +287,13 @@ ENDED = textwrap.dedent("""
         deadline = time.monotonic() + 10
         while not flat() and time.monotonic() < deadline:
             time.sleep(0.1)
-        if flat():
+        if mode == "idle-iterator" and threads() < base[0] + rounds:
+            say("the iterators held no reader: %r -> %r" % (base, (threads(), fds())))
+        elif flat():
             say("flat")
         else:
-            # Messages still being delivered: slow. None: stuck.
+            # With a `message` callback: some still being delivered means slow,
+            # none means stuck.
             before = delivered[0]
             time.sleep(1)
             say("grew %r -> %r, %d messages in the last second, threads %r"
