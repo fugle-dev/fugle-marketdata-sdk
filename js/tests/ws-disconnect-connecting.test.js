@@ -29,11 +29,18 @@ async function waitFor(predicate, what, timeoutMs = 5000) {
 
 /**
  * Leaves the `auth` of the connections numbered in `silent` (from 1)
- * unanswered and acks the others. `auths` counts the auth frames received.
+ * unanswered, rejects it for those in `rejected`, and acks the others.
+ * Refuses the first `refused` upgrades, which do not count as connections.
+ * `auths` counts the auth frames received.
  */
-function startServer({ silent = [] } = {}) {
+function startServer({ silent = [], rejected = [], refused = 0 } = {}) {
   return new Promise((resolve) => {
-    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    let upgrades = 0;
+    const verifyClient = () => {
+      upgrades += 1;
+      return upgrades > refused;
+    };
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, verifyClient });
     wss.sockets = [];
     wss.auths = 0;
     wss.on('connection', (socket) => {
@@ -43,6 +50,10 @@ function startServer({ silent = [] } = {}) {
         if (JSON.parse(raw.toString()).event !== 'auth') return;
         wss.auths += 1;
         if (silent.includes(number)) return;
+        if (rejected.includes(number)) {
+          socket.send(JSON.stringify({ event: 'error', code: 1000, data: { message: 'Invalid API key' } }));
+          return;
+        }
         socket.send(JSON.stringify({ event: 'authenticated', data: AUTH_DATA }));
       });
     });
@@ -200,12 +211,18 @@ describe.each(PRODUCTS)('%s: disconnect() and connect() from an error listener',
     await closeServer(wss);
   });
 
+  // A listener acts on `this`, the client it was added to, not on `ws`: when a
+  // test ends, its connection may still be reported lost (3002) after the next
+  // test has assigned `ws`, whose connect() it would then abort (#515).
+
   // The first connect() fails: the server does not answer auth in time.
   const FAILS = [{ silent: [1] }, { authTimeoutMs: 1000 }];
 
   test('connect() failed, disconnect(): still rejects with the failure, nothing more is reported', async () => {
     await setup(...FAILS);
-    ws.on('error', () => ws.disconnect());
+    ws.on('error', function onError() {
+      this.disconnect();
+    });
 
     expect(await outcome(ws.connect())).toMatchObject({ code: 3001 });
     await sleep(500);
@@ -217,8 +234,8 @@ describe.each(PRODUCTS)('%s: disconnect() and connect() from an error listener',
   test('connect() failed, connect(): the new one connects', async () => {
     await setup(...FAILS);
     let second;
-    ws.once('error', () => {
-      second = outcome(ws.connect());
+    ws.once('error', function onError() {
+      second = outcome(this.connect());
     });
 
     expect(await outcome(ws.connect())).toMatchObject({ code: 3001 });
@@ -227,10 +244,29 @@ describe.each(PRODUCTS)('%s: disconnect() and connect() from an error listener',
     expect(names(events)).toEqual(['connect', 'error', 'connect', 'authenticated']);
   });
 
+  // A connect() from the listener replaces the failed one, which still
+  // rejects with why it failed, not as aborted (2010) (#515).
+  test.each([
+    ['the server refuses the connection', { refused: 1 }, 'error', 3002],
+    ['the credentials are rejected', { rejected: [1] }, 'unauthenticated', 2002],
+  ])('connect() failed as %s, connect(): both settle as they should', async (_why, serverOptions, event, code) => {
+    await setup(serverOptions);
+    let second;
+    ws.once(event, function onFailure() {
+      second = outcome(this.connect());
+    });
+
+    expect(await outcome(ws.connect())).toMatchObject({ code });
+    expect((await second).data).toEqual(AUTH_DATA);
+    expect(ws.isConnected).toBe(true);
+  });
+
   // Connected, then dropped: `error` 3002 comes first, before `disconnect`.
   test('connection lost, disconnect(): ends without a connection being restored', async () => {
     await setup({}, { reconnect: { initialDelayMs: 1000, maxDelayMs: 1000 } });
-    ws.once('error', () => ws.disconnect());
+    ws.once('error', function onError() {
+      this.disconnect();
+    });
     await ws.connect();
     wss.sockets[0].terminate();
 
@@ -246,8 +282,8 @@ describe.each(PRODUCTS)('%s: disconnect() and connect() from an error listener',
   test('connection lost, connect(): 2011, as disconnect has not been delivered; the reconnect goes on', async () => {
     await setup({}, { reconnect: { initialDelayMs: 100, maxDelayMs: 100 } });
     let second;
-    ws.once('error', () => {
-      second = outcome(ws.connect());
+    ws.once('error', function onError() {
+      second = outcome(this.connect());
     });
     await ws.connect();
     wss.sockets[0].terminate();
@@ -267,7 +303,9 @@ describe.each(PRODUCTS)('%s: disconnect() and connect() from an error listener',
 
   test('reconnect attempt failed, disconnect(): stops reconnecting, disconnect reported once more', async () => {
     await setup(...RETRY_FAILS);
-    ws.on('error', (err) => err.code === 3001 && ws.disconnect());
+    ws.on('error', function onError(err) {
+      if (err.code === 3001) this.disconnect();
+    });
     await ws.connect();
     wss.sockets[0].terminate();
 
@@ -282,8 +320,8 @@ describe.each(PRODUCTS)('%s: disconnect() and connect() from an error listener',
   test('reconnect attempt failed, connect(): resolves with the next attempt', async () => {
     await setup(...RETRY_FAILS);
     let joined;
-    ws.on('error', (err) => {
-      if (err.code === 3001) joined = outcome(ws.connect());
+    ws.on('error', function onError(err) {
+      if (err.code === 3001) joined = outcome(this.connect());
     });
     await ws.connect();
     wss.sockets[0].terminate();

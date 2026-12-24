@@ -87,14 +87,48 @@ use std::time::{Duration, Instant};
 /// Kept apart from [`DispatchTsfn`]: a queued event holding the last clone of
 /// the very threadsafe function it is queued on would release that function
 /// from its own finalizer when Node discards the queue at teardown.
-type KeepAlive = Arc<ThreadsafeFunction<(), (), (), Status, false>>;
+type KeepAlive = Arc<EnvBound<ThreadsafeFunction<(), (), (), Status, false>>>;
 
 /// The one queue a connection's events go through (#62): a weak threadsafe
 /// function around a no-op, whose per-call completion runs the listener.
 /// Node-API runs a single threadsafe function's calls in the order they were
 /// queued, so listeners run in the order the events were emitted — which a
 /// threadsafe function per listener did not guarantee.
-type DispatchTsfn = ThreadsafeFunction<(), (), (), Status, false, true>;
+type DispatchTsfn = EnvBound<ThreadsafeFunction<(), (), (), Status, false, true>>;
+
+/// A threadsafe function, released when dropped on any thread unless the
+/// environment has ended (#519). Node 18 frees it then, whoever still holds
+/// it, and napi does not notice while its last handle is being dropped. The
+/// lock is held for the release, and the cleanup hook needs it to give its
+/// notice: Node frees nothing before every hook has run.
+struct EnvBound<T> {
+    tsfn: std::mem::ManuallyDrop<T>,
+    env_ended: EnvEnded,
+}
+
+impl<T> EnvBound<T> {
+    fn new(tsfn: T, env_ended: EnvEnded) -> Self {
+        Self { tsfn: std::mem::ManuallyDrop::new(tsfn), env_ended }
+    }
+}
+
+impl<T> std::ops::Deref for EnvBound<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.tsfn
+    }
+}
+
+impl<T> Drop for EnvBound<T> {
+    fn drop(&mut self) {
+        let ended = self.env_ended.0.borrow();
+        if !*ended {
+            // Dropped once, here, and not used again.
+            unsafe { std::mem::ManuallyDrop::drop(&mut self.tsfn) };
+        }
+    }
+}
 
 /// Where a connection emits its events (#62).
 ///
@@ -117,6 +151,7 @@ struct EventSink {
     listeners: Arc<Listeners>,
     keep_alive: KeepAlive,
     in_flight: Arc<InFlight>,
+    env_ended: EnvEnded,
     /// Which of `authenticated` / `disconnect` / `unauthenticated` the JS
     /// thread delivered last (#230): the connection as the listeners have
     /// seen it so far, one of [`DELIVERED_NONE`], [`DELIVERED_AUTH`] and
@@ -167,12 +202,13 @@ impl InFlight {
         self.room.notify_all();
     }
 
-    /// Wait until fewer than `limit` messages are in flight. Re-checks every
-    /// 50 ms, so a missed wake-up only delays it.
-    fn wait_for_room(&self) {
+    /// Wait until fewer than `limit` messages are in flight, or `env_ended`:
+    /// the calls still queued then neither run nor give back their slots
+    /// (#519). Re-checks every 50 ms, so a missed wake-up only delays it.
+    fn wait_for_room(&self, env_ended: &EnvEnded) {
         let Some(limit) = self.limit else { return };
         let mut count = self.lock();
-        while *count >= limit {
+        while *count >= limit && !env_ended.now() {
             count = self
                 .room
                 .wait_timeout(count, Duration::from_millis(50))
@@ -202,11 +238,13 @@ impl EventSink {
             .callee_handled::<false>()
             .weak::<true>()
             .build()?;
+        let env_ended = env_data(env)?.ended.clone();
         Ok(Self {
-            dispatch: Arc::new(dispatch),
+            dispatch: Arc::new(EnvBound::new(dispatch, env_ended.clone())),
             listeners,
-            keep_alive: loop_keep_alive(env)?,
+            keep_alive: loop_keep_alive(env, env_ended.clone())?,
             in_flight: Arc::new(InFlight::new(in_flight_limit)),
+            env_ended,
             auth_delivered: Arc::new(AtomicU8::new(DELIVERED_NONE)),
         })
     }
@@ -248,7 +286,7 @@ impl EventSink {
 
     /// Wait until another `message` frame may be queued (see [`InFlight`]).
     fn wait_for_room(&self) {
-        self.in_flight.wait_for_room();
+        self.in_flight.wait_for_room(&self.env_ended);
     }
 
     /// [`Self::emit`], running `then` on the JS thread once the listener has
@@ -806,12 +844,12 @@ fn credentials_rejected(env: &Env, message: String, data: serde_json::Value) -> 
     Ok(napi::Error::from(unsafe { Unknown::from_raw_unchecked(env.raw(), raw) }))
 }
 
-fn loop_keep_alive(env: &Env) -> napi::Result<KeepAlive> {
+fn loop_keep_alive(env: &Env, env_ended: EnvEnded) -> napi::Result<KeepAlive> {
     env.create_function_from_closure::<(), (), _>("fugleWsKeepAlive", |_| Ok(()))?
         .build_threadsafe_function::<()>()
         .callee_handled::<false>()
         .build()
-        .map(Arc::new)
+        .map(|tsfn| Arc::new(EnvBound::new(tsfn, env_ended)))
 }
 
 /// Reconnection options for WebSocket clients
@@ -1428,11 +1466,13 @@ const CLOSE_GRACE: Duration = Duration::from_millis(100);
 struct CloseRequest {
     called: tokio::sync::watch::Receiver<Option<Instant>>,
     at: Option<Instant>,
+    /// The other reason to close, and not to wait for the server then.
+    env_ended: EnvEnded,
 }
 
-fn close_request() -> (tokio::sync::watch::Sender<Option<Instant>>, CloseRequest) {
+fn close_request(env_ended: EnvEnded) -> (tokio::sync::watch::Sender<Option<Instant>>, CloseRequest) {
     let (tx, called) = tokio::sync::watch::channel(None);
-    (tx, CloseRequest { called, at: None })
+    (tx, CloseRequest { called, at: None, env_ended })
 }
 
 impl CloseRequest {
@@ -1456,8 +1496,16 @@ impl CloseRequest {
     /// Wait until a command that has been waiting since `since` is to be given
     /// up: [`CLOSE_GRACE`] after the notice or `since`, whichever is later, so
     /// that the commands before it do not use up its time (#478), but no later
-    /// than the close's own timeout.
+    /// than the close's own timeout. At once when the environment has ended.
     async fn grace_over(&mut self, since: Instant) {
+        let mut env_ended = self.env_ended.clone();
+        tokio::select! {
+            () = env_ended.wait() => {}
+            () = self.requested_grace_over(since) => {}
+        }
+    }
+
+    async fn requested_grace_over(&mut self, since: Instant) {
         let at = self.requested().await;
         let until = (at.max(since) + CLOSE_GRACE).min(at + marketdata_core::aio::DEFAULT_SHUTDOWN_TIMEOUT);
         tokio::time::sleep_until(until.into()).await;
@@ -1466,12 +1514,17 @@ impl CloseRequest {
 
 /// Core's `connect()`, aborted by `disconnect()` (#477): core then gives the
 /// connection up with `ConnectionAborted` and emits one `Disconnected`, which
-/// the stream reader settles the `connect()` Promise with.
+/// the stream reader settles the `connect()` Promise with. Aborted too when
+/// the environment ends, or not started if it has (#519).
 fn connect_or_abort(
     rt: &tokio::runtime::Runtime,
     client: &marketdata_core::aio::WebSocketClient,
     close: &mut CloseRequest,
 ) -> Result<(), marketdata_core::MarketDataError> {
+    let mut env_ended = close.env_ended.clone();
+    if env_ended.now() {
+        return Err(marketdata_core::MarketDataError::ConnectionAborted);
+    }
     rt.block_on(async {
         let connect = client.connect();
         tokio::pin!(connect);
@@ -1479,18 +1532,20 @@ fn connect_or_abort(
             biased;
             result = connect.as_mut() => return result,
             () = close.disconnect_called() => {}
+            () = env_ended.wait() => {}
         }
         // Together: core's disconnect() waits for connect() to let go.
         // disconnect() first, so that connect() cannot also report a failure.
-        let (_, result) = tokio::join!(biased; client.disconnect(), connect);
+        let (_, result) = tokio::join!(biased; close_or_cut(client, env_ended, client.disconnect()), connect);
         result
     })
 }
 
 /// Run `command`, the next one in order. `false` once the connection is
 /// closed: by `Disconnect`, or because `disconnect()` was called and the
-/// command waited for the server for longer than [`CLOSE_GRACE`]; the ones
-/// behind it are then not sent either.
+/// command waited for the server for longer than [`CLOSE_GRACE`], or the
+/// environment ended while it waited; the ones behind it are then not sent
+/// either.
 ///
 /// Failures are not reported: the calls returned when they queued it.
 fn run_command(
@@ -1545,17 +1600,36 @@ fn run_command(
 ///
 /// Core's shutdown emits `Disconnected` on its stream and the stream reader
 /// forwards it; firing here too duplicates the callback (#22).
+///
+/// Once the environment has ended, the socket is closed without waiting for
+/// the server or telling it, as when the process exits (#519).
 fn close_connection(
     rt: &tokio::runtime::Runtime,
     client: &marketdata_core::aio::WebSocketClient,
     close: &mut CloseRequest,
 ) {
-    let _ = rt.block_on(async {
+    let env_ended = close.env_ended.clone();
+    rt.block_on(close_or_cut(client, env_ended, async {
         let waited = close.requested().await.elapsed();
         client
             .shutdown_with_timeout(marketdata_core::aio::DEFAULT_SHUTDOWN_TIMEOUT.saturating_sub(waited))
             .await
-    });
+    }));
+}
+
+/// Run `close`, one of core's graceful closes, or close the socket at once
+/// when the environment ends or has ended.
+async fn close_or_cut(
+    client: &marketdata_core::aio::WebSocketClient,
+    mut env_ended: EnvEnded,
+    close: impl std::future::Future<Output = Result<(), marketdata_core::MarketDataError>>,
+) {
+    tokio::select! {
+        biased;
+        () = env_ended.wait() => {}
+        _ = close => return,
+    }
+    let _ = client.force_close().await;
 }
 
 /// The worker thread that owns a client's connection (#44).
@@ -1674,7 +1748,7 @@ fn send_command(env: &Env, slot: &WorkerSlot, command: WsCommand, name: &str) ->
 
 /// `measureLatency()`: ask the worker's core client for the round trip,
 /// in milliseconds.
-async fn measure_latency(slot: &WorkerSlot, timeout_ms: Option<f64>) -> napi::Result<Settled> {
+async fn measure_latency(slot: WorkerSlot, timeout_ms: Option<f64>) -> napi::Result<Settled> {
     let timeout = match timeout_ms {
         None => None,
         Some(ms) if ms.is_finite() && ms >= 0.0 => Some(Duration::from_millis(ms as u64)),
@@ -1687,7 +1761,7 @@ async fn measure_latency(slot: &WorkerSlot, timeout_ms: Option<f64>) -> napi::Re
     };
     let (reply, rx) = tokio::sync::oneshot::channel();
     // 2010 when not connected, as in every other language (#150).
-    if queue_command(slot, WsCommand::MeasureLatency { timeout, reply }, "measureLatency").is_err() {
+    if queue_command(&slot, WsCommand::MeasureLatency { timeout, reply }, "measureLatency").is_err() {
         return Ok(Settled::from(Err(marketdata_core::MarketDataError::ClientClosed)));
     }
     // The worker ended without answering: its connection is gone.
@@ -1801,8 +1875,49 @@ type RootFactory = Box<dyn Fn(&Env, Arc<Listeners>) -> napi::Result<sys::napi_va
 /// `napi_ref`.
 type WeakObject = Listener;
 
+/// What this module keeps per environment (the main thread, or one
+/// `worker_threads` worker), as the environment's instance data.
+struct EnvData {
+    intrinsics: std::cell::OnceCell<Intrinsics>,
+    ended: EnvEnded,
+}
+
+/// The [`EnvData`] of `env`, created on first use. On the JS thread.
+fn env_data(env: &Env) -> napi::Result<&'static EnvData> {
+    if let Some(data) = env.get_instance_data::<EnvData>()? {
+        return Ok(data);
+    }
+    let (ended, receiver) = tokio::sync::watch::channel(false);
+    // Only a notice: the hook must not hold up the thread that ends. It waits
+    // at most for a release in progress (see `EnvBound`).
+    env.add_env_cleanup_hook(ended, |ended| {
+        ended.send_replace(true);
+    })?;
+    env.set_instance_data(EnvData { intrinsics: std::cell::OnceCell::new(), ended: EnvEnded(receiver) }, (), |_| {})?;
+    env.get_instance_data::<EnvData>()?
+        .map(|data| &*data)
+        .ok_or_else(|| runtime_error(env, "Failed to keep the environment's data"))
+}
+
+/// Whether the environment a connection was made in has ended (#519): a
+/// worker that was terminated, called `process.exit()` or threw, or the main
+/// thread exiting. Nothing can use the connection any more, or close it.
+#[derive(Clone)]
+struct EnvEnded(tokio::sync::watch::Receiver<bool>);
+
+impl EnvEnded {
+    fn now(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    async fn wait(&mut self) {
+        // The sender is dropped only by the hook, after it has sent.
+        let _ = self.0.wait_for(|ended| *ended).await;
+    }
+}
+
 /// The built-ins [`weak_object`] uses, looked up on its first call in an
-/// environment and kept in the environment's instance data: replacing
+/// environment and kept in the environment's [`EnvData`]: replacing
 /// `globalThis.WeakRef` or `Function.prototype.bind` afterwards does not make
 /// `on()` fail.
 struct Intrinsics {
@@ -1812,7 +1927,8 @@ struct Intrinsics {
 }
 
 fn intrinsics(env: &Env) -> napi::Result<&'static Intrinsics> {
-    if let Some(intrinsics) = env.get_instance_data::<Intrinsics>()? {
+    let data = env_data(env)?;
+    if let Some(intrinsics) = data.intrinsics.get() {
         return Ok(intrinsics);
     }
     let raw = env.raw();
@@ -1841,10 +1957,7 @@ fn intrinsics(env: &Env) -> napi::Result<&'static Intrinsics> {
         deref: function_ref(deref)?,
         bind: function_ref(bind)?,
     };
-    env.set_instance_data(intrinsics, (), |_| {})?;
-    env.get_instance_data::<Intrinsics>()?
-        .map(|intrinsics| &*intrinsics)
-        .ok_or_else(|| runtime_error(env, "Failed to keep WeakRef"))
+    Ok(data.intrinsics.get_or_init(|| intrinsics))
 }
 
 /// Hold `object` weakly (see [`WeakObject`]).
@@ -2636,7 +2749,7 @@ impl StockWebSocketClient {
             self.message_queue.in_flight_limit(),
         )?;
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WsCommand>();
-        let (close_tx, mut close) = close_request();
+        let (close_tx, mut close) = close_request(sink.env_ended.clone());
         let ending = Arc::new(AtomicBool::new(false));
         let decision: AuthDecision = Arc::new(AtomicU8::new(AUTH_PENDING));
         let panic_reported = Arc::new(AtomicBool::new(false));
@@ -2779,7 +2892,7 @@ impl StockWebSocketClient {
                     // (#44) — unless the forwarder already reported it, in which
                     // case the queued Disconnect ends it like any other.
                     if ending.load(Ordering::SeqCst) && decide(&decision, AUTH_ABORTED) {
-                        let _ = rt.block_on(client.disconnect());
+                        rt.block_on(close_or_cut(&client, close.env_ended.clone(), client.disconnect()));
                         settle(&auth, AuthOutcome::Failed(connect_aborted()));
                         return;
                     }
@@ -2801,6 +2914,13 @@ impl StockWebSocketClient {
                             if panic_reported.load(Ordering::SeqCst) {
                                 let _ = rt.block_on(client.force_close());
                             }
+                            break;
+                        }
+
+                        // Nothing else ends the connection: the client's
+                        // `tx` outlives the environment (#519).
+                        if close.env_ended.now() {
+                            close_connection(&rt, &client, &mut close);
                             break;
                         }
 
@@ -2933,8 +3053,8 @@ impl StockWebSocketClient {
     ///
     /// @param timeoutMs - How long to wait for the pong (default: 5000).
     #[napi(ts_return_type = "Promise<number>")]
-    pub async fn measure_latency(&self, timeout_ms: Option<f64>) -> napi::Result<Settled> {
-        measure_latency(&self.worker, timeout_ms).await
+    pub fn measure_latency<'env>(&self, env: &'env Env, timeout_ms: Option<f64>) -> napi::Result<PromiseRaw<'env, Settled>> {
+        env.spawn_future(measure_latency(Arc::clone(&self.worker), timeout_ms))
     }
 
     /// Ask the server for its current subscription list.
@@ -3289,7 +3409,7 @@ impl FutOptWebSocketClient {
             self.message_queue.in_flight_limit(),
         )?;
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WsCommand>();
-        let (close_tx, mut close) = close_request();
+        let (close_tx, mut close) = close_request(sink.env_ended.clone());
         let ending = Arc::new(AtomicBool::new(false));
         let decision: AuthDecision = Arc::new(AtomicU8::new(AUTH_PENDING));
         let panic_reported = Arc::new(AtomicBool::new(false));
@@ -3428,7 +3548,7 @@ impl FutOptWebSocketClient {
                     // (#44) — unless the forwarder already reported it, in which
                     // case the queued Disconnect ends it like any other.
                     if ending.load(Ordering::SeqCst) && decide(&decision, AUTH_ABORTED) {
-                        let _ = rt.block_on(client.disconnect());
+                        rt.block_on(close_or_cut(&client, close.env_ended.clone(), client.disconnect()));
                         settle(&auth, AuthOutcome::Failed(connect_aborted()));
                         return;
                     }
@@ -3450,6 +3570,13 @@ impl FutOptWebSocketClient {
                             if panic_reported.load(Ordering::SeqCst) {
                                 let _ = rt.block_on(client.force_close());
                             }
+                            break;
+                        }
+
+                        // Nothing else ends the connection: the client's
+                        // `tx` outlives the environment (#519).
+                        if close.env_ended.now() {
+                            close_connection(&rt, &client, &mut close);
                             break;
                         }
 
@@ -3579,8 +3706,8 @@ impl FutOptWebSocketClient {
     ///
     /// @param timeoutMs - How long to wait for the pong (default: 5000).
     #[napi(ts_return_type = "Promise<number>")]
-    pub async fn measure_latency(&self, timeout_ms: Option<f64>) -> napi::Result<Settled> {
-        measure_latency(&self.worker, timeout_ms).await
+    pub fn measure_latency<'env>(&self, env: &'env Env, timeout_ms: Option<f64>) -> napi::Result<PromiseRaw<'env, Settled>> {
+        env.spawn_future(measure_latency(Arc::clone(&self.worker), timeout_ms))
     }
 
     /// Ask the server for its current subscription list.
@@ -4127,11 +4254,11 @@ mod tests {
     }
 
     /// Whether `wait_for_room()` returns within `timeout`.
-    fn room_within(in_flight: &Arc<InFlight>, timeout: Duration) -> mpsc::Receiver<()> {
+    fn room_within(in_flight: &Arc<InFlight>, env_ended: EnvEnded, timeout: Duration) -> mpsc::Receiver<()> {
         let (tx, rx) = mpsc::channel();
         let waiter = Arc::clone(in_flight);
         std::thread::spawn(move || {
-            waiter.wait_for_room();
+            waiter.wait_for_room(&env_ended);
             let _ = tx.send(());
         });
         assert!(
@@ -4148,16 +4275,30 @@ mod tests {
         let in_flight = Arc::new(InFlight::new(Some(1)));
         let permit = in_flight.acquire();
         let call = move || drop(permit);
-        let room = room_within(&in_flight, Duration::from_millis(200));
+        let (_ended, env_ended) = tokio::sync::watch::channel(false);
+        let room = room_within(&in_flight, EnvEnded(env_ended), Duration::from_millis(200));
         drop(call);
         room.recv_timeout(Duration::from_secs(5))
             .expect("a discarded call kept its slot, so the reader would wait forever");
     }
 
     #[test]
+    fn the_end_of_the_environment_ends_the_wait_for_room() {
+        // napi leaks a call still queued then, and the slot with it (#519).
+        let in_flight = Arc::new(InFlight::new(Some(1)));
+        let _leaked = in_flight.acquire();
+        let (ended, env_ended) = tokio::sync::watch::channel(false);
+        let room = room_within(&in_flight, EnvEnded(env_ended), Duration::from_millis(200));
+        ended.send_replace(true);
+        room.recv_timeout(Duration::from_secs(5))
+            .expect("the reader waits for a slot nothing gives back");
+    }
+
+    #[test]
     fn unbounded_never_waits() {
         let in_flight = Arc::new(InFlight::new(None));
         let _permits: Vec<_> = (0..8).map(|_| in_flight.acquire()).collect();
-        in_flight.wait_for_room();
+        let (_ended, env_ended) = tokio::sync::watch::channel(false);
+        in_flight.wait_for_room(&EnvEnded(env_ended));
     }
 }
