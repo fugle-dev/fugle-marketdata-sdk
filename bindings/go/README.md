@@ -5,7 +5,7 @@ Go bindings for Fugle Market Data API. Built with UniFFI for native integration.
 ## Installation
 
 ```bash
-go get github.com/fugle-dev/fugle-marketdata-go/v3@v3.0.0-rc.22
+go get github.com/fugle-dev/fugle-marketdata-go/v3@v3.0.0-rc.23
 ```
 
 The module path ends in `/v3`, in `go get` and in every `import`. The Go module
@@ -69,7 +69,7 @@ To try the published layout locally on macOS:
 
 ```bash
 scripts/build-go-static-lib.sh aarch64-apple-darwin darwin_arm64 /tmp/go-static
-GO_PLATFORMS=darwin_arm64 scripts/assemble-go-module.sh /tmp/go-static /tmp/go-module 3.0.0-rc.22
+GO_PLATFORMS=darwin_arm64 scripts/assemble-go-module.sh /tmp/go-static /tmp/go-module 3.0.0-rc.23
 # then point a test module at it:
 #   replace github.com/fugle-dev/fugle-marketdata-go/v3 => /tmp/go-module
 ```
