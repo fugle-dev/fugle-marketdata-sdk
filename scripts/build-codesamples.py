@@ -125,6 +125,17 @@ def check_endpoints(samples, endpoints):
                 yield f"{key}: no {lang} sample"
 
 
+def check_missing(samples):
+    """An entry of MISSING that no longer says anything true is an error."""
+    for key, lang in sorted(MISSING):
+        if key not in EXPECTED:
+            yield f"MISSING ({key}, {lang}): not an endpoint of the API reference"
+        if lang not in LANGS:
+            yield f"MISSING ({key}, {lang}): lang must be one of {', '.join(LANGS)}"
+        elif any(entry["lang"] == lang for entry in samples.get(key, [])):
+            yield f"MISSING ({key}, {lang}): there is a sample, remove the entry"
+
+
 def validate(samples, endpoints):
     for key, entries in samples.items():
         if key not in endpoints:
@@ -155,6 +166,7 @@ def main():
     slugs = [endpoint["slug"] for endpoint in endpoints.values()]
     errors = [f"{name}: not a sample of any endpoint" for name in stray_files(slugs)]
     errors += check_endpoints(samples, endpoints)
+    errors += check_missing(samples)
     errors += validate(samples, endpoints)
     if check:
         committed = OUTPUT.read_text(encoding="utf-8") if OUTPUT.is_file() else ""

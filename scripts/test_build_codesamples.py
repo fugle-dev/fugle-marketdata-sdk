@@ -93,6 +93,31 @@ class CheckTest(unittest.TestCase):
         self.edit_endpoints(lambda e: e[QUOTE].update(request="/v1.0/stock/intraday/ticker/2330"))
         self.assertRejected("is not a request to this endpoint")
 
+    def set_missing(self, key, lang):
+        path = self.root / "scripts" / "build-codesamples.py"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("MISSING = set()", text)
+        path.write_text(text.replace("MISSING = set()", f"MISSING = {{({key!r}, {lang!r})}}"), encoding="utf-8")
+
+    def test_missing_pair_is_allowed_without_its_sample(self):
+        self.set_missing(QUOTE, "go")
+        (self.dir / "go" / "stock-intraday-quote" / "main.go").unlink()
+        self.script()
+        result = self.script("--check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_missing_pair_that_has_a_sample(self):
+        self.set_missing(QUOTE, "go")
+        self.assertRejected("there is a sample, remove the entry")
+
+    def test_missing_pair_of_an_unknown_key(self):
+        self.set_missing("GET /v1.0/stock/extra", "go")
+        self.assertRejected("MISSING (GET /v1.0/stock/extra, go): not an endpoint")
+
+    def test_missing_pair_of_an_unknown_language(self):
+        self.set_missing(QUOTE, "cpp")
+        self.assertRejected(f"MISSING ({QUOTE}, cpp): lang must be one of")
+
     def test_real_looking_key(self):
         path = self.dir / "python" / "stock-intraday-quote.py"
         path.write_text(path.read_text().replace("YOUR_API_KEY", "abc123"), encoding="utf-8")

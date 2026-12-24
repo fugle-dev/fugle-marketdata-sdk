@@ -26,7 +26,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "docs" / "codesamples"
@@ -36,14 +36,14 @@ spec = importlib.util.spec_from_file_location("build_codesamples", ROOT / "scrip
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
-# Where an SDK is known to send something else, the request it sends instead.
+# Where an SDK is known to differ from the request endpoints.json records, only
+# the difference: parameters it adds, and what it appends to a value.
 EXCEPTIONS = {
     # FubonNeo's request classes add these two whenever isNormal is true.
-    ("csharp", "stock-intraday-tickers"): "/v1.0/stock/intraday/tickers"
-    "?type=EQUITY&exchange=TWSE&isNormal=true&isAttention=false&isDisposition=false",
-    # From and To are DateTime; the server reads the year and month only.
-    ("csharp", "stock-ownership-director-holdings"): "/v1.0/stock/ownership/director-holdings/2330"
-    "?from=2026-07-01&to=2026-08-01",
+    ("csharp", "stock-intraday-tickers"): {"add": {"isAttention": "false", "isDisposition": "false"}},
+    # From and To are DateTime, so a month is sent as its first day; the server
+    # reads the year and month only.
+    ("csharp", "stock-ownership-director-holdings"): {"suffix": {"from": "-01", "to": "-01"}},
 }
 
 # Each runs a sample unchanged, with the client pointed at the local server.
@@ -76,21 +76,32 @@ def parse(request):
     return unquote(url.path), sorted(parse_qsl(url.query, keep_blank_values=True))
 
 
+def expected_request(lang, slug, request):
+    """What `lang` should send for `request`, parsed."""
+    path, query = parse(request)
+    difference = EXCEPTIONS.get((lang, slug), {})
+    suffix = difference.get("suffix", {})
+    query = [(name, value + suffix.get(name, "")) for name, value in query]
+    return path, sorted(query + list(difference.get("add", {}).items()))
+
+
 def problems(lang, slug, request, returncode, stderr, sent):
     """Why a run of a sample fails, `request` being the one recorded for it."""
-    expected = EXCEPTIONS.get((lang, slug), request)
+    expected = expected_request(lang, slug, request)
     if returncode != 0:
         yield f"exit status {returncode}"
     if stderr:
         yield f"wrote to stderr:\n{stderr}"
-    if [parse(r) for r in sent] != [parse(expected)]:
-        yield f"sent {sent}, expected ['{expected}']"
+    if [parse(r) for r in sent] != [expected]:
+        path, query = expected
+        wanted = path + ("?" + urlencode(query, safe=",!") if query else "")
+        yield f"sent {sent}, expected ['{wanted}']"
 
 
-def replace_once(path, old, new):
+def replace_once(path, slug, old, new):
     text = path.read_text(encoding="utf-8")
     if text.count(old) != 1:
-        sys.exit(f"{path.name}: expected `{old}` exactly once")
+        sys.exit(f"{slug}: expected `{old}` exactly once in {path.name}")
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
@@ -102,6 +113,7 @@ def compile_csharp(slugs, work):
         shutil.copy(DIR / "csharp" / copy.name, copy)
         replace_once(
             copy,
+            slug,
             'new RestClient("YOUR_API_KEY")',
             'new RestClient(new RestClientOptions { ApiKey = "YOUR_API_KEY", '
             f'BaseUrl = Environment.GetEnvironmentVariable("{URL_VARIABLE}") }})',
@@ -114,12 +126,13 @@ def compile_go(slugs, work):
     sources = work / "src"
     shutil.rmtree(sources, ignore_errors=True)
     shutil.copytree(DIR / "go", sources)
-    replace_once(sources / "go.mod", "=> ../../../bindings", f"=> {(ROOT / 'bindings').as_posix()}")
+    replace_once(sources / "go.mod", "go.mod", "=> ../../../bindings", f"=> {(ROOT / 'bindings').as_posix()}")
     for slug in slugs:
         copy = sources / slug / "main.go"
-        replace_once(copy, '\t"log"\n', '\t"log"\n\t"os"\n')
+        replace_once(copy, slug, '\t"log"\n', '\t"log"\n\t"os"\n')
         replace_once(
             copy,
+            slug,
             'marketdata.WithApiKey("YOUR_API_KEY")',
             f'marketdata.WithApiKey("YOUR_API_KEY"), marketdata.WithBaseUrl(os.Getenv("{URL_VARIABLE}"))',
         )

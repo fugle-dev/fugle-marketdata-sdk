@@ -34,7 +34,7 @@ python3 scripts/build-codesamples.py --check  # what CI runs
 CI also runs every sample against a local server, never the real API. A sample
 must exit 0, write nothing to stderr and send exactly the recorded `request`
 (parameter order aside). Where an SDK is known to send something else, that
-request is listed in `EXCEPTIONS` in `scripts/check-codesamples-run.py`. C#
+difference is listed in `EXCEPTIONS` in `scripts/check-codesamples-run.py`. C#
 and Go are run from copies pointed at the server; the sources are also compiled
 as they are. To do the same locally, from the repository root:
 

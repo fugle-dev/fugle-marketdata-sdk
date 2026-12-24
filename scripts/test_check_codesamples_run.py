@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SLUG = "stock-technical-sma"
@@ -140,12 +141,61 @@ class CompareTest(unittest.TestCase):
             self.assertTrue(self.problems("go", SLUG, "/a?x=1", sent), sent)
 
     def test_known_differences_are_exact(self):
-        for (lang, slug), sent in check_run.EXCEPTIONS.items():
-            plain = sent.split("?")[0]
-            self.assertEqual(self.problems(lang, slug, plain, sent), [])
-            # Neither a further difference nor the same one from another SDK.
-            self.assertTrue(self.problems(lang, slug, plain, sent + "&x=1"))
-            self.assertTrue(self.problems("go", slug, plain, sent))
+        tickers = "/t?type=EQUITY&exchange=TWSE&isNormal=true"
+        holdings = "/d/2330?from=2026-07&to=2026-08"
+        for slug, request, sent in (
+            ("stock-intraday-tickers", tickers, tickers + "&isAttention=false&isDisposition=false"),
+            ("stock-ownership-director-holdings", holdings, "/d/2330?from=2026-07-01&to=2026-08-01"),
+        ):
+            self.assertEqual(self.problems("csharp", slug, request, sent), [])
+            # Neither a further difference, nor the difference left out, nor the
+            # same one from another SDK.
+            self.assertTrue(self.problems("csharp", slug, request, sent + "&x=1"))
+            self.assertTrue(self.problems("csharp", slug, request, request))
+            self.assertTrue(self.problems("go", slug, request, sent))
+
+    def test_known_differences_follow_the_recorded_request(self):
+        sent = "/t?type=EQUITY&exchange=TWSE&isNormal=true&isAttention=false&isDisposition=false"
+        changed = "/t?type=EQUITY&exchange=TPEx&isNormal=true"
+        self.assertTrue(self.problems("csharp", "stock-intraday-tickers", changed, sent))
+        sent = "/d/2330?from=2026-07-01&to=2026-08-01"
+        changed = "/d/2330?from=2026-06&to=2026-08"
+        self.assertTrue(self.problems("csharp", "stock-ownership-director-holdings", changed, sent))
+
+    def test_every_known_difference_names_an_endpoint(self):
+        endpoints = json.loads((ROOT / "docs" / "codesamples" / "endpoints.json").read_text(encoding="utf-8"))
+        slugs = {endpoint["slug"] for endpoint in endpoints.values()}
+        for lang, slug in check_run.EXCEPTIONS:
+            self.assertIn(lang, check_run.build.LANGS)
+            self.assertIn(slug, slugs)
+
+
+class RewriteTest(unittest.TestCase):
+    """The edits that point the C# and Go copies at the local server."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_string_not_there_exactly_once(self):
+        path = self.root / "main.go"
+        for text in ("nothing here", "old old"):
+            path.write_text(text, encoding="utf-8")
+            with self.assertRaises(SystemExit) as stopped:
+                check_run.replace_once(path, SLUG, "old", "new")
+            self.assertIn(SLUG, str(stopped.exception.code))
+            self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_go_sample_that_cannot_be_rewritten(self):
+        sources = self.root / "docs" / "go"
+        (sources / SLUG).mkdir(parents=True)
+        shutil.copy(ROOT / "docs" / "codesamples" / "go" / "go.mod", sources)
+        (sources / SLUG / "main.go").write_text('import (\n\t"log"\n)\n', encoding="utf-8")
+        with mock.patch.object(check_run, "DIR", self.root / "docs"):
+            with self.assertRaises(SystemExit) as stopped:
+                check_run.compile_go([SLUG], self.root / "work")
+        self.assertIn(f"{SLUG}: expected `marketdata.WithApiKey", str(stopped.exception.code))
 
 
 if __name__ == "__main__":
