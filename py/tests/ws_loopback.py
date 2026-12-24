@@ -9,8 +9,8 @@ The protocol mirrors ``js/tests/ws-worker.test.js``: ``auth`` is acked with
 Close frame (1001, ``LIMIT_CLOSE_REASON``) for ``LIMITED_API_KEY``, (1013) for
 ``LIMITED_1013_API_KEY``, (1001, ``RESTART_CLOSE_REASON``) for ``RESTARTING_API_KEY``; ``subscribe`` is answered with ``subscribed`` plus one
 ``data`` frame. The ``subscribed`` ack echoes ``intradayOddLot`` / ``afterHours``
-and marks them in the id, as ``<channel>-<symbol>[-odd][-ah]``. With ``flood`` it keeps sending ``data`` frames until the peer
-closes. With ``burst_on_close`` it answers the client's Close with that many
+and marks them in the id, as ``<channel>-<symbol>[-odd][-ah]``. With ``flood`` it keeps sending ``data`` frames until either
+side closes. With ``burst_on_close`` it answers the client's Close with that many
 ``data`` frames before its own Close: frames written after ``disconnect()``
 started, and read by the client before the close completes.
 
@@ -308,7 +308,9 @@ class _Server:
                         send(OP_TEXT, json.dumps(reply).encode())
                     if self._flood and frame.get("event") == "subscribe":
                         threading.Thread(
-                            target=self._flood_data, args=(send, closed, frame), daemon=True
+                            target=self._flood_data,
+                            args=(send, (closed, server_closed), frame),
+                            daemon=True,
                         ).start()
                 elif opcode == OP_PING:
                     send(OP_PONG, payload)
@@ -334,11 +336,14 @@ class _Server:
                 self._senders.pop(conn, None)
             conn.close()
 
-    def _flood_data(self, send, closed, frame):
+    def _flood_data(self, send, ends, frame):
+        """Send data until one of ``ends`` is set. Once this side has sent its
+        Close, ``send`` returns at once: going on would only spin, and take the
+        GIL from a client in the same process."""
         reply = self._replies(frame)[-1]
         payload = json.dumps(reply).encode()
         try:
-            while not closed.is_set() and not self._stopped.is_set():
+            while not any(end.is_set() for end in ends) and not self._stopped.is_set():
                 send(OP_TEXT, payload)
         except OSError:
             return
