@@ -269,12 +269,13 @@ public class FugleWebSocketClient implements AutoCloseable {
 
     /**
      * Send a ping message to the server. Fire-and-forget: the returned future
-     * completes once the ping is sent, and the pong (if any) arrives later
-     * via the message callback or pull queue. See {@link #measureLatency()}
-     * for an awaitable round-trip measurement.
+     * completes once the ping is queued to be sent, and the pong (if any)
+     * arrives later via the message callback or pull queue. A ping still
+     * queued when the connection closes may be lost. See
+     * {@link #measureLatency()} for an awaitable round-trip measurement.
      *
      * @param state Optional state string echoed back in the pong response (nullable)
-     * @return CompletableFuture that completes when the ping is sent
+     * @return CompletableFuture that completes when the ping is queued
      */
     public CompletableFuture<Void> ping(String state) {
         return open().ping(state)

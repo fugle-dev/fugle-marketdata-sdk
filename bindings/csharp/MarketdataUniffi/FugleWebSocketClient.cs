@@ -630,12 +630,13 @@ namespace FugleMarketData
 
         /// <summary>
         /// Send a ping message to the server. Fire-and-forget: the task
-        /// completes once the ping is sent, and the pong (if any) arrives
-        /// later via the message callback. See <see cref="MeasureLatencyAsync"/>
+        /// completes once the ping is queued to be sent, and the pong (if any)
+        /// arrives later via the message callback. A ping still queued when the
+        /// connection closes may be lost. See <see cref="MeasureLatencyAsync"/>
         /// for an awaitable round-trip measurement.
         /// </summary>
         /// <param name="state">Optional state string echoed back in the pong response</param>
-        /// <returns>Task that completes when the ping is sent</returns>
+        /// <returns>Task that completes when the ping is queued</returns>
         public Task PingAsync(string? state = null) => Call(inner => inner.Ping(state));
 
         /// <summary>

@@ -551,7 +551,8 @@ func (sc *StreamingClient) LastDisconnect() *DisconnectInfo {
 }
 
 // Ping sends a ping message to the server. Fire-and-forget: it returns once
-// the ping is sent, and the pong (if any) arrives later via Messages(). The
+// the ping is queued to be sent, and the pong (if any) arrives later via
+// Messages(). A ping still queued when the connection closes may be lost. The
 // optional state string will be echoed back in the pong response. See
 // MeasureLatency for an awaitable round-trip measurement.
 func (sc *StreamingClient) Ping(state *string) error {
