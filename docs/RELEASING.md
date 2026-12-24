@@ -69,8 +69,9 @@ edited by the script; it only tells you which generator to run.
   and the GitHub Release is marked as the latest release.
 - Release builds use one pinned Rust version (`build-*.yml`,
   `release-rust.yml`), so that a new Rust release cannot break a tag. `ci.yml`
-  stays on stable and shows problems early. Raise the pin in all of them
-  together, and rehearse before tagging.
+  stays on stable, but does not link with zig: only a rehearsal shows whether
+  that works with a newer Rust. Raise the pin in all of these files together,
+  and rehearse before tagging.
 - The npm workflow refuses to put a pre-release on `latest` or a stable
   version on `next`.
 - PyPI, npm, NuGet and Go are each opt-in through a repository variable
