@@ -624,6 +624,10 @@ client.ping(state=None)                    # Send a ping frame
 client.measure_latency(timeout_ms=None)    # Round trip to the server, in milliseconds
 ```
 
+`subscribe()` and `unsubscribe()` raise `ValueError` when every symbol is blank
+(`""`, `[" "]`) or the list is empty. Blank ones next to a real symbol are
+dropped.
+
 `with` connects and disconnects for you:
 
 ```python

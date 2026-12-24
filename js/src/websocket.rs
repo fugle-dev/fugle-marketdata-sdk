@@ -1364,10 +1364,12 @@ fn option_symbols(env: &Env, call: &str, options: &serde_json::Value) -> napi::R
         .map(|arr| crate::options::string_array(call, "symbols", arr))
         .transpose()
         .map_err(|message| crate::options::type_error(env.raw(), &message))?;
+    // Core drops blank symbols, so the frame would name none (#521).
+    let all_blank = |list: &[String]| list.iter().all(|s| s.trim().is_empty());
     match (single, batch) {
-        (Some(s), None) => Ok(vec![s]),
-        (None, Some(list)) if !list.is_empty() => Ok(list),
-        (None, Some(_)) => Err(invalid_argument(
+        (Some(s), None) if !all_blank(std::slice::from_ref(&s)) => Ok(vec![s]),
+        (None, Some(list)) if !all_blank(&list) => Ok(list),
+        (None, Some(list)) if list.is_empty() => Err(invalid_argument(
             env,
             "symbols",
             format!("{call}({{symbols:[]}}) is empty - provide at least one symbol"),
@@ -1376,6 +1378,11 @@ fn option_symbols(env: &Env, call: &str, options: &serde_json::Value) -> napi::R
             env,
             "symbols",
             format!("{call}() accepts either 'symbol' or 'symbols', not both"),
+        )),
+        (Some(_), None) | (None, Some(_)) => Err(invalid_argument(
+            env,
+            "symbols",
+            format!("{call}(): at least one symbol is required"),
         )),
         (None, None) => Err(invalid_argument(
             env,

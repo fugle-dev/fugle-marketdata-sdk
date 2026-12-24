@@ -90,6 +90,18 @@ fn required_either_name<T>(
     })
 }
 
+/// `symbols`, unless none is left after trimming (#521): core drops blank
+/// ones, so the frame would name no symbol. `call` names the call in the
+/// message.
+fn refuse_all_blank(call: &str, symbols: Vec<String>) -> PyResult<Vec<String>> {
+    if symbols.iter().all(|s| s.trim().is_empty()) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{call}: at least one symbol is required"
+        )));
+    }
+    Ok(symbols)
+}
+
 /// Resolve `(symbol, symbols)` kwargs into a non-empty `Vec<String>`. `call`
 /// names the method in error messages.
 fn resolve_symbol_args(
@@ -98,8 +110,8 @@ fn resolve_symbol_args(
     symbols: Option<Vec<String>>,
 ) -> PyResult<Vec<String>> {
     match (symbol, symbols) {
-        (Some(s), None) => Ok(vec![s.to_string()]),
-        (None, Some(list)) if !list.is_empty() => Ok(list),
+        (Some(s), None) => refuse_all_blank(&format!("{call}()"), vec![s.to_string()]),
+        (None, Some(list)) if !list.is_empty() => refuse_all_blank(&format!("{call}()"), list),
         (None, Some(_)) => Err(pyo3::exceptions::PyValueError::new_err(format!(
             "{call}(symbols=[]) is empty - provide at least one symbol"
         ))),
@@ -254,6 +266,7 @@ fn extract_subscribe_dict(
             )));
         }
     };
+    let symbols = refuse_all_blank(&format!("{call}(dict)"), symbols)?;
 
     let flag = dict_modifier(call, d, modifier)?.unwrap_or(false);
 
