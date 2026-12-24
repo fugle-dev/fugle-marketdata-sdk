@@ -18,7 +18,8 @@ go get github.com/fugle-dev/fugle-marketdata-go/v3@v@VERSION@
 
 The module ships a prebuilt static library for each supported platform, so no
 Rust toolchain and no `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` are needed. cgo
-must be enabled and a C toolchain must be available for the final link.
+must be enabled and a C toolchain must be available for the final link. Go
+1.23.4 or later is required.
 
 | Platform | GOOS/GOARCH | Minimum OS | C toolchain |
 |----------|-------------|------------|-------------|
