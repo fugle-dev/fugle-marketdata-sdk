@@ -500,7 +500,7 @@ jobs:
           mv "fugle-marketdata-cpp-${RID}-${VERSION}" sdk
           echo "SDK_DIR=$PWD/sdk" >> "$GITHUB_ENV"
 
-      # Releases before 3.1.0 have no fugle_marketdata.hpp, and can still be
+      # Releases up to 3.0.0-rc.23 have no fugle_marketdata.hpp, and can still be
       # verified: the tarball decides which program is built.
       - name: Compile, link and run
         if: runner.os != 'Windows'

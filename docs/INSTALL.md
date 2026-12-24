@@ -150,7 +150,7 @@ containing the headers and the UniFFI shared library (and, on `win-x64`, the
 MSVC import library).
 
 The programs on this page use `fugle_marketdata.hpp`, which is in the tarballs
-**from 3.1.0**. With an earlier release, include `marketdata_uniffi.hpp` and see
+**from 3.0.0-rc.24**. With an earlier release, include `marketdata_uniffi.hpp` and see
 [Using the generated API directly](../bindings/cpp/README.md#using-the-generated-api-directly);
 the compile commands are the same.
 

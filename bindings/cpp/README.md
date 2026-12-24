@@ -8,7 +8,7 @@ in C++20. There is no package registry: download the tarball for your platform
 from [GitHub Releases](https://github.com/fugle-dev/fugle-marketdata-sdk/releases).
 
 Use `fugle_marketdata.hpp`, a hand-written header over the generated bindings.
-It is in the tarballs **from 3.1.0**; with an earlier one, use
+It is in the tarballs **from 3.0.0-rc.24**; with an earlier one, use
 [the generated API](#using-the-generated-api-directly).
 
 ## Install and compile
@@ -314,13 +314,13 @@ The URLs are without a version segment. Return it as a
 
 The C++ binding is experimental. Once it is stable, the compatibility promise
 will cover `fugle::marketdata` only, not the generated `marketdata_uniffi`.
-From 3.1.0 the fields of the parameter structs keep their order, and new ones
+From 3.0.0 the fields of the parameter structs keep their order, and new ones
 are added at the end.
 
 ## Using the generated API directly
 
 `marketdata_uniffi.hpp` is what `fugle_marketdata.hpp` is built on, and is the
-only API in releases before 3.1.0. The code in this section needs a release
+only API up to 3.0.0-rc.23. The code in this section needs a release
 after 3.0.0-rc.20: it does not compile with the headers of rc.20. Everything is
 in the namespace `marketdata_uniffi`:
 

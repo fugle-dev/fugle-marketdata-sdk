@@ -307,7 +307,7 @@ try {
 **C++**
 
 ```cpp
-namespace md = fugle::marketdata; // fugle_marketdata.hpp, from 3.1.0
+namespace md = fugle::marketdata; // fugle_marketdata.hpp
 
 try {
     rest.stock.intraday.quote("2330");

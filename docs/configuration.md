@@ -315,7 +315,7 @@ using var withoutReconnect = new WebSocketClient(new WebSocketClientOptions
 #### C++
 
 `md::ReconnectOptions` is the generated `ReconnectConfigRecord` (`md` is
-`fugle::marketdata`, from `fugle_marketdata.hpp`, in releases from 3.1.0).
+`fugle::marketdata`, from `fugle_marketdata.hpp`).
 Leave `reconnect` out for the defaults, or set `.enabled = false` to turn
 auto-reconnect off. `enabled` is a `std::optional<bool>` that is unset by
 default, meaning "use default" (on), and zero numeric fields mean "use default"

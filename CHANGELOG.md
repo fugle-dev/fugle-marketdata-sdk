@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **C++:** `fugle_marketdata.hpp`, a hand-written header over the generated
-  bindings, in the tarballs from 3.1.0 (#538). `fugle::marketdata::RestClient`
+  bindings, now in the tarballs (#538). `fugle::marketdata::RestClient`
   has the methods without the `_sync` suffix and takes optional parameters in a
   trailing `{}`; `WebSocketClient` takes a lambda per event instead of a
   `WebSocketListener` subclass, and disconnects and waits for a running handler
