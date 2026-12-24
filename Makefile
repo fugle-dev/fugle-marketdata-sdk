@@ -66,7 +66,8 @@ gen-cpp:
 # are consumer-visible. See CONFIGURATION.md in NordSecurity/uniffi-bindgen-cs.
 # patch-csharp-bindings.py renames record properties to PascalCase (#435), adds
 # ConfigureAwait(false) to every await (#438), sets the exceptions' Message
-# (#492) and keeps the callback table where the GC cannot move it (#517). Its header says when each part can go.
+# (#492) and keeps the callback table where the GC cannot move it (#517). Its
+# header says when each part can go.
 gen-csharp:
 	cargo build -p marketdata-uniffi --release
 	uniffi-bindgen-cs --library $(UNIFFI_LIB) --config uniffi/uniffi.toml -o bindings/csharp/MarketdataUniffi/
