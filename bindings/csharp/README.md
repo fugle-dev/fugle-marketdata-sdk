@@ -252,6 +252,25 @@ To know it is closed, `await DisconnectAsync()` first.
 - A client you drop without disposing keeps its connection, and your listener
   goes on receiving.
 
+### Unloadable AssemblyLoadContext
+
+If you load the SDK in an unloadable (collectible) `AssemblyLoadContext`, for
+example in a plugin host:
+
+- Before `Unload()`, `await DisconnectAsync()` (`Disconnect()` on the event-style
+  clients) on every WebSocket client, then `Dispose()` it, and let REST calls in
+  progress finish. Otherwise the next callback or REST response crashes the
+  whole process, and `catch` cannot stop it. `Dispose()` alone is not enough, as
+  it does not wait for the connection to close. Disconnect outside your
+  callbacks: inside one, it does not wait for that callback to end.
+- While you have a WebSocket client, do not load and use a second copy of the
+  SDK in another context, not even only for REST. The copies share one native
+  library, which sends all callbacks to the copy that started using it last. If
+  that copy has no WebSocket client, for example if it only created a
+  `RestClient`, the next message crashes the whole process. If it has one, it can
+  receive the first copy's messages in its own listener. Load the SDK once, in a
+  context that all plugins share.
+
 ## Authentication
 
 Three authentication methods are supported:

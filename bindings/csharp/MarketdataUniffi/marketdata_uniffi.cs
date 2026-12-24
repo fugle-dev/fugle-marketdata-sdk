@@ -2285,7 +2285,7 @@ static class _UniFFILib
 
     [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern void uniffi_marketdata_uniffi_fn_init_callback_vtable_websocketlistener(
-        ref _UniFFILib.UniffiVTableCallbackInterfaceWebSocketListener @vtable
+        IntPtr @vtable
     );
 
     [DllImport("marketdata_uniffi", CallingConvention = CallingConvention.Cdecl)]
@@ -10891,11 +10891,14 @@ class UniffiCallbackInterfaceWebSocketListener
             @uniffiFree = Marshal.GetFunctionPointerForDelegate(_callback_interface_free),
         };
 
-    public static void Register()
+    public static unsafe void Register()
     {
-        _UniFFILib.uniffi_marketdata_uniffi_fn_init_callback_vtable_websocketlistener(
-            ref UniffiCallbackInterfaceWebSocketListener._vtable
-        );
+        // Rust keeps this address, so the table must be where the garbage
+        // collector does not move it. Never freed: Rust may use it until the
+        // process ends.
+        var vtable = (_UniFFILib.UniffiVTableCallbackInterfaceWebSocketListener*)Marshal.AllocHGlobal(sizeof(_UniFFILib.UniffiVTableCallbackInterfaceWebSocketListener));
+        *vtable = UniffiCallbackInterfaceWebSocketListener._vtable;
+        _UniFFILib.uniffi_marketdata_uniffi_fn_init_callback_vtable_websocketlistener((IntPtr)vtable);
     }
 }
 

@@ -45,6 +45,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   new `connect()` begins, the failed one raises without waiting for the callback
   to end. Without the `disconnect()`, the new one still raises 2011
   ([#480](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/480)).
+- **C#**: a garbage collection while a WebSocket is connected no longer crashes
+  the process at the next callback. It affected .NET 6, and .NET 8 and 10 when
+  the SDK is loaded in an unloadable `AssemblyLoadContext`; .NET Framework uses
+  the same build as .NET 6 but was not tested. Unloading that context while a
+  client is still connected does crash: the README's new
+  [section](bindings/csharp/README.md#unloadable-assemblyloadcontext) says what
+  to do first
+  ([#517](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/517)).
 
 ### Documentation
 

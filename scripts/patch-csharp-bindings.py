@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Give the generated C# records PascalCase properties (#435), make its awaits
 `ConfigureAwait(false)` (#438), hide everything but the types users need,
-which go to the `FugleMarketData` namespace (#443), and make `Message` of the
-exceptions readable (#492).
+which go to the `FugleMarketData` namespace (#443), make `Message` of the
+exceptions readable (#492), and give Rust callback tables that the garbage
+collector cannot move (#517).
 
     python3 scripts/patch-csharp-bindings.py [DIR]   # DIR defaults to bindings/csharp/MarketdataUniffi
 
@@ -47,6 +48,17 @@ uniffi-bindgen-cs passes every field to the base constructor, so `Message` is
 `MarketDataExceptionExtensions.MessageText` returns instead: `ErrorInfo.Message`,
 as in the other languages.
 
+Why: callback tables
+--------------------
+Rust keeps the address of the table of listener methods it is given and reads
+it on every callback. uniffi-bindgen-cs passes a static struct by `ref`, which
+fixes it only during that call. Where the runtime keeps such statics on the
+heap it compacts (.NET 6, .NET in an unloadable AssemblyLoadContext), the next
+callback after they moved crashes the process. This script registers a copy in
+memory the garbage collector does not manage. The copy is never freed, since
+Rust may use it until the process ends. The table holds pointers to delegates,
+which static fields keep alive.
+
 When to delete
 --------------
 uniffi-bindgen-cs v0.11.0+v0.31.0 and later generate these names. That needs
@@ -56,7 +68,8 @@ the generator is upgraded. The await part stays until the generator writes
 `ConfigureAwait(false)` itself; the script then fails, since it refuses an
 `await` that already has it. The namespace part stays: the generator has no
 setting for it. So does the exception part, for as long as the generator writes
-the fields into `Message`.
+the fields into `Message`, and the callback table part, for as long as it
+passes `ref _vtable`; the script fails when it no longer does.
 
 Every replacement is counted. If the generator's output changes shape, or
 the file is already patched, the script prints what it expected and found and
@@ -123,6 +136,33 @@ VARIANT_BASE = re.compile(
 )
 # Left behind by a variant of a shape neither of the two reads.
 FIELDS_TEXT = '"@info" + "="'
+
+INIT_VTABLE = "_fn_init_callback_vtable_"
+# The P/Invoke that takes a callback interface's table, and its only caller.
+VTABLE_IMPORT = re.compile(
+    rf"""^(?P<head>    public static extern void (?P<init>\w+{INIT_VTABLE}\w+)\(
+        )ref _UniFFILib\.UniffiVTableCallbackInterface(?P<name>\w+) @vtable$""",
+    re.M,
+)
+VTABLE_REGISTER = re.compile(
+    rf"""^    public static void Register\(\)
+    \{{
+        _UniFFILib\.(?P<init>\w+{INIT_VTABLE}\w+)\(
+            ref UniffiCallbackInterface(?P<name>\w+)\._vtable
+        \);
+    \}}$""",
+    re.M,
+)
+REGISTER = """\
+    public static unsafe void Register()
+    {{
+        // Rust keeps this address, so the table must be where the garbage
+        // collector does not move it. Never freed: Rust may use it until the
+        // process ends.
+        var vtable = ({struct}*)Marshal.AllocHGlobal(sizeof({struct}));
+        *vtable = UniffiCallbackInterface{name}._vtable;
+        _UniFFILib.{init}((IntPtr)vtable);
+    }}"""
 
 # Names a record member cannot take.
 RESERVED = {"Clone", "Deconstruct", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString"}
@@ -307,6 +347,25 @@ def patch_messages(text: str) -> tuple[str, int, list[str]]:
     return patched, len(found), []
 
 
+def patch_vtables(text: str) -> tuple[str, int, list[str]]:
+    """Returns (patched text, number of callback interfaces, errors)."""
+    imports = sorted(match.group("name", "init") for match in VTABLE_IMPORT.finditer(text))
+    registers = sorted(match.group("name", "init") for match in VTABLE_REGISTER.finditer(text))
+    mentions = text.count(INIT_VTABLE)
+    if not imports or imports != registers or mentions != len(imports) + len(registers):
+        return text, 0, [
+            f"expected each callback interface to pass `ref _vtable` to Rust once, found {len(imports)} imports, "
+            f"{len(registers)} calls and {mentions} mentions of `{INIT_VTABLE}` (already patched?)"
+        ]
+
+    def register(match: re.Match[str]) -> str:
+        name = match["name"]
+        return REGISTER.format(struct=f"_UniFFILib.UniffiVTableCallbackInterface{name}", name=name, init=match["init"])
+
+    text = VTABLE_IMPORT.sub(r"\g<head>IntPtr @vtable", text)
+    return VTABLE_REGISTER.sub(register, text), len(imports), []
+
+
 def patch_namespaces(text: str) -> tuple[str, int, list[str]]:
     """Returns (patched text, number of types made internal, errors)."""
     errors: list[str] = []
@@ -385,8 +444,9 @@ def main(argv: list[str]) -> int:
     text, records, errors = patch_text(source)
     text, awaits, await_errors = patch_awaits(text)
     text, messages, message_errors = patch_messages(text)
+    text, vtables, vtable_errors = patch_vtables(text)
     text, hidden, namespace_errors = patch_namespaces(text)
-    errors += await_errors + message_errors + namespace_errors
+    errors += await_errors + message_errors + vtable_errors + namespace_errors
     if errors:
         print(f"patch-csharp-bindings: {path} left unchanged:", file=sys.stderr)
         for e in errors:
@@ -395,7 +455,7 @@ def main(argv: list[str]) -> int:
     write_atomically(path, text)
     print(
         f"patch-csharp-bindings: renamed the properties of {records} records, configured {awaits} awaits, "
-        f"set the message of {messages} exceptions, moved {len(PUBLIC_TYPES)} types to {NAMESPACE} and hid {hidden} in {path}"
+        f"set the message of {messages} exceptions, registered a copy of {vtables} callback tables, moved {len(PUBLIC_TYPES)} types to {NAMESPACE} and hid {hidden} in {path}"
     )
     return 0
 
