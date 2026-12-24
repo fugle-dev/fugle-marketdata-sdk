@@ -766,8 +766,11 @@ Which to choose depends on the channel:
 - **candles**: drop oldest keeps you current, but a high or low reached in
   the middle of a candle may only appear in a message that was dropped.
 - **trades**: each message is a trade of its own. To keep every one, use
-  unbounded. Do not take a jump in `serial` for a lost trade: for futures the
-  numbers are not consecutive. The dropped-message count says how many were lost.
+  unbounded. Do not take a jump in `serial` for a lost trade: the numbers of
+  one symbol's trades are not consecutive, for stocks or futures. The
+  dropped-message count says how many messages, of any channel, the SDK dropped
+  on the current connection. It does not include what you missed while
+  disconnected, or what the server dropped.
 
 ### Where messages are dropped
 

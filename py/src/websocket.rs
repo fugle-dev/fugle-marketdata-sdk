@@ -4103,7 +4103,8 @@ impl StockWebSocketClient {
     ///     odd_lot: Whether to subscribe to odd lot data (default: False)
     ///
     /// Returns:
-    ///     Coroutine that completes when subscription is confirmed
+    ///     Coroutine that completes when the request is queued, without
+    ///     waiting for the server's answer, a "subscribed" or "error" message
     ///
     /// Example:
     ///     ```python
@@ -4143,7 +4144,7 @@ impl StockWebSocketClient {
     /// `odd_lot=`, or a dict of either.
     ///
     /// Returns:
-    ///     Coroutine that completes when the request is sent
+    ///     Coroutine that completes when the request is queued
     ///
     /// Example:
     ///     ```python
@@ -4712,7 +4713,8 @@ impl FutOptWebSocketClient {
     ///     after_hours: Whether to subscribe to after-hours data (default: False)
     ///
     /// Returns:
-    ///     Coroutine that completes when subscription is confirmed
+    ///     Coroutine that completes when the request is queued, without
+    ///     waiting for the server's answer, a "subscribed" or "error" message
     ///
     /// Example:
     ///     ```python
@@ -4753,7 +4755,7 @@ impl FutOptWebSocketClient {
     /// `after_hours=`, or a dict of either.
     ///
     /// Returns:
-    ///     Coroutine that completes when the request is sent
+    ///     Coroutine that completes when the request is queued
     ///
     /// Example:
     ///     ```python
