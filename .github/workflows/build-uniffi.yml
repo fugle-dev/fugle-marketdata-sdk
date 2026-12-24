@@ -356,6 +356,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64
 
+      # The script compiles Linux archives against glibc 2.17 with it.
+      - name: Install cargo-zigbuild
+        if: startsWith(matrix.platform, 'linux_')
+        run: pip install --user cargo-zigbuild==0.23.4 ziglang==0.15.1
+
       - name: Build static library
         shell: bash
         env:
@@ -400,6 +405,20 @@ jobs:
               scripts/smoke-go-module.sh "$module" "$VERSION"
             )
           done
+
+      # glibc symbols of a static archive are resolved by the user's linker, so
+      # only linking on the oldest supported glibc shows that it works there:
+      # the runner's own glibc accepts symbols that older ones do not have.
+      - name: Smoke test Go module on glibc 2.17
+        if: startsWith(matrix.platform, 'linux_')
+        run: |
+          VERSION=$(grep -m1 '^version' uniffi/Cargo.toml | cut -d'"' -f2)
+          docker run --rm \
+            -v "$(go env GOROOT):/opt/go:ro" \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "$RUNNER_TEMP/go-module-${{ matrix.platform }}:/module:ro" \
+            "quay.io/pypa/manylinux2014_$(uname -m)" \
+            bash -c 'export PATH=/opt/go/bin:$PATH; ldd --version | head -1; /scripts/smoke-go-module.sh /module "$1"' _ "$VERSION"
 
       - name: Upload static library artifact
         uses: actions/upload-artifact@v4

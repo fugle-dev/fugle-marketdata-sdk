@@ -26,6 +26,9 @@
 #            default, whatever the host; set STRIP explicitly to strip them.
 #   NO_STRIP Set to 1 to keep debug info.
 #   MACOSX_DEPLOYMENT_TARGET  Defaults to 11.0 for Apple targets.
+#   GLIBC_VERSION             Defaults to 2.17 for Linux targets, which are
+#                             built with cargo-zigbuild (pip install
+#                             cargo-zigbuild ziglang).
 #   CARGO_TARGET_DIR          Defaults to target/go-static.
 #   CARGO_PROFILE_RELEASE_LTO / CARGO_PROFILE_RELEASE_CODEGEN_UNITS
 #                             Default to fat / 1 to keep the archive small.
@@ -91,8 +94,18 @@ cd "$ROOT"
 cargo clean --release --target "$TARGET" -p marketdata-uniffi >/dev/null 2>&1 || true
 # --color never: CI sets CARGO_TERM_COLOR=always, and colour codes inside the
 # `note:` line would defeat the parsing below.
-cargo rustc --color never -p marketdata-uniffi --release --lib --crate-type staticlib \
-  --target "$TARGET" -- --print native-static-libs 2>&1 | tee "$LOG"
+CARGO_RUSTC=(cargo rustc)
+BUILD_TARGET="$TARGET"
+if [[ "$TARGET" == *-linux-gnu ]]; then
+  # The user's own linker resolves the archive's glibc symbols, so aws-lc's C
+  # code must be compiled against the headers of the oldest supported glibc.
+  # With those of glibc 2.38 or later it refers to __isoc23_strtol and
+  # __isoc23_sscanf, and `go build` fails on any older distribution.
+  CARGO_RUSTC=(cargo-zigbuild rustc)
+  BUILD_TARGET="$TARGET.${GLIBC_VERSION:-2.17}"
+fi
+"${CARGO_RUSTC[@]}" --color never -p marketdata-uniffi --release --lib --crate-type staticlib \
+  --target "$BUILD_TARGET" -- --print native-static-libs 2>&1 | tee "$LOG"
 
 # Strip any ANSI escapes anyway, in case colour is forced another way.
 # $'...' makes the escape byte literal so BSD sed (macOS) and GNU sed agree.

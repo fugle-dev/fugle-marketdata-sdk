@@ -24,7 +24,7 @@ mise install
 
 | Tool | Version | Used by |
 | --- | --- | --- |
-| Go | 1.23 | Go binding |
+| Go | 1.23.4 | Go binding |
 | .NET SDK | 10, 8, 6 | C# binding: built with SDK 10, tests run on net8.0, net6 for the smoke test |
 | Node.js | 22 | Node.js binding |
 | Python | 3.12 | Python binding |

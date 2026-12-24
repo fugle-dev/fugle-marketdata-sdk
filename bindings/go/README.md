@@ -20,7 +20,7 @@ platform and links it statically. No Rust toolchain is needed, and
 
 ### Requirements
 
-- Go 1.23 or later
+- Go 1.23.4 or later
 - cgo enabled: `export CGO_ENABLED=1`
 - A C toolchain for the final link (see the table below)
 
@@ -45,7 +45,8 @@ be edited directly. On each release:
 
 1. `scripts/build-go-static-lib.sh` builds `libmarketdata_uniffi.a` per platform
    with fat LTO, strips debug info, and records the system libraries the final
-   link needs.
+   link needs. Linux archives are built against glibc 2.17 with
+   `cargo-zigbuild`.
 2. `scripts/assemble-go-module.sh` copies this directory's Go sources, drops the
    monorepo-only `cgo.go` and tests, and generates one `cgo_<goos>_<goarch>.go`
    per platform from `bindings/go/dist/cgo.go.tmpl`.
