@@ -111,6 +111,41 @@ async function main() {
 main().catch(console.error);
 ```
 
+### Futures and options after hours
+
+FutOpt requests and subscriptions are for the regular session unless you ask
+for after hours. Leaving it out is not an error: you just get regular-session
+data. The option differs by call, and the case of the value matters:
+`session: 'AFTERHOURS'` for `tickers()` and `products()`,
+`session: 'afterhours'` for `quote()` and the other per-contract requests, and
+`afterHours: true` on the WebSocket. Contract symbols expire, so look them up
+with `tickers()`.
+
+```javascript
+const { RestClient, WebSocketClient } = require('@fugle/marketdata');
+
+async function main() {
+  const client = new RestClient({ apiKey: 'your-api-key' });
+  const txf = await client.futopt.intraday.tickers({
+    type: 'FUTURE', product: 'TXF', isSpread: false, session: 'AFTERHOURS',
+  });
+  const [front] = txf.data.sort((a, b) => a.settlementDate.localeCompare(b.settlementDate));
+  if (!front) {
+    console.log('No TXF contracts listed now');
+    return;
+  }
+  console.log(await client.futopt.intraday.quote({ symbol: front.symbol, session: 'afterhours' }));
+
+  const ws = new WebSocketClient({ apiKey: 'your-api-key' });
+  ws.futopt.on('message', (data) => console.log(data));
+  await ws.futopt.connect();
+  ws.futopt.subscribe({ channel: 'trades', symbol: front.symbol, afterHours: true });
+  setTimeout(() => ws.futopt.disconnect(), 10000);
+}
+
+main().catch(console.error);
+```
+
 ### TypeScript
 
 ```typescript
@@ -157,7 +192,8 @@ client.setCredentials({ sdkToken: newToken });
 ```
 
 Rejected credentials still end automatic reconnection; set the new
-credential, then call `connect()` again.
+credential, then call `connect()` again, and
+[subscribe again](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-new-connect).
 
 ## Configuration
 
@@ -654,7 +690,7 @@ client uses the OS trust store (rustls loads it via
 | Code | Error | Description |
 |------|-------|-------------|
 | 1001 | InvalidSymbol | Invalid symbol format |
-| 1002 | DeserializationError | Failed to parse a response or WebSocket frame |
+| 1002 | DeserializationError | A WebSocket frame cannot be parsed |
 | 1003 | RuntimeError | Internal runtime error |
 | 1004 | ConfigError | Invalid configuration |
 | 1005 | InvalidParameter | Invalid or missing parameter (an unknown WebSocket channel or event name, missing or conflicting `subscribe()` / `unsubscribe()` fields, only blank symbols, a REST argument value the SDK refuses before sending such as an unknown FutOpt `type` / `contractType` or the old `date` argument of `corporateActions`, or a key the REST endpoint does not take in the object form) |

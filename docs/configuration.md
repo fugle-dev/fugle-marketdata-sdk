@@ -154,6 +154,27 @@ stock.on("authenticated", on_authenticated)
 stock.connect()
 ```
 
+### Subscriptions after a new `connect()`
+
+Only a reconnect restores subscriptions: an automatic one, or Rust's
+`reconnect()`. A `connect()` you make after the connection is over starts with
+none, and nothing reports it: no error, just no data. That is so after:
+
+- your own `disconnect()`;
+- the SDK gave up: rejected credentials, or the last reconnect attempt failed;
+- the server closed with code 1000;
+- a drop with auto-reconnect turned off.
+
+Subscribe again once `connect()` has returned. A "first time only" flag like
+the one above has to be reset first. Which client to do it on:
+
+- **Python, Node.js, C#, Java, C++, and Go with `WithListener`**: the same
+  client.
+- **Go with `Messages()`**: after `Disconnect()`, or once `Messages()` is
+  closed, `Connect()` returns 2010 (`CLIENT_CLOSED`). Create a new client.
+- **Rust**: a closed client returns `ClientClosed` (2010) from `connect()` and
+  `reconnect()`. Create a new `WebSocketClient`.
+
 ### Language-Specific Examples
 
 #### Python

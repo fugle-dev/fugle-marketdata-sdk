@@ -192,6 +192,11 @@ modification.
 
 ### The five changes most upgrades run into
 
+**Python: `TypeError: the JSON object must be str, bytes or bytearray, not dict`?**
+Your `message` callback calls `json.loads` on what is now a `dict`. Change
+`on("message", handler)` to `on("raw_message", handler)` and the handler runs
+unchanged ([§3](#3-python-websocket-message-event-delivers-a-parsed-dict)).
+
 | | Python 2.x → 3.0 | Node 1.x → 3.0 |
 |---|---|---|
 | 1. Auto-reconnect is on | Your own `disconnect()` + `connect()` recovery code loops with it; keep one ([§5](#5-auto-reconnect-is-on-by-default)) | Same; a `disconnect` handler that only calls `connect()` keeps working ([§5](#5-auto-reconnect-is-on-by-default), [§11](#11-node-websocket-connect-rejects-while-already-connected-and-waits-during-a-reconnect)) |
@@ -1356,6 +1361,8 @@ Each of these breaks only code that relied on it:
   connection. A `ping()` on a timer that outlives the connection therefore ends
   the process with an uncaught exception: clear the timer on `disconnect` and
   catch the error ([example](js/README.md#error-handling)).
+- **TypeScript: the `disconnect` event's `code` is `number | null`**: it is
+  `null` when the connection ended without a close code.
 - **TypeScript: some response fields are now optional**, so code that
   compiled with 1.8.0 may not: candle prices, `change` and `volume`
   (`fields` can leave them out), `haltDate` of a capital change,
