@@ -72,6 +72,24 @@ public class WaitingCallsTest {
         return waiting;
     }
 
+    /**
+     * Every call ends once the connection is gone. Most fail with 2001; a few
+     * may succeed, because a ping is done when it is queued, and the queue can
+     * make room for it while the connection is closing.
+     */
+    static void assertAllEnd(List<CompletableFuture<Void>> calls) throws Exception {
+        int failed = 0;
+        for (CompletableFuture<Void> call : calls) {
+            try {
+                call.get(5, TimeUnit.SECONDS);
+            } catch (ExecutionException e) {
+                assertEquals(2001, assertInstanceOf(FugleException.class, e.getCause()).getCode());
+                failed++;
+            }
+        }
+        assertTrue(failed > 0, "every call succeeded");
+    }
+
     @Test
     void disconnectReturnsWhileManyCallsWait() throws Exception {
         NativeLibrary.assumeAvailable();
@@ -84,10 +102,7 @@ public class WaitingCallsTest {
                     "the waiting calls hold the application's common pool");
             client.disconnect().get(10, TimeUnit.SECONDS);
             assertTrue(client.isClosed());
-            for (CompletableFuture<Void> call : waiting) {
-                ExecutionException e = assertThrows(ExecutionException.class, () -> call.get(5, TimeUnit.SECONDS));
-                assertInstanceOf(FugleException.class, e.getCause());
-            }
+            assertAllEnd(waiting);
         } finally {
             gate.countDown();
         }
