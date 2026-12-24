@@ -73,9 +73,9 @@ public class WaitingCallsTest {
     }
 
     /**
-     * Every call ends once the connection is gone. Most fail; one may succeed,
-     * because a ping is done when it is queued, and the queue can make room
-     * for it while the connection is closing.
+     * Every call ends once the connection is gone. Most fail with 2001; a few
+     * may succeed, because a ping is done when it is queued, and the queue can
+     * make room for it while the connection is closing.
      */
     static void assertAllEnd(List<CompletableFuture<Void>> calls) throws Exception {
         int failed = 0;
@@ -83,11 +83,11 @@ public class WaitingCallsTest {
             try {
                 call.get(5, TimeUnit.SECONDS);
             } catch (ExecutionException e) {
-                assertInstanceOf(FugleException.class, e.getCause());
+                assertEquals(2001, assertInstanceOf(FugleException.class, e.getCause()).getCode());
                 failed++;
             }
         }
-        assertTrue(failed > 0, "no call failed, so none was waiting");
+        assertTrue(failed > 0, "every call succeeded");
     }
 
     @Test
