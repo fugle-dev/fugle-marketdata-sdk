@@ -461,7 +461,7 @@ declare types with the same full names (`FugleMarketData.QueryModels…` and
 others), and using one of them fails with error CS0433. Give this package an
 alias on the `PackageReference` you have:
 
-```xml
+```text
 <PackageReference Include="Fugle.MarketData" Version="…" Aliases="fugle" />
 ```
 
