@@ -6,18 +6,20 @@ when called. A coroutine does nothing until it is awaited or made a task.
 """
 import ast
 import asyncio
+import contextlib
 import gc
 import inspect
 import pathlib
 import threading
 import time
 import warnings
+import weakref
 
 import pytest
 
 import fugle_marketdata
 from fugle_marketdata import MarketDataError, RestClient
-from tests.rest_loopback import RestLoopbackServer
+from tests.rest_loopback import UNAUTHORIZED, RestLoopbackServer
 from tests.ws_loopback import InProcessLoopbackServer, disconnect_quietly, product_ws
 
 STUB = pathlib.Path(fugle_marketdata.__file__).with_name("__init__.pyi")
@@ -321,3 +323,53 @@ def test_connect_async_error_is_raised_when_awaited(product):
     call = product_ws("ws://127.0.0.1:1", product).connect_async()
     with pytest.raises(MarketDataError):
         asyncio.run(call)
+
+
+def test_failed_call_does_not_keep_its_caller_alive():
+    """Without the garbage collector: no reference cycle through the traceback."""
+    class Held:
+        pass
+
+    refs = []
+
+    async def caller(client):
+        held = Held()
+        refs.append(weakref.ref(held))
+        await client.stock.intraday.quote_async("2330")
+
+    async def main(client):
+        for _ in range(3):
+            with contextlib.suppress(MarketDataError):
+                await caller(client)
+
+    gc.disable()
+    try:
+        with RestLoopbackServer(401, UNAUTHORIZED) as srv:
+            client = RestClient(api_key="k", base_url=srv.url)
+            asyncio.run(main(client))
+        # What the SDK's threads let go of is released as the SDK is next called.
+        deadline = time.monotonic() + 5
+        while any(ref() for ref in refs) and time.monotonic() < deadline:
+            client.stock.intraday.quote_async("2330").close()
+            time.sleep(0.01)
+        assert [ref() for ref in refs] == [None] * 3
+    finally:
+        gc.enable()
+
+
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+def test_loop_that_never_ran_the_result_is_collected(server, quote):
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(quote("2330"))
+    loop.run_until_complete(asyncio.sleep(0))
+    ref = weakref.ref(loop)
+    deadline = time.monotonic() + 5
+    while not server.requests and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.3)  # until the result is with the loop, which has stopped
+    del loop, task
+    # What the SDK's threads let go of is released as the SDK is next called.
+    while ref() is not None and time.monotonic() < deadline + 5:
+        quote("2330").close()
+        gc.collect()
+    assert ref() is None

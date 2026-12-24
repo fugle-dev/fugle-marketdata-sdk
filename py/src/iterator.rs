@@ -229,6 +229,15 @@ struct Deliver(Arc<AnextWait>);
 #[pymethods]
 impl Deliver {
     fn __call__(&self, py: Python<'_>) -> PyResult<()> {
+        exit_gate::while_inside(|| self.deliver(py)).unwrap_or_else(|| {
+            self.0.handoff.pass_wakeup();
+            Ok(())
+        })
+    }
+}
+
+impl Deliver {
+    fn deliver(&self, py: Python<'_>) -> PyResult<()> {
         let wait = &self.0;
         let future = wait.future.bind(py);
         if future.call_method0(pyo3::intern!(py, "done"))?.is_truthy()? {
@@ -394,6 +403,20 @@ impl MessageIterator {
     /// event loop closes is dropped silently, and its wait ends within
     /// about a second.
     fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        exit_gate::while_inside(|| self.anext(py)).unwrap_or_else(|| exit_gate::pending(py))
+    }
+
+    /// `__anext__` waits currently on the blocking pool, over all iterators.
+    /// For tests.
+    #[staticmethod]
+    fn _pending_waits() -> usize {
+        PENDING_WAITS.load(Ordering::SeqCst)
+    }
+}
+
+impl MessageIterator {
+    /// See `__anext__`.
+    fn anext<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let event_loop = pyo3_async_runtimes::tokio::get_current_locals(py)?.event_loop(py);
         let future = event_loop.call_method0(pyo3::intern!(py, "create_future"))?;
         if self.inherited() {
@@ -437,13 +460,6 @@ impl MessageIterator {
             wait.spawn(py)?;
         }
         Ok(future)
-    }
-
-    /// `__anext__` waits currently on the blocking pool, over all iterators.
-    /// For tests.
-    #[staticmethod]
-    fn _pending_waits() -> usize {
-        PENDING_WAITS.load(Ordering::SeqCst)
     }
 }
 

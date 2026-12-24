@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::{errors, types};
+use crate::{errors, exit_gate, types};
 
 /// How often a call waiting on the main thread handles signals.
 const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
@@ -106,9 +106,13 @@ pub(crate) fn on_main_thread(py: Python<'_>) -> PyResult<bool> {
     if finalizing {
         return Ok(false);
     }
-    let threading = py.import("threading")?;
-    let main = threading.call_method0("main_thread")?.getattr("ident")?;
-    main.eq(threading.call_method0("get_ident")?)
+    // `None` on a daemon thread once the program is exiting.
+    exit_gate::while_inside(|| {
+        let threading = py.import("threading")?;
+        let main = threading.call_method0("main_thread")?.getattr("ident")?;
+        main.eq(threading.call_method0("get_ident")?)
+    })
+    .unwrap_or(Ok(false))
 }
 
 fn run_interruptibly<R: Send + 'static>(

@@ -98,6 +98,17 @@ candidates straight to 3.0.0.
   when it is destroyed. The generated API is unchanged and still works. C++
   remains experimental.
 
+### Fixed
+
+- **Python**: a program that ends while a daemon thread is in an SDK call no
+  longer crashes now and then (seen on 3.12, `Segmentation fault` or
+  `Aborted`). It could happen as the thread started an `_async` call or a
+  `messages()` wait or received the result of one, and, less likely, in a
+  blocking REST call, `connect()` or `on()`. The exit waits up to a second for
+  the thread to be done with that step. An `_async` call that a daemon thread
+  starts once the program is exiting never completes, as before, and is no
+  longer sent either (#549).
+
 ## [3.0.0-rc.23] - 2026-12-24
 
 ### Breaking

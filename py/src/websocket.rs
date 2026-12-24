@@ -1492,7 +1492,8 @@ fn start_keepalive(
         None
     };
     // Here if no thread could do it: also once the program is exiting.
-    match started.unwrap_or_else(|| start(py)) {
+    let start = || exit_gate::while_inside(|| start(py)).unwrap_or(Ok(()));
+    match started.unwrap_or_else(start) {
         Err(e) if !e.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py) => Err(e),
         _ => Ok(()),
     }

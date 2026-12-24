@@ -23,6 +23,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use std::time::Instant;
 
+use crate::exit_gate;
+
 /// Callbacks by event type.
 type CallbackMap = HashMap<EventType, Vec<Py<PyAny>>>;
 
@@ -167,6 +169,12 @@ impl CallbackRegistry {
             ));
         }
 
+        // On a daemon thread once the program is exiting, nothing calls it any more.
+        exit_gate::while_inside(|| self.register_callable(event_type, callback)).unwrap_or(Ok(()))
+    }
+
+    /// The part of `register` that runs Python functions.
+    fn register_callable(&self, event_type: EventType, callback: &Bound<'_, PyAny>) -> PyResult<()> {
         // Nothing would await its coroutine (#83).
         let py = callback.py();
         let is_async = py

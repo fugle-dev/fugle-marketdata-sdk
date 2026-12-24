@@ -18,16 +18,24 @@
 //!   [`coroutine`] / [`coroutine_from`], which are built on it;
 //! - [`spawn_wait`] for a blocking-pool task that attaches now and then;
 //! - [`pass_or_park`] before a Python thread takes the GIL back in Rust code.
+//!
+//! The same goes for a daemon thread that is in our code when finalization
+//! starts, if that code called Python. Before 3.14 CPython ends such a thread
+//! as it asks for the GIL, by unwinding its stack: our frames then release
+//! Python objects without the GIL, in an interpreter half torn down. So code
+//! that Python calls, and that calls Python functions in turn, does so through
+//! [`while_inside`], which the coroutines do on their own.
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::PyString;
+use pyo3::types::{PyDict, PyString, PyTuple};
+use pyo3::{PyTraverseError, PyVisit};
 use pyo3_async_runtimes::generic::{self, ContextExt, Runtime};
 use pyo3_async_runtimes::tokio::get_runtime;
 use pyo3_async_runtimes::TaskLocals;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -55,6 +63,8 @@ tokio::task_local! {
 thread_local! {
     /// While one of our threads runs Python code through [`attach`].
     static CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    /// While this thread is counted inside [`GATE`] by [`while_inside`].
+    static WHILE_INSIDE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// One run of Python code on one of our threads, a callback usually.
@@ -265,6 +275,89 @@ pub(crate) fn pass_or_park() -> impl Send {
     }
 }
 
+/// Run `f`, which calls Python code, on a thread that Python called us on, and
+/// have the exit wait for it. `None`, without running it, if the program is
+/// exiting and would not wait: a daemon thread.
+pub(crate) fn while_inside<R>(f: impl FnOnce() -> R) -> Option<R> {
+    if WHILE_INSIDE.try_with(Cell::get).unwrap_or(false) {
+        // The exit waits for us already.
+        return Some(f());
+    }
+    let origin = Origin::current();
+    let _inside = GATE.enter(&origin)?;
+    // An `atexit` handler's work is counted in a gate of its own.
+    let _marked = (!matches!(origin, Origin::ExitHandler(_))).then(MarkedInside::start);
+    Some(f())
+}
+
+/// Sets [`WHILE_INSIDE`] until dropped.
+struct MarkedInside;
+
+impl MarkedInside {
+    fn start() -> Self {
+        let _ = WHILE_INSIDE.try_with(|inside| inside.set(true));
+        Self
+    }
+}
+
+impl Drop for MarkedInside {
+    fn drop(&mut self) {
+        let _ = WHILE_INSIDE.try_with(|inside| inside.set(false));
+    }
+}
+
+/// A future that nothing resolves: what a daemon thread gets to await once the
+/// program is exiting.
+pub(crate) fn pending(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    static PENDING: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+    PENDING.import(py, "fugle_marketdata._coroutine", "pending")?.call0()
+}
+
+/// The event loop as pyo3-async-runtimes gets to see it: what it has the loop
+/// call goes through [`while_inside`].
+#[pyclass(frozen)]
+struct GatedLoop(Py<PyAny>);
+
+#[pymethods]
+impl GatedLoop {
+    fn create_future<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.0.bind(py).call_method0(intern!(py, "create_future"))
+    }
+
+    #[pyo3(signature = (callback, *args, **kwargs))]
+    fn call_soon_threadsafe<'py>(
+        &self,
+        py: Python<'py>,
+        callback: Py<PyAny>,
+        args: &Bound<'py, PyTuple>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let callback = GatedCallback { callback, args: args.clone().unbind() };
+        self.0.bind(py).call_method(intern!(py, "call_soon_threadsafe"), (callback,), kwargs)
+    }
+}
+
+/// A callback that a [`GatedLoop`] was given, for the event loop to call.
+#[pyclass(frozen)]
+struct GatedCallback {
+    callback: Py<PyAny>,
+    args: Py<PyTuple>,
+}
+
+#[pymethods]
+impl GatedCallback {
+    fn __call__(&self, py: Python<'_>) -> PyResult<()> {
+        while_inside(|| self.callback.bind(py).call1(self.args.bind(py)).map(drop)).unwrap_or(Ok(()))
+    }
+
+    /// The loop holds this until it calls it, and the future in `args` holds
+    /// the loop.
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.callback)?;
+        visit.call(&self.args)
+    }
+}
+
 /// The result of a future given to [`future_into_py`] that has none: `None` in
 /// Python, where `()` would be an empty tuple.
 pub(crate) const NONE: Option<()> = None;
@@ -272,14 +365,20 @@ pub(crate) const NONE: Option<()> = None;
 /// `pyo3_async_runtimes::tokio::future_into_py`, on the same runtime, except
 /// that an awaitable still pending when the program exits is not resolved,
 /// unless a running callback created it, or an `atexit` handler after ours.
+///
+/// Call through [`while_inside`], as [`coroutine_from`] does.
 pub(crate) fn future_into_py<F, T>(py: Python<'_>, fut: F) -> PyResult<Bound<'_, PyAny>>
 where
     F: Future<Output = PyResult<T>> + Send + 'static,
     T: for<'py> IntoPyObject<'py> + Send + 'static,
 {
     let origin = Origin::for_new_awaitable();
-    let awaitable = ORIGIN
-        .sync_scope(origin.clone(), || generic::future_into_py::<GatedRuntime, F, T>(py, fut))?;
+    let running = generic::get_current_locals::<GatedRuntime>(py)?;
+    let event_loop = Bound::new(py, GatedLoop(running.event_loop(py).unbind()))?.into_any();
+    let locals = TaskLocals::new(event_loop).with_context(running.context(py));
+    let awaitable = ORIGIN.sync_scope(origin.clone(), || {
+        generic::future_into_py_with_locals::<GatedRuntime, F, T>(py, locals, fut)
+    })?;
     origin.end_when_done(&awaitable)?;
     Ok(awaitable)
 }
@@ -292,10 +391,12 @@ struct Start(Mutex<Option<StartFn>>);
 
 #[pymethods]
 impl Start {
-    fn __call__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    /// `None`, without starting, on a daemon thread once the program is exiting.
+    fn __call__<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         // Taken out, so what it holds is let go of once started.
         let start = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
-        start.ok_or_else(|| PyRuntimeError::new_err("already started"))?(py)
+        let start = start.ok_or_else(|| PyRuntimeError::new_err("already started"))?;
+        while_inside(|| start(py)).transpose()
     }
 }
 
@@ -399,12 +500,13 @@ impl ContextExt for GatedRuntime {
 
 /// The `os.register_at_fork` handler of a child: the threads counted inside
 /// the gate are not in it, apart from the forking thread if that is one of
-/// ours, in a callback (#424). Left counted, they would hold the child's exit
-/// up for [`EXIT_WAIT`].
+/// ours, in a callback (#424), or in [`while_inside`]. Left counted, they would
+/// hold the child's exit up for [`EXIT_WAIT`].
 #[pyfunction]
 fn _reset_exit_gate_after_fork() {
-    let own = CALLBACK.try_with(|callback| callback.borrow().is_some()).unwrap_or(false);
-    GATE.inside.store(usize::from(own), Ordering::SeqCst);
+    let callback = CALLBACK.try_with(|callback| callback.borrow().is_some()).unwrap_or(false);
+    let inside = WHILE_INSIDE.try_with(Cell::get).unwrap_or(false);
+    GATE.inside.store(usize::from(callback) + usize::from(inside), Ordering::SeqCst);
 }
 
 /// The `atexit` handler. The wait releases the GIL, which the threads it
@@ -429,7 +531,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let os = m.py().import("os")?;
     // Not on Windows, which has no `fork`.
     if os.hasattr("register_at_fork")? {
-        let kwargs = pyo3::types::PyDict::new(m.py());
+        let kwargs = PyDict::new(m.py());
         kwargs.set_item("after_in_child", wrap_pyfunction!(_reset_exit_gate_after_fork, m)?)?;
         os.call_method("register_at_fork", (), Some(&kwargs))?;
     }
