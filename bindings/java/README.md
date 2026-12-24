@@ -180,6 +180,56 @@ ws.disconnect()
     .join();
 ```
 
+### Futures and options after hours
+
+FutOpt requests and subscriptions are for the regular session unless you pass
+`afterHours` as `true`. Leaving it out is not an error: you just get
+regular-session data. Contract symbols expire, so look them up with
+`getTickers`.
+
+```java
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import tw.com.fugle.marketdata.FugleRestClient;
+import tw.com.fugle.marketdata.FugleWebSocketClient;
+import tw.com.fugle.marketdata.generated.*;
+import java.util.concurrent.TimeUnit;
+
+// Inside a method that declares `throws Exception`
+FugleRestClient client = FugleRestClient.builder().apiKey("your-api-key").build();
+JsonNode txf = new ObjectMapper().readTree(client.futopt().intraday().getTickers("F",
+    new FutOptTickersParams(null, true, "TXF", null, false)));
+String front = null;
+String nearest = null;
+for (JsonNode contract : txf.get("data")) {
+    String settles = contract.get("settlementDate").asText();
+    if (nearest == null || settles.compareTo(nearest) < 0) {
+        nearest = settles;
+        front = contract.get("symbol").asText();
+    }
+}
+if (front == null) {
+    System.out.println("No TXF contracts listed now");
+    return;
+}
+System.out.println(client.futopt().intraday().getQuote(front, new AfterHoursParams(true)));
+
+FugleWebSocketClient ws = FugleWebSocketClient.builder()
+    .apiKey("your-api-key")
+    .futopt()
+    .build();
+ws.connect().join();
+ws.subscribe("trades", front, true).join();  // true: after hours
+long end = System.currentTimeMillis() + 10_000;
+while (System.currentTimeMillis() < end) {
+    StreamMessage msg = ws.poll(1, TimeUnit.SECONDS);
+    if (msg != null) {
+        System.out.println(msg.event() + " " + msg.dataJson());
+    }
+}
+ws.disconnect().join();
+```
+
 ## Authentication
 
 Three authentication methods are supported:
@@ -229,7 +279,8 @@ client.setCredentials(Credentials.sdkToken(newToken));
 ```
 
 Rejected credentials still end automatic reconnection; set the new
-credential, then call `connect()` again.
+credential, then call `connect()` again, and
+[subscribe again](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-new-connect).
 
 ## Advanced: Custom TLS / self-signed servers
 
@@ -689,7 +740,7 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 | Code | Error Type | Description |
 |------|------------|-------------|
 | 1001 | InvalidSymbol | Invalid or unsupported symbol |
-| 1002 | DeserializationError | JSON parsing failed |
+| 1002 | DeserializationError | A WebSocket frame cannot be parsed |
 | 1003 | RuntimeError | Internal runtime error |
 | 1004 | ConfigError | Configuration error |
 | 1005 | InvalidParameter | Invalid or missing parameter (including an unknown WebSocket channel) |
@@ -706,7 +757,7 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 | 3004 | CallbackFailed | A listener method threw (`onError` only) |
 | 3005 | ReconnectFailed | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `connect()` that was waiting for that reconnect (2002 after a rejection); the listener gets `onReconnectFailed` |
 | 3006 | ReconnectConflict | A warning, not a failure: `connect()` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`onError`, or `pollError()` in pull mode, only) |
-| 9999 | Other | Unexpected error |
+| 9999 | Other | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples
 

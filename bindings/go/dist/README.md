@@ -70,6 +70,27 @@ func main() {
 Full API documentation and WebSocket examples:
 <https://github.com/fugle-dev/fugle-marketdata-sdk/tree/main/bindings/go>
 
+## Futures and options after hours
+
+FutOpt requests and subscriptions are for the regular session unless you ask
+for after hours; leaving it out is not an error. Contract symbols expire, so
+look them up first:
+
+```go
+// client: a REST client; ws: a connected WebSocket client created with
+// marketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt)
+contracts, err := client.Futopt().Intraday().GetTickers("FUTURE", &marketdata.FutOptTickersParams{
+    Product:    marketdata.String("TXF"),
+    AfterHours: marketdata.Bool(true),
+})
+
+// symbol: one of the contracts listed above
+quote, err := client.Futopt().Intraday().GetQuote(symbol,
+    &marketdata.AfterHoursParams{AfterHours: marketdata.Bool(true)})
+
+err = ws.Subscribe("trades", symbol, marketdata.WithAfterHours(true))
+```
+
 ## Versioning
 
 The Go module shares its version number with every other package of the SDK

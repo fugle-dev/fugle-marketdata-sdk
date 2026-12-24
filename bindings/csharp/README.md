@@ -235,6 +235,68 @@ failure comes back through `OnException` (code 3004).
 See [Event-style client](#event-style-client-fubonneo-shape) for the full
 surface and the differences from FubonNeo.
 
+### Futures and options after hours
+
+FutOpt requests and subscriptions are for the regular session unless you ask
+for after hours: `SessionType.AfterHours` on `TickersRequest` (and
+`ProductsRequest`), `TradeSession.AfterHours` on the per-contract requests, and
+`afterHours: true` on the WebSocket. Leaving it out is not an error: you just
+get regular-session data. Contract symbols expire, so look them up with
+`GetTickersAsync`.
+
+```csharp
+using System.Text.Json;
+using FugleMarketData;
+using FugleMarketData.QueryModels;
+using FugleMarketData.QueryModels.FuOpt;
+using FugleMarketData.QueryModels.FuOpt.Intraday;
+
+using var client = new RestClient("your-api-key");
+var txf = JsonDocument.Parse(
+    await client.FutOpt.Intraday.GetTickersAsync(FutOptType.Future,
+        new TickersRequest { Product = "TXF", IsSpread = false, Session = SessionType.AfterHours })).RootElement;
+var front = txf.GetProperty("data").EnumerateArray()
+    .OrderBy(t => t.GetProperty("settlementDate").GetString(), StringComparer.Ordinal)
+    .Select(t => t.GetProperty("symbol").GetString())
+    .FirstOrDefault();
+if (front is null)
+{
+    Console.WriteLine("No TXF contracts listed now");
+}
+else
+{
+    Console.WriteLine(await client.FutOpt.Intraday.GetQuoteAsync(
+        front, new TickerVolumeRequest(TradeSession.AfterHours)));
+}
+
+// listener: your IWebSocketListener, such as MyListener above
+static async Task StreamAfterHours(string contract, IWebSocketListener listener)
+{
+    using var ws = new WebSocketClient("your-api-key", listener, WebSocketEndpoint.FutOpt);
+    await ws.ConnectAsync();
+    await ws.SubscribeAsync("trades", contract, afterHours: true);
+    await Task.Delay(TimeSpan.FromSeconds(10));
+    await ws.DisconnectAsync();
+}
+```
+
+### Custom WebSocket endpoint
+
+`BaseUrl` is the host and path prefix, including `/marketdata`, without a
+version segment: the default is `wss://api.fugle.tw/marketdata`.
+
+```csharp
+using FugleMarketData;
+
+static WebSocketClient Create(IWebSocketListener listener) =>
+    new WebSocketClient(new WebSocketClientOptions
+    {
+        ApiKey = "your-api-key",
+        BaseUrl = "wss://api.example.com/marketdata",
+        Endpoint = WebSocketEndpoint.Stock,  // or WebSocketEndpoint.FutOpt
+    }, listener);
+```
+
 ### Blocking calls on a UI thread
 
 Prefer `await` on a UI thread (WPF, WinForms). Blocking with `.Result` or
@@ -329,7 +391,8 @@ static void Renew(string newToken, WebSocketClient ws, FugleWebsocketClientFacto
 ```
 
 Rejected credentials still end automatic reconnection; set the new
-credential, then call `ConnectAsync()` (`Connect()` in event style) again.
+credential, then call `ConnectAsync()` (`Connect()` in event style) again, and
+[subscribe again](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-new-connect).
 
 ## Migrating from FubonNeo
 
@@ -390,6 +453,26 @@ Where the query sent differs from FubonNeo's:
 | `MoverRequest.Price` was formatted in the current culture (`2380,5` under `de-DE`) | Always `2380.5` | Bug fix |
 | A default `SmaRequest` etc. sends `period=0` | Same — the server answers 400 | Unchanged: the SDK validates keys, not values |
 | Negative `Offset` / `Limit` / period were sent and answered 400 | `ArgumentOutOfRangeException` before the request | The SDK's count type is unsigned |
+
+### Installing both packages
+
+A project can reference FubonNeo and Fugle.MarketData at once, but the two
+declare types with the same full names (`FugleMarketData.QueryModels…` and
+others), and using one of them fails with error CS0433. Give this package an
+alias on the `PackageReference` you have:
+
+```text
+<PackageReference Include="Fugle.MarketData" Version="…" Aliases="fugle" />
+```
+
+Then reach its types through the alias; the unaliased names stay FubonNeo's:
+
+```text
+extern alias fugle;
+using F = fugle::FugleMarketData;
+
+using var client = new F.RestClient(new F.RestClientOptions { ApiKey = "your-api-key" });
+```
 
 ## Custom TLS / self-signed servers
 
@@ -921,7 +1004,7 @@ The exceptions are nested classes of `MarketDataException`, for example
 | Code | Exception | Description |
 |------|-----------|-------------|
 | 1001 | `InvalidSymbol` | Invalid or unsupported symbol |
-| 1002 | `ParseException` | JSON parsing failed |
+| 1002 | `ParseException` | A WebSocket frame cannot be parsed |
 | 1003 | `Other` | Internal runtime error |
 | 1004 | `ConfigException` | Configuration error |
 | 1005 | `ApiException` | Invalid or missing parameter (including an unknown WebSocket channel) |
@@ -938,7 +1021,7 @@ The exceptions are nested classes of `MarketDataException`, for example
 | 3004 | — | A listener method threw (`OnError` only) |
 | 3005 | `WebSocketException` | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `ConnectAsync` that was waiting for that reconnect (2002 after a rejection); the listener gets `OnReconnectFailed` |
 | 3006 | — | A warning, not a failure: `ConnectAsync` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`OnError` only) |
-| 9999 | `Other` | Unexpected error |
+| 9999 | `Other` | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples
 

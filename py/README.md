@@ -209,6 +209,33 @@ The 2.x keyword names work too: `on(event=..., listener=...)`,
 `subscribe(params=...)`, `unsubscribe(params=...)` and `ping(message=...)`.
 An empty `base_url` means the default endpoint.
 
+### Futures and options after hours
+
+FutOpt requests and subscriptions are for the regular session unless you pass
+`after_hours=True`. Leaving it out is not an error: you just get regular-session
+data. Contract symbols expire, so look them up with `tickers()`.
+
+```python
+import time
+from fugle_marketdata import RestClient, WebSocketClient
+
+client = RestClient(api_key="your-api-key")
+txf = client.futopt.intraday.tickers(type="FUTURE", product="TXF", is_spread=False,
+                                     after_hours=True)
+front = min(txf["data"], key=lambda t: t["settlementDate"], default=None)
+if front is None:
+    print("No TXF contracts listed now")
+else:
+    print(client.futopt.intraday.quote(front["symbol"], after_hours=True))
+
+    ws = WebSocketClient(api_key="your-api-key")
+    ws.futopt.on("message", print)
+    ws.futopt.connect()
+    ws.futopt.subscribe("trades", front["symbol"], after_hours=True)
+    time.sleep(10)
+    ws.futopt.disconnect()
+```
+
 ## Authentication
 
 Three authentication methods are supported:
@@ -245,7 +272,8 @@ client.set_credentials(sdk_token=new_token)
 ```
 
 Rejected credentials still end automatic reconnection; set the new
-credential, then call `connect()` again.
+credential, then call `connect()` again, and
+[subscribe again](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-new-connect).
 
 ## Configuration
 
@@ -1055,7 +1083,7 @@ other constructor keyword checks (`base_url`, both TLS CA options given,
 | Code | Error Type | Description |
 |------|------------|-------------|
 | 1001 | InvalidSymbol | Invalid or unsupported symbol |
-| 1002 | DeserializationError | JSON parsing failed |
+| 1002 | DeserializationError | A WebSocket frame cannot be parsed |
 | 1003 | RuntimeError | Internal runtime error |
 | 1004 | ConfigError | Invalid configuration: not exactly one credential, or a `ReconnectConfig` / `HealthCheckConfig` value below its floor, or a root CA without a valid PEM certificate |
 | 1005 | InvalidParameter | Invalid or missing parameter (including an unknown WebSocket channel) |
@@ -1071,7 +1099,7 @@ other constructor keyword checks (`base_url`, both TLS CA options given,
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an `error`: `disconnect` fires with code `None` and the reason `Heartbeat timeout after …`, and `last_disconnect.intent` is `"network"` |
 | 3004 | CallbackFailed | A WebSocket callback raised an exception (`error` callback only) |
 | 3005 | ReconnectFailed | Reconnection gave up: after the last attempt, or because an attempt's credentials were rejected (`error` callback); a `connect()` / `connect_async()` waiting on the reconnect raises it (`WebSocketError`) after the last attempt |
-| 9999 | Other | Unexpected error |
+| 9999 | Other | Unexpected error, or a REST response body that cannot be parsed |
 | -1 | ThreadPanic | A WebSocket worker thread panicked (`error` callback only) |
 
 ## Examples

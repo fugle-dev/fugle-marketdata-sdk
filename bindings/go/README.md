@@ -343,6 +343,96 @@ cleanup:
 }
 ```
 
+### Futures and options after hours
+
+FutOpt requests and subscriptions are for the regular session unless you set
+`AfterHours` in the params or pass `WithAfterHours(true)` to `Subscribe`.
+Leaving it out is not an error: you just get regular-session data. Contract
+symbols expire, so look them up with `GetTickers`.
+
+```go
+package main
+
+import (
+    "encoding/json"
+    "fmt"
+    "log"
+    "time"
+
+    marketdata "github.com/fugle-dev/fugle-marketdata-go/v3"
+)
+
+func main() {
+    client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("your-api-key"))
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer client.Destroy()
+
+    body, err := client.Futopt().Intraday().GetTickers("FUTURE", &marketdata.FutOptTickersParams{
+        Product:    marketdata.String("TXF"),
+        IsSpread:   marketdata.Bool(false),
+        AfterHours: marketdata.Bool(true),
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+    var txf struct {
+        Data []struct {
+            Symbol         string `json:"symbol"`
+            SettlementDate string `json:"settlementDate"`
+        } `json:"data"`
+    }
+    if err := json.Unmarshal([]byte(body), &txf); err != nil {
+        log.Fatal(err)
+    }
+    if len(txf.Data) == 0 {
+        fmt.Println("No TXF contracts listed now")
+        return
+    }
+    front := txf.Data[0]
+    for _, t := range txf.Data {
+        if t.SettlementDate < front.SettlementDate {
+            front = t
+        }
+    }
+
+    quote, err := client.Futopt().Intraday().GetQuote(front.Symbol,
+        &marketdata.AfterHoursParams{AfterHours: marketdata.Bool(true)})
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println(quote)
+
+    ws, err := marketdata.NewFugleWebSocketClient(
+        marketdata.WithApiKey("your-api-key"),
+        marketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt),
+    )
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer ws.Close()
+    if err := ws.Connect(); err != nil {
+        log.Fatal(err)
+    }
+    if err := ws.Subscribe("trades", front.Symbol, marketdata.WithAfterHours(true)); err != nil {
+        log.Fatal(err)
+    }
+    timeout := time.After(10 * time.Second)
+    for {
+        select {
+        case msg, ok := <-ws.Messages():
+            if !ok {
+                return
+            }
+            fmt.Println(msg.Raw)
+        case <-timeout:
+            return
+        }
+    }
+}
+```
+
 ## Authentication
 
 Three authentication methods are supported. Pass exactly one of them; none,
@@ -369,7 +459,8 @@ without a new client. `SetCredentialsWith` takes the constructor's credential
 options (any other option is a ConfigError, code 1004); `SetCredentials` takes a
 `CredentialsRecord`. Exactly one non-empty credential must be given, and any
 kind may replace another; otherwise it returns a ConfigError (code 1004) and
-keeps the current credential.
+keeps the current credential. A new `Connect()` does not restore subscriptions:
+[subscribe again](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-new-connect).
 
 ```go
 // WebSocket: from the next connection attempt on — the next Connect() or
@@ -461,6 +552,19 @@ are the layer
 supported way to create a client: use them only for what the options do not
 cover yet (custom TLS, above). The WebSocket ones return `*WebSocketClient`,
 not `*StreamingClient`, so they have no channel mode.
+
+## Base URL
+
+`WithBaseUrl` points a client at another host. Give the host and path prefix,
+including `/marketdata`, without a version segment, with `https://` for a REST
+client and `wss://` for a WebSocket client:
+
+```go
+ws, err := marketdata.NewFugleWebSocketClient(
+    marketdata.WithApiKey("your-api-key"),
+    marketdata.WithBaseUrl("wss://api.example.com/marketdata"),
+)
+```
 
 ## Request timeout
 
@@ -874,7 +978,7 @@ the variant in it, a pointer to `MarketDataError` followed by the name below:
 | Code | Variant | Description |
 |------|---------|-------------|
 | 1001 | `InvalidSymbol` | Invalid or unsupported symbol |
-| 1002 | `ParseError` | JSON parsing failed |
+| 1002 | `ParseError` | A WebSocket frame cannot be parsed |
 | 1003 | `Other` | Internal runtime error |
 | 1004 | `ConfigError` | Configuration error |
 | 1005 | `ApiError` | Invalid or missing parameter (including an unknown WebSocket channel) |
@@ -891,7 +995,7 @@ the variant in it, a pointer to `MarketDataError` followed by the name below:
 | 3004 | — | A listener method panicked (`WithListener`, `OnError` only) |
 | 3005 | `WebSocketError` | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Returned by a `Connect()` that was waiting for that reconnect (2002 after a rejection); a listener gets `OnReconnectFailed`, `Errors()` an error without a code |
 | 3006 | — | A warning, not a failure: `Connect()` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`WithListener`, `OnError` only) |
-| 9999 | `Other` | Unexpected error |
+| 9999 | `Other` | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples
 
@@ -1083,7 +1187,25 @@ func printMessage(msg marketdata.StreamMessage, count int) {
 
     switch event {
     case "subscribed":
-        fmt.Printf("  [Subscribed] channel=%s, symbol=%s\n", channel, symbol)
+        // Here channel and symbol are inside DataJson, not on the message:
+        // one object, or a list after SubscribeMany
+        if msg.DataJson != nil {
+            type subscription struct {
+                Channel string `json:"channel"`
+                Symbol  string `json:"symbol"`
+            }
+            raw := []byte(*msg.DataJson)
+            var list []subscription
+            if json.Unmarshal(raw, &list) != nil {
+                var one subscription
+                if json.Unmarshal(raw, &one) == nil {
+                    list = []subscription{one}
+                }
+            }
+            for _, s := range list {
+                fmt.Printf("  [Subscribed] channel=%s, symbol=%s\n", s.Channel, s.Symbol)
+            }
+        }
 
     case "snapshot", "data":
         prefix := "[Snapshot]"

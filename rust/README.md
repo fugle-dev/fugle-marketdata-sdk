@@ -65,7 +65,7 @@ fire-and-forget), `message_buffer` default is 4096, `Auth` /
 ```rust,no_run
 use fugle_marketdata::{models::futopt::FutOptType, Auth, RestClient};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 let client = RestClient::new(Auth::ApiKey(
     std::env::var("FUGLE_API_KEY").expect("FUGLE_API_KEY not set")
 ));
@@ -101,7 +101,8 @@ if let Some(front) = front {
 }
 
 // Prefer static types? Declare your own with the fields you use and decode
-// into it (this needs `serde` and `serde_json` in your `Cargo.toml`).
+// into it (this example needs `cargo add serde --features derive` and
+// `cargo add serde_json`).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Quote {
@@ -110,8 +111,8 @@ struct Quote {
 }
 let typed: Quote = serde_json::from_value(quote)?;
 println!("{}: {:?}", typed.symbol, typed.close_price);
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 #### Calling REST from async code
@@ -150,7 +151,7 @@ use fugle_marketdata::{
 };
 use std::time::Duration;
 
-# fn run() -> Result<(), fugle_marketdata::MarketDataError> {
+fn main() -> Result<(), fugle_marketdata::MarketDataError> {
 let config = ConnectionConfig::fugle_stock(
     AuthRequest::with_api_key(
         std::env::var("FUGLE_API_KEY").expect("FUGLE_API_KEY not set")
@@ -191,21 +192,23 @@ client.unsubscribe(StockSubscription::new(Channel::Trades, "2330").keys())?;
 client.unsubscribe(["server-id"])?;
 
 client.disconnect()?;
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 ### WebSocket Streaming (async, `features = ["tokio-comp"]`)
 
 Same API surface — replace `WebSocketClient` with `aio::WebSocketClient`
-and add `.await`:
+and add `.await` (this example also needs
+`cargo add tokio --features macros,rt-multi-thread,time`):
 
 ```rust,ignore
 use fugle_marketdata::aio::WebSocketClient;
 use fugle_marketdata::{AuthRequest, Channel, StreamItem, websocket::{ConnectionConfig, StockSubscription}};
 
-# async fn run() -> Result<(), fugle_marketdata::MarketDataError> {
-let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key("..."));
+#[tokio::main]
+async fn main() -> Result<(), fugle_marketdata::MarketDataError> {
+let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key("your-api-key"));
 let client = WebSocketClient::new(config);
 let mut stream = client.stream();
 let reader = tokio::spawn(async move {
@@ -224,9 +227,14 @@ tokio::time::sleep(std::time::Duration::from_secs(60)).await;
 
 client.disconnect().await?;
 let _ = reader.await; // everything queued has been read
-# Ok(())
-# }
+Ok(())
+}
 ```
+
+`aio::WebSocketClient` has two ways to read, and you pick one per client:
+`stream()` to `.await` items in a task, or `stream_receiver()`, which blocks,
+for a plain thread (the only one on the sync client). Calling the second after
+the first panics.
 
 Keep the client for as long as you want the connection: dropping it closes
 the connection at once, without a Close frame. Call `disconnect()` first to
@@ -249,8 +257,8 @@ use fugle_marketdata::{
     websocket::{ConnectionConfig, ConnectionEvent},
 };
 
-# fn run() -> Result<(), fugle_marketdata::MarketDataError> {
-let client = WebSocketClient::new(ConnectionConfig::fugle_stock(AuthRequest::with_api_key("...")));
+fn main() -> Result<(), fugle_marketdata::MarketDataError> {
+let client = WebSocketClient::new(ConnectionConfig::fugle_stock(AuthRequest::with_api_key("your-api-key")));
 client.connect()?;
 
 let stream = client.stream_receiver();
@@ -274,8 +282,8 @@ while let Ok(item) = stream.receive() {
         _ => {}
     }
 }
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 `HeartbeatTimeout` and `Error` are diagnostic: a heartbeat timeout or
@@ -303,11 +311,67 @@ The async client lives under `fugle_marketdata::aio::` and is only available
 when the `tokio-comp` feature is enabled. Upgrading from 0.2: see
 [MIGRATION-0.3.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.3.md).
 
+### Futures and options over WebSocket
+
+Connect with `ConnectionConfig::fugle_futopt` and subscribe with
+`subscribe_futopt` (`unsubscribe` takes the keys or ids, as for stocks).
+Contract symbols expire, so look them up with `tickers()`.
+
+### Futures and options after hours
+
+FutOpt requests and subscriptions are for the regular session unless you set
+`.after_hours(true)` on the request and `.with_after_hours(true)` on the
+subscription. Leaving it out is not an error: you just get regular-session
+data.
+
+```rust,no_run
+use fugle_marketdata::{
+    models::futopt::FutOptType, websocket::ConnectionConfig, Auth, AuthRequest, FutOptChannel,
+    FutOptSubscription, RestClient, StreamItem, WebSocketClient,
+};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+let api_key = std::env::var("FUGLE_API_KEY")?;
+let rest = RestClient::new(Auth::ApiKey(api_key.clone()));
+let txf = rest.futopt().intraday().tickers()
+    .typ(FutOptType::Future)
+    .product("TXF")
+    .is_spread(false)
+    .after_hours(true)
+    .send()?;
+let front = txf["data"].as_array().into_iter().flatten()
+    .min_by_key(|t| t["settlementDate"].as_str())
+    .and_then(|t| t["symbol"].as_str());
+let Some(front) = front else {
+    println!("No TXF contracts listed now");
+    return Ok(());
+};
+let quote = rest.futopt().intraday().quote().symbol(front).after_hours(true).send()?;
+println!("{quote}");
+
+let client = WebSocketClient::new(ConnectionConfig::fugle_futopt(AuthRequest::with_api_key(api_key)));
+client.connect()?;
+client.subscribe_futopt(
+    FutOptSubscription::new(FutOptChannel::Trades, front).with_after_hours(true),
+)?;
+let stream = client.stream_receiver();
+for _ in 0..10 {
+    if let Ok(Some(StreamItem::Message(msg))) = stream.receive_timeout(Duration::from_secs(5)) {
+        println!("{} {:?}", msg.event, msg.symbol);
+    }
+}
+client.disconnect()?;
+Ok(())
+}
+```
+
 ## Authentication
 
 ```rust,no_run
 use fugle_marketdata::{Auth, AuthRequest};
 
+fn main() {
 // REST authentication
 let _ = Auth::ApiKey("your-api-key".to_string());
 let _ = Auth::BearerToken("your-bearer-token".to_string());
@@ -317,6 +381,7 @@ let _ = Auth::SdkToken("your-sdk-token".to_string());
 let _ = AuthRequest::with_api_key("your-api-key");
 let _ = AuthRequest::with_token("your-bearer-token");
 let _ = AuthRequest::with_sdk_token("your-sdk-token");
+}
 ```
 
 ### Changing credentials
@@ -332,7 +397,7 @@ every clone of it.
 ```rust,no_run
 use fugle_marketdata::{Auth, AuthRequest, ConnectionConfig, RestClient, WebSocketClient};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 let ws = WebSocketClient::new(ConnectionConfig::fugle_stock(AuthRequest::with_sdk_token("token-1")));
 ws.connect()?;
 // Before token-1 expires: the next reconnect authenticates with token-2.
@@ -340,14 +405,14 @@ ws.set_credentials(Auth::SdkToken("token-2".into()))?;
 
 let rest = RestClient::new(Auth::SdkToken("token-1".into()));
 rest.set_credentials(Auth::SdkToken("token-2".into()))?;
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 Rejected credentials still end automatic reconnection and leave the client
 closed. To go on, build a new client, hand it the old one's
 `credentials_handle()` with `use_credentials_handle()`, set the new
-credential and connect.
+credential, connect and subscribe again.
 
 ## Configuration
 
@@ -368,7 +433,7 @@ no need to subscribe again on `ConnectionEvent::Authenticated`; see
 use fugle_marketdata::websocket::ReconnectionConfig;
 use std::time::Duration;
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 // Default — auto-reconnect enabled (unlimited attempts, 1 s → 60 s exponential).
 let reconnect = ReconnectionConfig::default();
 
@@ -381,9 +446,8 @@ let reconnect = ReconnectionConfig::new(
 
 // Opt out — no reconnect after a drop.
 let reconnect = ReconnectionConfig::disabled();
-# drop(reconnect);
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 ### Health Check
@@ -409,7 +473,7 @@ for the trade-offs and the server cost.
 use fugle_marketdata::websocket::HealthCheckConfig;
 use std::time::Duration;
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 // Default: enabled=true, heartbeat_timeout=35s (server's 30s + 5s buffer)
 let health = HealthCheckConfig::default();
 
@@ -423,9 +487,8 @@ let health = HealthCheckConfig::disabled();
 
 // Confirm with a ping before disconnecting; know within 10s
 let health = HealthCheckConfig::with_probe(Duration::from_secs(5), Duration::from_secs(5))?;
-# drop(health);
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 `measure_latency(timeout)` on either client sends one ping and returns the
@@ -446,7 +509,7 @@ use fugle_marketdata::{
 };
 use std::time::Duration;
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 let auth = AuthRequest::with_api_key("your-api-key");
 let connection = ConnectionConfig::builder(
     "wss://api.fugle.tw/marketdata/v1.0/stock/streaming",
@@ -463,9 +526,8 @@ let reconnect = ReconnectionConfig::new(
 )?;
 let health = HealthCheckConfig::with_timeout(Duration::from_secs(45))?;
 let client = WebSocketClient::with_full_config(connection, reconnect, health);
-# drop(client);
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 ### Custom endpoints (staging / proxy / mock server)
@@ -482,6 +544,7 @@ REST — chainable setter:
 ```rust,no_run
 use fugle_marketdata::{Auth, RestClient};
 
+fn main() {
 let client = RestClient::new(Auth::SdkToken("t".into()))
     .base_url("https://staging.example.com/marketdata");
 
@@ -489,6 +552,7 @@ assert_eq!(
     client.resolved_base_url(),
     "https://staging.example.com/marketdata/v1.0"
 );
+}
 ```
 
 WebSocket — `WebSocketFactory` mirrors the JS / Python SDK shape:
@@ -497,16 +561,15 @@ supply one base URL, get both stock and futopt endpoints.
 ```rust,no_run
 use fugle_marketdata::{AuthRequest, WebSocketClient, WebSocketFactory};
 
-# fn main() -> Result<(), fugle_marketdata::MarketDataError> {
+fn main() -> Result<(), fugle_marketdata::MarketDataError> {
 let factory = WebSocketFactory::new()
     .base_url("wss://staging.example.com/marketdata")
     .auth(AuthRequest::with_api_key("k"));
 
 let stock_client  = WebSocketClient::new(factory.stock()?.build());
 let futopt_client = WebSocketClient::new(factory.futopt()?.build());
-# drop((stock_client, futopt_client));
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 Streaming versions are per-product options, not something written into the
@@ -517,15 +580,14 @@ frames — branch on `is_trial` before acting on a price, or pin `V1_0`:
 use fugle_marketdata::{AuthRequest, WebSocketFactory};
 use fugle_marketdata::websocket::FutOptVersion;
 
-# fn main() -> Result<(), fugle_marketdata::MarketDataError> {
+fn main() -> Result<(), fugle_marketdata::MarketDataError> {
 let cfg = WebSocketFactory::new()
     .futopt_version(FutOptVersion::V1_0)
     .auth(AuthRequest::with_api_key("k"))
     .futopt()?
     .build();
-# drop(cfg);
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 For full control, `ConnectionConfig::new(url, auth)` accepts the
@@ -535,9 +597,11 @@ constants and roots:
 ```rust,no_run
 use fugle_marketdata::urls;
 
+fn main() {
 let _ = urls::STOCK_WS;        // wss://api.fugle.tw/marketdata/v1.0/stock/streaming
 let _ = urls::WS_BASE_ROOT;    // wss://api.fugle.tw/marketdata
 let _ = urls::API_VERSION;     // v1.0
+}
 ```
 
 ### REST timeout
@@ -550,10 +614,11 @@ response, redirects and a proxy included. Then it fails with
 use fugle_marketdata::{Auth, RestClient};
 use std::time::Duration;
 
+fn main() -> Result<(), fugle_marketdata::MarketDataError> {
 let client = RestClient::new(Auth::SdkToken("t".into()))
     .with_request_timeout(Duration::from_secs(60))?;
-# drop(client);
-# Ok::<(), fugle_marketdata::MarketDataError>(())
+Ok(())
+}
 ```
 
 ### REST retry
@@ -582,10 +647,11 @@ fn retry<T>(
     request()
 }
 
+fn main() -> Result<(), MarketDataError> {
 let client = RestClient::new(Auth::SdkToken("t".into()));
 let quote = retry(3, || client.stock().intraday().quote().symbol("2330").send())?;
-# drop(quote);
-# Ok::<(), MarketDataError>(())
+Ok(())
+}
 ```
 
 There is one exception: a GET whose connection the server closes
@@ -605,13 +671,15 @@ forcibly aborts the background tasks. Pass an explicit budget for
 SIGTERM-style scenarios:
 
 ```rust,no_run
-use fugle_marketdata::WebSocketClient;
+use fugle_marketdata::{AuthRequest, ConnectionConfig, WebSocketClient};
 use std::time::Duration;
 
-# fn run(client: WebSocketClient) -> Result<(), fugle_marketdata::MarketDataError> {
+fn main() -> Result<(), fugle_marketdata::MarketDataError> {
+let client = WebSocketClient::new(ConnectionConfig::fugle_stock(AuthRequest::with_api_key("your-api-key")));
+client.connect()?;
 client.shutdown_with_timeout(Duration::from_millis(100))?;  // tight budget
-# Ok(())
-# }
+Ok(())
+}
 ```
 
 `Duration::ZERO` is valid — same fire-and-forget shape as 0.3.
@@ -649,6 +717,8 @@ failures. `#[tracing::instrument]` spans on
 `ws.connect` / `ws.subscribe` / `ws.unsubscribe` / `ws.disconnect`
 (cold path only — zero overhead per frame).
 
+Install a subscriber in your program (`cargo add tracing-subscriber`):
+
 ```rust,ignore
 fn main() {
     tracing_subscriber::fmt::init();
@@ -659,14 +729,14 @@ fn main() {
 ### Backpressure & introspection
 
 ```rust,no_run
-use fugle_marketdata::{Channel, WebSocketClient};
+use fugle_marketdata::{AuthRequest, Channel, ConnectionConfig, WebSocketClient};
 
-# fn run(client: WebSocketClient) {
+fn main() {
+let client = WebSocketClient::new(ConnectionConfig::fugle_stock(AuthRequest::with_api_key("your-api-key")));
 let dropped: u64 = client.messages_dropped_total();
 let count: usize = client.subscription_count();
 let on:    bool  = client.is_subscribed(&Channel::Trades, "2330");
-# drop((dropped, count, on));
-# }
+}
 ```
 
 Up to 4096 unread messages are queued; while the queue is full new messages
@@ -686,8 +756,8 @@ All operations return `Result<T, MarketDataError>`:
 ```rust,no_run
 use fugle_marketdata::{MarketDataError, RestClient, Auth};
 
-# fn main() {
-# let client = RestClient::new(Auth::ApiKey("key".into()));
+fn main() {
+let client = RestClient::new(Auth::ApiKey("your-api-key".into()));
 match client.stock().intraday().quote().symbol("2330").send() {
     Ok(quote) => println!("Price: {:?}", quote["closePrice"].as_f64()),
     Err(MarketDataError::AuthError { msg, .. }) => eprintln!("Auth failed: {}", msg),
@@ -698,7 +768,7 @@ match client.stock().intraday().quote().symbol("2330").send() {
     Err(MarketDataError::TimeoutError { operation, .. }) => eprintln!("Timeout: {}", operation),
     Err(e) => eprintln!("Error: {}", e),
 }
-# }
+}
 ```
 
 `MarketDataError::info()` returns an `ErrorInfo` with the fields every
@@ -736,12 +806,23 @@ and types. A minor release may change a `DEFAULT_*` value and may lower a
 **Stock intraday** — `client.stock().intraday()`:
 - `.quote()` — real-time quote
 - `.ticker()` — symbol information
+- `.tickers()` — symbol list
 - `.candles()` — OHLCV candles
 - `.trades()` — trade history
 - `.volumes()` — volume by price
 
+**Other stock data** — `client.stock()`:
+- `.historical()`: `.candles()`, `.stats()`
+- `.snapshot()`: `.quotes()`, `.movers()`, `.actives()`
+- `.technical()`: `.sma()`, `.rsi()`, `.kdj()`, `.macd()`, `.bb()`
+- `.corporate_actions()`: `.capital_changes()`, `.dividends()`, `.listing_applicants()`
+- `.ownership()`: `.etf_holdings()`, `.institutional_trades()`, `.director_holdings()`, `.tdcc_distribution()`
+
 **FutOpt intraday** — `client.futopt().intraday()`:
 - `.quote()`, `.ticker()`, `.tickers()`, `.candles()`, `.trades()`, `.volumes()`, `.products()`
+
+**FutOpt historical** — `client.futopt().historical()`:
+- `.candles()`, `.daily()`
 
 ### WebSocket Channels
 
