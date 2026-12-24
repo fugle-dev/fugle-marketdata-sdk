@@ -477,7 +477,7 @@ Ctrl+C during a blocking call is tested on macOS, Linux and Windows.
 The program may exit with `_async` calls still pending. Once it is exiting,
 these never complete:
 
-- calls in a daemon thread, pending or new;
+- calls in a daemon thread, pending or new (new ones are not sent either);
 - calls made before the program began to exit, when an `atexit` handler
   registered before importing `fugle_marketdata` waits for them. A call made on
   that handler's own thread completes; wait for it, or cancel it, before the
@@ -788,7 +788,8 @@ Once the program is exiting, awaitables complete only for code the exit waits
 for:
 
 - In a daemon thread, `*_async()` calls and `messages()` waits that are still
-  pending, or that start from then on, never complete.
+  pending, or that start from then on, never complete. The latter are not sent
+  either.
 - A callback can still run one to completion with `asyncio.run()`. Do not hand
   it to an event loop on another thread and wait for the result there
   (`asyncio.run_coroutine_threadsafe(..., other_loop).result()`): it never

@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.exit_child import CHILD_TIMEOUT_S, assert_clean, run_child
+from tests.exit_child import BUSY_LOOP, CHILD_TIMEOUT_S, assert_clean, run_child
 from tests.rest_loopback import UNAUTHORIZED, RestLoopbackServer
 
 RUNS = 20
@@ -155,3 +155,80 @@ def test_pending_call_stays_pending_after_the_exit_handler():
     assert answered.is_set()
     assert_clean(result)
     assert result[1].splitlines() == ["done [True, False]", "new 2330"]
+
+
+# The call is started.
+BUSY_IN_CREATE_FUTURE = BUSY_LOOP + textwrap.dedent("""
+    async def main():
+        global busy_in
+        from fugle_marketdata import RestClient
+        client = RestClient(api_key="k", base_url=sys.argv[1])
+        busy_in = "create_future"
+        await client.stock.intraday.quote_async("2330")
+    run_until_inside()
+""")
+
+# The call is resolved, which has the loop call whoever awaits it.
+BUSY_IN_CALL_SOON = BUSY_LOOP + textwrap.dedent("""
+    async def main():
+        global busy_in
+        from fugle_marketdata import RestClient
+        client = RestClient(api_key="k", base_url=sys.argv[1])
+        call = asyncio.ensure_future(client.stock.intraday.quote_async("slow"))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        busy_in = "call_soon"
+        await call
+    run_until_inside()
+""")
+
+
+@pytest.mark.timeout(120, method="thread")
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param(BUSY_IN_CREATE_FUTURE, id="starting-a-call"),
+        pytest.param(BUSY_IN_CALL_SOON, id="resolving-a-call"),
+    ],
+)
+def test_exit_waits_for_a_daemon_thread_in_python_code_the_sdk_called(script):
+    with RestLoopbackServer(200, QUOTE, before_reply=delay_slow) as server:
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(lambda _: run_child(script, server.url), range(RUNS)))
+    for result in results:
+        assert_clean(result)
+
+
+@pytest.mark.timeout(60, method="thread")
+def test_new_call_in_a_daemon_thread_stays_pending_after_the_exit_handler():
+    """It is not sent either, and the thread's event loop goes on."""
+    script = textwrap.dedent("""
+        import atexit, time
+        def registered_before_import():
+            exited.set()
+            assert waited.wait(15)
+            print("done", call.done(), flush=True)
+        atexit.register(registered_before_import)
+
+        import asyncio, sys, threading
+        from fugle_marketdata import RestClient
+        exited, waited, ready = threading.Event(), threading.Event(), threading.Event()
+        async def main():
+            global call
+            client = RestClient(api_key="k", base_url=sys.argv[1])
+            ready.set()
+            while not exited.is_set():
+                await asyncio.sleep(0.01)
+            call = asyncio.ensure_future(client.stock.intraday.quote_async("late"))
+            await asyncio.sleep(0.3)
+            waited.set()
+            await asyncio.sleep(60)
+        threading.Thread(target=lambda: asyncio.run(main()), daemon=True).start()
+        assert ready.wait(15)
+    """)
+    paths = []
+    with RestLoopbackServer(200, QUOTE, before_reply=paths.append) as server:
+        result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1] == "done False\n"
+    assert paths == []

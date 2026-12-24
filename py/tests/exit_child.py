@@ -3,6 +3,7 @@ import os
 import signal
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 
@@ -47,6 +48,37 @@ for _ in sys.stdin:
     check(kernel32.GenerateConsoleCtrlEvent(0, 0))
     print("pressed", flush=True)
 """
+
+# A daemon thread that the exit finds in Python code the SDK called, on a loop
+# that takes its time there. Before 3.14 CPython then unwinds the thread's stack.
+BUSY_LOOP = textwrap.dedent("""
+    import asyncio, sys, threading, time
+    inside = threading.Event()
+    busy_in = None
+    class Loop(asyncio.SelectorEventLoop):
+        def busy(self, method):
+            global busy_in
+            if busy_in == method:
+                busy_in = None
+                inside.set()
+                end = time.monotonic() + 0.3
+                while time.monotonic() < end:
+                    pass
+        def create_future(self):
+            self.busy("create_future")
+            return super().create_future()
+        def call_soon(self, *args, **kwargs):
+            self.busy("call_soon")
+            return super().call_soon(*args, **kwargs)
+    def work():
+        loop = Loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(main())
+        loop.run_forever()
+    def run_until_inside():
+        threading.Thread(target=work, daemon=True).start()
+        assert inside.wait(15)
+""")
 
 
 class Keyboard:
