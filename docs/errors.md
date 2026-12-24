@@ -307,9 +307,11 @@ try {
 **C++**
 
 ```cpp
+namespace md = fugle::marketdata; // fugle_marketdata.hpp, from 3.1.0
+
 try {
-    client->stock()->intraday()->quote_sync("2330", std::nullopt);
-} catch (const marketdata_uniffi::MarketDataError &e) {
+    rest.stock.intraday.quote("2330");
+} catch (const md::Error &e) {
     std::cerr << e.info.code << ' ' << e.what() << ' ' << e.info.body.value_or("") << '\n';
 }
 ```

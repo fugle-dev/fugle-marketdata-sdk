@@ -17,6 +17,7 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace md = fugle::marketdata;
 
@@ -27,6 +28,20 @@ static_assert(!std::is_copy_assignable_v<md::WebSocketClient>);
 static_assert(!std::is_move_constructible_v<md::WebSocketClient>);
 static_assert(!std::is_move_assignable_v<md::WebSocketClient>);
 static_assert(std::is_base_of_v<md::Error, md::errors::RateLimitError>);
+
+// A null string would crash, so ping(nullptr) does not compile; the rest do.
+template <typename T> concept Pings = requires(T &ws) { ws.ping(nullptr); };
+static_assert(!Pings<md::WebSocketClient>);
+
+// One symbol goes in a list, {symbol}: the overload that takes a bare string is
+// deleted, to say so.
+template <typename S> concept SubscribesTo = requires(md::WebSocketClient &ws, S symbol) {
+    ws.subscribe("trades", symbol);
+    ws.unsubscribe("trades", symbol);
+};
+static_assert(!SubscribesTo<const char *>);
+static_assert(!SubscribesTo<std::string>);
+static_assert(SubscribesTo<std::vector<std::string>>);
 
 namespace {
 
@@ -145,6 +160,10 @@ template <typename F> void throws(const std::string &what, int32_t code, F run) 
     ws.on_message(nullptr).on_error(nullptr);
     ws.connect();
     ws.subscribe("trades", {"2330", "2317"});
+    const std::string one = "2330";
+    ws.subscribe("trades", {one});
+    ws.subscribe("trades", {"2330"});
+    ws.unsubscribe("trades", {one});
     ws.subscribe("books", {"2330"}, {.intraday_odd_lot = true});
     ws.subscribe("trades", {"TXFA7"}, {.after_hours = true});
     ws.unsubscribe("trades", {"2330"});
@@ -152,12 +171,81 @@ template <typename F> void throws(const std::string &what, int32_t code, F run) 
     ws.query_subscriptions();
     ws.ping();
     ws.ping("state");
+    ws.ping({});
+    ws.ping(std::nullopt);
     std::cout << ws.measure_latency_ms() << ws.measure_latency_ms(1000);
     ws.set_credentials({.api_key = "other"});
     std::cout << ws.is_connected() << ws.is_closed() << ws.url() << ws.messages_dropped_total();
     const std::optional<md::DisconnectInfo> last = ws.last_disconnect();
     std::cout << last.has_value();
     ws.disconnect();
+}
+
+// Users initialize these by field name, which C++ only allows in the declared
+// order: moving a field would break their code. Every field, in order; a new one
+// goes at the end, here too.
+[[maybe_unused]] void every_field_in_order() {
+    const md::Credentials credentials{.api_key = "a", .bearer_token = "b", .sdk_token = "c"};
+    const md::TlsOptions tls{.root_cert_pem = std::nullopt, .accept_invalid_certs = false};
+    const md::RestOptions rest{.base_url = "u", .tls = tls, .request_timeout_ms = 1};
+    const md::ReconnectOptions reconnect{.enabled = true, .max_attempts = 1, .initial_delay_ms = 1, .max_delay_ms = 1};
+    const md::HealthCheckOptions health_check{.enabled = true,
+                                              .heartbeat_timeout_ms = 1,
+                                              .probe_enabled = true,
+                                              .idle_probe_after_ms = 1,
+                                              .probe_timeout_ms = 1};
+    const md::MessageQueueOptions message_queue{
+        .overflow = md::MessageOverflow::kDropOldest, .buffer = 1, .max_age_ms = 1};
+    const md::ConnectionOptions connection{.auth_timeout_ms = 1};
+    const md::StreamingVersions version{.stock = "v1.0", .futopt = "v1.1"};
+    const md::WebSocketOptions websocket{.endpoint = md::Endpoint::kStock,
+                                         .base_url = "u",
+                                         .reconnect = reconnect,
+                                         .health_check = health_check,
+                                         .message_queue = message_queue,
+                                         .connection = connection,
+                                         .version = version,
+                                         .tls = tls};
+    const md::SubscribeOptions subscribe{.after_hours = true, .intraday_odd_lot = true};
+
+    const md::AfterHoursParams after_hours{.after_hours = true};
+    const md::CorporateActionsParams corporate{.start_date = "a", .end_date = "b", .exchange = "c", .sort = "d"};
+    const md::FutOptCandlesParams candles{.after_hours = true, .timeframe = "5"};
+    const md::FutOptDailyParams daily{.date = "a", .after_hours = true, .contract_month = "b"};
+    const md::FutOptHistoricalCandlesParams historical{.from = "a",
+                                                       .to = "b",
+                                                       .contract_month = "c",
+                                                       .fields = "d",
+                                                       .timeframe = "e",
+                                                       .sort = "f",
+                                                       .strike_price = 1,
+                                                       .call_put = "g",
+                                                       .after_hours = true};
+    const md::FutOptProductsParams products{.exchange = "a", .after_hours = true, .contract_type = "b", .status = "c"};
+    const md::FutOptTickersParams tickers{
+        .exchange = "a", .after_hours = true, .product = "b", .contract_type = "c", .is_spread = true};
+    const md::FutOptTradesParams trades{.after_hours = true, .offset = 1, .limit = 1, .is_trial = true};
+    const md::MoversParams movers{.type_filter = "a", .gt = 1, .gte = 1, .lt = 1, .lte = 1, .eq = 1};
+    const md::OddLotParams odd_lot{.odd_lot = true};
+    const md::OwnershipParams ownership{.from = "a", .to = "b", .sort = "c"};
+    const md::SnapshotParams snapshot{.type_filter = "a"};
+    const md::StockCandlesParams stock_candles{.timeframe = "5", .odd_lot = true, .sort = "a"};
+    const md::StockHistoricalCandlesParams stock_historical{
+        .from = "a", .to = "b", .timeframe = "c", .fields = "d", .sort = "e", .adjusted = true};
+    const md::StockTickersParams stock_tickers{.exchange = "a",
+                                               .market = "b",
+                                               .industry = "c",
+                                               .is_normal = true,
+                                               .is_attention = true,
+                                               .is_disposition = true,
+                                               .is_halted = true};
+    const md::StockTradesParams stock_trades{.odd_lot = true, .offset = 1, .limit = 1, .sort = "a", .is_trial = true};
+    const md::TechnicalParams technical{.from = "a", .to = "b", .timeframe = "c"};
+
+    const auto used = [](const auto &...) {};
+    used(credentials, rest, websocket, subscribe, after_hours, corporate, candles, daily, historical, products,
+         tickers, trades, movers, odd_lot, ownership, snapshot, stock_candles, stock_historical, stock_tickers,
+         stock_trades, technical);
 }
 
 // The embedding example of the issue: another SDK issues the token.

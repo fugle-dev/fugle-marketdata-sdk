@@ -153,6 +153,7 @@ pub trait WebSocketListener: Send + Sync {
 /// Its fields are secrets: do not log this record. `Debug` here redacts
 /// them, but the generated types may not — a C# record's `ToString()` and
 /// Go's `fmt` `%v` print every field.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Clone, uniffi::Record)]
 pub struct CredentialsRecord {
     /// Fugle API key, sent as `apikey`
@@ -196,6 +197,7 @@ impl std::fmt::Debug for CredentialsRecord {
 /// record (C++ `ReconnectConfigRecord{}`, a Go `ReconnectConfigRecord{}`
 /// literal) is the full default: auto-reconnect on with the core delays
 /// (#158, #161). Omitting the record gives the same result.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct ReconnectConfigRecord {
     /// Whether auto-reconnect is active; `false` turns it off. Unset (the
@@ -249,6 +251,7 @@ fn reconnect_or_deferred(
 /// record (C++ `HealthCheckConfigRecord{}`, a Go `HealthCheckConfigRecord{}`
 /// literal) is the full default: detection on, no probe, 35 s timeout
 /// (#158, #161).
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct HealthCheckConfigRecord {
     /// Whether liveness detection is active; `false` turns it off. Unset
@@ -332,6 +335,7 @@ pub enum MessageOverflowRecord {
 /// Message queue configuration record for FFI
 ///
 /// `buffer` is 0 for the default (4096); `max_age_ms` is 0 for no age limit.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MessageQueueConfigRecord {
     /// What happens while `buffer` messages are unread
@@ -368,6 +372,7 @@ impl MessageQueueConfigRecord {
 /// Every field's zero value means "use default", so a zero-initialized
 /// record (C++ `ConnectionConfigRecord{}`, a Go `ConnectionConfigRecord{}`
 /// literal) is the full default. Omitting the record gives the same result.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct ConnectionConfigRecord {
     /// How long the auth handshake may take once the WebSocket is open, in
@@ -449,6 +454,7 @@ pub enum WebSocketEndpoint {
 /// UniFFI has no way to express core's one-enum-per-product typing across
 /// C#/Go/Java/C++ at once, so this carries optional strings and validates
 /// them — the same shape the official SDK's version map has.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(uniffi::Record, Clone, Debug, Default)]
 pub struct StreamingVersionRecord {
     /// Stock streaming version. Only "v1.0" is served. None means latest.
@@ -1531,6 +1537,7 @@ impl WebSocketClient {
 /// as before. Each option belongs to one endpoint — `intraday_odd_lot`
 /// (盤中零股) to Stock, `after_hours` (盤後) to FutOpt — and setting it on
 /// the other, to any value, is 1005 `INVALID_PARAMETER`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct SubscribeOptions {
     /// FutOpt only: `true` subscribes to the after-hours session.

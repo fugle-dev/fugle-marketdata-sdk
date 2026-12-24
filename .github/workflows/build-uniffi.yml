@@ -252,8 +252,16 @@ jobs:
               tests/cpp/wrapper_api.cpp bindings/cpp/marketdata_uniffi.cpp \
               -L"$dir" -lmarketdata_uniffi -Wl,-rpath,"$dir" \
               -o "$RUNNER_TEMP/wrapper-api-$arch"
+            c++ -std=c++20 -O2 -arch "$arch" -pthread -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              tests/cpp/wrapper_lifecycle.cpp bindings/cpp/marketdata_uniffi.cpp \
+              -L"$dir" -lmarketdata_uniffi -Wl,-rpath,"$dir" \
+              -o "$RUNNER_TEMP/wrapper-lifecycle-$arch"
+            c++ -std=c++20 -O2 -arch "$arch" -shared -fPIC -fvisibility=hidden -undefined dynamic_lookup \
+              -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              tests/cpp/wrapper_plugin.cpp -o "$RUNNER_TEMP/wrapper-plugin-$arch.so"
             if arch "-$arch" /usr/bin/true 2>/dev/null; then
               arch "-$arch" "$RUNNER_TEMP/wrapper-api-$arch"
+              arch "-$arch" "$RUNNER_TEMP/wrapper-lifecycle-$arch" "$RUNNER_TEMP/wrapper-plugin-$arch.so"
             fi
           done
 
@@ -265,9 +273,9 @@ jobs:
           implib=target/${{ matrix.target }}/release/${{ matrix.implib }}
           [[ -f "$implib" ]] || { echo "::error::$implib was not built"; exit 1; }
 
-      # The only MSVC build of the hand-written header's test before a release
-      # is packed (#538); ci.yml runs on Linux.
-      - name: C++ wrapper test (MSVC)
+      # The only MSVC build of the hand-written header's tests before a release
+      # is packed (#538); ci.yml runs on Linux. They talk to 127.0.0.1 only.
+      - name: C++ wrapper tests (MSVC)
         if: runner.os == 'Windows'
         shell: cmd
         run: |
@@ -281,6 +289,8 @@ jobs:
           cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /Ibindings\cpp\wrapper /Ibindings\cpp tests\cpp\wrapper_api.cpp bindings\cpp\marketdata_uniffi.cpp /Fo%RUNNER_TEMP%\ /Fe:%RUNNER_TEMP%\wrapper_api.exe /link /LIBPATH:%LIBDIR% marketdata_uniffi.dll.lib || exit /b 1
           set "PATH=%CD%\%LIBDIR%;%PATH%"
           %RUNNER_TEMP%\wrapper_api.exe || exit /b 1
+          cl /nologo /std:c++20 /utf-8 /EHsc /MD /O2 /Ibindings\cpp\wrapper /Ibindings\cpp tests\cpp\wrapper_lifecycle.cpp bindings\cpp\marketdata_uniffi.cpp /Fo%RUNNER_TEMP%\ /Fe:%RUNNER_TEMP%\wrapper_lifecycle.exe /link /LIBPATH:%LIBDIR% marketdata_uniffi.dll.lib ws2_32.lib || exit /b 1
+          %RUNNER_TEMP%\wrapper_lifecycle.exe || exit /b 1
 
       - name: Upload native library artifact
         uses: actions/upload-artifact@v4

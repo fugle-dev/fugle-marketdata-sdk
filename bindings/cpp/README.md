@@ -25,6 +25,23 @@ c++ -std=c++20 -O2 -I"${SDK_DIR}/include" \
     -o my_app
 ```
 
+The generated `marketdata_uniffi.cpp` is not clean under `-Wall -Wextra`. If
+your build turns warnings into errors, compile that file on its own with
+warnings off (`-w`, MSVC `/w`) and link the object, and give the include
+directory with `-isystem`:
+
+```bash
+c++ -std=c++20 -O2 -w -c "${SDK_DIR}/include/marketdata_uniffi.cpp" -o marketdata_uniffi.o
+c++ -std=c++20 -O2 -Wall -Wextra -Werror -isystem "${SDK_DIR}/include" \
+    my_app.cpp marketdata_uniffi.o \
+    -L"${SDK_DIR}/lib" -lmarketdata_uniffi -Wl,-rpath,"${SDK_DIR}/lib" -o my_app
+```
+
+**Compile `marketdata_uniffi.cpp` into one module of a program only** (the
+executable or one DLL), and have the others use it from there. With a copy in
+each, messages are delivered to clients of the other copy. This matters when
+you embed the SDK in your own library: do not compile it into several DLLs.
+
 [`examples/`](examples) has two complete programs, one for
 [REST](examples/rest_example.cpp) and one for
 [WebSocket](examples/websocket_example.cpp). They read the API key from
@@ -65,11 +82,35 @@ The methods are grouped as in the API: `stock` has `intraday`, `historical`,
 `snapshot`, `technical`, `corporate_actions` and `ownership`; `futopt` has
 `intraday` and `historical`.
 
+The optional parameters of each method, in the order `{}` must list them:
+
+| Struct | Methods | Fields |
+|---|---|---|
+| `StockTickersParams` | `stock.intraday.tickers` | `exchange`, `market`, `industry`, `is_normal`, `is_attention`, `is_disposition`, `is_halted` |
+| `OddLotParams` | `stock.intraday.ticker`, `quote`, `volumes` | `odd_lot` |
+| `StockCandlesParams` | `stock.intraday.candles` | `timeframe`, `odd_lot`, `sort` |
+| `StockTradesParams` | `stock.intraday.trades` | `odd_lot`, `offset`, `limit`, `sort`, `is_trial` |
+| `StockHistoricalCandlesParams` | `stock.historical.candles` | `from`, `to`, `timeframe`, `fields`, `sort`, `adjusted` |
+| `SnapshotParams` | `stock.snapshot.quotes`, `actives` | `type_filter` |
+| `MoversParams` | `stock.snapshot.movers` | `type_filter`, `gt`, `gte`, `lt`, `lte`, `eq` |
+| `TechnicalParams` | `stock.technical.sma`, `rsi`, `kdj`, `macd`, `bb` | `from`, `to`, `timeframe` |
+| `CorporateActionsParams` | `stock.corporate_actions.*` | `start_date`, `end_date`, `exchange`, `sort` |
+| `OwnershipParams` | `stock.ownership.*` | `from`, `to`, `sort` |
+| `FutOptProductsParams` | `futopt.intraday.products` | `exchange`, `after_hours`, `contract_type`, `status` |
+| `FutOptTickersParams` | `futopt.intraday.tickers` | `exchange`, `after_hours`, `product`, `contract_type`, `is_spread` |
+| `AfterHoursParams` | `futopt.intraday.ticker`, `quote`, `volumes` | `after_hours` |
+| `FutOptCandlesParams` | `futopt.intraday.candles` | `after_hours`, `timeframe` |
+| `FutOptTradesParams` | `futopt.intraday.trades` | `after_hours`, `offset`, `limit`, `is_trial` |
+| `FutOptHistoricalCandlesParams` | `futopt.historical.candles` | `from`, `to`, `contract_month`, `fields`, `timeframe`, `sort`, `strike_price`, `call_put`, `after_hours` |
+| `FutOptDailyParams` | `futopt.historical.daily` | `date`, `after_hours`, `contract_month` |
+| `SubscribeOptions` | `subscribe`, `unsubscribe` | `after_hours` (futopt), `intraday_odd_lot` (stock) |
+
 ### Futures, options and after hours
 
 A contract's symbol is only valid until it expires, so look it up instead of
 writing it into your program. This lists the TAIEX futures (`TXF`) contracts
-traded now; use the `symbol` of an entry in `data`:
+traded now; use the `symbol` of an entry in `data` (sort them by `endDate` to
+pick the near month):
 
 ```cpp
 std::string contracts = rest.futopt.intraday.tickers("FUTURE", {.product = "TXF", .is_spread = false});
@@ -100,6 +141,8 @@ md::WebSocketClient ws({.api_key = "your-api-key"});
 ws.on_message([](const md::StreamMessage &m) {
     if (m.event == "data" || m.event == "snapshot") {
         std::cout << m.symbol.value_or("") << ' ' << m.data_json.value_or("") << '\n';
+    } else if (m.event == "error") { // the server refused a request
+        std::cerr << m.error_message.value_or(m.raw) << '\n';
     }
 });
 ws.on_error([](const md::ErrorInfo &e) { std::cerr << e.code << ' ' << e.message << '\n'; });
@@ -111,6 +154,26 @@ std::this_thread::sleep_for(std::chrono::seconds(30));
 ```
 
 `subscribe()` always takes a list of symbols, also for one: `{"2330"}`.
+
+An error the server answers a request with, such as for unsubscribing what was
+never subscribed, arrives at `on_message` with `event == "error"`, as in the
+other languages, not at `on_error`. `on_error` is for errors of the connection
+and of your handlers. A wrong key calls `on_unauthenticated` **and** makes
+`connect()` throw an `AuthError`.
+
+The fields of `md::StreamMessage` (all but the first two are `std::optional`):
+
+| Field | Content |
+|---|---|
+| `event` | `subscribed`, `snapshot`, `data`, `heartbeat`, `pong`, `unsubscribed`, `subscriptions`, `error` or `authenticated` |
+| `raw` | The frame as received |
+| `channel` | `trades`, `books` and so on: tell your subscriptions apart by it |
+| `symbol`, `id` | Of a `snapshot` or `data` event |
+| `data_json` | The `data` member, still JSON |
+| `error_code`, `error_message` | Of an `error` event |
+
+`md::DisconnectInfo` has `code` (the close code, if there was one), `reason`,
+`intent` (`kClient`, `kServer` or `kNetwork`) and `will_reconnect`.
 
 For futures and options, choose the endpoint; after hours is set on each
 subscription:
@@ -138,7 +201,7 @@ ws.subscribe("trades", {symbol}, {.after_hours = true});
 
 | Case | What happens |
 |---|---|
-| The client is destroyed | It disconnects and waits for a running handler to return; no handler is called afterwards. `on_disconnected` is not told about this disconnect: call `disconnect()` first if you want it to be. The wait has no time limit, so do not hold a lock that a handler needs while destroying the client |
+| The client is destroyed | It disconnects and waits for the handlers running on other threads to return; no handler is called afterwards. `on_disconnected` is not told about this disconnect: call `disconnect()` first if you want it to be. The wait has no time limit, so do not hold a lock that a handler needs while destroying the client |
 | A handler calls `subscribe()`, `unsubscribe()` or `disconnect()`, or destroys the client | Allowed, no deadlock |
 | A handler throws | Neither the program nor the connection ends. `on_error` gets code 3004 (`CALLBACK_FAILED`), at most once a second; what `on_error` itself throws is only printed to stderr |
 | Which thread calls the handlers | The SDK's. Protect what you share with other threads; a handler that takes long holds up the ones after it, and messages are dropped once the queue is full |
@@ -146,6 +209,21 @@ ws.subscribe("trades", {symbol}, {.after_hours = true});
 | No handler set | An error, a failed reconnection and dropped messages each print a line to stderr; other events do nothing. Set an empty lambda to silence them |
 | Automatic reconnection | Subscriptions are sent again. After a `connect()` of your own, subscribe again |
 | Copying and moving | Neither: a `WebSocketClient` stays where it is, so lambdas may refer to it. Use `std::unique_ptr` to hand it around |
+
+Things to watch for:
+
+- **Deadlocks.** Two clients must not destroy each other from their handlers,
+  and a handler must not wait for a thread that is destroying its client: both
+  sides would wait for ever.
+- **No global or `static` client.** Destroy it, or call `disconnect()`, before
+  `main` returns. A connected client destroyed during static destruction prints
+  a panic of the Rust library (the exit code stays 0).
+- **Holding it in a `std::unique_ptr`**, give lambdas a reference to the client
+  itself (`md::WebSocketClient &client = *owner;`), not one that goes through
+  the `unique_ptr`: `reset()` empties it before the client is destroyed. A
+  lambda that holds a `shared_ptr` to its own client keeps it alive for ever.
+- **Replacing a handler** does not wait for a running call of the old one, so
+  what it uses must still be there.
 
 Declare the client after everything its handlers use, so that it is destroyed
 first. Do not end the thread inside a handler, for example with

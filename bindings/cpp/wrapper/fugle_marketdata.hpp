@@ -6,11 +6,23 @@
 // fugle::marketdata::Error or one of its subclasses in `errors`.
 #pragma once
 
+// Before anything else, so that an older standard fails with one clear error.
+// MSVC leaves __cplusplus at C++98 unless /Zc:__cplusplus is given.
+#if defined(_MSVC_LANG)
+#if _MSVC_LANG < 202002L
+#error "fugle_marketdata.hpp needs C++20: compile with /std:c++20 or later"
+#endif
+#elif __cplusplus < 202002L
+#error "fugle_marketdata.hpp needs C++20: compile with -std=c++20 or later"
+#endif
+
 #include "marketdata_uniffi.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -19,6 +31,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -72,6 +85,9 @@ class RestClient;
 
 class StockIntraday {
 public:
+    StockIntraday(const StockIntraday &) = default; // And no move: it would leave an empty object.
+    StockIntraday &operator=(const StockIntraday &) = default;
+
     std::string tickers(const std::string &type, const StockTickersParams &params = {}) const { return c_->tickers_sync(type, params); }
     std::string ticker(const std::string &symbol, const OddLotParams &params = {}) const { return c_->ticker_sync(symbol, params); }
     std::string quote(const std::string &symbol, const OddLotParams &params = {}) const { return c_->quote_sync(symbol, params); }
@@ -87,6 +103,9 @@ private:
 
 class StockHistorical {
 public:
+    StockHistorical(const StockHistorical &) = default; // And no move: it would leave an empty object.
+    StockHistorical &operator=(const StockHistorical &) = default;
+
     std::string candles(const std::string &symbol, const StockHistoricalCandlesParams &params = {}) const { return c_->candles_sync(symbol, params); }
     std::string stats(const std::string &symbol) const { return c_->stats_sync(symbol); }
 
@@ -98,6 +117,9 @@ private:
 
 class StockSnapshot {
 public:
+    StockSnapshot(const StockSnapshot &) = default; // And no move: it would leave an empty object.
+    StockSnapshot &operator=(const StockSnapshot &) = default;
+
     std::string quotes(const std::string &market, const SnapshotParams &params = {}) const { return c_->quotes_sync(market, params); }
     std::string movers(const std::string &market, const std::string &direction, const std::string &change, const MoversParams &params = {}) const { return c_->movers_sync(market, direction, change, params); }
     std::string actives(const std::string &market, const std::string &trade, const SnapshotParams &params = {}) const { return c_->actives_sync(market, trade, params); }
@@ -110,6 +132,9 @@ private:
 
 class StockTechnical {
 public:
+    StockTechnical(const StockTechnical &) = default; // And no move: it would leave an empty object.
+    StockTechnical &operator=(const StockTechnical &) = default;
+
     std::string sma(const std::string &symbol, uint32_t period, const TechnicalParams &params = {}) const { return c_->sma_sync(symbol, period, params); }
     std::string rsi(const std::string &symbol, uint32_t period, const TechnicalParams &params = {}) const { return c_->rsi_sync(symbol, period, params); }
     std::string kdj(const std::string &symbol, uint32_t r_period, uint32_t k_period, uint32_t d_period, const TechnicalParams &params = {}) const { return c_->kdj_sync(symbol, r_period, k_period, d_period, params); }
@@ -124,6 +149,9 @@ private:
 
 class StockCorporateActions {
 public:
+    StockCorporateActions(const StockCorporateActions &) = default; // And no move: it would leave an empty object.
+    StockCorporateActions &operator=(const StockCorporateActions &) = default;
+
     std::string capital_changes(const CorporateActionsParams &params = {}) const { return c_->capital_changes_sync(params); }
     std::string dividends(const CorporateActionsParams &params = {}) const { return c_->dividends_sync(params); }
     std::string listing_applicants(const CorporateActionsParams &params = {}) const { return c_->listing_applicants_sync(params); }
@@ -136,6 +164,9 @@ private:
 
 class StockOwnership {
 public:
+    StockOwnership(const StockOwnership &) = default; // And no move: it would leave an empty object.
+    StockOwnership &operator=(const StockOwnership &) = default;
+
     std::string director_holdings(const std::string &symbol, const OwnershipParams &params = {}) const { return c_->director_holdings_sync(symbol, params); }
     std::string etf_holdings(const std::string &symbol, const OwnershipParams &params = {}) const { return c_->etf_holdings_sync(symbol, params); }
     std::string institutional_trades(const std::string &symbol, const OwnershipParams &params = {}) const { return c_->institutional_trades_sync(symbol, params); }
@@ -149,6 +180,9 @@ private:
 
 class Stock {
 public:
+    Stock(const Stock &) = default; // And no move: it would leave an empty object.
+    Stock &operator=(const Stock &) = default;
+
     StockIntraday intraday;
     StockHistorical historical;
     StockSnapshot snapshot;
@@ -165,6 +199,9 @@ private:
 
 class FutOptIntraday {
 public:
+    FutOptIntraday(const FutOptIntraday &) = default; // And no move: it would leave an empty object.
+    FutOptIntraday &operator=(const FutOptIntraday &) = default;
+
     std::string products(const std::string &type, const FutOptProductsParams &params = {}) const { return c_->products_sync(type, params); }
     std::string tickers(const std::string &type, const FutOptTickersParams &params = {}) const { return c_->tickers_sync(type, params); }
     std::string ticker(const std::string &symbol, const AfterHoursParams &params = {}) const { return c_->ticker_sync(symbol, params); }
@@ -181,6 +218,9 @@ private:
 
 class FutOptHistorical {
 public:
+    FutOptHistorical(const FutOptHistorical &) = default; // And no move: it would leave an empty object.
+    FutOptHistorical &operator=(const FutOptHistorical &) = default;
+
     std::string candles(const std::string &symbol, const FutOptHistoricalCandlesParams &params = {}) const { return c_->candles_sync(symbol, params); }
     std::string daily(const std::string &product, const FutOptDailyParams &params = {}) const { return c_->daily_sync(product, params); }
 
@@ -192,6 +232,9 @@ private:
 
 class FutOpt {
 public:
+    FutOpt(const FutOpt &) = default; // And no move: it would leave an empty object.
+    FutOpt &operator=(const FutOpt &) = default;
+
     FutOptIntraday intraday;
     FutOptHistorical historical;
 
@@ -273,9 +316,32 @@ struct State {
 
     std::weak_ptr<::marketdata_uniffi::WebSocketClient> client;
     std::atomic<bool> muted{false};
-    std::atomic<int> in_flight{0};
-    std::mutex mutex;
+
+    // The thread of each handler call in progress. Kept here rather than in a
+    // thread_local, of which every DLL, and every shared library with hidden
+    // visibility, has its own copy.
+    std::mutex mutex; // Guards `running`.
     std::condition_variable idle;
+    std::vector<std::thread::id> running;
+
+    void enter() {
+        std::lock_guard<std::mutex> lock(mutex);
+        running.push_back(std::this_thread::get_id());
+    }
+    void leave() {
+        std::lock_guard<std::mutex> lock(mutex);
+        running.erase(std::find(running.begin(), running.end(), std::this_thread::get_id()));
+        idle.notify_all();
+    }
+    // Returns once no other thread is running a handler. Calls of this thread
+    // are not waited for: it is in one of them.
+    void wait_for_other_threads() {
+        const auto self = std::this_thread::get_id();
+        std::unique_lock<std::mutex> lock(mutex);
+        idle.wait(lock, [&] {
+            return std::all_of(running.begin(), running.end(), [&](std::thread::id id) { return id == self; });
+        });
+    }
 
     // Failed handler calls: the first is reported at once, later ones at most once a second.
     std::mutex failures_mutex;
@@ -307,29 +373,17 @@ struct State {
     }
 };
 
-// The client whose handler this thread is running, if any.
-inline thread_local const State *current_state = nullptr;
-
+// Counts as a running handler while it lives.
 class Call {
 public:
-    explicit Call(State &state) : state_(state), previous_(current_state) {
-        state_.in_flight.fetch_add(1);
-        current_state = &state_;
-    }
-    ~Call() {
-        current_state = previous_;
-        if (state_.in_flight.fetch_sub(1) == 1 && state_.muted.load()) {
-            std::lock_guard<std::mutex> lock(state_.mutex);
-            state_.idle.notify_all();
-        }
-    }
+    explicit Call(State &state) : state_(state) { state_.enter(); }
+    ~Call() { state_.leave(); }
     Call(const Call &) = delete;
     Call &operator=(const Call &) = delete;
     bool muted() const { return state_.muted.load(); }
 
 private:
     State &state_;
-    const State *previous_;
 };
 
 class Listener final : public ::marketdata_uniffi::WebSocketListener {
@@ -433,13 +487,20 @@ private:
             } else {
                 std::cerr << "[fugle-marketdata] error " << error.code << ": " << error.message << std::endl;
             }
+        } catch (const std::exception &e) {
+            on_error_failed(e.what(), error);
 #if defined(__GLIBCXX__)
         } catch (abi::__forced_unwind &) {
             throw;
 #endif
         } catch (...) {
-            std::cerr << "[fugle-marketdata] on_error failed while reporting: " << error.message << std::endl;
+            on_error_failed("exception not derived from std::exception", error);
         }
+    }
+
+    static void on_error_failed(const char *reason, const ErrorInfo &error) {
+        std::cerr << "[fugle-marketdata] on_error failed: " << reason << " (while reporting: " << error.message << ")"
+                  << std::endl;
     }
 
     std::shared_ptr<State> state_;
@@ -458,21 +519,17 @@ public:
         state_->client = inner_;
     }
 
-    // Disconnects, then waits for a running handler to return. No handler is
-    // called afterwards, on_disconnected for this disconnect included. The wait
-    // has no timeout: do not destroy the client while holding a lock a handler
-    // takes. Destroying it from its own handler does not wait. Two clients must
-    // not destroy each other from their handlers: both would wait forever.
+    // Disconnects, then waits for the handlers running on other threads to
+    // return. No handler is called afterwards, on_disconnected for this
+    // disconnect included. The wait has no timeout: do not destroy the client
+    // while holding a lock a handler takes. Destroying it from its own handler
+    // does not wait for that one. Two clients must not destroy each other from
+    // their handlers: both would wait forever.
     ~WebSocketClient() {
         state_->muted.store(true);
         close_quietly();
-        if (detail::current_state != state_.get()) {
-            {
-                std::unique_lock<std::mutex> lock(state_->mutex);
-                state_->idle.wait(lock, [this] { return state_->in_flight.load() == 0; });
-            }
-            close_quietly(); // A handler we waited for may have connected again.
-        }
+        state_->wait_for_other_threads();
+        close_quietly(); // A handler we waited for may have connected again.
         state_->clear();
     }
 
@@ -485,7 +542,8 @@ public:
     // them short or messages are dropped. Set or replace them at any time, the
     // next event uses the new one; nullptr restores the default, which prints
     // errors, dropped messages and a failed reconnect to stderr. What a handler
-    // throws is reported to on_error as 3004, at most once a second.
+    // throws is reported to on_error as 3004, at most once a second. Replacing a
+    // handler does not wait for a running call of the old one.
     WebSocketClient &on_connected(std::function<void()> handler) { state_->connected.set(std::move(handler)); return *this; }
     WebSocketClient &on_authenticated(std::function<void(const std::optional<std::string> &)> handler) { state_->authenticated.set(std::move(handler)); return *this; }
     WebSocketClient &on_unauthenticated(std::function<void(const std::optional<std::string> &)> handler) { state_->unauthenticated.set(std::move(handler)); return *this; }
@@ -502,9 +560,16 @@ public:
     void disconnect() { inner_->disconnect_sync(); }
     void subscribe(const std::string &channel, const std::vector<std::string> &symbols, const SubscribeOptions &options = {}) { inner_->subscribe_sync(channel, symbols, options); }
     void unsubscribe(const std::string &channel, const std::vector<std::string> &symbols, const SubscribeOptions &options = {}) { inner_->unsubscribe_sync(channel, symbols, options); }
+    // One symbol is a list too: subscribe("trades", {"2330"}).
+    template <typename PassSymbolsAsAList, std::enable_if_t<std::is_convertible_v<PassSymbolsAsAList, std::string>, int> = 0>
+    void subscribe(const std::string &, PassSymbolsAsAList &&, const SubscribeOptions & = {}) = delete;
+    template <typename PassSymbolsAsAList, std::enable_if_t<std::is_convertible_v<PassSymbolsAsAList, std::string>, int> = 0>
+    void unsubscribe(const std::string &, PassSymbolsAsAList &&, const SubscribeOptions & = {}) = delete;
     void unsubscribe_ids(const std::vector<std::string> &ids) { inner_->unsubscribe_ids_sync(ids); }
     void query_subscriptions() { inner_->query_subscriptions_sync(); }
     void ping(const std::optional<std::string> &state = std::nullopt) { inner_->ping_sync(state); }
+    // A null string would crash: leave `state` out instead.
+    template <typename T, std::enable_if_t<std::is_same_v<T, std::nullptr_t>, int> = 0> void ping(T) = delete;
     double measure_latency_ms(std::optional<uint64_t> timeout_ms = std::nullopt) { return inner_->measure_latency_sync(timeout_ms); }
     // Used from the next connect or reconnect.
     void set_credentials(const Credentials &credentials) { inner_->set_credentials(credentials); }

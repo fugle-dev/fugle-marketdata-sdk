@@ -200,6 +200,11 @@ c++ -std=c++20 -O2 \
 ./my_app
 ```
 
+If your build turns warnings into errors, compile `marketdata_uniffi.cpp` on its
+own with warnings off, as
+[the C++ README](../bindings/cpp/README.md#install-and-compile) shows. Compile it
+into one module of a program only.
+
 `-Wl,-rpath` records in `my_app` the directory it loads the shared library
 from, so use an absolute path. To ship the library next to your program, use
 `-Wl,-rpath,@executable_path` on macOS or `-Wl,-rpath,'$ORIGIN'` on Linux
@@ -225,7 +230,7 @@ set PATH=%CD%\%SDK_DIR%\lib;%PATH%
 my_app.exe
 ```
 
-- `/std:c++20`: the headers use C++20 (`<bit>`).
+- `/std:c++20`: the headers use C++20.
 - `/utf-8`: the headers have UTF-8 comments, which MSVC otherwise reads in the
   system code page.
 - `/EHsc`: errors are reported as C++ exceptions.
@@ -261,13 +266,19 @@ target_include_directories(marketdata_uniffi INTERFACE "${SDK_DIR}/include")
 
 find_package(Threads REQUIRED)
 
-add_executable(my_app my_app.cpp "${SDK_DIR}/include/marketdata_uniffi.cpp")
-target_compile_features(my_app PRIVATE cxx_std_20)
-target_link_libraries(my_app PRIVATE marketdata_uniffi Threads::Threads)
-
+# The generated code, apart from yours: it is not clean under -Wall -Wextra, so
+# its warnings are off whatever yours are. Link it into one module only.
+add_library(marketdata_generated OBJECT "${SDK_DIR}/include/marketdata_uniffi.cpp")
+target_compile_features(marketdata_generated PUBLIC cxx_std_20)
+target_link_libraries(marketdata_generated PUBLIC marketdata_uniffi Threads::Threads)
 if(MSVC)
-  target_compile_options(my_app PRIVATE /utf-8 /EHsc)
+  target_compile_options(marketdata_generated PUBLIC /utf-8 /EHsc PRIVATE /w)
+else()
+  target_compile_options(marketdata_generated PRIVATE -w)
 endif()
+
+add_executable(my_app my_app.cpp)
+target_link_libraries(my_app PRIVATE marketdata_generated)
 if(WIN32)
   # Put the DLL next to the program.
   add_custom_command(TARGET my_app POST_BUILD

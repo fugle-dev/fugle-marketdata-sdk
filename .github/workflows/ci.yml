@@ -462,18 +462,7 @@ jobs:
             -o "$RUNNER_TEMP/cpp/record-defaults"
           scripts/loopback-only.py "$RUNNER_TEMP/cpp/record-defaults"
 
-      # What the README points users at. Compiled and linked only: they connect
-      # to the real API.
-      - name: C++ examples compile
-        run: |
-          for example in bindings/cpp/examples/*.cpp; do
-            c++ -std=c++20 -O2 -Ibindings/cpp \
-              "$example" bindings/cpp/marketdata_uniffi.cpp \
-              -L"$RUNNER_TEMP/cpp" -lmarketdata_uniffi \
-              -o "$RUNNER_TEMP/cpp/$(basename "$example" .cpp)"
-          done
-
-      # C++ has no wrapper, so the REST options record is what users fill in
+      # A program without the wrapper fills in the REST options record itself
       # (#444).
       - name: C++ REST request timeout
         run: |
@@ -503,15 +492,26 @@ jobs:
           warnings=(-Wall -Wextra -Wpedantic -Werror)
           c++ -std=c++20 -O2 -Ibindings/cpp -c bindings/cpp/marketdata_uniffi.cpp
           mv marketdata_uniffi.o "$out/marketdata_uniffi.o"
+          # The second module of wrapper_lifecycle: it takes the generated code
+          # from the test program, which exports it with -rdynamic.
+          c++ -std=c++20 -O2 "${warnings[@]}" -shared -fPIC -fvisibility=hidden \
+            -Ibindings/cpp/wrapper -isystem bindings/cpp \
+            tests/cpp/wrapper_plugin.cpp -o "$out/wrapper_plugin.so"
           for source in bindings/cpp/examples/rest_example.cpp bindings/cpp/examples/websocket_example.cpp \
               tests/cpp/wrapper_api.cpp tests/cpp/wrapper_lifecycle.cpp; do
-            c++ -std=c++20 -O2 -pthread "${warnings[@]}" -Ibindings/cpp/wrapper -isystem bindings/cpp \
+            c++ -std=c++20 -O2 -pthread -rdynamic "${warnings[@]}" -Ibindings/cpp/wrapper -isystem bindings/cpp \
               "$source" "$out/marketdata_uniffi.o" \
-              -L"$out" -lmarketdata_uniffi -Wl,-rpath,"$out" \
+              -L"$out" -lmarketdata_uniffi -ldl -Wl,-rpath,"$out" \
               -o "$out/$(basename "$source" .cpp)"
           done
+          # An older standard fails with the header's own message.
+          if c++ -std=c++17 -fsyntax-only -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              bindings/cpp/examples/rest_example.cpp 2> "$out/cpp17.log"; then
+            echo "::error::fugle_marketdata.hpp accepted C++17"; exit 1
+          fi
+          grep 'fugle_marketdata.hpp needs C++20' "$out/cpp17.log"
           scripts/loopback-only.py "$out/wrapper_api"
-          scripts/loopback-only.py "$out/wrapper_lifecycle"
+          scripts/loopback-only.py "$out/wrapper_lifecycle" "$out/wrapper_plugin.so"
 
       - name: C++ wrapper (ASan, UBSan)
         env:
@@ -521,14 +521,16 @@ jobs:
           flags=(-std=c++20 -O1 -g -pthread "-fsanitize=address,undefined" -fno-sanitize-recover=all -fno-omit-frame-pointer)
           c++ "${flags[@]}" -Ibindings/cpp -c bindings/cpp/marketdata_uniffi.cpp
           mv marketdata_uniffi.o "$out/marketdata_uniffi-asan.o"
+          c++ "${flags[@]}" -shared -fPIC -fvisibility=hidden -Ibindings/cpp/wrapper -isystem bindings/cpp \
+            tests/cpp/wrapper_plugin.cpp -o "$out/wrapper_plugin-asan.so"
           for test in wrapper_api wrapper_lifecycle; do
-            c++ "${flags[@]}" -Ibindings/cpp/wrapper -isystem bindings/cpp \
+            c++ "${flags[@]}" -rdynamic -Ibindings/cpp/wrapper -isystem bindings/cpp \
               "tests/cpp/$test.cpp" "$out/marketdata_uniffi-asan.o" \
-              -L"$out" -lmarketdata_uniffi -Wl,-rpath,"$out" \
+              -L"$out" -lmarketdata_uniffi -ldl -Wl,-rpath,"$out" \
               -o "$out/$test-asan"
           done
           scripts/loopback-only.py "$out/wrapper_api-asan"
-          scripts/loopback-only.py "$out/wrapper_lifecycle-asan"
+          scripts/loopback-only.py "$out/wrapper_lifecycle-asan" "$out/wrapper_plugin-asan.so"
 
       # Reported, not yet required: the Rust library is not instrumented, so
       # ThreadSanitizer does not see its synchronisation and reports races that
@@ -545,15 +547,17 @@ jobs:
           flags=(-std=c++20 -O1 -g -pthread -fsanitize=thread)
           c++ "${flags[@]}" -Ibindings/cpp -c bindings/cpp/marketdata_uniffi.cpp
           mv marketdata_uniffi.o "$out/marketdata_uniffi-tsan.o"
+          c++ "${flags[@]}" -shared -fPIC -fvisibility=hidden -Ibindings/cpp/wrapper -isystem bindings/cpp \
+            tests/cpp/wrapper_plugin.cpp -o "$out/wrapper_plugin-tsan.so"
           for test in wrapper_api wrapper_lifecycle; do
-            c++ "${flags[@]}" -Ibindings/cpp/wrapper -isystem bindings/cpp \
+            c++ "${flags[@]}" -rdynamic -Ibindings/cpp/wrapper -isystem bindings/cpp \
               "tests/cpp/$test.cpp" "$out/marketdata_uniffi-tsan.o" \
-              -L"$out" -lmarketdata_uniffi -Wl,-rpath,"$out" \
+              -L"$out" -lmarketdata_uniffi -ldl -Wl,-rpath,"$out" \
               -o "$out/$test-tsan"
           done
           status=0
           scripts/loopback-only.py "$out/wrapper_api-tsan" || status=1
-          scripts/loopback-only.py "$out/wrapper_lifecycle-tsan" || status=1
+          scripts/loopback-only.py "$out/wrapper_lifecycle-tsan" "$out/wrapper_plugin-tsan.so" || status=1
           exit "$status"
 
       # Same for the Go and C# benchmarks: they implement the listener

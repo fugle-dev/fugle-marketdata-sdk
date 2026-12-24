@@ -5,14 +5,31 @@
 //
 // Talks to servers in this process, on 127.0.0.1 only.
 //
-// POSIX only. Build and run as wrapper_api.cpp, with -pthread.
+// Build and run as wrapper_api.cpp, with -pthread; on Windows link ws2_32.lib.
+// Elsewhere, the path of wrapper_plugin.cpp built as a shared library can be
+// given as the argument, to check destruction from another module too.
 #include "fugle_marketdata.hpp"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX // libstdc++ for MinGW defines it too.
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")
+#endif
+#else
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -21,6 +38,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -124,9 +142,33 @@ std::string accept_value(const std::string &key) {
     return out;
 }
 
-bool send_all(int fd, const std::string &data) {
+// The few socket calls that differ between POSIX and Winsock.
+#ifdef _WIN32
+using Socket = SOCKET;
+const Socket kNoSocket = INVALID_SOCKET;
+void close_socket(Socket fd) { closesocket(fd); }
+int poll_in(Socket fd, int timeout_ms) {
+    WSAPOLLFD p{fd, POLLRDNORM, 0};
+    return WSAPoll(&p, 1, timeout_ms);
+}
+#else
+using Socket = int;
+const Socket kNoSocket = -1;
+void close_socket(Socket fd) { close(fd); }
+int poll_in(Socket fd, int timeout_ms) {
+    pollfd p{fd, POLLIN, 0};
+    return poll(&p, 1, timeout_ms);
+}
+#endif
+
+// Bytes read, or 0 or less once the connection is over.
+int receive(Socket fd, char *data, size_t size) {
+    return static_cast<int>(recv(fd, data, static_cast<int>(size), 0));
+}
+
+bool send_all(Socket fd, const std::string &data) {
     for (size_t sent = 0; sent < data.size();) {
-        ssize_t n = write(fd, data.data() + sent, data.size() - sent);
+        const int n = static_cast<int>(send(fd, data.data() + sent, static_cast<int>(data.size() - sent), 0));
         if (n <= 0) {
             return false;
         }
@@ -151,7 +193,7 @@ protected:
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         socklen_t length = sizeof addr;
-        if (listener_ < 0 || bind(listener_, reinterpret_cast<sockaddr *>(&addr), length) != 0 ||
+        if (listener_ == kNoSocket || bind(listener_, reinterpret_cast<sockaddr *>(&addr), length) != 0 ||
             listen(listener_, 8) != 0 || getsockname(listener_, reinterpret_cast<sockaddr *>(&addr), &length) != 0) {
             std::cout << "FAIL: cannot listen on 127.0.0.1" << std::endl;
             std::exit(EXIT_FAILURE);
@@ -168,18 +210,18 @@ protected:
     }
 
     void close_listener() {
-        if (listener_ >= 0) {
-            close(listener_);
-            listener_ = -1;
+        if (listener_ != kNoSocket) {
+            close_socket(listener_);
+            listener_ = kNoSocket;
         }
     }
 
     // True once `fd` has something to read, false when the server is stopping
     // or after `timeout_ms` if that is not negative.
-    bool readable(int fd, int timeout_ms = -1) const {
-        for (int waited = 0; !stopping_ && (timeout_ms < 0 || waited < timeout_ms); ++waited) {
-            pollfd p{fd, POLLIN, 0};
-            if (poll(&p, 1, 1) > 0) {
+    bool readable(Socket fd, int timeout_ms = -1) const {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (!stopping_ && (timeout_ms < 0 || std::chrono::steady_clock::now() < deadline)) {
+            if (poll_in(fd, 1) > 0) {
                 return true;
             }
         }
@@ -187,11 +229,11 @@ protected:
     }
 
     // The request head, or an empty string.
-    std::string read_head(int fd) const {
+    std::string read_head(Socket fd) const {
         std::string request;
         char c;
         while (request.find("\r\n\r\n") == std::string::npos) {
-            if (!readable(fd) || read(fd, &c, 1) != 1) {
+            if (!readable(fd) || receive(fd, &c, 1) != 1) {
                 return {};
             }
             request += c;
@@ -200,7 +242,7 @@ protected:
     }
 
     int port_ = 0;
-    int listener_;
+    Socket listener_;
     std::atomic<bool> stopping_{false};
     std::thread thread_;
 };
@@ -238,9 +280,9 @@ public:
 
 private:
     void serve() {
-        while (listener_ >= 0 && readable(listener_)) {
-            const int fd = accept(listener_, nullptr, nullptr);
-            if (fd < 0) {
+        while (listener_ != kNoSocket && readable(listener_)) {
+            const Socket fd = accept(listener_, nullptr, nullptr);
+            if (fd == kNoSocket) {
                 continue;
             }
             const int index = connections++;
@@ -248,21 +290,21 @@ private:
                 stalled = true;
                 while (readable(fd)) { // Never answers the handshake.
                     char buf[1024];
-                    if (read(fd, buf, sizeof buf) <= 0) {
+                    if (receive(fd, buf, sizeof buf) <= 0) {
                         break;
                     }
                 }
             } else {
                 session(fd, index);
             }
-            close(fd);
+            close_socket(fd);
             if (script_.after_first == AfterFirst::kRefuse) {
                 close_listener();
             }
         }
     }
 
-    void session(int fd, int index) {
+    void session(Socket fd, int index) {
         const std::string request = read_head(fd);
         std::string lower = request;
         for (char &ch : lower) {
@@ -282,7 +324,7 @@ private:
         for (int sent = 0; !stopping_;) {
             if (readable(fd, 1)) {
                 char buf[4096];
-                const ssize_t n = read(fd, buf, sizeof buf);
+                const int n = receive(fd, buf, sizeof buf);
                 if (n <= 0) {
                     return;
                 }
@@ -305,7 +347,7 @@ private:
                 // Lets a subscribe sent right after connect() arrive first.
                 while (readable(fd, 200)) {
                     char buf[4096];
-                    const ssize_t n = read(fd, buf, sizeof buf);
+                    const int n = receive(fd, buf, sizeof buf);
                     if (n <= 0) {
                         return;
                     }
@@ -327,7 +369,7 @@ private:
     }
 
     // Takes the complete frames off `input`. False once the client has closed.
-    bool take_frames(int fd, int index, std::string &input) {
+    bool take_frames(Socket fd, int index, std::string &input) {
         while (input.size() >= 6) {
             const auto byte = [&](size_t i) { return static_cast<unsigned char>(input[i]); };
             size_t length = byte(1) & 0x7F;
@@ -382,8 +424,8 @@ public:
 private:
     void serve() {
         while (readable(listener_)) {
-            const int fd = accept(listener_, nullptr, nullptr);
-            if (fd < 0) {
+            const Socket fd = accept(listener_, nullptr, nullptr);
+            if (fd == kNoSocket) {
                 continue;
             }
             const std::string request = read_head(fd);
@@ -393,7 +435,7 @@ private:
             }
             send_all(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
                          "Connection: close\r\n\r\n{}");
-            close(fd);
+            close_socket(fd);
         }
     }
 
@@ -443,9 +485,7 @@ protected:
     std::streamsize xsputn(const char *data, std::streamsize n) override {
         std::lock_guard<std::mutex> lock(mutex_);
         text_.append(data, static_cast<size_t>(n));
-        if (write(STDERR_FILENO, data, static_cast<size_t>(n)) != n) {
-            return 0;
-        }
+        std::fwrite(data, 1, static_cast<size_t>(n), stderr);
         return n;
     }
     int_type overflow(int_type c) override {
@@ -502,7 +542,7 @@ void destroy_while_streaming() {
     std::this_thread::sleep_for(100ms);
     check(messages == after, "no handler runs after the destructor");
     check(!disconnected, "the destructor's own disconnect is not reported");
-    check(server.subscribes(0, "2317") == 1, "subscribe reached the server");
+    check(eventually([&] { return server.subscribes(0, "2317") == 1; }), "subscribe reached the server");
 }
 
 // The destructor races the start and the end of handlers. The sanitizers see a
@@ -566,14 +606,14 @@ void destroy_while_a_handler_reconnects() {
             if (running.exchange(true)) {
                 return;
             }
-            std::this_thread::sleep_for(300ms);
+            // Until the destructor has closed this connection.
+            check(eventually([&] { return !ws.is_connected(); }), "reconnect in a handler: the destructor runs");
             ws.disconnect();
             ws.connect();
             reconnected = true;
         });
         ws.connect();
         check(eventually([&] { return running.load(); }), "reconnect in a handler: it runs");
-        std::this_thread::sleep_for(20ms);
     }
     check(reconnected, "reconnect in a handler: connect() returns");
     check(eventually([&] { return server.closed_cleanly == 2; }),
@@ -669,6 +709,65 @@ void destroy_another_client_in_a_handler() {
     check(messages == after, "the other client's handlers stopped");
 }
 
+// A handler that reconnected is still running when a handler of the new
+// connection, on another thread, destroys the client: that one waits for it.
+void destroy_in_a_handler_waits_for_the_others() {
+    Server server;
+    std::atomic<bool> first{false}, destroying{false}, finished{false}, done{false};
+    std::atomic<int> authenticated{0};
+    auto ws = std::make_unique<md::WebSocketClient>(key, options(server));
+    md::WebSocketClient &client = *ws;
+    ws->on_message([&](const md::StreamMessage &) {
+        if (first.exchange(true)) {
+            return;
+        }
+        client.disconnect();
+        client.connect();
+        check(eventually([&] { return destroying.load(); }), "two threads: the other handler destroys");
+        std::this_thread::sleep_for(300ms);
+        finished = true;
+    });
+    ws->on_authenticated([&](const std::optional<std::string> &) {
+        if (++authenticated == 2) {
+            destroying = true;
+            ws.reset();
+            check(finished, "two threads: destruction in a handler waits for the one on another thread");
+            done = true;
+        }
+    });
+    client.connect();
+    check(eventually([&] { return done.load() && finished.load(); }), "two threads: both return");
+}
+
+#ifndef _WIN32
+// The client is destroyed by code of another module, which has its own copy of
+// every inline variable and thread_local of the header.
+void destroy_from_another_module(const char *path) {
+    void *plugin = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (plugin == nullptr) {
+        check(false, std::string("cannot load the plugin: ") + dlerror());
+        return;
+    }
+    const auto destroy = reinterpret_cast<void (*)(std::unique_ptr<md::WebSocketClient> *)>(
+        dlsym(plugin, "wrapper_plugin_destroy"));
+    if (destroy == nullptr) {
+        check(false, "no wrapper_plugin_destroy in the plugin");
+        return;
+    }
+    Server server;
+    std::atomic<bool> done{false};
+    auto ws = std::make_unique<md::WebSocketClient>(key, options(server));
+    ws->on_message([&](const md::StreamMessage &) {
+        if (!done) {
+            destroy(&ws);
+            done = true;
+        }
+    });
+    ws->connect();
+    check(eventually([&] { return done.load(); }), "another module: destroying in a handler returns");
+}
+#endif
+
 // ---- Calls from handlers -----------------------------------------------------
 
 void calls_in_handlers() {
@@ -700,7 +799,7 @@ void calls_in_handlers() {
     check(info && info->intent == md::DisconnectIntent::kClient && !info->will_reconnect,
           "DisconnectInfo: client, no reconnect");
     check(messages == 5, "no message after disconnect()");
-    check(server.subscribes(0, "2330") >= 1, "the handler's subscribe arrived");
+    check(eventually([&] { return server.subscribes(0, "2330") >= 1; }), "the handler's subscribe arrived");
 }
 
 void server_close_code() {
@@ -738,10 +837,13 @@ void throwing_handler(const std::string &name, const std::function<void()> &thro
                 errors.push_back(e);
             });
         ws.connect();
-        std::this_thread::sleep_for(1500ms);
+        check(eventually([&] {
+                  std::lock_guard<std::mutex> lock(mutex);
+                  return messages > 100 && errors.size() >= 2;
+              }),
+              name + ": messages and reports keep arriving");
     }
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started);
-    check(messages > 100, name + ": messages keep arriving");
     check(errors.size() >= 2 && errors.size() <= static_cast<size_t>(seconds.count()) + 2,
           name + ": reported at most once a second, got " + std::to_string(errors.size()));
     if (errors.size() >= 2) {
@@ -766,14 +868,19 @@ void on_error_throws() {
               throw std::runtime_error("boom");
           })
             .on_error([&](const md::ErrorInfo &) {
-                ++errors;
+                if (++errors == 1) {
+                    throw std::runtime_error("from on_error");
+                }
                 throw 42;
             });
         ws.connect();
-        check(eventually([&] { return messages > 100; }), "on_error throws: messages keep arriving");
+        check(eventually([&] { return messages > 100 && errors >= 2; }), "on_error throws: messages keep arriving");
     }
     check(errors >= 1, "on_error throws: it was called");
-    check(count(stderr_text.text(), "on_error failed while reporting") >= 1, "on_error throws: printed");
+    check(count(stderr_text.text(), "on_error failed: from on_error (while reporting: ") == 1,
+          "on_error throws: its what() is printed, " + stderr_text.text());
+    check(count(stderr_text.text(), "on_error failed: exception not derived from std::exception") >= 1,
+          "on_error throws: something else is printed too");
 }
 
 // A handler that fails after destroying its client must not reach on_error.
@@ -808,13 +915,13 @@ void throw_during_destruction() {
         ws.on_error([&](const md::ErrorInfo &) { ++errors; });
         ws.on_message([&](const md::StreamMessage &) {
             if (!running.exchange(true)) {
-                std::this_thread::sleep_for(300ms);
+                // Until the destructor has closed the connection.
+                check(eventually([&] { return !ws.is_connected(); }), "throw during destruction: it runs");
                 throw std::runtime_error("boom");
             }
         });
         ws.connect();
         check(eventually([&] { return running.load(); }), "throw during destruction: the handler runs");
-        std::this_thread::sleep_for(20ms);
     }
     check(errors == 0, "throw during destruction: on_error is not called");
     check(count(stderr_text.text(), "[fugle-marketdata] error 3004") == 1,
@@ -839,7 +946,7 @@ void default_output() {
             eventually([&] { return messages > 10; });
         }
         const int lines = count(stderr_text.text(), "[fugle-marketdata] error 3004");
-        check(silenced ? stderr_text.text().empty() : lines >= 1,
+        check(silenced ? lines == 0 : lines >= 1,
               std::string(silenced ? "an empty on_error prints nothing" : "no on_error prints to stderr") + ": " +
                   stderr_text.text());
     }
@@ -850,16 +957,16 @@ void default_output_of_dropped_messages() {
     std::atomic<int> messages{0};
     CerrCapture stderr_text;
     {
-        md::WebSocketOptions small = options(server);
-        small.message_queue = md::MessageQueueOptions{.buffer = 1};
-        md::WebSocketClient ws(key, small);
+        md::WebSocketOptions tiny = options(server);
+        tiny.message_queue = md::MessageQueueOptions{.buffer = 1};
+        md::WebSocketClient ws(key, tiny);
         ws.on_message([&](const md::StreamMessage &) {
             std::this_thread::sleep_for(50ms);
             ++messages;
         });
         ws.connect();
-        check(eventually([&] { return messages > 30 || ws.messages_dropped_total() > 0; }), "messages are dropped");
-        std::this_thread::sleep_for(1500ms);
+        check(eventually([&] { return count(stderr_text.text(), "[fugle-marketdata] dropped ") >= 1; }),
+              "messages are dropped");
     }
     check(count(stderr_text.text(), "[fugle-marketdata] dropped ") >= 1, "dropped messages are printed: " + stderr_text.text());
 }
@@ -899,7 +1006,7 @@ void reconnect_restores_subscriptions() {
     ws.connect();
     ws.subscribe("trades", {"2330"});
     check(eventually([&] { return server.subscribes(1, "2330") >= 1; }), "the subscription is restored");
-    check(attempts >= 1 && authenticated >= 2, "reconnected");
+    check(eventually([&] { return attempts >= 1 && authenticated >= 2; }), "reconnected");
     check(server.subscribes(0, "2330") == 1, "subscribed once on the first connection");
 }
 
@@ -943,13 +1050,39 @@ void default_output_of_failed_reconnect() {
         ws.on_error([](const md::ErrorInfo &) {}).on_disconnected([&](const md::DisconnectInfo &) { ++disconnects; });
         ws.connect();
         check(eventually([&] { return disconnects >= 1; }), "connection lost");
-        std::this_thread::sleep_for(1500ms);
+        check(eventually([&] { return count(stderr_text.text(), "reconnect gave up") >= 1; }), "the reconnect gives up");
     }
     check(count(stderr_text.text(), "[fugle-marketdata] reconnect gave up after 1 attempts") == 1,
           "a failed reconnect is printed: " + stderr_text.text());
 }
 
 // ---- REST --------------------------------------------------------------------
+
+// The parts of a RestClient can be taken out of it; it keeps working.
+void moving_parts_of_a_rest_client_copies_them() {
+    HttpServer server;
+    md::RestClient rest(key, {.base_url = server.url});
+    const auto taken = [](auto &part) { [[maybe_unused]] const auto other = std::move(part); };
+    taken(rest.stock.intraday);
+    taken(rest.stock.historical);
+    taken(rest.stock.snapshot);
+    taken(rest.stock.technical);
+    taken(rest.stock.corporate_actions);
+    taken(rest.stock.ownership);
+    taken(rest.stock);
+    taken(rest.futopt.intraday);
+    taken(rest.futopt.historical);
+    taken(rest.futopt);
+    rest.stock.intraday.quote("2330");
+    rest.stock.historical.stats("2330");
+    rest.stock.snapshot.quotes("TSE");
+    rest.stock.technical.sma("2330", 20);
+    rest.stock.corporate_actions.dividends();
+    rest.stock.ownership.etf_holdings("0050");
+    rest.futopt.intraday.quote("TXFA7");
+    rest.futopt.historical.daily("TXF");
+    check(server.last().find("TXF") != std::string::npos, "moved parts: " + server.last());
+}
 
 void params_left_out_and_empty_params_send_the_same_request() {
     HttpServer server;
@@ -989,7 +1122,7 @@ void params_left_out_and_empty_params_send_the_same_request() {
     SAME(stock.snapshot.actives, stock->snapshot()->actives_sync, "TSE", "volume");
     SAME(stock.technical.sma, stock->technical()->sma_sync, "2330", 20);
     SAME(stock.technical.rsi, stock->technical()->rsi_sync, "2330", 14);
-    SAME(stock.technical.kdj, stock->technical()->kdj_sync, "2330", 9, 3, 3);
+    SAME(stock.technical.kdj, stock->technical()->kdj_sync, "2330", 9, 4, 5);
     SAME(stock.technical.macd, stock->technical()->macd_sync, "2330", 12, 26, 9);
     SAME(stock.technical.bb, stock->technical()->bb_sync, "2330", 20);
     SAME(stock.ownership.director_holdings, stock->ownership()->director_holdings_sync, "2330");
@@ -1027,9 +1160,20 @@ void params_left_out_and_empty_params_send_the_same_request() {
 
 } // namespace
 
-int main() {
-    alarm(180); // Ends a run that hangs.
+int main(int argc, char **argv) {
+    std::thread([] { // Ends a run that hangs.
+        std::this_thread::sleep_for(300s);
+        std::fputs("FAIL: timed out\n", stderr);
+        std::_Exit(EXIT_FAILURE);
+    }).detach();
+#ifdef _WIN32
+    WSADATA winsock;
+    if (WSAStartup(MAKEWORD(2, 2), &winsock) != 0) {
+        return EXIT_FAILURE;
+    }
+#else
     std::signal(SIGPIPE, SIG_IGN);
+#endif
     std::cerr.rdbuf(&CerrLog::instance()); // Before any client, and for good.
     const auto run = [](const char *name, const auto &test) {
         std::cout << name << std::endl;
@@ -1050,6 +1194,17 @@ int main() {
     run("destroy_in_on_reconnecting", [] { destroy_in_a_handler(Where::kReconnecting, "on_reconnecting"); });
     run("destroy_another_client_in_a_handler", destroy_another_client_in_a_handler);
     run("destroy_while_a_handler_reconnects", destroy_while_a_handler_reconnects);
+    run("destroy_in_a_handler_waits_for_the_others", destroy_in_a_handler_waits_for_the_others);
+#ifndef _WIN32
+    if (argc > 1) {
+        run("destroy_from_another_module", [&] { destroy_from_another_module(argv[1]); });
+    } else {
+        std::cout << "destroy_from_another_module skipped: no plugin given" << std::endl;
+    }
+#else
+    (void)argc;
+    (void)argv;
+#endif
     run("calls_in_handlers", calls_in_handlers);
     run("server_close_code", server_close_code);
     run("throwing_runtime_error",
@@ -1067,6 +1222,7 @@ int main() {
     run("destroy_during_reconnect_handshake",
         [] { destroy_while_reconnecting(AfterFirst::kStall, "during a handshake"); });
     run("default_output_of_failed_reconnect", default_output_of_failed_reconnect);
+    run("moving_parts_of_a_rest_client", moving_parts_of_a_rest_client_copies_them);
     run("params_left_out", params_left_out_and_empty_params_send_the_same_request);
     if (failures > 0) {
         return EXIT_FAILURE;

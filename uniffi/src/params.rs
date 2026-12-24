@@ -114,6 +114,7 @@ macro_rules! fields {
 // ---------------------------------------------------------------------------
 
 /// Filters for `stock/intraday/tickers`; `type` is the method's argument.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct StockTickersParams {
     /// `TWSE` or `TPEx`.
@@ -145,6 +146,7 @@ impl QueryParams for StockTickersParams {
 }
 
 /// The odd-lot session flag for `stock/intraday/ticker`, `quote` and `volumes`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct OddLotParams {
     /// `true` asks for the intraday odd-lot session (`type=oddlot`).
@@ -159,6 +161,7 @@ impl QueryParams for OddLotParams {
 }
 
 /// Parameters for `stock/intraday/candles`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct StockCandlesParams {
     /// `1`, `3`, `5`, `10`, `15`, `30` or `60` minutes; unset takes the server
@@ -180,6 +183,7 @@ impl QueryParams for StockCandlesParams {
 }
 
 /// Parameters for `stock/intraday/trades`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct StockTradesParams {
     /// `true` asks for the intraday odd-lot session (`type=oddlot`).
@@ -203,6 +207,7 @@ impl QueryParams for StockTradesParams {
 }
 
 /// Parameters for `stock/historical/candles`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct StockHistoricalCandlesParams {
     /// Start date, `YYYY-MM-DD`.
@@ -232,6 +237,7 @@ impl QueryParams for StockHistoricalCandlesParams {
 }
 
 /// Parameters for `stock/snapshot/quotes` and `actives`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct SnapshotParams {
     /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
@@ -250,6 +256,7 @@ impl QueryParams for SnapshotParams {
 ///
 /// The price bounds are `f64`, and 0 is a bound like any other: unlike the
 /// config records, an unset field is `None`, not 0.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct MoversParams {
     /// `type`: `ALLBUT0999` or `COMMONSTOCK`.
@@ -282,6 +289,7 @@ impl QueryParams for MoversParams {
 
 /// The date range for the `stock/technical` endpoints; the periods are the
 /// method's arguments.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct TechnicalParams {
     /// Start date, `YYYY-MM-DD`.
@@ -305,6 +313,7 @@ impl QueryParams for TechnicalParams {
 ///
 /// `capital-changes` has no `exchange`: setting it there is 1005
 /// `INVALID_PARAMETER`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct CorporateActionsParams {
     /// `YYYY-MM-DD`.
@@ -328,6 +337,7 @@ impl QueryParams for CorporateActionsParams {
 }
 
 /// Parameters for the four `stock/ownership` endpoints.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct OwnershipParams {
     /// Start date, `YYYY-MM-DD`.
@@ -352,6 +362,7 @@ impl QueryParams for OwnershipParams {
 // ---------------------------------------------------------------------------
 
 /// Filters for `futopt/intraday/products`; `type` is the method's argument.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FutOptProductsParams {
     /// `TAIFEX`.
@@ -376,6 +387,7 @@ impl QueryParams for FutOptProductsParams {
 }
 
 /// Filters for `futopt/intraday/tickers`; `type` is the method's argument.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FutOptTickersParams {
     /// `TAIFEX`.
@@ -403,6 +415,7 @@ impl QueryParams for FutOptTickersParams {
 
 /// The after-hours session flag for `futopt/intraday/ticker`, `quote` and
 /// `volumes`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct AfterHoursParams {
     /// `true` asks for the after-hours session (`session=afterhours`);
@@ -418,6 +431,7 @@ impl QueryParams for AfterHoursParams {
 }
 
 /// Parameters for `futopt/intraday/candles`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FutOptCandlesParams {
     /// `true` asks for the after-hours session (`session=afterhours`).
@@ -435,6 +449,7 @@ impl QueryParams for FutOptCandlesParams {
 }
 
 /// Parameters for `futopt/intraday/trades`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FutOptTradesParams {
     /// `true` asks for the after-hours session (`session=afterhours`).
@@ -458,6 +473,7 @@ impl QueryParams for FutOptTradesParams {
 ///
 /// `strike_price` is `f64`, and 0 is a strike like any other: unlike the
 /// config records, an unset field is `None`, not 0.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FutOptHistoricalCandlesParams {
     /// Start date, `YYYY-MM-DD`.
@@ -500,6 +516,7 @@ impl QueryParams for FutOptHistoricalCandlesParams {
 }
 
 /// Parameters for `futopt/historical/daily`.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FutOptDailyParams {
     /// `YYYY-MM-DD`.

@@ -55,6 +55,9 @@ int main(int argc, char **argv) {
             .on_message([](const md::StreamMessage &message) {
                 if (message.event == "data" || message.event == "snapshot") {
                     print(message.symbol.value_or("") + " " + message.data_json.value_or(""));
+                } else if (message.event == "error") {
+                    // 伺服器拒絕某個要求 (例如取消沒訂閱過的項目)，不會進 on_error
+                    print("伺服器錯誤: " + message.error_message.value_or(message.raw));
                 }
             })
             // 連線的錯誤，以及任一回呼丟出的例外 (代碼 3004)

@@ -194,6 +194,7 @@ pub fn new_rest_client_with_sdk_token_and_tls(
 
 /// Options of a REST client for [`new_rest_client_with_options`]. Leaving one
 /// unset keeps its default.
+// C++ users initialize the fields by name, in this order: add new ones at the end.
 #[derive(Clone, Default, uniffi::Record)]
 pub struct RestClientOptionsRecord {
     /// Custom base URL: the host and path prefix, without a version segment
