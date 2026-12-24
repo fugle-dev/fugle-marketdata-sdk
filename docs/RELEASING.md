@@ -67,6 +67,10 @@ edited by the script; it only tells you which generator to run.
 - Stable versions go to the default channel of every registry: pip, NuGet and
   Cargo pick them without flags, npm puts them on `latest`, Go on `@latest`,
   and the GitHub Release is marked as the latest release.
+- Release builds use one pinned Rust version (`build-*.yml`,
+  `release-rust.yml`), so that a new Rust release cannot break a tag. `ci.yml`
+  stays on stable and shows problems early. Raise the pin in all of them
+  together, and rehearse before tagging.
 - The npm workflow refuses to put a pre-release on `latest` or a stable
   version on `next`.
 - PyPI, npm, NuGet and Go are each opt-in through a repository variable

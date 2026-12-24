@@ -63,8 +63,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned, unlike ci.yml: Rust 1.101 made zig 0.15.1 fail to link
+      # Linux arm64 on the day it came out (#540). All release builds use the same
+      # version; raise them together, after a release rehearsal.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: ${{ matrix.target }}${{ matrix.also_target && format(',{0}', matrix.also_target) || '' }}
 
@@ -160,7 +163,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: ${{ matrix.target }}${{ matrix.also_target && format(',{0}', matrix.also_target) || '' }}
 
@@ -339,7 +342,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: ${{ matrix.target }}${{ matrix.also_target && format(',{0}', matrix.also_target) || '' }}
 

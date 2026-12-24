@@ -116,6 +116,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@v1.51.0
         with:
+          rust-toolchain: 1.100.1  # as build-uniffi.yml, see there
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
           args: --release -m py/Cargo.toml --out dist
@@ -126,6 +127,7 @@ jobs:
         if: matrix.also_target
         uses: PyO3/maturin-action@v1.51.0
         with:
+          rust-toolchain: 1.100.1  # as build-uniffi.yml, see there
           target: ${{ matrix.also_target }}
           args: --release -m py/Cargo.toml --out dist-also
 
