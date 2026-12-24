@@ -165,15 +165,17 @@ none, and nothing reports it: no error, just no data. That is so after:
 - the server closed with code 1000;
 - a drop with auto-reconnect turned off.
 
-Subscribe again once `connect()` has returned. A "first time only" flag like
+Subscribe again once `connect()` has completed. A "first time only" flag like
 the one above has to be reset first. Which client to do it on:
 
 - **Python, Node.js, C#, Java, C++, and Go with `WithListener`**: the same
-  client.
+  client, unless you have closed or disposed of it.
 - **Go with `Messages()`**: after `Disconnect()`, or once `Messages()` is
   closed, `Connect()` returns 2010 (`CLIENT_CLOSED`). Create a new client.
 - **Rust**: a closed client returns `ClientClosed` (2010) from `connect()` and
-  `reconnect()`. Create a new `WebSocketClient`.
+  `reconnect()`. Create a new `WebSocketClient`. After a `connect()` or
+  `reconnect()` that merely failed, the client is not closed: call `connect()`
+  again, and the subscriptions it holds are sent.
 
 ### Language-Specific Examples
 

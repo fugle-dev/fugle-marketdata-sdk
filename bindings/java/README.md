@@ -264,9 +264,7 @@ A token that expires (an SDK token is valid for two days) can be replaced
 without a new client. `setCredentials` takes a `Credentials` built with
 `Credentials.apiKey(...)`, `Credentials.bearerToken(...)` or
 `Credentials.sdkToken(...)`, and any kind may replace another; a blank value
-throws `FugleException` code 1004 and keeps the current credential. A new
-`connect()` does not restore subscriptions:
-[subscribe again](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-new-connect).
+throws `FugleException` code 1004 and keeps the current credential.
 
 ```java
 import tw.com.fugle.marketdata.Credentials;
@@ -281,7 +279,8 @@ client.setCredentials(Credentials.sdkToken(newToken));
 ```
 
 Rejected credentials still end automatic reconnection; set the new
-credential, then call `connect()` again.
+credential, then call `connect()` again, and
+[subscribe again](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-new-connect).
 
 ## Advanced: Custom TLS / self-signed servers
 
@@ -758,7 +757,7 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 | 3004 | CallbackFailed | A listener method threw (`onError` only) |
 | 3005 | ReconnectFailed | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `connect()` that was waiting for that reconnect (2002 after a rejection); the listener gets `onReconnectFailed` |
 | 3006 | ReconnectConflict | A warning, not a failure: `connect()` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`onError`, or `pollError()` in pull mode, only) |
-| 9999 | Other | Unexpected error |
+| 9999 | Other | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples
 

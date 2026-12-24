@@ -442,6 +442,18 @@ catch (MarketDataException ex)
   (`Type` filter) FubonNeo did not expose; the other three `Ownership`
   endpoints take the same `OwnershipRequest` shape as `EtfHoldings`.
 
+Where the query sent differs from FubonNeo's:
+
+| FubonNeo | Here | Why |
+|---|---|---|
+| `TickersRequest.IsNormal = true` overwrote the caller's `IsAttention` / `IsDisposition` to `false` | Sends `isAttention=false&isDisposition=false` the same way, but the request object is left alone | Same wire, no side effect |
+| `DailyRequest.AfterHours` sent `afterhours=true` / `afterhours=false` | `true` sends `session=afterhours`; `false` sends nothing | `afterhours` is not a key the server reads, so the FubonNeo flag never took effect |
+| `SessionType.Regular` sent `session=REGULAR` on `Products` / `Tickers` | Not sent | Regular is the server default; the result is the same |
+| WebSocket `Subscribe(channel, "2330")` with one symbol sent `symbols:["2330"]` | One symbol is sent as `symbol:"2330"`, several as `symbols:[…]` | Same subscription either way; the frame is the core's |
+| `MoverRequest.Price` was formatted in the current culture (`2380,5` under `de-DE`) | Always `2380.5` | Bug fix |
+| A default `SmaRequest` etc. sends `period=0` | Same — the server answers 400 | Unchanged: the SDK validates keys, not values |
+| Negative `Offset` / `Limit` / period were sent and answered 400 | `ArgumentOutOfRangeException` before the request | The SDK's count type is unsigned |
+
 ### Installing both packages
 
 A project can reference FubonNeo and Fugle.MarketData at once, but the two
@@ -461,18 +473,6 @@ using F = fugle::FugleMarketData;
 
 using var client = new F.RestClient(new F.RestClientOptions { ApiKey = "your-api-key" });
 ```
-
-Where the query sent differs from FubonNeo's:
-
-| FubonNeo | Here | Why |
-|---|---|---|
-| `TickersRequest.IsNormal = true` overwrote the caller's `IsAttention` / `IsDisposition` to `false` | Sends `isAttention=false&isDisposition=false` the same way, but the request object is left alone | Same wire, no side effect |
-| `DailyRequest.AfterHours` sent `afterhours=true` / `afterhours=false` | `true` sends `session=afterhours`; `false` sends nothing | `afterhours` is not a key the server reads, so the FubonNeo flag never took effect |
-| `SessionType.Regular` sent `session=REGULAR` on `Products` / `Tickers` | Not sent | Regular is the server default; the result is the same |
-| WebSocket `Subscribe(channel, "2330")` with one symbol sent `symbols:["2330"]` | One symbol is sent as `symbol:"2330"`, several as `symbols:[…]` | Same subscription either way; the frame is the core's |
-| `MoverRequest.Price` was formatted in the current culture (`2380,5` under `de-DE`) | Always `2380.5` | Bug fix |
-| A default `SmaRequest` etc. sends `period=0` | Same — the server answers 400 | Unchanged: the SDK validates keys, not values |
-| Negative `Offset` / `Limit` / period were sent and answered 400 | `ArgumentOutOfRangeException` before the request | The SDK's count type is unsigned |
 
 ## Custom TLS / self-signed servers
 
@@ -1021,7 +1021,7 @@ The exceptions are nested classes of `MarketDataException`, for example
 | 3004 | — | A listener method threw (`OnError` only) |
 | 3005 | `WebSocketException` | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `ConnectAsync` that was waiting for that reconnect (2002 after a rejection); the listener gets `OnReconnectFailed` |
 | 3006 | — | A warning, not a failure: `ConnectAsync` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`OnError` only) |
-| 9999 | `Other` | Unexpected error |
+| 9999 | `Other` | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples
 

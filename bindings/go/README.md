@@ -995,7 +995,7 @@ the variant in it, a pointer to `MarketDataError` followed by the name below:
 | 3004 | — | A listener method panicked (`WithListener`, `OnError` only) |
 | 3005 | `WebSocketError` | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Returned by a `Connect()` that was waiting for that reconnect (2002 after a rejection); a listener gets `OnReconnectFailed`, `Errors()` an error without a code |
 | 3006 | — | A warning, not a failure: `Connect()` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`WithListener`, `OnError` only) |
-| 9999 | `Other` | Unexpected error |
+| 9999 | `Other` | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples
 

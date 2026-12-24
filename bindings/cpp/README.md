@@ -68,6 +68,16 @@ std::string quote = futopt->quote_sync(symbol, std::nullopt);
 `products_sync("FUTURE", std::nullopt)` lists the product codes, and `"OPTION"`
 in either call gives the options.
 
+These are for the regular session. For after hours, set `after_hours` in the
+params of each call, and in the options of a WebSocket subscription; leaving it
+out is not an error, you just get regular-session data:
+
+```cpp
+futopt->tickers_sync("FUTURE", FutOptTickersParams{.after_hours = true, .product = "TXF"});
+futopt->quote_sync(symbol, AfterHoursParams{.after_hours = true});
+ws->subscribe_sync("trades", {symbol}, SubscribeOptions{.after_hours = true});
+```
+
 ## Streaming
 
 Derive from `WebSocketListener` and override all of its methods;
@@ -86,7 +96,8 @@ client->disconnect_sync();
 - The SDK calls the listener on its own thread, so protect what you share with
   others. A method that takes long holds up the ones after it, and messages
   are dropped once the queue is full (`on_messages_dropped`).
-- A dropped connection is reopened and its subscriptions are sent again.
+- A dropped connection is reopened and its subscriptions are sent again; after
+  a `connect_sync()` of your own, subscribe again.
   [docs/configuration.md](../../docs/configuration.md) lists the reconnect,
   health check and queue settings.
 - A null listener is refused with a `ConfigError` (code 1004) by every function

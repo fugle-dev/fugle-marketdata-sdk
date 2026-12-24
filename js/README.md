@@ -706,7 +706,7 @@ client uses the OS trust store (rustls loads it via
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an `error`: `disconnect` fires with `code: null`, `intent: 'network'` and the reason `Heartbeat timeout after …` |
 | 3004 | CallbackFailed | A WebSocket listener threw, or its Promise rejected (`error` event) |
 | 3005 | ReconnectFailed | Reconnection gave up: after the last attempt, or because an attempt's credentials were rejected (`error` event); a `connect()` waiting on the reconnect rejects with it after the last attempt |
-| 9999 | Other | Unexpected error |
+| 9999 | Other | Unexpected error, or a REST response body that cannot be parsed |
 | -1 | ThreadPanic | A WebSocket worker thread panicked |
 
 ## License

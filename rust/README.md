@@ -412,7 +412,7 @@ Ok(())
 Rejected credentials still end automatic reconnection and leave the client
 closed. To go on, build a new client, hand it the old one's
 `credentials_handle()` with `use_credentials_handle()`, set the new
-credential and connect.
+credential, connect and subscribe again.
 
 ## Configuration
 
@@ -446,7 +446,6 @@ let reconnect = ReconnectionConfig::new(
 
 // Opt out — no reconnect after a drop.
 let reconnect = ReconnectionConfig::disabled();
-drop(reconnect);
 Ok(())
 }
 ```
@@ -488,7 +487,6 @@ let health = HealthCheckConfig::disabled();
 
 // Confirm with a ping before disconnecting; know within 10s
 let health = HealthCheckConfig::with_probe(Duration::from_secs(5), Duration::from_secs(5))?;
-drop(health);
 Ok(())
 }
 ```
@@ -528,7 +526,6 @@ let reconnect = ReconnectionConfig::new(
 )?;
 let health = HealthCheckConfig::with_timeout(Duration::from_secs(45))?;
 let client = WebSocketClient::with_full_config(connection, reconnect, health);
-drop(client);
 Ok(())
 }
 ```
@@ -571,7 +568,6 @@ let factory = WebSocketFactory::new()
 
 let stock_client  = WebSocketClient::new(factory.stock()?.build());
 let futopt_client = WebSocketClient::new(factory.futopt()?.build());
-drop((stock_client, futopt_client));
 Ok(())
 }
 ```
@@ -590,7 +586,6 @@ let cfg = WebSocketFactory::new()
     .auth(AuthRequest::with_api_key("k"))
     .futopt()?
     .build();
-drop(cfg);
 Ok(())
 }
 ```
@@ -622,7 +617,6 @@ use std::time::Duration;
 fn main() -> Result<(), fugle_marketdata::MarketDataError> {
 let client = RestClient::new(Auth::SdkToken("t".into()))
     .with_request_timeout(Duration::from_secs(60))?;
-drop(client);
 Ok(())
 }
 ```
@@ -656,7 +650,6 @@ fn retry<T>(
 fn main() -> Result<(), MarketDataError> {
 let client = RestClient::new(Auth::SdkToken("t".into()));
 let quote = retry(3, || client.stock().intraday().quote().symbol("2330").send())?;
-drop(quote);
 Ok(())
 }
 ```
@@ -743,7 +736,6 @@ let client = WebSocketClient::new(ConnectionConfig::fugle_stock(AuthRequest::wit
 let dropped: u64 = client.messages_dropped_total();
 let count: usize = client.subscription_count();
 let on:    bool  = client.is_subscribed(&Channel::Trades, "2330");
-drop((dropped, count, on));
 }
 ```
 

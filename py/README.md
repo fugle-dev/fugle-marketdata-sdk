@@ -1099,7 +1099,7 @@ other constructor keyword checks (`base_url`, both TLS CA options given,
 | 3003 | HeartbeatTimeout | No inbound WebSocket frame within the heartbeat window. Not reported as an `error`: `disconnect` fires with code `None` and the reason `Heartbeat timeout after …`, and `last_disconnect.intent` is `"network"` |
 | 3004 | CallbackFailed | A WebSocket callback raised an exception (`error` callback only) |
 | 3005 | ReconnectFailed | Reconnection gave up: after the last attempt, or because an attempt's credentials were rejected (`error` callback); a `connect()` / `connect_async()` waiting on the reconnect raises it (`WebSocketError`) after the last attempt |
-| 9999 | Other | Unexpected error |
+| 9999 | Other | Unexpected error, or a REST response body that cannot be parsed |
 | -1 | ThreadPanic | A WebSocket worker thread panicked (`error` callback only) |
 
 ## Examples
