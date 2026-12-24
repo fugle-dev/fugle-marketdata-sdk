@@ -17,7 +17,7 @@ existing users of the legacy `fugle-marketdata` (PyPI) and
 Every package shares one version number, released together from one
 `vX.Y.Z` or `vX.Y.Z-rc.N` tag:
 
-Current version: `3.0.0-rc.22` (PyPI spells it `3.0.0rc22`).
+Current version: `3.0.0-rc.23` (PyPI spells it `3.0.0rc23`).
 
 C#, Go and C++ are offered from 3.0: there is no 1.x or 2.x of them. The Rust
 crates go from 0.9 straight to 3.0 and share the number from then on. Releases
@@ -56,7 +56,7 @@ No source distribution is published. On any other platform pip cannot use a
 [Unsupported platforms](#unsupported-platforms).
 
 ```bash
-pip install --pre "fugle-marketdata==3.0.0rc22"
+pip install --pre "fugle-marketdata==3.0.0rc23"
 ```
 
 ```python
@@ -123,7 +123,7 @@ in `/v3`, in `go get` and in every `import`; the repository it is published to
 | `windows/amd64` | MinGW-w64 gcc |
 
 ```bash
-CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go/v3@v3.0.0-rc.22
+CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go/v3@v3.0.0-rc.23
 ```
 
 ```go
@@ -156,7 +156,7 @@ On macOS these commands need a release after 3.0.0-rc.20; see
 that one and earlier.
 
 ```bash
-VERSION=3.0.0-rc.22
+VERSION=3.0.0-rc.23
 PLATFORM=osx-arm64  # or linux-x64, linux-arm64, osx-x64
 
 curl -LO "https://github.com/fugle-dev/fugle-marketdata-sdk/releases/download/v${VERSION}/fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
@@ -254,7 +254,7 @@ but `require('@fugle/marketdata')` throws `Cannot find native binding`. Pin
 Two causes:
 
 - **Missing `--pre`.** Pre-releases need `--pre` or an explicit version such
-  as `fugle-marketdata==3.0.0rc22`.
+  as `fugle-marketdata==3.0.0rc23`.
 - **No wheel for your platform.** pip picks the newest release that installs
   (see [Unsupported platforms](#unsupported-platforms)); with an explicit 3.x
   version it reports `No matching distribution found` instead.

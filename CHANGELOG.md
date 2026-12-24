@@ -7,27 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Breaking
-
-- **Rust**: WebSocket `subscribe()` and `subscribe_futopt()`, on both the sync
-  and the async client, now fail with `InvalidParameter` (code 1005) when they
-  name no symbol: `""`, a string of only spaces, a list of those or an empty
-  list. They used to return `Ok` after sending `"symbols": []`, so no data came.
-  Nothing is sent or recorded now. If your symbols come from a setting or a file
-  that can be blank, check them first or handle the error. Blank entries next to
-  a real symbol are dropped, and `unsubscribe()` is unchanged
-  ([#526](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/526)).
-
-### Fixed
-
-- **Go**: a program using the module now links on Linux distributions with a
-  glibc older than 2.38, such as Debian 12, Ubuntu 22.04 and the `golang:1.23`
-  image. With 3.0.0-rc.22 and earlier, `go build` failed there with
-  ``undefined reference to `__isoc23_strtol'``, although glibc 2.17 is the
-  documented minimum (#533). The
-  static libraries are now built against glibc 2.17, and CI links and runs a
-  Go program on that version.
-
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
@@ -106,6 +85,29 @@ Code written against a 0.x pre-release: the **Breaking** sections under
 
 `fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
 candidates straight to 3.0.0.
+
+## [3.0.0-rc.23] - 2026-12-24
+
+### Breaking
+
+- **Rust**: WebSocket `subscribe()` and `subscribe_futopt()`, on both the sync
+  and the async client, now fail with `InvalidParameter` (code 1005) when they
+  name no symbol: `""`, a string of only spaces, a list of those or an empty
+  list. They used to return `Ok` after sending `"symbols": []`, so no data came.
+  Nothing is sent or recorded now. If your symbols come from a setting or a file
+  that can be blank, check them first or handle the error. Blank entries next to
+  a real symbol are dropped, and `unsubscribe()` is unchanged
+  ([#526](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/526)).
+
+### Fixed
+
+- **Go**: a program using the module now links on Linux distributions with a
+  glibc older than 2.38, such as Debian 12, Ubuntu 22.04 and the `golang:1.23`
+  image. With 3.0.0-rc.22 and earlier, `go build` failed there with
+  ``undefined reference to `__isoc23_strtol'``, although glibc 2.17 is the
+  documented minimum (#533). The
+  static libraries are now built against glibc 2.17, and CI links and runs a
+  Go program on that version.
 
 ## [3.0.0-rc.22] - 2026-12-24
 
