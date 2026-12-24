@@ -9,7 +9,7 @@
          namespace is `FugleMarketData`; the generated bindings in
          `uniffi.marketdata_uniffi` are internal (#443). -->
     <PackageId>Fugle.MarketData</PackageId>
-    <Version>3.0.0-rc.23</Version>
+    <Version>3.0.0-rc.24</Version>
     <Authors>Fugle Team</Authors>
     <Title>Fugle Market Data SDK</Title>
     <Description>Fugle market data REST and WebSocket client for .NET, backed by the Rust core via UniFFI.</Description>

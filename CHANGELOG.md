@@ -7,16 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **C++:** `fugle_marketdata.hpp`, a hand-written header over the generated
-  bindings, now in the tarballs (#538). `fugle::marketdata::RestClient`
-  has the methods without the `_sync` suffix and takes optional parameters in a
-  trailing `{}`; `WebSocketClient` takes a lambda per event instead of a
-  `WebSocketListener` subclass, and disconnects and waits for a running handler
-  when it is destroyed. The generated API is unchanged and still works. C++
-  remains experimental.
-
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
@@ -95,6 +85,18 @@ Code written against a 0.x pre-release: the **Breaking** sections under
 
 `fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
 candidates straight to 3.0.0.
+
+## [3.0.0-rc.24] - 2026-12-25
+
+### Added
+
+- **C++:** `fugle_marketdata.hpp`, a hand-written header over the generated
+  bindings, now in the tarballs (#538). `fugle::marketdata::RestClient`
+  has the methods without the `_sync` suffix and takes optional parameters in a
+  trailing `{}`; `WebSocketClient` takes a lambda per event instead of a
+  `WebSocketListener` subclass, and disconnects and waits for a running handler
+  when it is destroyed. The generated API is unchanged and still works. C++
+  remains experimental.
 
 ## [3.0.0-rc.23] - 2026-12-24
 
