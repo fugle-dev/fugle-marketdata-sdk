@@ -5,49 +5,28 @@
 //   ./websocket_example                       # 股票 2330
 //   ./websocket_example futopt <期貨合約>     # 代號用 rest_example 查詢
 
-#include "marketdata_uniffi.hpp"
+#include "fugle_marketdata.hpp"
 
 #include <chrono>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
 
-using namespace marketdata_uniffi;
+namespace md = fugle::marketdata;
 
-// SDK 在自己的執行緒呼叫這些方法。處理太久會讓訊息排隊，佇列滿了就會丟棄訊息。
-class PrintingListener : public WebSocketListener {
-public:
-    void on_connected() override { print("已連線，等待驗證"); }
-    void on_authenticated(std::optional<std::string>) override { print("驗證成功"); }
-    void on_unauthenticated(std::optional<std::string> data_json) override {
-        print("驗證失敗: " + data_json.value_or(""));
-    }
-    void on_message(const StreamMessage &message) override {
-        if (message.event == "data" || message.event == "snapshot") {
-            print(message.symbol.value_or("") + " " + message.data_json.value_or(""));
-        }
-    }
-    // 連線的錯誤，以及上面任一方法丟出的例外 (代碼 3004)
-    void on_error(const ErrorInfo &error) override {
-        print("錯誤 " + std::to_string(error.code) + ": " + error.message);
-    }
-    void on_disconnected(bool will_reconnect) override { print(will_reconnect ? "斷線，將自動重連" : "已斷線"); }
-    void on_reconnecting(uint32_t attempt) override { print("第 " + std::to_string(attempt) + " 次重連"); }
-    void on_reconnect_failed(uint32_t) override { print("重連失敗，不再嘗試"); }
-    void on_messages_dropped(uint64_t count) override { print("處理不及，丟棄 " + std::to_string(count) + " 則訊息"); }
+namespace {
 
-private:
-    void print(const std::string &line) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        std::cout << line << std::endl;
-    }
-    std::mutex mutex_;
-};
+void print(const std::string &line) {
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    std::cout << line << std::endl;
+}
+
+} // namespace
 
 int main(int argc, char **argv) {
     const char *api_key = std::getenv("FUGLE_API_KEY");
@@ -62,22 +41,46 @@ int main(int argc, char **argv) {
     }
 
     try {
-        // 1. 建立 client；listener 不可為 nullptr
-        auto client = WebSocketClient::new_with_endpoint(
-            api_key, std::make_shared<PrintingListener>(),
-            futopt ? WebSocketEndpoint::kFutOpt : WebSocketEndpoint::kStock);
+        // 1. 建立 client。離開作用域時會自動斷線，之後不會再有回呼
+        md::WebSocketClient ws({.api_key = api_key},
+                               {.endpoint = futopt ? md::Endpoint::kFutOpt : md::Endpoint::kStock});
 
-        // 2. 連線，驗證成功後才會返回
-        client->connect_sync();
+        // 2. 設定回呼，只需要設用得到的。
+        // SDK 在自己的執行緒呼叫它們，處理太久會讓訊息排隊，佇列滿了就會丟棄訊息。
+        ws.on_connected([] { print("已連線，等待驗證"); })
+            .on_authenticated([](const std::optional<std::string> &) { print("驗證成功"); })
+            .on_unauthenticated([](const std::optional<std::string> &data_json) {
+                print("驗證失敗: " + data_json.value_or(""));
+            })
+            .on_message([](const md::StreamMessage &message) {
+                if (message.event == "data" || message.event == "snapshot") {
+                    print(message.symbol.value_or("") + " " + message.data_json.value_or(""));
+                }
+            })
+            // 連線的錯誤，以及任一回呼丟出的例外 (代碼 3004)
+            .on_error([](const md::ErrorInfo &error) {
+                print("錯誤 " + std::to_string(error.code) + ": " + error.message);
+            })
+            .on_disconnected([](const md::DisconnectInfo &info) {
+                print(info.will_reconnect ? "斷線，將自動重連" : "已斷線");
+            })
+            .on_reconnecting([](uint32_t attempt) { print("第 " + std::to_string(attempt) + " 次重連"); })
+            .on_reconnect_failed([](uint32_t) { print("重連失敗，不再嘗試"); })
+            .on_messages_dropped([](uint64_t count) {
+                print("處理不及，丟棄 " + std::to_string(count) + " 則訊息");
+            });
 
-        // 3. 訂閱成交明細，一次可以訂多檔
-        client->subscribe_sync("trades", {futopt ? argv[2] : "2330"}, std::nullopt);
+        // 3. 連線，驗證成功後才會返回
+        ws.connect();
+
+        // 4. 訂閱成交明細，一次可以訂多檔
+        ws.subscribe("trades", {futopt ? argv[2] : "2330"});
 
         std::this_thread::sleep_for(std::chrono::seconds(30));
 
-        // 4. 斷線，等 listener 處理完剩下的事件才返回
-        client->disconnect_sync();
-    } catch (const MarketDataError &e) {
+        // 5. 主動斷線才會收到 on_disconnected；直接離開作用域則不通知
+        ws.disconnect();
+    } catch (const md::Error &e) {
         std::cerr << "錯誤 " << e.info.code << ": " << e.what() << '\n';
         return EXIT_FAILURE;
     } catch (const std::exception &e) {

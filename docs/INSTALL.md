@@ -149,6 +149,33 @@ C++ has no package registry. Each release attaches one tarball per platform
 containing the headers and the UniFFI shared library (and, on `win-x64`, the
 MSVC import library).
 
+The programs on this page use `fugle_marketdata.hpp`, which is in the tarballs
+**from 3.1.0**. With an earlier release, include `marketdata_uniffi.hpp` and see
+[Using the generated API directly](../bindings/cpp/README.md#using-the-generated-api-directly);
+the compile commands are the same.
+
+### A first program
+
+```cpp
+#include "fugle_marketdata.hpp"
+
+#include <iostream>
+
+namespace md = fugle::marketdata;
+
+int main() {
+    try {
+        md::RestClient rest({.api_key = "your-api-key"});
+        std::cout << rest.stock.intraday.quote("2330") << '\n';
+    } catch (const md::Error &e) {
+        std::cerr << e.info.code << ' ' << e.what() << '\n';
+        return 1;
+    }
+}
+```
+
+Save it as `my_app.cpp`.
+
 ### macOS and Linux
 
 On macOS these commands need a release after 3.0.0-rc.20; see
@@ -205,6 +232,62 @@ my_app.exe
 - Instead of changing `PATH`, you can copy `marketdata_uniffi.dll` next to
   `my_app.exe`. The DLL uses the Visual C++ runtime, so a machine without
   Visual Studio needs the Microsoft Visual C++ Redistributable.
+
+### CMake
+
+Declare the shared library as an imported target, and compile the generated
+`marketdata_uniffi.cpp` with your program. Pass
+`-DSDK_DIR=/absolute/path/to/fugle-marketdata-cpp-<platform>-<version>`:
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(my_app CXX)
+
+set(SDK_DIR "" CACHE PATH "The unpacked fugle-marketdata-cpp tarball")
+
+add_library(marketdata_uniffi SHARED IMPORTED)
+if(WIN32)
+  set_target_properties(marketdata_uniffi PROPERTIES
+    IMPORTED_IMPLIB "${SDK_DIR}/lib/marketdata_uniffi.dll.lib"
+    IMPORTED_LOCATION "${SDK_DIR}/lib/marketdata_uniffi.dll")
+else()
+  set_target_properties(marketdata_uniffi PROPERTIES
+    IMPORTED_LOCATION "${SDK_DIR}/lib/${CMAKE_SHARED_LIBRARY_PREFIX}marketdata_uniffi${CMAKE_SHARED_LIBRARY_SUFFIX}"
+    # The Linux library has no SONAME: without this the program records the
+    # path it was linked from instead of the file name.
+    IMPORTED_NO_SONAME TRUE)
+endif()
+target_include_directories(marketdata_uniffi INTERFACE "${SDK_DIR}/include")
+
+find_package(Threads REQUIRED)
+
+add_executable(my_app my_app.cpp "${SDK_DIR}/include/marketdata_uniffi.cpp")
+target_compile_features(my_app PRIVATE cxx_std_20)
+target_link_libraries(my_app PRIVATE marketdata_uniffi Threads::Threads)
+
+if(MSVC)
+  target_compile_options(my_app PRIVATE /utf-8 /EHsc)
+endif()
+if(WIN32)
+  # Put the DLL next to the program.
+  add_custom_command(TARGET my_app POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${SDK_DIR}/lib/marketdata_uniffi.dll" "$<TARGET_FILE_DIR:my_app>")
+endif()
+```
+
+On Windows, link against `marketdata_uniffi.dll.lib` (the import library) and
+ship `marketdata_uniffi.dll` with the program. Build with
+`cmake --build build --config Release`.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSDK_DIR="$SDK_DIR"
+cmake --build build
+./build/my_app
+```
+
+On macOS and Linux, CMake records the library's directory in the program it
+builds, so it runs from the build directory as is.
 
 ### API
 

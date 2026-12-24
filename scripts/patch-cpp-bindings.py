@@ -16,7 +16,10 @@ uniffi-bindgen-cpp v0.9.0+v0.29.4:
   and an exception the user constructs keeps its own message.
 - gives a record field a default only when the Rust side declares one, so
   `ReconnectConfigRecord r;` leaves the other scalar fields uninitialized.
-  Each now gets its zero value; enums get the value in ENUM_DEFAULTS.
+  Each now gets its zero value; enums get the value in ENUM_DEFAULTS. An
+  optional field of a record the user fills gets `std::nullopt`: without it,
+  `{.api_key = "..."}` is a `-Wmissing-field-initializers` warning in gcc 11
+  and 14. The records in SDK_ONLY are left as generated.
 - gives each variant of MarketDataError its own `info`, so a handler that
   catches the base class cannot read it. The field moves to the base class:
   `e.info` works for both, and survives a catch by value.
@@ -74,6 +77,9 @@ SCALARS = {
 }
 # Types that initialize themselves.
 CLASSES = re.compile(r"std::(?:string|(?:optional|vector|unordered_map)<.+>)")
+
+# Records only the SDK fills: their optional fields need no default.
+SDK_ONLY = {"DisconnectInfo", "ErrorInfo", "StreamMessage"}
 
 # Every enum field, listed by hand: enumerators start at 1, so zero is none of
 # them and is refused when the record is passed to the SDK. `{}` (zero) is for
@@ -201,6 +207,8 @@ def patch_record(
                     errors.append(f"record {name}: `{value}` is not a value of {kind}")
         elif kind in SCALARS:
             value = SCALARS[kind]
+        elif kind.startswith("std::optional<") and name not in SDK_ONLY:
+            value = "std::nullopt"
         elif CLASSES.fullmatch(kind) or kind in records:
             continue
         else:

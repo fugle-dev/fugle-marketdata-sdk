@@ -143,7 +143,7 @@ struct TlsConfigRecord {
      * say) are a configuration error (code 1004): a REST client's
      * constructor returns it, a WebSocket client's `connect()` does.
      */
-    std::optional<std::vector<uint8_t>> root_cert_pem;
+    std::optional<std::vector<uint8_t>> root_cert_pem = std::nullopt;
     /**
      * Disable ALL TLS verification (chain + hostname + expiry).
      * Equivalent to `curl -k` / `wscat --no-check`. Do not use in
@@ -1774,15 +1774,15 @@ struct CredentialsRecord {
     /**
      * Fugle API key, sent as `apikey`
      */
-    std::optional<std::string> api_key;
+    std::optional<std::string> api_key = std::nullopt;
     /**
      * OAuth bearer token, sent as `token`
      */
-    std::optional<std::string> bearer_token;
+    std::optional<std::string> bearer_token = std::nullopt;
     /**
      * Fugle SDK token, sent as `sdkToken`
      */
-    std::optional<std::string> sdk_token;
+    std::optional<std::string> sdk_token = std::nullopt;
 };
 
 
@@ -2235,14 +2235,14 @@ struct StreamingVersionRecord {
     /**
      * Stock streaming version. Only "v1.0" is served. None means latest.
      */
-    std::optional<std::string> stock;
+    std::optional<std::string> stock = std::nullopt;
     /**
      * FutOpt streaming version: "v1.0" or "v1.1". None means latest (v1.1).
      *
      * v1.1 adds trial-matching (試撮) frames on trades / books — check the
      * frame's `isTrial` before acting on a price.
      */
-    std::optional<std::string> futopt;
+    std::optional<std::string> futopt = std::nullopt;
 };
 
 

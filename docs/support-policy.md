@@ -35,7 +35,9 @@ These may change in any release:
 - Rust items marked `#[doc(hidden)]`, which are for internal use.
 - The text of error and log messages. Branch on `code` or `source_kind`.
 - The contents of server responses, including fields the Fugle API adds.
-- C++, which is experimental.
+- C++, which is experimental. When it becomes stable, the promise will cover
+  the `fugle::marketdata` names of `fugle_marketdata.hpp` (in releases from
+  3.1.0), not the generated `marketdata_uniffi`.
 - Java, which is not published yet.
 
 ### What counts as compatible

@@ -492,6 +492,70 @@ jobs:
             -o "$RUNNER_TEMP/cpp/listener-errors"
           scripts/loopback-only.py "$RUNNER_TEMP/cpp/listener-errors"
 
+      # The hand-written header over the generated code (#538), with warnings as
+      # errors. The generated .cpp is compiled apart, and its header found with
+      # -isystem, so only the header, the examples and the tests are held to
+      # that. (No `-o` for its object: check-ci-coverage.py takes a later
+      # mention of such a file for running it.) The examples are linked only: they connect to the real API.
+      - name: C++ wrapper (examples and tests)
+        run: |
+          out="$RUNNER_TEMP/cpp"
+          warnings=(-Wall -Wextra -Wpedantic -Werror)
+          c++ -std=c++20 -O2 -Ibindings/cpp -c bindings/cpp/marketdata_uniffi.cpp
+          mv marketdata_uniffi.o "$out/marketdata_uniffi.o"
+          for source in bindings/cpp/examples/rest_example.cpp bindings/cpp/examples/websocket_example.cpp \
+              tests/cpp/wrapper_api.cpp tests/cpp/wrapper_lifecycle.cpp; do
+            c++ -std=c++20 -O2 -pthread "${warnings[@]}" -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              "$source" "$out/marketdata_uniffi.o" \
+              -L"$out" -lmarketdata_uniffi -Wl,-rpath,"$out" \
+              -o "$out/$(basename "$source" .cpp)"
+          done
+          scripts/loopback-only.py "$out/wrapper_api"
+          scripts/loopback-only.py "$out/wrapper_lifecycle"
+
+      - name: C++ wrapper (ASan, UBSan)
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          out="$RUNNER_TEMP/cpp"
+          flags=(-std=c++20 -O1 -g -pthread "-fsanitize=address,undefined" -fno-sanitize-recover=all -fno-omit-frame-pointer)
+          c++ "${flags[@]}" -Ibindings/cpp -c bindings/cpp/marketdata_uniffi.cpp
+          mv marketdata_uniffi.o "$out/marketdata_uniffi-asan.o"
+          for test in wrapper_api wrapper_lifecycle; do
+            c++ "${flags[@]}" -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              "tests/cpp/$test.cpp" "$out/marketdata_uniffi-asan.o" \
+              -L"$out" -lmarketdata_uniffi -Wl,-rpath,"$out" \
+              -o "$out/$test-asan"
+          done
+          scripts/loopback-only.py "$out/wrapper_api-asan"
+          scripts/loopback-only.py "$out/wrapper_lifecycle-asan"
+
+      # Reported, not yet required: the Rust library is not instrumented, so
+      # ThreadSanitizer does not see its synchronisation and reports races that
+      # are not there. What the library itself calls is left out. gcc's cannot
+      # map its shadow memory with the runner kernel's default address
+      # randomisation, hence the sysctl.
+      - name: C++ wrapper (TSan, does not block)
+        continue-on-error: true
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          out="$RUNNER_TEMP/cpp"
+          echo 'called_from_lib:libmarketdata_uniffi.so' > "$out/tsan.supp"
+          export TSAN_OPTIONS="suppressions=$out/tsan.supp"
+          flags=(-std=c++20 -O1 -g -pthread -fsanitize=thread)
+          c++ "${flags[@]}" -Ibindings/cpp -c bindings/cpp/marketdata_uniffi.cpp
+          mv marketdata_uniffi.o "$out/marketdata_uniffi-tsan.o"
+          for test in wrapper_api wrapper_lifecycle; do
+            c++ "${flags[@]}" -Ibindings/cpp/wrapper -isystem bindings/cpp \
+              "tests/cpp/$test.cpp" "$out/marketdata_uniffi-tsan.o" \
+              -L"$out" -lmarketdata_uniffi -Wl,-rpath,"$out" \
+              -o "$out/$test-tsan"
+          done
+          status=0
+          scripts/loopback-only.py "$out/wrapper_api-tsan" || status=1
+          scripts/loopback-only.py "$out/wrapper_lifecycle-tsan" || status=1
+          exit "$status"
+
       # Same for the Go and C# benchmarks: they implement the listener
       # interfaces directly. Built only; they need a mock server to run.
       - name: Go and C# benchmarks compile

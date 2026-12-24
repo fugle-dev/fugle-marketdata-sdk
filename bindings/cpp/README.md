@@ -5,42 +5,252 @@
 
 REST queries and WebSocket streaming for Taiwan stocks, futures and options,
 in C++20. There is no package registry: download the tarball for your platform
-from [GitHub Releases](https://github.com/fugle-dev/fugle-marketdata-sdk/releases)
-and follow the [installation guide](../../docs/INSTALL.md#c-1), which also
-covers Windows.
+from [GitHub Releases](https://github.com/fugle-dev/fugle-marketdata-sdk/releases).
 
-## Build and run the examples
+Use `fugle_marketdata.hpp`, a hand-written header over the generated bindings.
+It is in the tarballs **from 3.1.0**; with an earlier one, use
+[the generated API](#using-the-generated-api-directly).
 
-The examples and the code on this page need a release after 3.0.0-rc.20: they
-do not compile with the headers of rc.20.
+## Install and compile
 
-[`examples/`](examples) has two complete programs, one for
-[REST](examples/rest_example.cpp) and one for
-[WebSocket](examples/websocket_example.cpp). With `SDK_DIR` set as in the
-installation guide, on macOS or Linux:
+The [installation guide](../../docs/INSTALL.md#c-1) has the download commands,
+Windows (MSVC) and a CMake setup. The header is header-only, but the generated
+`marketdata_uniffi.cpp` next to it is still compiled into your program. With
+`SDK_DIR` set to the unpacked tarball, on macOS or Linux:
 
 ```bash
 c++ -std=c++20 -O2 -I"${SDK_DIR}/include" \
-    rest_example.cpp "${SDK_DIR}/include/marketdata_uniffi.cpp" \
+    my_app.cpp "${SDK_DIR}/include/marketdata_uniffi.cpp" \
     -L"${SDK_DIR}/lib" -lmarketdata_uniffi -Wl,-rpath,"${SDK_DIR}/lib" \
-    -o rest_example
-
-export FUGLE_API_KEY='your-api-key'
-./rest_example
+    -o my_app
 ```
 
-Everything is in the namespace `marketdata_uniffi`; the code below assumes
+[`examples/`](examples) has two complete programs, one for
+[REST](examples/rest_example.cpp) and one for
+[WebSocket](examples/websocket_example.cpp). They read the API key from
+`FUGLE_API_KEY` and build the same way.
+
+The names are in the namespace `fugle::marketdata`; the code below assumes
+
+```cpp
+#include "fugle_marketdata.hpp"
+namespace md = fugle::marketdata;
+```
+
+## REST queries
+
+```cpp
+md::RestClient rest({.api_key = "your-api-key"});
+
+std::string quote = rest.stock.intraday.quote("2330");
+std::string trades = rest.stock.intraday.trades("2330", {.limit = 5});
+std::string sma = rest.stock.technical.sma("2330", 20, {.from = "2026-01-02", .to = "2026-03-31"});
+```
+
+Every method returns the server's JSON as a `std::string`; parse it with the
+JSON library of your choice. Required parameters are positional, the optional
+ones go in the `{}` at the end, which you leave out when you need none.
+
+C++ requires the fields of `{.a = ..., .b = ...}` in the order they are
+declared. To set them in any order, fill the struct one field at a time:
+
+```cpp
+md::StockHistoricalCandlesParams params;
+params.timeframe = "D";
+params.from = "2026-01-02";
+std::string candles = rest.stock.historical.candles("2330", params);
+```
+
+The methods are grouped as in the API: `stock` has `intraday`, `historical`,
+`snapshot`, `technical`, `corporate_actions` and `ownership`; `futopt` has
+`intraday` and `historical`.
+
+### Futures, options and after hours
+
+A contract's symbol is only valid until it expires, so look it up instead of
+writing it into your program. This lists the TAIEX futures (`TXF`) contracts
+traded now; use the `symbol` of an entry in `data`:
+
+```cpp
+std::string contracts = rest.futopt.intraday.tickers("FUTURE", {.product = "TXF", .is_spread = false});
+
+std::string symbol = "..."; // a `symbol` from `contracts`
+std::string quote = rest.futopt.intraday.quote(symbol);
+```
+
+`rest.futopt.intraday.products("FUTURE")` lists the product codes, and
+`"OPTION"` in either call gives the options.
+
+These are for the regular session. For after hours, set `after_hours` in the
+params of each call, and in the options of a WebSocket subscription; leaving it
+out is not an error, you just get regular-session data:
+
+```cpp
+rest.futopt.intraday.tickers("FUTURE", {.after_hours = true, .product = "TXF"});
+rest.futopt.intraday.quote(symbol, {.after_hours = true});
+```
+
+## Streaming
+
+Set the handlers you need, connect, then subscribe:
+
+```cpp
+md::WebSocketClient ws({.api_key = "your-api-key"});
+
+ws.on_message([](const md::StreamMessage &m) {
+    if (m.event == "data" || m.event == "snapshot") {
+        std::cout << m.symbol.value_or("") << ' ' << m.data_json.value_or("") << '\n';
+    }
+});
+ws.on_error([](const md::ErrorInfo &e) { std::cerr << e.code << ' ' << e.message << '\n'; });
+
+ws.connect(); // returns once authenticated
+ws.subscribe("trades", {"2330", "2317"});
+std::this_thread::sleep_for(std::chrono::seconds(30));
+// `ws` disconnects when it goes out of scope.
+```
+
+`subscribe()` always takes a list of symbols, also for one: `{"2330"}`.
+
+For futures and options, choose the endpoint; after hours is set on each
+subscription:
+
+```cpp
+md::WebSocketClient ws({.api_key = "your-api-key"}, {.endpoint = md::Endpoint::kFutOpt});
+ws.connect();
+ws.subscribe("trades", {symbol}, {.after_hours = true});
+```
+
+- Handlers: `on_connected`, `on_authenticated`, `on_unauthenticated`,
+  `on_disconnected`, `on_message`, `on_error`, `on_reconnecting`,
+  `on_reconnect_failed`, `on_messages_dropped`.
+- Operations: `connect`, `disconnect`, `subscribe`, `unsubscribe`,
+  `unsubscribe_ids`, `query_subscriptions`, `ping`, `measure_latency_ms`,
+  `set_credentials`.
+- State: `is_connected`, `is_closed`, `url`, `messages_dropped_total`,
+  `last_disconnect`.
+- `md::WebSocketOptions`: `endpoint`, `base_url`, `reconnect`, `health_check`,
+  `message_queue`, `connection`, `version`, `tls`, in this order.
+  [docs/configuration.md](../../docs/configuration.md) lists the reconnect,
+  health check and queue settings.
+
+## Behaviour
+
+| Case | What happens |
+|---|---|
+| The client is destroyed | It disconnects and waits for a running handler to return; no handler is called afterwards. `on_disconnected` is not told about this disconnect: call `disconnect()` first if you want it to be. The wait has no time limit, so do not hold a lock that a handler needs while destroying the client |
+| A handler calls `subscribe()`, `unsubscribe()` or `disconnect()`, or destroys the client | Allowed, no deadlock |
+| A handler throws | Neither the program nor the connection ends. `on_error` gets code 3004 (`CALLBACK_FAILED`), at most once a second; what `on_error` itself throws is only printed to stderr |
+| Which thread calls the handlers | The SDK's. Protect what you share with other threads; a handler that takes long holds up the ones after it, and messages are dropped once the queue is full |
+| Setting or replacing a handler | Any time; it applies from the next event |
+| No handler set | An error, a failed reconnection and dropped messages each print a line to stderr; other events do nothing. Set an empty lambda to silence them |
+| Automatic reconnection | Subscriptions are sent again. After a `connect()` of your own, subscribe again |
+| Copying and moving | Neither: a `WebSocketClient` stays where it is, so lambdas may refer to it. Use `std::unique_ptr` to hand it around |
+
+Declare the client after everything its handlers use, so that it is destroyed
+first. Do not end the thread inside a handler, for example with
+`pthread_exit()`: it is the SDK's thread, and on Linux the process aborts.
+
+## Errors
+
+A call that fails throws a subclass of `md::Error`, which is a
+`std::runtime_error`. The subclasses are in the namespace `md::errors`. Catch
+the ones you treat differently first, and the base class for the rest:
+
+```cpp
+try {
+    rest.stock.intraday.quote("2330");
+} catch (const md::errors::RateLimitError &e) {
+    // over the rate limit: try again later
+} catch (const md::Error &e) {
+    std::cerr << e.info.code << ' ' << e.what() << '\n';
+    if (e.info.status) { // the server answered with an HTTP error
+        std::cerr << *e.info.status << ' ' << e.info.body.value_or("") << '\n';
+    }
+}
+```
+
+`info` is an `md::ErrorInfo`, on the base class and on every subclass, and
+`what()` is `info.message`. [docs/errors.md](../../docs/errors.md) lists the
+codes.
+
+## Timeouts
+
+A REST request may take 30 seconds in all. Set another limit, in milliseconds,
+when creating the client; a request that takes longer throws a `TimeoutError`
+(code 3001):
+
+```cpp
+md::RestClient rest({.api_key = "your-api-key"}, {.request_timeout_ms = 10000});
+```
+
+For WebSocket, `connect()` waits 10 seconds for the server to answer the
+authentication:
+
+```cpp
+md::WebSocketClient ws({.api_key = "your-api-key"},
+                       {.connection = md::ConnectionOptions{.auth_timeout_ms = 5000}});
+```
+
+## Replacing a token
+
+`set_credentials()` takes a new token without building a new client. REST uses
+it from the next request, WebSocket from the next connection or reconnection; a
+connection already authenticated stays as it is.
+
+```cpp
+rest.set_credentials({.sdk_token = new_token});
+ws.set_credentials({.sdk_token = new_token});
+```
+
+## Wrapping it in your own SDK
+
+An SDK that signs users in and hands out market data tokens and URLs can hold
+one REST client and two WebSocket clients:
+
+```cpp
+struct MarketData {
+    md::RestClient rest;
+    md::WebSocketClient stock;
+    md::WebSocketClient futopt;
+
+    MarketData(const std::string &token, const std::string &rest_url, const std::string &ws_url)
+        : rest({.sdk_token = token}, {.base_url = rest_url}),
+          stock({.sdk_token = token}, {.endpoint = md::Endpoint::kStock, .base_url = ws_url}),
+          futopt({.sdk_token = token}, {.endpoint = md::Endpoint::kFutOpt, .base_url = ws_url}) {}
+
+    void set_token(const std::string &token) {
+        rest.set_credentials({.sdk_token = token});
+        stock.set_credentials({.sdk_token = token});
+        futopt.set_credentials({.sdk_token = token});
+    }
+};
+```
+
+The URLs are without a version segment. Return it as a
+`std::unique_ptr<MarketData>`, since the WebSocket clients cannot be moved.
+
+## Compatibility
+
+The C++ binding is experimental. Once it is stable, the compatibility promise
+will cover `fugle::marketdata` only, not the generated `marketdata_uniffi`.
+From 3.1.0 the fields of the parameter structs keep their order, and new ones
+are added at the end.
+
+## Using the generated API directly
+
+`marketdata_uniffi.hpp` is what `fugle_marketdata.hpp` is built on, and is the
+only API in releases before 3.1.0. The code in this section needs a release
+after 3.0.0-rc.20: it does not compile with the headers of rc.20. Everything is
+in the namespace `marketdata_uniffi`:
 
 ```cpp
 #include "marketdata_uniffi.hpp"
 using namespace marketdata_uniffi;
 ```
 
-## REST queries
-
-Every method returns the server's JSON as a `std::string`; parse it with the
-JSON library of your choice. Required parameters come first, the optional ones
-are in a record: pass `std::nullopt`, or set only the fields you need.
+Methods end in `_sync`, and each params record is passed explicitly: pass
+`std::nullopt`, or set only the fields you need.
 
 ```cpp
 auto client = new_rest_client_with_api_key("your-api-key");
@@ -48,68 +258,38 @@ auto intraday = client->stock()->intraday();
 
 std::string quote = intraday->quote_sync("2330", std::nullopt);
 std::string trades = intraday->trades_sync("2330", StockTradesParams{.limit = 5});
+
+auto slow = new_rest_client_with_options(
+    CredentialsRecord{.api_key = "your-api-key"},
+    RestClientOptionsRecord{.request_timeout_ms = 60000});
 ```
 
-### Futures and options contracts
-
-A contract's symbol is only valid until it expires, so look it up instead of
-writing it into your program. This lists the TAIEX futures (`TXF`) contracts
-traded now; use the `symbol` of an entry in `data`:
-
-```cpp
-auto futopt = client->futopt()->intraday();
-std::string contracts = futopt->tickers_sync(
-    "FUTURE", FutOptTickersParams{.product = "TXF", .is_spread = false});
-
-std::string symbol = "..."; // a `symbol` from `contracts`
-std::string quote = futopt->quote_sync(symbol, std::nullopt);
-```
-
-`products_sync("FUTURE", std::nullopt)` lists the product codes, and `"OPTION"`
-in either call gives the options.
-
-These are for the regular session. For after hours, set `after_hours` in the
-params of each call, and in the options of a WebSocket subscription; leaving it
-out is not an error, you just get regular-session data:
-
-```cpp
-futopt->tickers_sync("FUTURE", FutOptTickersParams{.after_hours = true, .product = "TXF"});
-futopt->quote_sync(symbol, AfterHoursParams{.after_hours = true});
-ws->subscribe_sync("trades", {symbol}, SubscribeOptions{.after_hours = true});
-```
-
-## Streaming
-
-Derive from `WebSocketListener` and override all of its methods;
-[websocket_example.cpp](examples/websocket_example.cpp) has a complete one.
+To stream, derive from `WebSocketListener` and override all of its methods.
 
 ```cpp
 auto client = WebSocketClient::new_with_endpoint(
     "your-api-key", std::make_shared<MyListener>(), WebSocketEndpoint::kStock);
-client->connect_sync(); // returns once authenticated
+client->connect_sync();
 client->subscribe_sync("trades", {"2330", "2317"}, std::nullopt);
 // ... on_message() receives the messages ...
 client->disconnect_sync();
 ```
 
-- Use `WebSocketEndpoint::kFutOpt` for futures and options.
-- The SDK calls the listener on its own thread, so protect what you share with
-  others. A method that takes long holds up the ones after it, and messages
-  are dropped once the queue is full (`on_messages_dropped`).
-- A dropped connection is reopened and its subscriptions are sent again; after
-  a `connect_sync()` of your own, subscribe again.
-  [docs/configuration.md](../../docs/configuration.md) lists the reconnect,
-  health check and queue settings.
 - A null listener is refused with a `ConfigError` (code 1004) by every function
   that takes one.
+- An exception that leaves a listener method, of any type, is reported to
+  `on_error` with code 3004, at most once a second.
+- `WebSocketClient::new_with_options` takes a
+  `ConnectionConfigRecord{.auth_timeout_ms = ...}` as its last argument.
 
 ### Disconnect before the client is destroyed
 
-Call `disconnect_sync()` before the last `shared_ptr` to the client goes away
-and before the program ends. It returns once the listener has handled the
-remaining events. Destroying the client does not wait: the listener may still
-be called afterwards, for the messages already received, when what it uses may
-be gone. To disconnect on every path, exceptions included, let an object do it:
+Unlike `fugle::marketdata::WebSocketClient`, the generated client does not wait
+when it is destroyed. Call `disconnect_sync()` before the last `shared_ptr` to
+it goes away and before the program ends; it returns once the listener has
+handled the remaining events. Otherwise the listener may still be called
+afterwards, for the messages already received, when what it uses may be gone.
+To disconnect on every path, exceptions included, let an object do it:
 
 ```cpp
 class Connection {
@@ -129,59 +309,9 @@ connection.client->connect_sync();
 
 Declare it after everything the listener uses, so that it is destroyed first.
 
-## Errors
-
-A call that fails throws a subclass of `MarketDataError`, which is a
-`std::runtime_error`. The subclasses are in the namespace `market_data_error`.
-Catch the ones you treat differently first, and the base class for the rest:
-
-```cpp
-try {
-    std::string quote = client->stock()->intraday()->quote_sync("2330", std::nullopt);
-} catch (const market_data_error::TimeoutError &e) {
-    std::cerr << "timed out: " << e.what() << '\n';
-} catch (const MarketDataError &e) {
-    std::cerr << e.info.code << ' ' << e.what() << '\n';
-    if (e.info.status) { // the server answered with an HTTP error
-        std::cerr << *e.info.status << ' ' << e.info.body.value_or("") << '\n';
-    }
-}
-```
-
-`info` is an `ErrorInfo`, on the base class and on every subclass, and `what()`
-is `info.message`. [docs/errors.md](../../docs/errors.md) lists the codes.
-
-An exception that leaves a listener method, of any type, does not end the
-process or the connection. It is reported to `on_error` with code 3004
-(`CALLBACK_FAILED`), at most once a second; one that leaves `on_error` itself is
-only printed to stderr. For a type not derived from `std::exception` the report
-cannot say what was thrown. Do not end the thread inside a listener method, for
-example with `pthread_exit()`: it is the SDK's thread, and on Linux the process
-aborts.
-
-## Timeouts
-
-A REST request may take 30 seconds in all. Set another limit, in milliseconds,
-when creating the client; a request that takes longer throws a `TimeoutError`
-(code 3001):
-
-```cpp
-auto client = new_rest_client_with_options(
-    CredentialsRecord{.api_key = "your-api-key"},
-    RestClientOptionsRecord{.request_timeout_ms = 10000});
-```
-
-For WebSocket, `connect_sync()` waits 10 seconds for the server to answer the
-authentication. `new_with_options` takes another limit as its last argument:
-
-```cpp
-auto client = WebSocketClient::new_with_options(
-    "your-api-key", std::make_shared<MyListener>(), WebSocketEndpoint::kStock,
-    std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-    ConnectionConfigRecord{.auth_timeout_ms = 5000});
-```
-
 ## Developing
 
-The `.hpp` and `.cpp` files next to this one are generated; do not edit them.
+`fugle_marketdata.hpp` is in [`wrapper/`](wrapper) and written by hand. The
+`.hpp` and `.cpp` files next to this one are generated; do not edit them.
 `make gen-cpp` generates them again and applies `scripts/patch-cpp-bindings.py`.
+Its tests are `tests/cpp/wrapper_api.cpp` and `tests/cpp/wrapper_lifecycle.cpp`.
