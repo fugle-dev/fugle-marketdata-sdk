@@ -20,6 +20,7 @@ LANGS = {
     "node": ("Node.js SDK", "node/{}.js"),
     "csharp": ("C# SDK", "csharp/{}.cs"),
     "go": ("Go SDK", "go/{}/main.go"),
+    "rust": ("Rust SDK", "rust/{}.rs"),
 }
 # Files in the language directories that are not samples.
 SUPPORT = {"go/go.mod", "node/tsconfig.json"}
@@ -64,9 +65,9 @@ EXPECTED = (
 MISSING = set()
 PLACEHOLDERS = {"symbol", "market", "product"}
 
-# What is passed as a credential in any of the four languages.
+# What is passed as a credential in any of the languages.
 CREDENTIAL = re.compile(
-    r"""(?:api_key\s*=|apiKey\s*:|RestClient\(|WithApiKey\()\s*(['"])(.*?)\1"""
+    r"""(?:api_key\s*=|apiKey\s*:|RestClient\(|WithApiKey\(|Auth::(?:ApiKey|BearerToken|SdkToken)\()\s*(['"])(.*?)\1"""
 )
 # A long unbroken token with a digit in it, the shape of a real key.
 KEY_LIKE = re.compile(r"(?=[A-Za-z0-9+=_-]*\d)[A-Za-z0-9+=_-]{32,}")

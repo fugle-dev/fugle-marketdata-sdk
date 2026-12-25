@@ -6,7 +6,7 @@ Run with either of:
     python3 scripts/test_check_codesamples_run.py
     python3 -m pytest scripts/test_check_codesamples_run.py
 
-Needs `node` on PATH, but no built SDK: the SMA samples are copied to a temp
+Needs `node` and `cargo` on PATH, but no built SDK: the SMA samples are copied to a temp
 directory together with a few lines standing in for each SDK.
 """
 from __future__ import annotations
@@ -56,6 +56,69 @@ def RestClient(api_key, base_url):
 
     return SimpleNamespace(stock=SimpleNamespace(technical=SimpleNamespace(sma=sma)))
 """
+FAKE_RUST = r"""
+use std::io::{Read, Write};
+
+pub enum Auth {
+    ApiKey(String),
+}
+
+pub struct RestClient(String);
+impl RestClient {
+    pub fn new(_: Auth) -> Self {
+        Self(String::new())
+    }
+    pub fn base_url(self, url: &str) -> Self {
+        Self(url.to_string())
+    }
+    pub fn stock(&self) -> Sma {
+        Sma(self.0.clone(), Vec::new())
+    }
+}
+
+pub struct Sma(String, Vec<(&'static str, String)>);
+impl Sma {
+    fn set(mut self, name: &'static str, value: impl ToString) -> Self {
+        self.1.push((name, value.to_string()));
+        self
+    }
+    pub fn technical(self) -> Self {
+        self
+    }
+    pub fn sma(self) -> Self {
+        self
+    }
+    pub fn symbol(self, value: &str) -> Self {
+        self.set("symbol", value)
+    }
+    pub fn from(self, value: &str) -> Self {
+        self.set("from", value)
+    }
+    pub fn to(self, value: &str) -> Self {
+        self.set("to", value)
+    }
+    pub fn timeframe(self, value: &str) -> Self {
+        self.set("timeframe", value)
+    }
+    pub fn period(self, value: u32) -> Self {
+        self.set("period", value)
+    }
+    pub fn send(self) -> std::io::Result<String> {
+        let host = self.0.trim_start_matches("http://");
+        let query: Vec<String> = self.1[1..].iter().map(|(n, v)| format!("{n}={v}")).collect();
+        let mut stream = std::net::TcpStream::connect(host)?;
+        write!(
+            stream,
+            "GET /v1.0/stock/technical/sma/{}?{} HTTP/1.0\r\nHost: {host}\r\n\r\n",
+            self.1[0].1,
+            query.join("&")
+        )?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response)?;
+        Ok("{}".to_string())
+    }
+}
+"""
 
 
 class RunTest(unittest.TestCase):
@@ -76,11 +139,26 @@ class RunTest(unittest.TestCase):
             shutil.copy(ROOT / "docs" / "codesamples" / lang / f"{SLUG}.{suffix}", self.samples[lang])
         (self.root / "js" / "index.js").write_text(FAKE_NODE, encoding="utf-8")
         (self.root / "fake" / "fugle_marketdata.py").write_text(FAKE_PYTHON, encoding="utf-8")
+        self.add_fake_rust(directory)
+
+    def add_fake_rust(self, directory):
+        for name in ("rust/src", "docs/codesamples/rust"):
+            (self.root / name).mkdir(parents=True)
+        (self.root / "rust" / "Cargo.toml").write_text(
+            '[package]\nname = "fugle-marketdata"\nversion = "0.0.0"\nedition = "2021"\n\n[workspace]\n',
+            encoding="utf-8",
+        )
+        (self.root / "rust" / "src" / "lib.rs").write_text(FAKE_RUST, encoding="utf-8")
+        (self.root / "Cargo.lock").write_text("version = 3\n", encoding="utf-8")
+        self.samples["rust"] = directory / "rust" / f"{SLUG}.rs"
+        shutil.copy(ROOT / "docs" / "codesamples" / "rust" / f"{SLUG}.rs", self.samples["rust"])
 
     def check(self, lang):
+        env = dict(os.environ, PYTHONPATH=str(self.root / "fake"), no_proxy="127.0.0.1")
+        env.pop("CARGO_TARGET_DIR", None)
         return subprocess.run(
             [sys.executable, str(self.root / "scripts" / "check-codesamples-run.py"), lang],
-            env=dict(os.environ, PYTHONPATH=str(self.root / "fake"), no_proxy="127.0.0.1"),
+            env=env,
             capture_output=True,
             text=True,
         )
@@ -121,6 +199,37 @@ class RunTest(unittest.TestCase):
 
     def test_no_request(self):
         self.assertFails("python", "result = client.", "result = None and client.", "sent []")
+
+    def test_rust_exit_status(self):
+        self.assertFails("rust", 'println!("{result}");', "if !result.is_empty() {\n        std::process::exit(3);\n    }", "exit status 3")
+
+    def test_rust_stderr_output(self):
+        self.assertFails("rust", "println!", "eprintln!", "wrote to stderr")
+
+    def test_rust_dropped_parameters(self):
+        self.assertFails("rust", '.from("2024-08-01")', "", "expected")
+
+    def test_rust_other_symbol(self):
+        self.assertFails("rust", '"2330"', '"9999"', "sma/9999")
+
+    def test_rust_no_request(self):
+        self.assertFails("rust", "    let result = client", "    if std::env::args().count() > 0 {\n        return Ok(());\n    }\n    let result = client", "sent []")
+
+    def assertDoesNotBuild(self, old, new, message):
+        path = self.samples["rust"]
+        path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+        result = self.check("rust")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(message, result.stderr)
+
+    def test_rust_compile_error(self):
+        self.assertDoesNotBuild(".period(5)", ".perod(5)", "perod")
+
+    def test_rust_warning(self):
+        self.assertDoesNotBuild("fn main()", "use std::fmt;\n\nfn main()", "unused import")
+
+    def test_rust_client_that_cannot_be_rewritten(self):
+        self.assertDoesNotBuild('"YOUR_API_KEY".to_string()', 'String::from("YOUR_API_KEY")', f"{SLUG}: expected")
 
     def test_missing_sample(self):
         self.samples["node"].unlink()

@@ -20,7 +20,7 @@ behaviour is consistent across languages.
 | C# | `Fugle.MarketData` | [NuGet](https://www.nuget.org/packages/Fugle.MarketData) | Supported | [bindings/csharp/README.md](bindings/csharp/README.md) |
 | Go | `github.com/fugle-dev/fugle-marketdata-go/v3` | Go modules | Supported | [bindings/go/README.md](bindings/go/README.md) |
 | C++ | tarball | [GitHub Releases](https://github.com/fugle-dev/fugle-marketdata-sdk/releases) | Experimental | [bindings/cpp/README.md](bindings/cpp/README.md) |
-| Rust | `fugle-marketdata` | [crates.io](https://crates.io/crates/fugle-marketdata) | Published | [rust/README.md](rust/README.md) |
+| Rust | `fugle-marketdata` | [crates.io](https://crates.io/crates/fugle-marketdata) | Supported | [rust/README.md](rust/README.md) |
 | Java | — | — | Not published | [bindings/java/README.md](bindings/java/README.md) |
 
 The C++ API is sync-only; install it as described in [docs/INSTALL.md](docs/INSTALL.md#c-1).

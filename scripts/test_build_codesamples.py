@@ -65,6 +65,15 @@ class CheckTest(unittest.TestCase):
         (self.dir / "go" / "stock-intraday-quote" / "main.go").unlink()
         self.assertRejected(f"{QUOTE}: no go sample")
 
+    def test_missing_rust_sample(self):
+        (self.dir / "rust" / "stock-intraday-quote.rs").unlink()
+        self.assertRejected(f"{QUOTE}: no rust sample")
+
+    def test_real_looking_key_in_rust(self):
+        path = self.dir / "rust" / "stock-intraday-quote.rs"
+        path.write_text(path.read_text().replace('"YOUR_API_KEY"', '"abc123"') + "// YOUR_API_KEY\n", encoding="utf-8")
+        self.assertRejected("the only API key allowed is YOUR_API_KEY")
+
     def test_missing_endpoint(self):
         self.edit_endpoints(lambda e: e.pop(QUOTE))
         for path in self.dir.glob("*/stock-intraday-quote.*"):

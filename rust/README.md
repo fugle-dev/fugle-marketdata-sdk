@@ -44,19 +44,9 @@ cargo add fugle-marketdata@=3.0.0-rc.24 --features tokio-comp,metrics
 newer `metrics` version, and your recorder has to be built against the same
 one for the counters to reach it.
 
-Upgrading from 0.6? See [MIGRATION-0.7.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.7.md). Zero
-breaking changes; four opt-in additions (`metrics` feature, multi-client
-mock, transport-drop intent injection, REST/WebSocket dual-host docs)
-plus doc/hygiene improvements (`WebSocketErrorKind::Http` mapping table,
-`tracing_compat` internal-macro doc, `cargo public-api` snapshot).
-
-Upgrading from 0.3? See [MIGRATION-0.4.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.4.md). The
-notable defaults that changed: `ReconnectionConfig::default().enabled` is
-now `true`, `disconnect()` is now a graceful 5 s drain (not
-fire-and-forget), `message_buffer` default is 4096, `Auth` /
-`ConnectionConfig` `Debug` redact secrets, and `SubscribeRequest::trades`
-/ `::candles` / `::books` / `::aggregates` were removed in favour of
-`SubscribeRequest::new(Channel::*, symbol)`.
+Upgrading from 0.x? Version 3.0 follows 0.9: read the
+[Rust 0.9 to 3.0 changes](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#per-release-migration-guides-rust-crates).
+Notes on earlier releases are under [Older upgrades](#older-upgrades).
 
 ## Quick Start
 
@@ -833,6 +823,22 @@ and types. A minor release may change a `DEFAULT_*` value and may lower a
 | `Books` | Order book (5 levels bid/ask) |
 | `Aggregates` | Aggregated market data |
 | `Indices` | Index values (stock only) |
+
+## Older upgrades
+
+Upgrading from 0.6? See [MIGRATION-0.7.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.7.md). Zero
+breaking changes; four opt-in additions (`metrics` feature, multi-client
+mock, transport-drop intent injection, REST/WebSocket dual-host docs)
+plus doc/hygiene improvements (`WebSocketErrorKind::Http` mapping table,
+`tracing_compat` internal-macro doc, `cargo public-api` snapshot).
+
+Upgrading from 0.3? See [MIGRATION-0.4.md](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION-0.4.md). The
+notable defaults that changed: `ReconnectionConfig::default().enabled` is
+now `true`, `disconnect()` is now a graceful 5 s drain (not
+fire-and-forget), `message_buffer` default is 4096, `Auth` /
+`ConnectionConfig` `Debug` redact secrets, and `SubscribeRequest::trades`
+/ `::candles` / `::books` / `::aggregates` were removed in favour of
+`SubscribeRequest::new(Channel::*, symbol)`.
 
 ## Architecture
 
