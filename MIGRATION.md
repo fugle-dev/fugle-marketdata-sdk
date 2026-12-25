@@ -201,7 +201,7 @@ unchanged ([§3](#3-python-websocket-message-event-delivers-a-parsed-dict)).
 |---|---|---|
 | 1. Auto-reconnect is on | Your own `disconnect()` + `connect()` recovery code loops with it; keep one ([§5](#5-auto-reconnect-is-on-by-default)) | Same; a `disconnect` handler that only calls `connect()` keeps working ([§5](#5-auto-reconnect-is-on-by-default), [§11](#11-node-websocket-connect-rejects-while-already-connected-and-waits-during-a-reconnect)) |
 | 2. Errors look different | `str(e)` is just the message; a missing credential raises `ConfigError`, not `TypeError` ([§6](#6-python-exception-hierarchy-is-finer-grained), [§20](#20-python-smaller-differences-from-2x)) | REST rejects on HTTP 4xx/5xx instead of resolving the error body ([§8](#8-node-rest-rejects-on-http-errors-instead-of-resolving-the-error-body)) |
-| 3. Messages | The `message` callback gets a `dict`; `raw_message` gets the `str` ([§3](#3-python-websocket-message-event-delivers-a-parsed-dict)) | Unchanged strings, but a slow listener now loses messages past 4096 unread ([defaults](#defaults-that-changed)) |
+| 3. Messages | The `message` callback gets a `dict`; `raw_message` gets the `str` ([§3](#3-python-websocket-message-event-delivers-a-parsed-dict)) | Unchanged strings, but a slow listener now loses messages past about 8192 unread by default (`messageBuffer`, 4096, plus a second buffer of the same size; [defaults](#defaults-that-changed)) |
 | 4. Slow callbacks drop data | Callbacks share one thread; one that blocks makes the queue overflow ([§15](#15-python-websocket-callbacks-run-one-at-a-time-on-one-thread)) | See row 3: `messageOverflow: 'unbounded'` drops nothing in the SDK (1.x did not drop either, but a listener that fell behind left the backlog on the server, which drops what does not fit, without telling the client) |
 | 5. Health check | `HealthCheckConfig` keeps its name, not its fields; detection is on by default ([drop-in table](#drop-in-compatible-no-changes-needed)) | `healthCheck.pingInterval` / `maxMissedPongs` are ignored with a warning; detection is on by default |
 
@@ -570,9 +570,15 @@ already dead. Choose one of these:
 - **Remove your reconnect code** and let the SDK reconnect. It subscribes
   again by itself; listen for `reconnect` / `authenticated` if you need to
   know.
-- **Or turn auto-reconnect off** and keep your code as it is:
+- **Or turn auto-reconnect off** and keep your own:
   `ReconnectConfig.disabled()` (Python), `reconnect: { enabled: false }`
   (Node), `enabled = false` in the reconnect config (C#, Go, Java, C++).
+  Check how it retries: an attempt that cannot connect emits `error` but no
+  `disconnect`, so code that only calls `connect()` from the `disconnect`
+  handler stops after one failed attempt. Retry from the exception or
+  rejection of `connect()` instead
+  ([§20](#20-python-smaller-differences-from-2x),
+  [§21](#21-node-smaller-differences-from-1x)).
 
 **Telling a drop the SDK recovers from apart from the end** (#293). Don't
 work it out from the close code — core reconnects after most codes,
@@ -837,7 +843,8 @@ are rejected — so add a `.catch`: without one, an
 unhandled rejection ends the process unless the client has an `error`
 listener and the rejection is not rejected credentials (§12). With auto-reconnect off
 (`reconnect: { enabled: false }`), the handler opens a new connection, as in
-1.x.
+1.x, but an attempt that fails does not emit `disconnect` again: retry from
+the `.catch` ([§5](#5-auto-reconnect-is-on-by-default)).
 
 ```javascript
 // default settings: waits for the automatic reconnect
@@ -954,7 +961,7 @@ Three differences remain from 1.x's `error` event:
 
 This SDK also has a `reconnect` event (1.x had no auto-reconnect), receiving
 `{ attempt }`, and a `messagesDropped` event, receiving `{ dropped, total }`,
-for messages dropped while 4096 were unread (see
+for messages dropped once the queue is full, about 8192 unread by default (see
 [Defaults that changed](#defaults-that-changed)).
 
 The `disconnect` argument is a plain object, not the socket's `CloseEvent`:

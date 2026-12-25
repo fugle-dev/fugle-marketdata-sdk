@@ -43,8 +43,9 @@ It compares 3.0 with 2.8.0 / 1.8.0.
   auto-reconnect and the health check are on by default; errors have
   different types and messages, and Node.js REST rejects on an HTTP error
   instead of resolving the error body; the Python `message` callback gets a
-  `dict`; past 4096 unread messages the client drops new ones unless
-  `message_overflow` / `messageOverflow` says otherwise.
+  `dict`; past 4096 unread messages (about 8192 for Node.js `message`
+  listeners) the client drops new ones unless `message_overflow` /
+  `messageOverflow` says otherwise.
 - **Other defaults** ([table](MIGRATION.md#defaults-that-changed)): a 10 s
   authentication timeout and a 30 s REST request timeout.
 - **Mistakes fail at the call.** An unknown REST parameter, client option or
