@@ -1,0 +1,14 @@
+# Built by .github/workflows/smoke-real-api.yml against the published crate:
+# the job copies this directory and runs `cargo add fugle-marketdata@=<version>`
+# on the copy, so the dependency is deliberately not listed here.
+[package]
+name = "smoke"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+
+# Keeps the repository's root workspace from claiming the copy.
+[workspace]
