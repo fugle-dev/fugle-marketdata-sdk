@@ -1,9 +1,9 @@
 # Code samples for the API reference
 
 `codesamples.json` holds the SDK code samples that developer.fugle.tw merges
-into its OpenAPI spec as `x-codeSamples` (#547). The key is
+into its OpenAPI spec as `x-codeSamples` (#547, #552). The key is
 `"<METHOD> <spec path>"`; the value is a list of `{ "lang", "label", "source" }`
-with `lang` one of `python`, `node`, `csharp`, `go`.
+with `lang` one of `python`, `node`, `csharp`, `go`, `rust`.
 
 The docs site copies the file from a release tag (for example `v3.0.0`), not
 from `main`, so that the samples match a published SDK.
@@ -16,9 +16,9 @@ from `main`, so that the samples match a published SDK.
    the `request` its samples send. A new endpoint needs an entry here and a
    line in `EXPECTED` in `scripts/build-codesamples.py`.
 2. The source of a sample is `python/<slug>.py`, `node/<slug>.js`,
-   `csharp/<slug>.cs` or `go/<slug>/main.go`. It is a complete program that
+   `csharp/<slug>.cs`, `go/<slug>/main.go` or `rust/<slug>.rs`. It is a complete program that
    makes one call and prints the result, with the API key written
-   `YOUR_API_KEY`. Every endpoint needs all four; where an SDK has no method
+   `YOUR_API_KEY`. Every endpoint needs all five; where an SDK has no method
    for one, leave the file out and list the pair in `MISSING` in
    `scripts/build-codesamples.py`.
 3. Use the same parameter values in every language, taken from the endpoint's
@@ -34,9 +34,10 @@ python3 scripts/build-codesamples.py --check  # what CI runs
 CI also runs every sample against a local server, never the real API. A sample
 must exit 0, write nothing to stderr and send exactly the recorded `request`
 (parameter order aside). Where an SDK is known to send something else, that
-difference is listed in `EXCEPTIONS` in `scripts/check-codesamples-run.py`. C#
-and Go are run from copies pointed at the server; the sources are also compiled
-as they are. To do the same locally, from the repository root:
+difference is listed in `EXCEPTIONS` in `scripts/check-codesamples-run.py`.
+C#, Go and Rust are run from copies pointed at the server; the sources are also
+compiled as they are. The Rust samples have no `Cargo.toml` of their own: the
+check builds them against `rust/` with the versions in `Cargo.lock`, offline. To do the same locally, from the repository root:
 
 ```sh
 # Python, in an environment with the SDK installed (`maturin develop` in py/)
@@ -51,4 +52,8 @@ scripts/check-codesamples-csharp.sh
 (cd docs/codesamples/go && go vet ./... && go build ./...)
 python3 scripts/check-codesamples-run.py csharp
 python3 scripts/check-codesamples-run.py go
+
+# Rust
+cargo fetch --locked
+python3 scripts/check-codesamples-run.py rust
 ```

@@ -86,6 +86,16 @@ jobs:
           scripts/loopback-only.py cargo test --locked -p marketdata-py --no-default-features
           scripts/loopback-only.py cargo test --locked -p marketdata-js
 
+      # The documentation code samples (#547, #552): compiled as they are, then
+      # copies of them pointed at a local server. Built first, outside
+      # loopback-only.py, and run under it.
+      - name: Code samples compile and run
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          python3 scripts/check-codesamples-run.py rust --build "$RUNNER_TEMP/codesamples-rust"
+          scripts/loopback-only.py python3 scripts/check-codesamples-run.py rust --prebuilt "$RUNNER_TEMP/codesamples-rust"
+
       # Packages and verifies both crates together, so the facade resolves
       # the unpublished core version from the local package.
       - name: cargo publish --dry-run

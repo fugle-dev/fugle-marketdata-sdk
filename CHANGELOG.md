@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Docs only: `docs/codesamples/codesamples.json` provides per-endpoint REST
-  samples for Python, Node.js, C# and Go (#547).
+  samples for Python, Node.js, C#, Go and Rust (#547, #552).
 
 ## [3.0.0] - Unreleased
 

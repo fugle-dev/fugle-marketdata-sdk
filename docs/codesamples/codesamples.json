@@ -19,6 +19,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetTickers(\"EQUITY\", &marketdata.StockTickersParams{\n\t\tExchange: marketdata.String(\"TWSE\"),\n\t\tIsNormal: marketdata.Bool(true),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .intraday()\n        .tickers()\n        .typ(\"EQUITY\")\n        .exchange(\"TWSE\")\n        .is_normal(true)\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/intraday/ticker/{symbol}": [
@@ -41,6 +46,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetTicker(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.stock().intraday().ticker().symbol(\"2330\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/intraday/quote/{symbol}": [
@@ -63,6 +73,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetQuote(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.stock().intraday().quote().symbol(\"2330\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/intraday/candles/{symbol}": [
@@ -85,6 +100,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetCandles(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.stock().intraday().candles().symbol(\"2330\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/intraday/trades/{symbol}": [
@@ -107,6 +127,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetTrades(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.stock().intraday().trades().symbol(\"2330\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/intraday/volumes/{symbol}": [
@@ -129,6 +154,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Intraday().GetVolumes(\"2330\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.stock().intraday().volumes().symbol(\"2330\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/snapshot/quotes/{market}": [
@@ -151,6 +181,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Snapshot().GetQuotes(\"TSE\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.stock().snapshot().quotes().market(\"TSE\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/snapshot/movers/{market}": [
@@ -173,6 +208,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Snapshot().GetMovers(\"TSE\", \"up\", \"percent\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .snapshot()\n        .movers()\n        .market(\"TSE\")\n        .direction(\"up\")\n        .change(\"percent\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/snapshot/actives/{market}": [
@@ -195,6 +235,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Snapshot().GetActives(\"TSE\", \"value\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .snapshot()\n        .actives()\n        .market(\"TSE\")\n        .trade(\"value\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/historical/candles/{symbol}": [
@@ -217,6 +262,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Historical().GetCandles(\"0050\", &marketdata.StockHistoricalCandlesParams{\n\t\tFrom:   marketdata.String(\"2023-02-06\"),\n\t\tTo:     marketdata.String(\"2023-02-08\"),\n\t\tFields: marketdata.String(\"open,high,low,close,volume,change\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .historical()\n        .candles()\n        .symbol(\"0050\")\n        .from(\"2023-02-06\")\n        .to(\"2023-02-08\")\n        .fields(\"open,high,low,close,volume,change\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/historical/stats/{symbol}": [
@@ -239,6 +289,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Historical().GetStats(\"0050\")\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.stock().historical().stats().symbol(\"0050\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/technical/sma/{symbol}": [
@@ -261,6 +316,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetSma(\"2330\", 5, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .technical()\n        .sma()\n        .symbol(\"2330\")\n        .from(\"2024-08-01\")\n        .to(\"2024-08-10\")\n        .timeframe(\"D\")\n        .period(5)\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/technical/rsi/{symbol}": [
@@ -283,6 +343,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetRsi(\"2330\", 6, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .technical()\n        .rsi()\n        .symbol(\"2330\")\n        .from(\"2024-08-01\")\n        .to(\"2024-08-10\")\n        .timeframe(\"D\")\n        .period(6)\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/technical/kdj/{symbol}": [
@@ -305,6 +370,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetKdj(\"2330\", 9, 3, 3, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .technical()\n        .kdj()\n        .symbol(\"2330\")\n        .from(\"2024-08-01\")\n        .to(\"2024-08-10\")\n        .timeframe(\"D\")\n        .r_period(9)\n        .k_period(3)\n        .d_period(3)\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/technical/macd/{symbol}": [
@@ -327,6 +397,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetMacd(\"2330\", 12, 26, 9, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .technical()\n        .macd()\n        .symbol(\"2330\")\n        .from(\"2024-08-01\")\n        .to(\"2024-08-10\")\n        .timeframe(\"D\")\n        .fast(12)\n        .slow(26)\n        .signal(9)\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/technical/bb/{symbol}": [
@@ -349,6 +424,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Technical().GetBb(\"2330\", 20, &marketdata.TechnicalParams{\n\t\tFrom:      marketdata.String(\"2024-08-01\"),\n\t\tTo:        marketdata.String(\"2024-08-10\"),\n\t\tTimeframe: marketdata.String(\"D\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .technical()\n        .bb()\n        .symbol(\"2330\")\n        .from(\"2024-08-01\")\n        .to(\"2024-08-10\")\n        .timeframe(\"D\")\n        .period(20)\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/corporate-actions/dividends": [
@@ -371,6 +451,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().CorporateActions().GetDividends(&marketdata.CorporateActionsParams{\n\t\tStartDate: marketdata.String(\"2025-08-26\"),\n\t\tEndDate:   marketdata.String(\"2026-01-08\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .corporate_actions()\n        .dividends()\n        .start_date(\"2025-08-26\")\n        .end_date(\"2026-01-08\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/corporate-actions/capital-changes": [
@@ -393,6 +478,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().CorporateActions().GetCapitalChanges(&marketdata.CorporateActionsParams{\n\t\tStartDate: marketdata.String(\"2025-01-01\"),\n\t\tEndDate:   marketdata.String(\"2026-01-09\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .corporate_actions()\n        .capital_changes()\n        .start_date(\"2025-01-01\")\n        .end_date(\"2026-01-09\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/corporate-actions/listing-applicants": [
@@ -415,6 +505,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().CorporateActions().GetListingApplicants(&marketdata.CorporateActionsParams{\n\t\tStartDate: marketdata.String(\"2025-01-07\"),\n\t\tEndDate:   marketdata.String(\"2026-01-07\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .corporate_actions()\n        .listing_applicants()\n        .start_date(\"2025-01-07\")\n        .end_date(\"2026-01-07\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/ownership/etf-holdings/{symbol}": [
@@ -437,6 +532,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetEtfHoldings(\"0050\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-05-21\"),\n\t\tTo:   marketdata.String(\"2026-05-21\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .ownership()\n        .etf_holdings()\n        .symbol(\"0050\")\n        .from(\"2026-05-21\")\n        .to(\"2026-05-21\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/ownership/institutional-trades/{symbol}": [
@@ -459,6 +559,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetInstitutionalTrades(\"2330\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-08-13\"),\n\t\tTo:   marketdata.String(\"2026-08-13\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .ownership()\n        .institutional_trades()\n        .symbol(\"2330\")\n        .from(\"2026-08-13\")\n        .to(\"2026-08-13\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/ownership/tdcc-distribution/{symbol}": [
@@ -481,6 +586,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetTdccDistribution(\"2330\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-08-07\"),\n\t\tTo:   marketdata.String(\"2026-08-07\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .ownership()\n        .tdcc_distribution()\n        .symbol(\"2330\")\n        .from(\"2026-08-07\")\n        .to(\"2026-08-07\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/stock/ownership/director-holdings/{symbol}": [
@@ -503,6 +613,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Stock().Ownership().GetDirectorHoldings(\"2330\", &marketdata.OwnershipParams{\n\t\tFrom: marketdata.String(\"2026-07\"),\n\t\tTo:   marketdata.String(\"2026-08\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .stock()\n        .ownership()\n        .director_holdings()\n        .symbol(\"2330\")\n        .from(\"2026-07\")\n        .to(\"2026-08\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/intraday/products": [
@@ -525,6 +640,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetProducts(\"FUTURE\", &marketdata.FutOptProductsParams{\n\t\tExchange:     marketdata.String(\"TAIFEX\"),\n\t\tContractType: marketdata.String(\"S\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, ContractType, FutOptType, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .futopt()\n        .intraday()\n        .products()\n        .typ(FutOptType::Future)\n        .exchange(\"TAIFEX\")\n        .contract_type(ContractType::Stock)\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/intraday/tickers": [
@@ -547,6 +667,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetTickers(\"FUTURE\", &marketdata.FutOptTickersParams{\n\t\tExchange: marketdata.String(\"TAIFEX\"),\n\t\tProduct:  marketdata.String(\"TXF\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, FutOptType, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .futopt()\n        .intraday()\n        .tickers()\n        .typ(FutOptType::Future)\n        .exchange(\"TAIFEX\")\n        .product(\"TXF\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/intraday/ticker/{symbol}": [
@@ -569,6 +694,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetTicker(\"TXF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.futopt().intraday().ticker().symbol(\"TXF1!\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/intraday/quote/{symbol}": [
@@ -591,6 +721,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetQuote(\"TXF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.futopt().intraday().quote().symbol(\"TXF1!\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/intraday/candles/{symbol}": [
@@ -613,6 +748,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetCandles(\"TXF1!\", &marketdata.FutOptCandlesParams{\n\t\tTimeframe: marketdata.String(\"30\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .futopt()\n        .intraday()\n        .candles()\n        .symbol(\"TXF1!\")\n        .timeframe(\"30\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/intraday/trades/{symbol}": [
@@ -635,6 +775,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetTrades(\"TXF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client.futopt().intraday().trades().symbol(\"TXF1!\").send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/intraday/volumes/{symbol}": [
@@ -657,6 +802,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Intraday().GetVolumes(\"CDF1!\", nil)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .futopt()\n        .intraday()\n        .volumes()\n        .symbol(\"CDF1!\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/historical/candles/{product}": [
@@ -679,6 +829,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Historical().GetCandles(\"TXF\", &marketdata.FutOptHistoricalCandlesParams{\n\t\tContractMonth: marketdata.String(\"1!\"),\n\t\tFrom:          marketdata.String(\"2026-08-17\"),\n\t\tTo:            marketdata.String(\"2026-08-21\"),\n\t\tFields:        marketdata.String(\"open,high,low,close,volume,change\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .futopt()\n        .historical()\n        .candles()\n        .symbol(\"TXF\")\n        .contract_month(\"1!\")\n        .from(\"2026-08-17\")\n        .to(\"2026-08-21\")\n        .fields(\"open,high,low,close,volume,change\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ],
   "GET /v1.0/futopt/historical/daily/{product}": [
@@ -701,6 +856,11 @@
       "lang": "go",
       "label": "Go SDK",
       "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleRestClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Destroy()\n\n\tresult, err := client.Futopt().Historical().GetDaily(\"TXF\", &marketdata.FutOptDailyParams{\n\t\tDate: marketdata.String(\"2026-10-02\"),\n\t})\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(result)\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .futopt()\n        .historical()\n        .daily()\n        .product(\"TXF\")\n        .date(\"2026-10-02\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
   ]
 }

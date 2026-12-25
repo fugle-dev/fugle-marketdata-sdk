@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Run the code samples against a local server (#547).
+"""Run the code samples against a local server (#547, #552).
 
     scripts/check-codesamples-run.py python   # with the interpreter that has the SDK
     scripts/check-codesamples-run.py node     # after `npm run build` in js/
     scripts/check-codesamples-run.py csharp   # after `cargo build --release -p marketdata-uniffi`
     scripts/check-codesamples-run.py go       # the same
+    scripts/check-codesamples-run.py rust     # after `cargo fetch`
 
-C# and Go are compiled from copies of the samples that take the server's
+C#, Go and Rust are compiled from copies of the samples that take the server's
 address from the environment. `--build <dir>` only compiles them, and
 `--prebuilt <dir>` runs what that left, so that CI can run them under
 scripts/loopback-only.py.
@@ -140,6 +141,45 @@ def compile_go(slugs, work):
     subprocess.run(["go", "build", "-o", str(work / "bin") + os.sep, "./..."], cwd=sources, check=True)
 
 
+def compile_rust(slugs, work):
+    """Build them as a package of their own that depends on rust/ by path,
+    with the versions of the workspace's Cargo.lock, so nothing is resolved
+    anew and the SDK never comes from crates.io."""
+    package = work / "src"
+    shutil.rmtree(package, ignore_errors=True)
+    for directory in ("src/bin", "examples"):
+        (package / directory).mkdir(parents=True)
+    # `[workspace]`: this is not a member of any workspace above it.
+    sdk = (ROOT / "rust").as_posix()
+    manifest = (
+        '[package]\nname = "codesamples"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
+        f'[dependencies]\nfugle-marketdata = {{ path = "{sdk}" }}\n\n'
+        '[lints.rust]\nwarnings = "deny"\n\n[workspace]\n'
+    )
+    (package / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    shutil.copy(ROOT / "Cargo.lock", package / "Cargo.lock")
+    for slug in slugs:
+        source = DIR / "rust" / f"{slug}.rs"
+        # The sample as it is, which is only checked, and the copy that is run.
+        shutil.copy(source, package / "examples" / source.name)
+        copy = package / "src" / "bin" / source.name
+        shutil.copy(source, copy)
+        replace_once(
+            copy,
+            slug,
+            'RestClient::new(Auth::ApiKey("YOUR_API_KEY".to_string()))',
+            'RestClient::new(Auth::ApiKey("YOUR_API_KEY".to_string()))'
+            f'.base_url(&std::env::var("{URL_VARIABLE}")?)',
+        )
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or work / "target").resolve()
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+    for arguments in (["check", "--examples"], ["build", "--bins"]):
+        subprocess.run(["cargo", *arguments, "--offline"], cwd=package, env=env, check=True)
+    (work / "bin").mkdir(exist_ok=True)
+    for slug in slugs:
+        shutil.copy(target / "debug" / slug, work / "bin" / slug)
+
+
 def command(lang, slug, work, base_url):
     if lang == "python":
         return [sys.executable, "-c", PYTHON_SHIM, str(DIR / "python" / f"{slug}.py"), base_url]
@@ -199,9 +239,9 @@ def main():
     phase.add_argument("--build", type=Path, metavar="DIR")
     phase.add_argument("--prebuilt", type=Path, metavar="DIR")
     args = parser.parse_args()
-    compiler = {"csharp": compile_csharp, "go": compile_go}.get(args.lang)
+    compiler = {"csharp": compile_csharp, "go": compile_go, "rust": compile_rust}.get(args.lang)
     if compiler is None and (args.build or args.prebuilt):
-        parser.error("--build and --prebuilt are for csharp and go")
+        parser.error("--build and --prebuilt are for csharp, go and rust")
 
     endpoints = json.loads((DIR / "endpoints.json").read_text(encoding="utf-8"))
     samples = {
