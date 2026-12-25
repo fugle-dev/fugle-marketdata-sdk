@@ -570,9 +570,15 @@ already dead. Choose one of these:
 - **Remove your reconnect code** and let the SDK reconnect. It subscribes
   again by itself; listen for `reconnect` / `authenticated` if you need to
   know.
-- **Or turn auto-reconnect off** and keep your code as it is:
+- **Or turn auto-reconnect off** and keep your own:
   `ReconnectConfig.disabled()` (Python), `reconnect: { enabled: false }`
   (Node), `enabled = false` in the reconnect config (C#, Go, Java, C++).
+  Check how it retries: an attempt that cannot connect emits `error` but no
+  `disconnect`, so code that only calls `connect()` from the `disconnect`
+  handler stops after one failed attempt. Retry from the exception or
+  rejection of `connect()` instead
+  ([§20](#20-python-smaller-differences-from-2x),
+  [§21](#21-node-smaller-differences-from-1x)).
 
 **Telling a drop the SDK recovers from apart from the end** (#293). Don't
 work it out from the close code — core reconnects after most codes,
@@ -837,7 +843,8 @@ are rejected — so add a `.catch`: without one, an
 unhandled rejection ends the process unless the client has an `error`
 listener and the rejection is not rejected credentials (§12). With auto-reconnect off
 (`reconnect: { enabled: false }`), the handler opens a new connection, as in
-1.x.
+1.x, but an attempt that fails does not emit `disconnect` again: retry from
+the `.catch` ([§5](#5-auto-reconnect-is-on-by-default)).
 
 ```javascript
 // default settings: waits for the automatic reconnect
@@ -954,7 +961,7 @@ Three differences remain from 1.x's `error` event:
 
 This SDK also has a `reconnect` event (1.x had no auto-reconnect), receiving
 `{ attempt }`, and a `messagesDropped` event, receiving `{ dropped, total }`,
-for messages dropped while 4096 were unread (see
+for messages dropped once the queue is full, about 8192 unread by default (see
 [Defaults that changed](#defaults-that-changed)).
 
 The `disconnect` argument is a plain object, not the socket's `CloseEvent`:
