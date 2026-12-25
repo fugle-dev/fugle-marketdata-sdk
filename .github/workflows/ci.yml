@@ -129,6 +129,10 @@ jobs:
       - run: python3 scripts/test_check_ci_coverage.py
       # The script `make gen-go` runs on uniffi-bindgen-go's output (#340).
       - run: python3 scripts/test_patch_go_bindings.py
+      # codesamples.json matches its source files (#547).
+      - run: python3 scripts/build-codesamples.py --check
+      - run: python3 scripts/test_build_codesamples.py
+      - run: python3 scripts/test_check_codesamples_run.py
       # The script `make gen-csharp` runs on uniffi-bindgen-cs's output (#435).
       - run: python3 scripts/test_patch_csharp_bindings.py
       # The script `make gen-java` runs on uniffi-bindgen-java's output (#468).
@@ -236,6 +240,12 @@ jobs:
           pip install maturin pytest pytest-asyncio pytest-timeout
           maturin develop
           ../scripts/loopback-only.py pytest -q -k "not integration" tests --ignore=tests/benchmarks --ignore=tests/test_performance.py
+      # The documentation code samples (#547), against a local server.
+      - name: Code samples run
+        working-directory: py
+        run: |
+          source .venv/bin/activate
+          ../scripts/loopback-only.py python ../scripts/check-codesamples-run.py python
 
   # Ctrl+C reaches a program differently on Windows, as a console event (#510).
   python-windows:
@@ -289,6 +299,13 @@ jobs:
       - name: Type declarations parse
         working-directory: js
         run: npx tsc --noEmit --strict --skipLibCheck index.d.ts types.d.ts
+      # The documentation code samples (#547): type-checked against index.d.ts,
+      # then run against a local server.
+      - name: Code samples type-check and run
+        working-directory: js
+        run: |
+          npx tsc -p ../docs/codesamples/node
+          ../scripts/loopback-only.py python3 ../scripts/check-codesamples-run.py node
       - name: Generated loader and types are committed
         run: git diff --exit-code -- js/index.js js/index.d.ts
 
@@ -681,6 +698,28 @@ jobs:
         env:
           CGO_ENABLED: '1'
         run: ../../../scripts/loopback-only.py go test -short -gcflags=-d=checkptr ./...
+
+      # The documentation code samples (#547), as they are.
+      - name: C# code samples compile
+        run: scripts/check-codesamples-csharp.sh
+      - name: Go code samples compile
+        working-directory: docs/codesamples/go
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go vet ./...
+          go build ./...
+      # Then copies of them pointed at a local server. Built first, outside
+      # loopback-only.py, and run under it.
+      - name: C# and Go code samples run
+        env:
+          CGO_ENABLED: '1'
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
+        run: |
+          for lang in csharp go; do
+            python3 scripts/check-codesamples-run.py "$lang" --build "$RUNNER_TEMP/codesamples-$lang"
+            scripts/loopback-only.py python3 scripts/check-codesamples-run.py "$lang" --prebuilt "$RUNNER_TEMP/codesamples-$lang"
+          done
 
       # The benchmark implements WebSocketListener directly, so an interface
       # change breaks it; nothing else compiles it. It needs the compiled SDK
