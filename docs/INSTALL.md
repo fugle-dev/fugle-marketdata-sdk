@@ -147,7 +147,11 @@ low-level layer; see [bindings/go/README.md](../bindings/go/README.md).
 
 C++ has no package registry. Each release attaches one tarball per platform
 containing the headers and the UniFFI shared library (and, on `win-x64`, the
-MSVC import library).
+MSVC import library). The headers need a C++20 compiler.
+
+GitHub lists the SHA-256 of each tarball next to it on the release page. Compare
+it with `shasum -a 256 <file>` (macOS), `sha256sum <file>` (Linux) or
+`Get-FileHash <file>` (PowerShell).
 
 The programs on this page use `fugle_marketdata.hpp`, which is in the tarballs
 **from 3.0.0-rc.24**. With an earlier release, include `marketdata_uniffi.hpp` and see
