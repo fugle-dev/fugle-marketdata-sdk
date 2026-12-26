@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 QUOTE = "GET /v1.0/stock/intraday/quote/{symbol}"
+TRADES = "WS stock trades"
 
 
 class CheckTest(unittest.TestCase):
@@ -131,6 +132,69 @@ class CheckTest(unittest.TestCase):
         path = self.dir / "python" / "stock-intraday-quote.py"
         path.write_text(path.read_text().replace("YOUR_API_KEY", "abc123"), encoding="utf-8")
         self.assertRejected("the only API key allowed is YOUR_API_KEY")
+
+    def test_websocket_keys_come_last_in_order(self):
+        keys = list(json.loads((self.dir / "codesamples.json").read_text(encoding="utf-8")))
+        stock = [f"WS stock {c}" for c in ("trades", "candles", "books", "aggregates", "indices")]
+        futopt = [f"WS futopt {c}" for c in ("trades", "candles", "books", "aggregates")]
+        self.assertEqual(keys[-9:], stock + futopt)
+        self.assertFalse([key for key in keys[:-9] if key.startswith("WS ")])
+
+    def test_missing_websocket_sample(self):
+        (self.dir / "node" / "ws-stock-trades.js").unlink()
+        self.assertRejected(f"{TRADES}: no node sample")
+
+    def test_missing_websocket_channel(self):
+        self.edit_endpoints(lambda e: e.pop(TRADES))
+        self.assertRejected(f"{TRADES}: missing from endpoints.json")
+
+    def add_channel(self, key, slug, channel):
+        entry = {"slug": slug, "subscribe": {"channel": channel, "symbol": "2330"}}
+        self.edit_endpoints(lambda e: e.update({key: entry}))
+
+    def test_websocket_key_of_another_form(self):
+        self.add_channel("WS options trades", "ws-options-trades", "trades")
+        self.assertRejected("WS options trades: a WebSocket key is")
+
+    def test_indices_of_futopt(self):
+        self.add_channel("WS futopt indices", "ws-futopt-indices", "indices")
+        self.assertRejected("WS futopt indices: only stock has an indices channel")
+
+    def test_other_channel_than_the_key(self):
+        self.edit_endpoints(lambda e: e[TRADES]["subscribe"].update(channel="books"))
+        self.assertRejected(f"{TRADES}: subscribes to the books channel")
+
+    def test_other_subscribe_fields(self):
+        for change in ({"symbol": ""}, {"afterHours": True}):
+            with self.subTest(change=change):
+                self.setUp()
+                self.edit_endpoints(lambda e: e[TRADES]["subscribe"].update(change))
+                self.assertRejected(f"{TRADES}: subscribe must have a channel and a symbol")
+
+    def test_websocket_request(self):
+        self.edit_endpoints(lambda e: e[TRADES].update(request="/x"))
+        self.assertRejected(f"{TRADES}: a WebSocket entry has no request")
+
+    def test_websocket_slug(self):
+        self.edit_endpoints(lambda e: e[TRADES].update(slug="stock-trades"))
+        self.assertRejected(f"{TRADES}: the slug must be ws-stock-trades")
+
+    def test_real_looking_key_in_websocket_samples(self):
+        # A short one, which only the constructor's spelling gives away.
+        for name in (
+            "python/ws-stock-trades.py",
+            "node/ws-stock-trades.js",
+            "csharp/ws-stock-trades.cs",
+            "go/ws-stock-trades/main.go",
+            "rust/ws-stock-trades.rs",
+        ):
+            with self.subTest(name=name):
+                self.setUp()
+                path = self.dir / name
+                text = path.read_text(encoding="utf-8")
+                text = text.replace("YOUR_API_KEY", "abc123") + "// YOUR_API_KEY\n"
+                path.write_text(text, encoding="utf-8")
+                self.assertRejected("the only API key allowed is YOUR_API_KEY")
 
 
 if __name__ == "__main__":

@@ -126,5 +126,41 @@
   "GET /v1.0/futopt/historical/daily/{product}": {
     "slug": "futopt-historical-daily",
     "request": "/v1.0/futopt/historical/daily/TXF?date=2026-10-02"
+  },
+  "WS stock trades": {
+    "slug": "ws-stock-trades",
+    "subscribe": {"channel": "trades", "symbol": "2330"}
+  },
+  "WS stock candles": {
+    "slug": "ws-stock-candles",
+    "subscribe": {"channel": "candles", "symbol": "2330"}
+  },
+  "WS stock books": {
+    "slug": "ws-stock-books",
+    "subscribe": {"channel": "books", "symbol": "2330"}
+  },
+  "WS stock aggregates": {
+    "slug": "ws-stock-aggregates",
+    "subscribe": {"channel": "aggregates", "symbol": "2330"}
+  },
+  "WS stock indices": {
+    "slug": "ws-stock-indices",
+    "subscribe": {"channel": "indices", "symbol": "IX0001"}
+  },
+  "WS futopt trades": {
+    "slug": "ws-futopt-trades",
+    "subscribe": {"channel": "trades", "symbol": "TXF1!"}
+  },
+  "WS futopt candles": {
+    "slug": "ws-futopt-candles",
+    "subscribe": {"channel": "candles", "symbol": "TXF1!"}
+  },
+  "WS futopt books": {
+    "slug": "ws-futopt-books",
+    "subscribe": {"channel": "books", "symbol": "TXF1!"}
+  },
+  "WS futopt aggregates": {
+    "slug": "ws-futopt-aggregates",
+    "subscribe": {"channel": "aggregates", "symbol": "TXF1!"}
   }
 }

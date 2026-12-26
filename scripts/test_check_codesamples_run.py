@@ -6,8 +6,9 @@ Run with either of:
     python3 scripts/test_check_codesamples_run.py
     python3 -m pytest scripts/test_check_codesamples_run.py
 
-Needs `node` and `cargo` on PATH, but no built SDK: the SMA samples are copied to a temp
-directory together with a few lines standing in for each SDK.
+Needs `node` and `cargo` on PATH, but no built SDK: the SMA samples and a
+WebSocket sample are copied to a temp directory together with a few lines
+standing in for each SDK.
 """
 from __future__ import annotations
 
@@ -15,11 +16,14 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -250,6 +254,216 @@ class RunTest(unittest.TestCase):
         self.assertIn(f"no node sample for: {SLUG}", result.stderr)
 
 
+WS_SLUG = "ws-stock-trades"
+SUBSCRIBE = {"channel": "trades", "symbol": "2330"}
+# Unmasked text frames of less than 126 bytes are all the two sides send.
+FAKE_WEBSOCKET = r"""
+import json
+import socket
+import threading
+
+
+class Stream:
+    def __init__(self, key, base_url, path):
+        self.key, self.base_url, self.path = key, base_url, path
+
+    def on(self, event, callback):
+        self.callback = callback
+
+    def connect(self):
+        host, port = self.base_url[len("ws://"):].split(":")
+        self.socket = socket.create_connection((host, int(port)))
+        self.file = self.socket.makefile("rb")
+        self.socket.sendall(
+            f"GET {self.path} HTTP/1.1\r\nSec-WebSocket-Key: a2V5\r\n\r\n".encode()
+        )
+        while self.file.readline().strip():
+            pass
+        self.send("auth", {"apikey": self.key})
+        self.receive()
+
+    def send(self, event, data):
+        payload = json.dumps({"event": event, "data": data}).encode()
+        self.socket.sendall(bytes([0x81, len(payload)]) + payload)
+
+    def receive(self):
+        length = self.file.read(2)[1]
+        if length == 126:
+            length = int.from_bytes(self.file.read(2), "big")
+        self.callback(self.file.read(length).decode())
+
+    def subscribe(self, channel, symbol):
+        self.send("subscribe", {"channel": channel, "symbol": symbol})
+        threading.Thread(target=lambda: [self.receive(), self.receive()], daemon=True).start()
+
+
+class WebSocketClient:
+    def __init__(self, api_key, base_url):
+        self.stock = Stream(api_key, base_url, "/v1.0/stock/streaming")
+        self.futopt = Stream(api_key, base_url, "/v1.1/futopt/streaming")
+"""
+
+
+class WebSocketRunTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "python").mkdir()
+        (self.root / "fugle_marketdata.py").write_text(FAKE_WEBSOCKET, encoding="utf-8")
+        self.sample = self.root / "python" / f"{WS_SLUG}.py"
+        shutil.copy(ROOT / "docs" / "codesamples" / "python" / f"{WS_SLUG}.py", self.sample)
+
+    def found(self, old=None, new=None, timeout=20):
+        if old is not None:
+            text = self.sample.read_text(encoding="utf-8")
+            self.assertIn(old, text)
+            self.sample.write_text(text.replace(old, new, 1), encoding="utf-8")
+        env = dict(os.environ, PYTHONPATH=str(self.root))
+        with mock.patch.multiple(check_run, DIR=self.root, WS_TIMEOUT=timeout):
+            return check_run.run_ws_sample("python", WS_SLUG, SUBSCRIBE, self.root, env)
+
+    def assertFound(self, message, old, new):
+        found = self.found(old, new)
+        self.assertTrue(any(message in problem for problem in found), found)
+
+    def test_unchanged_sample_passes(self):
+        self.assertEqual(self.found(), [])
+
+    def test_wrong_channel(self):
+        self.assertFound("subscribed [{'channel': 'books'", "'trades'", "'books'")
+
+    def test_wrong_symbol(self):
+        self.assertFound("'symbol': '9999'}], expected", "'2330'", "'9999'")
+
+    def test_futopt_path(self):
+        self.assertFound("connected to ['/v1.1/futopt/streaming']", "client.stock", "client.futopt")
+
+    def test_other_key(self):
+        self.assertFound("expected the apikey", "'YOUR_API_KEY'", "'abc'")
+
+    def test_two_subscriptions(self):
+        line = "stock.subscribe('trades', '2330')\n"
+        self.assertFound("subscribed [", line, line + line)
+
+    def test_marker_not_printed(self):
+        found = self.found("print)", "lambda message: None)", timeout=2)
+        self.assertEqual(found, ["did not print the data message"])
+
+    def test_stderr_output(self):
+        self.assertFound("wrote to stderr", "import time", "import sys, time\nsys.stderr.write('oops')")
+
+    def test_sample_that_ends(self):
+        self.assertFound("exited by itself with status 0", "while True:\n    time.sleep(1)", "time.sleep(0.2)")
+
+    def test_known_differences(self):
+        seen = {"paths": ["/v1.0/stock/streaming"], "auth": [{"apikey": "YOUR_API_KEY"}]}
+        seen["subscribe"] = [dict(SUBSCRIBE, extra=False)]
+        seen["unparseable"] = []
+        arguments = (WS_SLUG, SUBSCRIBE, None, "m", "", "m", seen)
+        with mock.patch.dict(check_run.EXCEPTIONS, {("go", WS_SLUG): {"add": {"extra": False}}}):
+            self.assertEqual(list(check_run.ws_problems("go", *arguments)), [])
+            self.assertTrue(list(check_run.ws_problems("rust", *arguments)))
+
+
+HANDSHAKE = b"GET /v1.0/stock/streaming HTTP/1.1\r\nSec-WebSocket-Key: a2V5\r\n\r\n"
+SUBSCRIBE_TEXT = json.dumps({"event": "subscribe", "data": SUBSCRIBE}).encode()
+
+
+def client_frame(opcode, payload, final=True):
+    """A frame as a client sends it: masked."""
+    mask = b"\x11\x22\x33\x44"
+    length = len(payload)
+    if length < 126:
+        header = bytes([0x80 | length])
+    elif length < 65536:
+        header = bytes([0x80 | 126]) + length.to_bytes(2, "big")
+    else:
+        header = bytes([0x80 | 127]) + length.to_bytes(8, "big")
+    masked = bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload))
+    return bytes([(0x80 if final else 0) | opcode]) + header + mask + masked
+
+
+class FrameTest(unittest.TestCase):
+    """The server's side of RFC 6455, fed bytes written here."""
+
+    def serve(self, *frames):
+        """Handle a connection that sends `frames`; returns what was recorded
+        and the (first byte, payload) of each frame written back."""
+        server = SimpleNamespace(seen={"paths": [], "auth": [], "subscribe": [], "unparseable": []}, marker="m")
+        client, served = socket.socketpair()
+        self.addCleanup(client.close)
+        client.settimeout(10)
+        served.settimeout(10)
+
+        def send():
+            client.sendall(HANDSHAKE + b"".join(frames))
+            client.shutdown(socket.SHUT_WR)
+
+        # A large frame does not fit the socket's buffer.
+        sender = threading.Thread(target=send, daemon=True)
+        sender.start()
+        with served:
+            check_run.WebSocketHandler(served, None, server)
+        sender.join(10)
+        replies = []
+        with client.makefile("rb") as file:
+            while file.readline().strip():
+                pass
+            while True:
+                header = file.read(2)
+                if not header:
+                    return server.seen, replies
+                length = header[1]
+                if length == 126:
+                    length = int.from_bytes(file.read(2), "big")
+                replies.append((header[0], file.read(length)))
+
+    def events(self, replies):
+        return [json.loads(payload)["event"] for first, payload in replies if first == 0x81]
+
+    def test_masked_text(self):
+        seen, replies = self.serve(client_frame(1, SUBSCRIBE_TEXT))
+        self.assertEqual(seen["paths"], ["/v1.0/stock/streaming"])
+        self.assertEqual(seen["subscribe"], [SUBSCRIBE])
+        self.assertEqual(self.events(replies), ["subscribed", "data"])
+
+    def test_extended_lengths(self):
+        # 16-bit and 64-bit.
+        for size in (200, 70000):
+            with self.subTest(size=size):
+                data = dict(SUBSCRIBE, filler="x" * size)
+                text = json.dumps({"event": "subscribe", "data": data}).encode()
+                seen, _ = self.serve(client_frame(1, text), client_frame(1, SUBSCRIBE_TEXT))
+                self.assertEqual(seen["subscribe"], [data, SUBSCRIBE])
+
+    def test_fragments_with_a_ping_between(self):
+        seen, replies = self.serve(
+            client_frame(1, SUBSCRIBE_TEXT[:10], final=False),
+            client_frame(9, b"hi"),
+            client_frame(0, SUBSCRIBE_TEXT[10:]),
+        )
+        self.assertEqual(seen["subscribe"], [SUBSCRIBE])
+        self.assertEqual(seen["unparseable"], [])
+        self.assertEqual(replies[0], (0x8A, b"hi"))
+        self.assertEqual(self.events(replies), ["subscribed", "data"])
+
+    def test_close(self):
+        code = (1000).to_bytes(2, "big")
+        seen, replies = self.serve(client_frame(8, code), client_frame(1, SUBSCRIBE_TEXT))
+        self.assertEqual(replies, [(0x88, code)])
+        self.assertEqual(seen["subscribe"], [])
+
+    def test_unparseable_messages(self):
+        texts = ["nope", "[1]", '{"event": "subscribe", "data": [1]}']
+        frames = [client_frame(1, text.encode()) for text in texts]
+        seen, _ = self.serve(*frames, client_frame(1, SUBSCRIBE_TEXT))
+        self.assertEqual(seen["unparseable"], texts)
+        self.assertEqual(seen["subscribe"], [SUBSCRIBE])
+        found = list(check_run.ws_problems("go", WS_SLUG, SUBSCRIBE, None, "m", "", "m", seen))
+        self.assertIn("unparseable message: nope", found)
+
+
 class CompareTest(unittest.TestCase):
     def problems(self, lang, slug, request, sent):
         return list(check_run.problems(lang, slug, request, 0, "", [sent]))
@@ -317,6 +531,29 @@ class RewriteTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as stopped:
                 check_run.compile_go([SLUG], self.root / "work")
         self.assertIn(f"{SLUG}: expected `marketdata.WithApiKey", str(stopped.exception.code))
+
+    def test_csharp_websocket_keeps_the_endpoint(self):
+        path = self.root / "sample.cs"
+        for endpoint, option in (("", ""), (", WebSocketEndpoint.FutOpt", ", Endpoint = WebSocketEndpoint.FutOpt")):
+            path.write_text(f'new WebSocketClient("YOUR_API_KEY", new PrintListener(){endpoint});', encoding="utf-8")
+            check_run.rewrite_csharp_websocket(path, WS_SLUG)
+            self.assertIn(f'("{check_run.URL_VARIABLE}"){option} }}, new PrintListener());', path.read_text(encoding="utf-8"))
+
+    def test_csharp_websocket_sample_that_cannot_be_rewritten(self):
+        path = self.root / "sample.cs"
+        path.write_text('new WebSocketClient("YOUR_API_KEY", listener);', encoding="utf-8")
+        with self.assertRaises(SystemExit) as stopped:
+            check_run.rewrite_csharp_websocket(path, WS_SLUG)
+        self.assertIn(f"{WS_SLUG}: expected", str(stopped.exception.code))
+
+    def test_rust_websocket_sample_that_cannot_be_rewritten(self):
+        (self.root / "docs" / "rust").mkdir(parents=True)
+        (self.root / "docs" / "rust" / f"{WS_SLUG}.rs").write_text("fn main() {}\n", encoding="utf-8")
+        (self.root / "Cargo.lock").write_text("version = 3\n", encoding="utf-8")
+        with mock.patch.multiple(check_run, DIR=self.root / "docs", ROOT=self.root):
+            with self.assertRaises(SystemExit) as stopped:
+                check_run.compile_rust([WS_SLUG], self.root / "work")
+        self.assertIn(f"{WS_SLUG}: expected `let client = WebSocketClient::new(config);`", str(stopped.exception.code))
 
 
 if __name__ == "__main__":

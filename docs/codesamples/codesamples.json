@@ -862,5 +862,248 @@
       "label": "Rust SDK",
       "source": "use fugle_marketdata::{Auth, RestClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let client = RestClient::new(Auth::ApiKey(\"YOUR_API_KEY\".to_string()));\n    let result = client\n        .futopt()\n        .historical()\n        .daily()\n        .product(\"TXF\")\n        .date(\"2026-10-02\")\n        .send()?;\n    println!(\"{result}\");\n    Ok(())\n}\n"
     }
+  ],
+  "WS stock trades": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('trades', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const stock = client.stock;\n  stock.on('message', (message) => console.log(message));\n  await stock.connect();\n  stock.subscribe({ channel: 'trades', symbol: '2330' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener());\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"trades\", \"2330\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"trades\", \"2330\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::{ConnectionConfig, StockSubscription};\nuse fugle_marketdata::{AuthRequest, Channel, StreamItem, WebSocketClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe(StockSubscription::new(Channel::Trades, \"2330\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS stock candles": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('candles', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const stock = client.stock;\n  stock.on('message', (message) => console.log(message));\n  await stock.connect();\n  stock.subscribe({ channel: 'candles', symbol: '2330' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener());\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"candles\", \"2330\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"candles\", \"2330\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::{ConnectionConfig, StockSubscription};\nuse fugle_marketdata::{AuthRequest, Channel, StreamItem, WebSocketClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe(StockSubscription::new(Channel::Candles, \"2330\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS stock books": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('books', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const stock = client.stock;\n  stock.on('message', (message) => console.log(message));\n  await stock.connect();\n  stock.subscribe({ channel: 'books', symbol: '2330' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener());\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"books\", \"2330\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"books\", \"2330\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::{ConnectionConfig, StockSubscription};\nuse fugle_marketdata::{AuthRequest, Channel, StreamItem, WebSocketClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe(StockSubscription::new(Channel::Books, \"2330\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS stock aggregates": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('aggregates', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const stock = client.stock;\n  stock.on('message', (message) => console.log(message));\n  await stock.connect();\n  stock.subscribe({ channel: 'aggregates', symbol: '2330' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener());\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"aggregates\", \"2330\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"aggregates\", \"2330\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::{ConnectionConfig, StockSubscription};\nuse fugle_marketdata::{AuthRequest, Channel, StreamItem, WebSocketClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe(StockSubscription::new(Channel::Aggregates, \"2330\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS stock indices": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('indices', 'IX0001')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const stock = client.stock;\n  stock.on('message', (message) => console.log(message));\n  await stock.connect();\n  stock.subscribe({ channel: 'indices', symbol: 'IX0001' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener());\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"indices\", \"IX0001\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(marketdata.WithApiKey(\"YOUR_API_KEY\"))\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"indices\", \"IX0001\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::{ConnectionConfig, StockSubscription};\nuse fugle_marketdata::{AuthRequest, Channel, StreamItem, WebSocketClient};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe(StockSubscription::new(Channel::Indices, \"IX0001\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS futopt trades": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('trades', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const futopt = client.futopt;\n  futopt.on('message', (message) => console.log(message));\n  await futopt.connect();\n  futopt.subscribe({ channel: 'trades', symbol: 'TXF1!' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener(), WebSocketEndpoint.FutOpt);\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"trades\", \"TXF1!\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(\n\t\tmarketdata.WithApiKey(\"YOUR_API_KEY\"),\n\t\tmarketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt),\n\t)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"trades\", \"TXF1!\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::ConnectionConfig;\nuse fugle_marketdata::{\n    AuthRequest, FutOptChannel, FutOptSubscription, StreamItem, WebSocketClient,\n};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_futopt(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe_futopt(FutOptSubscription::new(FutOptChannel::Trades, \"TXF1!\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS futopt candles": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('candles', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const futopt = client.futopt;\n  futopt.on('message', (message) => console.log(message));\n  await futopt.connect();\n  futopt.subscribe({ channel: 'candles', symbol: 'TXF1!' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener(), WebSocketEndpoint.FutOpt);\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"candles\", \"TXF1!\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(\n\t\tmarketdata.WithApiKey(\"YOUR_API_KEY\"),\n\t\tmarketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt),\n\t)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"candles\", \"TXF1!\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::ConnectionConfig;\nuse fugle_marketdata::{\n    AuthRequest, FutOptChannel, FutOptSubscription, StreamItem, WebSocketClient,\n};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_futopt(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe_futopt(FutOptSubscription::new(FutOptChannel::Candles, \"TXF1!\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS futopt books": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('books', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const futopt = client.futopt;\n  futopt.on('message', (message) => console.log(message));\n  await futopt.connect();\n  futopt.subscribe({ channel: 'books', symbol: 'TXF1!' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener(), WebSocketEndpoint.FutOpt);\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"books\", \"TXF1!\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(\n\t\tmarketdata.WithApiKey(\"YOUR_API_KEY\"),\n\t\tmarketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt),\n\t)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"books\", \"TXF1!\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::ConnectionConfig;\nuse fugle_marketdata::{\n    AuthRequest, FutOptChannel, FutOptSubscription, StreamItem, WebSocketClient,\n};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_futopt(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe_futopt(FutOptSubscription::new(FutOptChannel::Books, \"TXF1!\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
+  ],
+  "WS futopt aggregates": [
+    {
+      "lang": "python",
+      "label": "Python SDK",
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('aggregates', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+    },
+    {
+      "lang": "node",
+      "label": "Node.js SDK",
+      "source": "const { WebSocketClient } = require('@fugle/marketdata');\n\nasync function main() {\n  const client = new WebSocketClient({ apiKey: 'YOUR_API_KEY' });\n  const futopt = client.futopt;\n  futopt.on('message', (message) => console.log(message));\n  await futopt.connect();\n  futopt.subscribe({ channel: 'aggregates', symbol: 'TXF1!' });\n  // Runs until you stop it (Ctrl+C).\n}\n\nmain().catch(console.error);\n"
+    },
+    {
+      "lang": "csharp",
+      "label": "C# SDK",
+      "source": "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing FugleMarketData;\n\nusing var client = new WebSocketClient(\"YOUR_API_KEY\", new PrintListener(), WebSocketEndpoint.FutOpt);\nawait client.ConnectAsync();\nawait client.SubscribeAsync(\"aggregates\", \"TXF1!\");\n\n// Runs until you stop it (Ctrl+C).\nawait Task.Delay(Timeout.Infinite);\n\nclass PrintListener : IWebSocketListener\n{\n    public void OnMessage(StreamMessage message) => Console.WriteLine(message.Raw);\n    public void OnError(ErrorInfo error) => Console.Error.WriteLine($\"Error {error.Code}: {error.Message}\");\n    public void OnConnected() { }\n    public void OnAuthenticated(string? dataJson) { }\n    public void OnUnauthenticated(string? dataJson) { }\n    public void OnDisconnected(bool willReconnect) { }\n    public void OnReconnecting(uint attempt) { }\n    public void OnReconnectFailed(uint attempts) { }\n    public void OnMessagesDropped(ulong count) { }\n}\n"
+    },
+    {
+      "lang": "go",
+      "label": "Go SDK",
+      "source": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\n\tmarketdata \"github.com/fugle-dev/fugle-marketdata-go/v3\"\n)\n\nfunc main() {\n\tclient, err := marketdata.NewFugleWebSocketClient(\n\t\tmarketdata.WithApiKey(\"YOUR_API_KEY\"),\n\t\tmarketdata.WithEndpoint(marketdata.WebSocketEndpointFutOpt),\n\t)\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tdefer client.Close()\n\n\tif err := client.Connect(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tif err := client.Subscribe(\"aggregates\", \"TXF1!\"); err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n\t// Runs until you stop it (Ctrl+C).\n\tfor message := range client.Messages() {\n\t\tfmt.Println(message.Raw)\n\t}\n}\n"
+    },
+    {
+      "lang": "rust",
+      "label": "Rust SDK",
+      "source": "use fugle_marketdata::websocket::ConnectionConfig;\nuse fugle_marketdata::{\n    AuthRequest, FutOptChannel, FutOptSubscription, StreamItem, WebSocketClient,\n};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let config = ConnectionConfig::fugle_futopt(AuthRequest::with_api_key(\"YOUR_API_KEY\"));\n    let client = WebSocketClient::new(config);\n    let stream = client.stream_receiver();\n    client.connect()?;\n    client.subscribe_futopt(FutOptSubscription::new(FutOptChannel::Aggregates, \"TXF1!\"))?;\n\n    // Runs until you stop it (Ctrl+C) or the connection ends for good.\n    while let Ok(item) = stream.receive() {\n        if let StreamItem::Message(message) = item {\n            println!(\"{}\", message.raw);\n        }\n    }\n    Ok(())\n}\n"
+    }
   ]
 }
