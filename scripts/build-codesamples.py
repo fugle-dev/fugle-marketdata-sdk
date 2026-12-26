@@ -25,8 +25,8 @@ LANGS = {
 # Files in the language directories that are not samples.
 SUPPORT = {"go/go.mod", "node/tsconfig.json"}
 
-# The endpoints of the API reference (#547), kept here as well as in
-# endpoints.json so that dropping one there is an error.
+# The endpoints (#547) and WebSocket channels (#557) of the API reference, kept
+# here as well as in endpoints.json so that dropping one there is an error.
 EXPECTED = (
     "GET /v1.0/stock/intraday/tickers",
     "GET /v1.0/stock/intraday/ticker/{symbol}",
@@ -60,15 +60,26 @@ EXPECTED = (
     "GET /v1.0/futopt/intraday/volumes/{symbol}",
     "GET /v1.0/futopt/historical/candles/{product}",
     "GET /v1.0/futopt/historical/daily/{product}",
+    "WS stock trades",
+    "WS stock candles",
+    "WS stock books",
+    "WS stock aggregates",
+    "WS stock indices",
+    "WS futopt trades",
+    "WS futopt candles",
+    "WS futopt books",
+    "WS futopt aggregates",
 )
-# (key, lang) pairs no SDK supports. Every other endpoint needs all of LANGS.
+# (key, lang) pairs no SDK supports. Every other key needs all of LANGS.
 MISSING = set()
 PLACEHOLDERS = {"symbol", "market", "product"}
 
 # What is passed as a credential in any of the languages.
 CREDENTIAL = re.compile(
-    r"""(?:api_key\s*=|apiKey\s*:|RestClient\(|WithApiKey\(|Auth::(?:ApiKey|BearerToken|SdkToken)\()\s*(['"])(.*?)\1"""
+    r"""(?:api_key\s*=|[aA]piKey\s*[:=]|RestClient\(|WebSocketClient\(|WithApiKey\("""
+    r"""|with_(?:api_key|bearer_token|sdk_token)\(|Auth::(?:ApiKey|BearerToken|SdkToken)\()\s*(['"])(.*?)\1"""
 )
+WS_KEY = re.compile(r"WS (stock|futopt) (\w+)")
 # A long unbroken token with a digit in it, the shape of a real key.
 KEY_LIKE = re.compile(r"(?=[A-Za-z0-9+=_-]*\d)[A-Za-z0-9+=_-]{32,}")
 
@@ -104,6 +115,40 @@ def build(endpoints):
     return samples
 
 
+def check_request(key, endpoint):
+    """A REST key and the request recorded for it."""
+    method, _, path = key.partition(" ")
+    if method != "GET":
+        yield f"{key}: the method must be GET"
+    for name in re.findall(r"\{([^}]*)\}", path):
+        if name not in PLACEHOLDERS:
+            yield f"{key}: unknown path parameter {{{name}}}"
+    template = re.sub(r"\\\{\w+\\\}", "[^/?]+", re.escape(path))
+    if not re.fullmatch(template + r"(\?.*)?", endpoint.get("request", "")):
+        yield f"{key}: request {endpoint.get('request')} is not a request to this endpoint"
+
+
+def check_channel(key, endpoint):
+    """A WebSocket key and the subscription recorded for it."""
+    match = WS_KEY.fullmatch(key)
+    if not match:
+        yield f"{key}: a WebSocket key is `WS stock <channel>` or `WS futopt <channel>`"
+        return
+    product, channel = match.groups()
+    if channel == "indices" and product != "stock":
+        yield f"{key}: only stock has an indices channel"
+    subscribe = endpoint.get("subscribe", {})
+    if set(subscribe) != {"channel", "symbol"} or not subscribe["symbol"]:
+        yield f"{key}: subscribe must have a channel and a symbol, and nothing else"
+    elif subscribe["channel"] != channel:
+        yield f"{key}: subscribes to the {subscribe['channel']} channel"
+    if "request" in endpoint:
+        yield f"{key}: a WebSocket entry has no request"
+    # check-codesamples-run.py tells the WebSocket samples by the slug.
+    if endpoint["slug"] != f"ws-{product}-{channel}":
+        yield f"{key}: the slug must be ws-{product}-{channel}"
+
+
 def check_endpoints(samples, endpoints):
     for key in EXPECTED:
         if key not in endpoints:
@@ -111,15 +156,10 @@ def check_endpoints(samples, endpoints):
     for key, endpoint in endpoints.items():
         if key not in EXPECTED:
             yield f"{key}: not an endpoint of the API reference"
-        method, _, path = key.partition(" ")
-        if method != "GET":
-            yield f"{key}: the method must be GET"
-        for name in re.findall(r"\{([^}]*)\}", path):
-            if name not in PLACEHOLDERS:
-                yield f"{key}: unknown path parameter {{{name}}}"
-        template = re.sub(r"\\\{\w+\\\}", "[^/?]+", re.escape(path))
-        if not re.fullmatch(template + r"(\?.*)?", endpoint["request"]):
-            yield f"{key}: request {endpoint['request']} is not a request to this endpoint"
+        if key.startswith("WS "):
+            yield from check_channel(key, endpoint)
+        else:
+            yield from check_request(key, endpoint)
         langs = {entry["lang"] for entry in samples.get(key, [])}
         for lang in LANGS:
             if lang not in langs and (key, lang) not in MISSING:
@@ -184,7 +224,7 @@ def main():
     if not check:
         OUTPUT.write_bytes(text.encode("utf-8"))
     count = sum(len(entries) for entries in samples.values())
-    print(f"{len(samples)} endpoints, {count} samples")
+    print(f"{len(samples)} keys, {count} samples")
 
 
 if __name__ == "__main__":
