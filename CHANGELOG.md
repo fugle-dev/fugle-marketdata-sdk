@@ -118,8 +118,8 @@ Changed since 0.7, and already so in the 0.9.0 release candidates:
 - **`WebSocketMessage::data` is a method**, parsed on first use: write
   `msg.data()`, and build a message with `WebSocketMessage::parse`
   ([§22](MIGRATION-0.9.md#22-rust-websocketmessagedata-is-a-method)).
-- **REST parameters.** `sort("asc" | "desc")` replaces `sort_asc()`,
-  `sort_desc()` and the `HoldingsSort` enum
+- **REST parameters.** `sort("asc" | "desc")` replaces `sort_asc()` and
+  `sort_desc()`
   ([§19](MIGRATION-0.9.md#19-sort-one-shape-on-every-builder)). `stddev` on `bb`, `period()`
   on `kdj` and `date()` on the corporate actions are removed
   ([§18](MIGRATION-0.9.md#18-parameters-the-documentation-does-not-list)).
@@ -158,7 +158,8 @@ Changed since the last 0.9.0 release candidate:
 - **A client's stream ends** once the client is closed for good, so a loop that
   reads it now finishes
   ([what to change](MIGRATION.md#rust-09-to-30-a-clients-stream-ends-when-the-client-is-closed)).
-- **A subscription that names no symbol fails** with `InvalidParameter` (1005).
+- **A subscription that names no symbol fails** with `InvalidParameter` (1005):
+  an empty list, or symbols that are all blank.
   `subscribe()` and `subscribe_futopt()` used to return `Ok` and no data came
   (#526).
 - **REST requests time out after 30 seconds in all**, not per phase; raise it
