@@ -377,8 +377,11 @@ None of these are version slots, so neither `bump` nor `check` touches them:
   `cargo add fugle-marketdata@=3.0.0` and the pre-release note.
 - `docs/INSTALL.md`: the "Pre-release install" column, the paragraphs about
   pre-releases and about the numbering before the shared version, and "pip
-  installs 2.x instead of 3.x" (missing `--pre`). `bindings/go/README.md` has
-  the same note about the earlier numbering.
+  installs 2.x instead of 3.x" (missing `--pre`). In the Rust section, drop
+  the `=` of both `cargo add fugle-marketdata@=3.0.0` lines and the paragraph
+  about pinning a release candidate ("still 0.x until 3.0.0 is out"), and in
+  the table write `cargo add fugle-marketdata` instead of `@=<version>`.
+  `bindings/go/README.md` has the same note about the earlier numbering.
 - `CHANGELOG.md`: the date of the 3.0.0 section, and drop its "Draft" note.
 - `uniffi/Cargo.toml`: the `(EXPERIMENTAL)` description and the
   `[package.metadata]` alpha status. C++ stays experimental in its own docs.

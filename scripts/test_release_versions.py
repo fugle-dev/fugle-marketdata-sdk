@@ -118,6 +118,8 @@ Current version: `{d}` (PyPI spells it `{pep(d)}`).
 pip install --pre "fugle-marketdata=={pep(d)}"
 CGO_ENABLED=1 go get {GO_MODULE}@v{d}
 VERSION={d}
+cargo add fugle-marketdata@={d}
+cargo add fugle-marketdata@={d} --features tokio-comp
 ```
 
 Pre-releases need an explicit version such as `fugle-marketdata=={pep(d)}`.
@@ -337,6 +339,18 @@ class TestCheck(Case):
         code, out = self.run_cli("bump", "3.0.0")
         self.assertEqual(code, 0, out)
         self.assertIn("cargo add fugle-marketdata@3.0.0\n", rv.read("rust/README.md"))
+
+    def test_install_md_cargo_add_is_checked_and_bumped(self):
+        write_repo(self.root, docs="3.0.0-rc.3")
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 1)
+        self.assertIn("INSTALL.md cargo add ...@=<version> = '3.0.0-rc.3' (2 sites), expected '3.0.0-rc.4'", out)
+        write_repo(self.root)
+        code, out = self.run_cli("bump", "rc")
+        self.assertEqual(code, 0, out)
+        install = rv.read("docs/INSTALL.md")
+        self.assertIn("cargo add fugle-marketdata@=3.0.0-rc.5\n", install)
+        self.assertIn("cargo add fugle-marketdata@=3.0.0-rc.5 --features", install)
 
     def test_install_md_restructured_is_an_error_not_a_pass(self):
         write_repo(self.root)

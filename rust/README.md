@@ -46,7 +46,9 @@ one for the counters to reach it.
 
 Upgrading from 0.x? Version 3.0 follows 0.9: read the
 [Rust 0.9 to 3.0 changes](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#per-release-migration-guides-rust-crates).
-Notes on earlier releases are under [Older upgrades](#older-upgrades).
+That list links the notes for every release;
+[Older upgrades](#older-upgrades) below only summarizes upgrading from 0.6
+and 0.3.
 
 ## Quick Start
 

@@ -16,11 +16,11 @@ from `main`, so that the samples match a published SDK.
    the `request` its samples send. A new endpoint needs an entry here and a
    line in `EXPECTED` in `scripts/build-codesamples.py`.
 2. The source of a sample is `python/<slug>.py`, `node/<slug>.js`,
-   `csharp/<slug>.cs`, `go/<slug>/main.go` or `rust/<slug>.rs`. It is a complete program that
-   makes one call and prints the result, with the API key written
-   `YOUR_API_KEY`. Every endpoint needs all five; where an SDK has no method
-   for one, leave the file out and list the pair in `MISSING` in
-   `scripts/build-codesamples.py`.
+   `csharp/<slug>.cs`, `go/<slug>/main.go` or `rust/<slug>.rs`. It is a
+   complete program that makes one call and prints the result, with the API
+   key written `YOUR_API_KEY`. Every endpoint needs all five; where an SDK
+   has no method for one, leave the file out and list the pair in `MISSING`
+   in `scripts/build-codesamples.py`.
 3. Use the same parameter values in every language, taken from the endpoint's
    documentation page, so that the response example there matches.
 
@@ -35,9 +35,12 @@ CI also runs every sample against a local server, never the real API. A sample
 must exit 0, write nothing to stderr and send exactly the recorded `request`
 (parameter order aside). Where an SDK is known to send something else, that
 difference is listed in `EXCEPTIONS` in `scripts/check-codesamples-run.py`.
-C#, Go and Rust are run from copies pointed at the server; the sources are also
-compiled as they are. The Rust samples have no `Cargo.toml` of their own: the
-check builds them against `rust/` with the versions in `Cargo.lock`, offline. To do the same locally, from the repository root:
+C#, Go and Rust are run from copies pointed at the server; the sources are
+also compiled as they are. The Rust samples have no `Cargo.toml` of their own:
+the check builds them against `rust/` with the versions in `Cargo.lock`,
+offline.
+
+To do the same locally, from the repository root:
 
 ```sh
 # Python, in an environment with the SDK installed (`maturin develop` in py/)
