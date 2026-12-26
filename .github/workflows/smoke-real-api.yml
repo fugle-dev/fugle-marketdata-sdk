@@ -36,6 +36,11 @@ on:
         required: false
         type: boolean
         default: false
+      futopt_symbol:
+        description: 'prod_smoke only: futures symbol(s) to use instead of discovering one, comma-separated, e.g. TXF1! (empty: discover)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -343,7 +348,12 @@ jobs:
           FUGLE_REST_BASE_URL: ''
           FUGLE_WS_BASE_URL: ''
           FUGLE_SDK_TOKEN: ''
+          FUGLE_FUTOPT_SYMBOL: ${{ inputs.futopt_symbol }}
         run: |
+          if ! [[ "$FUGLE_FUTOPT_SYMBOL" =~ ^[A-Za-z0-9!,/]{0,64}$ ]]; then
+            echo "futopt_symbol: only letters, digits, ! , and /, at most 64 characters" >&2
+            exit 1
+          fi
           set +e -o pipefail
           # stderr carries the resolved public URLs and progress; stdout is
           # one JSON record per probe, reduced here to name and outcome kind.
