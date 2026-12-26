@@ -90,7 +90,86 @@ Code written against a 0.x pre-release: the **Breaking** sections under
 ### Rust crates 3.0.0
 
 `fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
-candidates straight to 3.0.0.
+candidates straight to 3.0.0. Depend on `fugle-marketdata`: the core crate is
+for internal use and carries no compatibility promise. The minimum Rust version
+is 1.88.
+
+Coming from 0.7 or earlier, read [MIGRATION-0.8.md](MIGRATION-0.8.md) too:
+`base_url` no longer takes a version segment, and FutOpt streaming now defaults
+to v1.1, which sends trial-matching frames.
+
+Changed since 0.7, and already so in the 0.9.0 release candidates:
+
+- **REST returns the response body.** `send()` returns `serde_json::Value`
+  instead of a typed response, and `tickers()` keeps the whole envelope. Index
+  the value, or decode it into a type of your own
+  ([§1](MIGRATION-0.9.md#1-rest-methods-return-the-response-body)).
+- **One stream for messages and events.** `messages()`, `message_stream()`,
+  `events()` and `state_events()` are replaced by `stream_receiver()` and, on
+  the async client, `stream()`
+  ([§11](MIGRATION-0.9.md#11-rust-one-stream-for-messages-and-events)).
+- **Events and errors carry more.** `ConnectionEvent` variants have new fields
+  ([§8](MIGRATION-0.9.md#8-rust-connection-events)), `ConnectionEvent::Error` holds an
+  `ErrorInfo`, and `ApiError` / `AuthError` gain `http`
+  ([§13](MIGRATION-0.9.md#13-errors-one-set-of-fields-in-every-language)).
+- **`connect()` while connected fails** with `AlreadyConnected` (2011) instead
+  of returning `Ok`
+  ([§16](MIGRATION-0.9.md#16-websocket-connect-while-connected-code-2011)).
+- **`WebSocketMessage::data` is a method**, parsed on first use: write
+  `msg.data()`, and build a message with `WebSocketMessage::parse`
+  ([§22](MIGRATION-0.9.md#22-rust-websocketmessagedata-is-a-method)).
+- **REST parameters.** `sort("asc" | "desc")` replaces `sort_asc()`,
+  `sort_desc()` and the `HoldingsSort` enum
+  ([§19](MIGRATION-0.9.md#19-sort-one-shape-on-every-builder)). `stddev` on `bb`, `period()`
+  on `kdj` and `date()` on the corporate actions are removed
+  ([§18](MIGRATION-0.9.md#18-parameters-the-documentation-does-not-list)).
+- **A blank credential counts as none**, and the request or `connect()` fails
+  with a configuration error
+  ([§14](MIGRATION-0.9.md#14-credentials-checked-once-in-core)).
+- **Reconnect attempts are unlimited by default**: `max_attempts` is `0`
+  instead of `5`, so `ReconnectFailed` arrives only if you set a limit (#149).
+
+Changed since the last 0.9.0 release candidate:
+
+- **Fewer exports.** `fugle-marketdata` exports a list of names instead of
+  everything in the core crate. The REST response types, the streaming data
+  models and frame parsers, `AsyncRuntime`, `ReconnectionManager` and
+  `SubscriptionManager` are among those gone
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **The mock server is gone**: the `test-utils` feature is removed, and with it
+  `testing::MockWsServer`. Run a WebSocket server of your own in tests
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **Builders are removed** from `ReconnectionConfig` and `SubscribeRequest`.
+  Use `ReconnectionConfig::default()` and assign fields, or
+  `ReconnectionConfig::new(max_attempts, initial_delay, max_delay)`, and
+  `SubscribeRequest::new(channel, symbol)`. `ConnectionConfig::builder` stays
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **`#[non_exhaustive]`** is on the config, subscription and request structs,
+  several enums and the variants with named fields. Struct literals no longer
+  compile, a `match` needs a `_` arm and a pattern needs `..`
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **FutOpt and config signatures.** `after_hours()` on the FutOpt intraday
+  requests takes a `bool`, `offset()` and `limit()` of FutOpt `trades` take a
+  `u32`, and `ConnectionConfig::read_timeout`, which had no effect, is removed
+  (#413).
+- **`RetryPolicy` and `RestClient::with_retry` are removed**; retry around the
+  request, using `is_retryable()`
+  ([example](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed)).
+- **A client's stream ends** once the client is closed for good, so a loop that
+  reads it now finishes
+  ([what to change](MIGRATION.md#rust-09-to-30-a-clients-stream-ends-when-the-client-is-closed)).
+- **A subscription that names no symbol fails** with `InvalidParameter` (1005).
+  `subscribe()` and `subscribe_futopt()` used to return `Ok` and no data came
+  (#526).
+- **REST requests time out after 30 seconds in all**, not per phase; raise it
+  with `RestClient::with_request_timeout`
+  ([details](MIGRATION.md#rest-timeout-from-300-rc20-or-earlier)). A connection
+  lost or timed out while the body is read is now code 2001 or 3001, not 9999
+  (#400).
+- **TLS failures.** A rejected server certificate is `TlsCertificate` (2013),
+  and a custom root CA without a PEM certificate is a configuration error
+  (1004) instead of being ignored
+  ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier)).
 
 ## [3.0.0-rc.24] - 2026-12-25
 

@@ -47,6 +47,9 @@ EXCEPTIONS = {
     ("csharp", "stock-ownership-director-holdings"): {"suffix": {"from": "-01", "to": "-01"}},
 }
 
+# What each language is run or compiled with, and what to install to get it.
+TOOLS = {"node": ("node", "Node.js"), "csharp": ("dotnet", "the .NET SDK"), "go": ("go", "Go"), "rust": ("cargo", "Rust")}
+
 # Each runs a sample unchanged, with the client pointed at the local server.
 PYTHON_SHIM = """
 import runpy, sys
@@ -242,6 +245,11 @@ def main():
     compiler = {"csharp": compile_csharp, "go": compile_go, "rust": compile_rust}.get(args.lang)
     if compiler is None and (args.build or args.prebuilt):
         parser.error("--build and --prebuilt are for csharp, go and rust")
+    # What `--prebuilt` left of go and rust are programs of their own.
+    if args.lang in TOOLS and not (args.prebuilt and args.lang in ("go", "rust")):
+        tool, install = TOOLS[args.lang]
+        if not shutil.which(tool):
+            sys.exit(f"{tool} not found: install {install} to check the {args.lang} samples")
 
     endpoints = json.loads((DIR / "endpoints.json").read_text(encoding="utf-8"))
     samples = {

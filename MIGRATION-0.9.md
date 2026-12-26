@@ -1083,7 +1083,7 @@ The config, subscription and request structs, several enums, and the variants
 with named fields are now `#[non_exhaustive]`: struct literals outside the
 core crate no longer compile, a `match` on those enums needs a `_` arm, and
 patterns on those variants need `..`. The full list, with before / after
-examples, is in [CHANGELOG.md](CHANGELOG.md#unreleased).
+examples, is in [CHANGELOG.md](CHANGELOG.md#300-rc18---2026-12-22).
 
 ## Fields you could not reach before
 

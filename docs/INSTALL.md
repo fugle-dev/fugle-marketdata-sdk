@@ -12,7 +12,7 @@ existing users of the legacy `fugle-marketdata` (PyPI) and
 | C# | `Fugle.MarketData` | NuGet | `dotnet add package Fugle.MarketData --prerelease` |
 | Go | `github.com/fugle-dev/fugle-marketdata-go/v3` | Go modules | `go get github.com/fugle-dev/fugle-marketdata-go/v3@<version>` |
 | C++ (experimental) | tarball | GitHub Release | see [C++](#c-1) |
-| Rust | `fugle-marketdata` | crates.io | `cargo add fugle-marketdata@<version>` |
+| Rust | `fugle-marketdata` | crates.io | `cargo add fugle-marketdata@=<version>` (see [Rust](#rust)) |
 
 Every package shares one version number, released together from one
 `vX.Y.Z` or `vX.Y.Z-rc.N` tag:
@@ -310,6 +310,43 @@ The C++ API is **sync-only**: the `cpp` UniFFI feature strips async methods
 because `uniffi-bindgen-cpp` does not support them. See
 [bindings/cpp/README.md](../bindings/cpp/README.md) for how to use it, with
 complete REST and WebSocket examples.
+
+## Rust
+
+Cargo compiles the SDK from source, as it does any crate: there are no prebuilt
+binaries. It needs Rust 1.88 or later (`rust-version` in
+[`rust/Cargo.toml`](../rust/Cargo.toml)) and a C compiler for the TLS library,
+`aws-lc-sys`, whose documentation lists what else some platforms need.
+
+A release candidate is selected only when you name it, so pin it with `=`.
+Without a version, `cargo add` takes the latest stable release, which is still
+0.x until 3.0.0 is out.
+
+```bash
+# Sync clients (the default): REST and WebSocket, without tokio
+cargo add fugle-marketdata@=3.0.0-rc.24
+
+# Adds the async WebSocket client, fugle_marketdata::aio::WebSocketClient
+cargo add fugle-marketdata@=3.0.0-rc.24 --features tokio-comp
+```
+
+`tokio-comp` adds an async client for WebSocket only. The REST client is
+blocking with or without it; see
+[Calling REST from async code](../rust/README.md#calling-rest-from-async-code).
+
+```rust
+use fugle_marketdata::{Auth, RestClient};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = RestClient::new(Auth::ApiKey("your-api-key".to_string()));
+    let quote = client.stock().intraday().quote().symbol("2330").send()?;
+    println!("{quote}");
+    Ok(())
+}
+```
+
+See [rust/README.md](../rust/README.md) for the WebSocket clients and the other
+features.
 
 ---
 

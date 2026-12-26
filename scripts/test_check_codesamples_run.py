@@ -153,9 +153,10 @@ class RunTest(unittest.TestCase):
         self.samples["rust"] = directory / "rust" / f"{SLUG}.rs"
         shutil.copy(ROOT / "docs" / "codesamples" / "rust" / f"{SLUG}.rs", self.samples["rust"])
 
-    def check(self, lang):
+    def check(self, lang, **variables):
         env = dict(os.environ, PYTHONPATH=str(self.root / "fake"), no_proxy="127.0.0.1")
         env.pop("CARGO_TARGET_DIR", None)
+        env.update(variables)
         return subprocess.run(
             [sys.executable, str(self.root / "scripts" / "check-codesamples-run.py"), lang],
             env=env,
@@ -230,6 +231,17 @@ class RunTest(unittest.TestCase):
 
     def test_rust_client_that_cannot_be_rewritten(self):
         self.assertDoesNotBuild('"YOUR_API_KEY".to_string()', 'String::from("YOUR_API_KEY")', f"{SLUG}: expected")
+
+    def test_missing_tool(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        for lang, tool in (("node", "node"), ("csharp", "dotnet"), ("go", "go"), ("rust", "cargo")):
+            with self.subTest(lang=lang):
+                result = self.check(lang, PATH=str(empty))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"{tool} not found: install ", result.stderr)
+                self.assertIn(f" to check the {lang} samples", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
 
     def test_missing_sample(self):
         self.samples["node"].unlink()

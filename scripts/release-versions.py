@@ -258,6 +258,7 @@ DOC_SLOTS = [
     Slot("docs/INSTALL.md", "INSTALL.md go get ...@v<version>", GO_GET),
     Slot("docs/INSTALL.md", "INSTALL.md VERSION=<version>", rf"^VERSION=({VER})"),
     # `=` pins a release candidate exactly; a stable release may drop it.
+    Slot("docs/INSTALL.md", "INSTALL.md cargo add ...@=<version>", rf"cargo add fugle-marketdata@=?({VER})"),
     Slot("rust/README.md", "Rust README cargo add ...@=<version>", rf"cargo add (?:--dev )?fugle-marketdata@=?({VER})"),
     Slot("bindings/go/README.md", "Go README go get ...@v<version>", GO_GET),
     Slot("bindings/go/README.md", "Go README assemble-go-module.sh <version>", rf"assemble-go-module\.sh \S+ \S+ ({VER})$"),
