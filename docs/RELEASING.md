@@ -336,7 +336,7 @@ has no effect on a tag push.
    release: verifying an older one by hand (`-f tag=v3.0.0` after 3.0.1 is out)
    fails them, and that failure is expected.
 8. Run **Smoke (real API)** against the published packages. It installs
-   Python, Node.js, C# and Go from their registries and calls the real API
+   Python, Node.js, C#, Go and Rust from their registries and calls the real API
    with the `FUGLE_API_KEY` secret: one REST and one WebSocket check each.
    An empty input takes the newer of the npm `latest` and `next` versions.
    Paste the run summary into the next
@@ -349,9 +349,10 @@ has no effect on a tag push.
 
    Outside trading hours the WebSocket check may receive no market data; it
    passes once subscribed, and the summary says whether data arrived. When
-   data does arrive, C# and Go also require its symbol to be 2330. Expect
+   data does arrive, C#, Go and Rust also require its symbol to be 2330. Expect
    3.0.0-rc.20 and earlier to fail: Go on that check (#437), and C# because
-   its type names have changed since (#435, #443).
+   its type names have changed since (#435, #443). Rust from 3.0.0-rc.17 and
+   earlier (the 0.9 crates) is not expected to build.
 
 ## Releasing a stable version
 
