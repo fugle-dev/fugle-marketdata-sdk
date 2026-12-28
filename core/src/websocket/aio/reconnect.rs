@@ -1,5 +1,6 @@
 //! Reconnection and fresh-connect helpers for the async client.
 
+use crate::websocket::aio::closing::Stop;
 use crate::websocket::aio::connect_wait::{ConnectWaiters, ReconnectEnd};
 use crate::websocket::aio::writer::{
     start_writer_with, write_queue, WriteFailure, Writers,
@@ -21,10 +22,11 @@ use crate::websocket::{
 };
 use crate::{AuthRequest, MarketDataError};
 use futures_util::{SinkExt, StreamExt};
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use tokio::sync::mpsc as tokio_mpsc;
-use tokio::sync::{oneshot, Mutex, Notify};
+use tokio::sync::{oneshot, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout, Duration};
 use tokio_tungstenite::tungstenite::handshake::client::Response;
@@ -172,12 +174,12 @@ pub(crate) async fn await_auth_response(
 /// on successful reconnect, `None` if the policy does not retry `close`
 /// (see [`ReconnectionManager::should_reconnect`]), all attempts are
 /// exhausted, an attempt's credentials were rejected (#201), or
-/// `shutdown_requested` was set.
+/// `stop` was set.
 ///
-/// Once `disconnect()` sets `shutdown_requested` this emits nothing further
+/// Once `disconnect()` or `reconnect()` sets `stop` this emits nothing further
 /// (`disconnect()` queues the final `Disconnected` itself, #98):
 /// the flag is checked before each attempt, after its backoff sleep, and
-/// inside [`try_connect`] before each lifecycle event. `shutdown_notify`
+/// inside [`try_connect`] before each lifecycle event. Its notification
 /// ends a backoff sleep or connection attempt in progress, and a connection
 /// that authenticates after shutdown was requested is dropped instead of
 /// installed, so `disconnect()` need not wait out its drain budget (#110).
@@ -198,15 +200,14 @@ pub(crate) async fn try_reconnect(
     writers: Arc<Writers>,
     subscriptions: Arc<SubscriptionManager>,
     handoff: Arc<std::sync::Mutex<()>>,
-    shutdown_requested: Arc<AtomicBool>,
-    shutdown_notify: Arc<Notify>,
+    stop: Arc<Stop>,
     waiters: Arc<ConnectWaiters>,
     credentials: Arc<CredentialsSlot>,
 ) -> Option<(WsStream, oneshot::Receiver<WriteFailure>)> {
-    let stopping = || shutdown_requested.load(Ordering::SeqCst);
-    // Registered before the flag is first read: shutdown sets the flag
-    // before notifying, so it is either seen by `stopping()` or wakes this.
-    let shutdown = shutdown_notify.notified();
+    let stopping = || stop.stopping();
+    // Registered before the flag is first read: whoever sets it notifies
+    // after, so it is either seen by `stopping()` or wakes this.
+    let shutdown = stop.notify.notified();
     tokio::pin!(shutdown);
     shutdown.as_mut().enable();
 
@@ -282,7 +283,7 @@ pub(crate) async fn try_reconnect(
                         credentials.current(),
                         Arc::clone(&state),
                         stream.clone(),
-                        &shutdown_requested,
+                        &stop,
                     ) => result,
                     () = shutdown.as_mut() => return None,
                 };
@@ -311,7 +312,7 @@ pub(crate) async fn try_reconnect(
                                 &writer_handle,
                                 &writers,
                                 stream.clone(),
-                                Some(&shutdown_requested),
+                                stopping,
                                 || {
                                     let (write_tx, write_rx, failures) = {
                                         let _handoff = handoff
@@ -426,7 +427,7 @@ pub(crate) type AuthenticatedSocket = (WsSink, WsStream, serde_json::Value, Vec<
 /// the state still `Authenticating`. The caller installs the sink, reports
 /// `Authenticated` and sets up dispatch. Takes owned values for Send safety.
 ///
-/// Only the reconnect loop calls this. If `shutdown_requested` is set while
+/// Only the reconnect loop calls this. If `stop` is set while
 /// connecting, or the client's close has been reported (#145), the new
 /// connection is dropped without emitting further events or changing the
 /// state, and `ClientClosed` is returned. Any other error leaves the state
@@ -439,9 +440,9 @@ pub(crate) async fn try_connect(
     auth: AuthRequest,
     state: SharedState,
     stream: StreamSender,
-    shutdown_requested: &AtomicBool,
+    stop: &Stop,
 ) -> Result<AuthenticatedSocket, MarketDataError> {
-    let stopping = || shutdown_requested.load(Ordering::SeqCst);
+    let stopping = || stop.stopping();
 
     // Each step is reported only if the client's close has not been (#145).
     if !stream.connect_step(&state, ConnectionState::Connecting, Some(ConnectionEvent::Connecting {})) {
@@ -594,9 +595,9 @@ mod tests {
         let (tx, rx) = stream(&config, counter(), counter());
         let state: SharedState =
             Arc::new(std::sync::RwLock::new(ConnectionState::Reconnecting { attempt: 1 }));
-        let shutdown = AtomicBool::new(false);
+        let stop = Stop::new(Arc::default(), Arc::default());
         let auth = config.auth.clone();
-        let result = try_connect(config, auth, Arc::clone(&state), tx, &shutdown).await;
+        let result = try_connect(config, auth, Arc::clone(&state), tx, &stop).await;
         (result, state, rx)
     }
 

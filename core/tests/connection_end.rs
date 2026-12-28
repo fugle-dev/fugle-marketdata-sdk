@@ -11,9 +11,8 @@
 #[path = "common/pair.rs"]
 mod pair;
 
-use marketdata_core::websocket::channels::StockSubscription;
 use marketdata_core::{
-    aio, error_code, Channel, ConnectionEvent, ConnectionState, DisconnectIntent,
+    aio, error_code, ConnectionEvent, ConnectionState, DisconnectIntent,
     HealthCheckConfig, MarketDataError, ReconnectionConfig, WebSocketRequest,
 };
 use pair::*;
@@ -27,6 +26,9 @@ use tokio::runtime::Runtime;
 /// For what does not depend on the server: far below the 5 seconds
 /// `reconnect()` gives the old connection.
 const PROMPT: Duration = Duration::from_secs(2);
+
+/// For a socket closed by a call that has returned.
+const AT_ONCE: Duration = Duration::from_millis(500);
 
 /// Long enough for a call that waits to have got there.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -62,15 +64,17 @@ fn read_until_reconnecting(client: &Client) {
     client.read_until_event(|event| matches!(event, ConnectionEvent::Reconnecting { .. }));
 }
 
-/// The client closes the connection, whether or not with a Close.
+/// The client closes the socket, whether or not with a Close, which is
+/// answered.
 fn assert_gone(connection: &mut Connection) {
     loop {
         match connection.read_within(PROMPT) {
             None => panic!("the socket is still open"),
-            Some(Sent::Gone(_)) => return,
+            Some(Sent::Gone(_)) => break,
             Some(_) => {}
         }
     }
+    assert!(connection.is_closed_within(PROMPT), "the socket is still open");
 }
 
 /// The client sends a Close and closes the connection.
@@ -206,7 +210,7 @@ fn a_reconnect_fits_a_limit_of_one_connection() {
         thread::scope(|scope| {
             scope.spawn(|| {
                 first.close(Some(1001));
-                while !matches!(first.read(), Sent::Gone(_)) {}
+                assert_gone(&mut first);
                 open.store(false, Ordering::SeqCst);
             });
             let mut second = server.accept();
@@ -277,26 +281,21 @@ fn send_after_a_rejected_reconnect_fails() {
 }
 
 /// The writer is stuck when the connection ends. It does not hold up the
-/// reconnect, nor the calls waiting for room behind it.
+/// reconnect, nor a `send()` waiting for room behind it. A `subscribe()` that
+/// waits is in `client_parity.rs`.
 #[test]
-fn calls_waiting_for_room_are_released_when_the_connection_ends() {
+fn a_send_waiting_for_room_is_released_when_the_connection_ends() {
     let server = Server::start([]);
     let client = async_client(&server, retry(5, LATER));
     client.connect().unwrap();
     let first = server.accept();
     client.read_until_message("authenticated");
     stall(&client);
-    let (inner, runtime) = parts(&client);
 
     thread::scope(|scope| {
         let sends = [0, 1, 2].map(|_| scope.spawn(|| client.send(ping("waiting"))));
-        let subscribes = ["2330", "2317", "2454"].map(|symbol| {
-            scope.spawn(move || {
-                runtime.block_on(inner.subscribe(StockSubscription::new(Channel::Trades, symbol)))
-            })
-        });
         thread::sleep(SETTLE);
-        assert!(sends.iter().chain(&subscribes).all(|call| !call.is_finished()), "the queue has room");
+        assert!(sends.iter().all(|send| !send.is_finished()), "the queue has room");
 
         first.half_close();
 
@@ -306,13 +305,8 @@ fn calls_waiting_for_room_are_released_when_the_connection_ends() {
             for send in sends {
                 assert_not_sent(send.join().unwrap());
             }
-            // Recorded: the next connection is sent them.
-            for subscribe in subscribes {
-                subscribe.join().unwrap().unwrap();
-            }
         });
     });
-    assert_eq!(client.subscription_keys().len(), 3);
     promptly("force_close()", || client.force_close()).unwrap();
 }
 
@@ -387,7 +381,11 @@ fn reconnect_does_not_wait_for_a_busy_server_to_pause() {
         let (mut socket, done) = (first.socket(), AtomicBool::new(false));
         thread::scope(|scope| {
             let busy = scope.spawn(|| {
-                while !done.load(Ordering::SeqCst) && socket.write_all(&frames).is_ok() {}
+                while !done.load(Ordering::SeqCst) {
+                    if socket.write_all(&frames).is_err() {
+                        break;
+                    }
+                }
             });
             thread::sleep(SETTLE);
             let at = Instant::now();
@@ -405,7 +403,8 @@ fn reconnect_does_not_wait_for_a_busy_server_to_pause() {
 }
 
 /// The dispatch task waits for room itself, to unsubscribe what was
-/// unsubscribed before its ack: it cannot see the `reconnect()`.
+/// unsubscribed before its ack: it cannot see the `reconnect()`. A
+/// `subscribe()` that waited is left to the new connection.
 #[test]
 fn reconnect_releases_the_calls_waiting_for_room() {
     let server = Server::start([]);
@@ -419,19 +418,48 @@ fn reconnect_releases_the_calls_waiting_for_room() {
 
     thread::scope(|scope| {
         let send = scope.spawn(|| client.send(ping("waiting")));
+        let subscribe = scope.spawn(|| client.subscribe("2317"));
         first.ack("2330", "A");
         thread::sleep(SETTLE);
-        assert!(!send.is_finished(), "the queue has room");
+        assert!(!send.is_finished() && !subscribe.is_finished(), "the queue has room");
 
         let reconnect = scope.spawn(|| client.reconnect());
 
-        promptly("the release", || assert_not_sent(send.join().unwrap()));
+        promptly("the release", || {
+            assert_not_sent(send.join().unwrap());
+            subscribe.join().unwrap();
+        });
         assert!(!reconnect.is_finished(), "did not wait for the queue");
         first.read();
         for i in 0..QUEUE {
             assert_eq!(first.read(), pinged(&i.to_string()));
         }
         assert_closed(&mut first);
+        reconnect.join().unwrap().unwrap();
+        assert_eq!(server.accept().read_subscribe(), json!({"channel": "trades", "symbol": "2317"}));
+    });
+}
+
+/// It is not left waiting for the old connection to close, which takes the
+/// server's answer.
+#[test]
+fn reconnect_fails_a_latency_measurement_at_once() {
+    let server = Server::start([]);
+    let client = async_client(&server, ReconnectionConfig::disabled());
+    client.connect().unwrap();
+    // Answers neither the ping nor the Close.
+    let _first = server.accept();
+    let (inner, runtime) = parts(&client);
+    thread::scope(|scope| {
+        let measure = scope.spawn(|| runtime.block_on(inner.measure_latency(None)));
+        thread::sleep(SETTLE);
+
+        let reconnect = scope.spawn(|| client.reconnect());
+
+        let at = Instant::now();
+        assert_not_sent(measure.join().unwrap().map(drop));
+        assert!(at.elapsed() < Duration::from_secs(1), "took {:?}", at.elapsed());
+        assert!(!reconnect.is_finished(), "did not wait for the answer");
         reconnect.join().unwrap().unwrap();
     });
 }
@@ -480,7 +508,7 @@ fn assert_ends_a_reconnect(code: u16, close: impl Fn(&Client) -> Result<(), Mark
             client.state()
         );
         assert_eq!(names(&client.read_to_end()), ["Disconnected"]);
-        assert_gone(&mut first);
+        assert!(first.is_closed_within(AT_ONCE), "the socket is still open");
         assert_eq!(server.accepted(), 1);
     });
 }
@@ -507,9 +535,8 @@ fn force_close_after_a_reconnect_given_up_closes_the_socket() {
 
     client.force_close().unwrap();
 
-    assert_eq!(first.read(), Sent::Close);
-    let end = first.read_within(Duration::from_millis(500));
-    assert!(matches!(end, Some(Sent::Gone(_))), "{end:?}");
+    // Its Close was not answered: the task alone would wait 2 seconds.
+    assert!(first.is_closed_within(AT_ONCE), "the socket is still open");
 }
 
 #[test]
@@ -524,9 +551,7 @@ fn connect_after_a_reconnect_given_up_waits_for_the_old_connection_to_end() {
     client.connect().unwrap();
 
     let mut second = server.accept();
-    assert_eq!(first.read(), Sent::Close);
-    let end = first.read_within(Duration::from_millis(1));
-    assert!(matches!(end, Some(Sent::Gone(_))), "two connections: {end:?}");
+    assert!(first.is_closed_within(Duration::from_millis(50)), "two connections");
     // The old one's end took nothing of the new one with it.
     assert_eq!(client.frames_sent(&mut second), []);
     assert_eq!(server.accepted(), 2);

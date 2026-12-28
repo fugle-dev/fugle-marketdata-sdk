@@ -681,6 +681,12 @@ seconds, or until the timeout. `reconnect()`, and dropping a client that was not
 disconnected, also wait up to 2 seconds for that answer. Frames the server has
 not read by then may be lost, although they were sent.
 
+`reconnect()` on the async client closes the old connection the same way: it
+writes what is queued, then waits up to 2 seconds for the answer. A server that
+has stopped reading holds it up for 5 seconds. Until the new connection is
+authenticated, `send()` returns `ConnectionError` (2001), also one that was
+waiting for room in the outbound queue.
+
 On the async client the timeout covers the whole call, also when the server
 has stopped reading; only sending the Close frame may take up to 50 ms of a
 shorter timeout. When it elapses the socket is closed, and frames not yet

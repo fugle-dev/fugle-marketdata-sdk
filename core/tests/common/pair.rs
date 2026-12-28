@@ -14,7 +14,7 @@ use marketdata_core::{
     StreamReceiver, Symbols, WebSocketMessage, WebSocketRequest,
 };
 use serde_json::{json, Value};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
@@ -393,6 +393,25 @@ impl Connection {
             }
             Err(e) => Sent::Gone(e.to_string()),
         })
+    }
+
+    /// Whether the client closes the socket within `limit`. What it still
+    /// sends is dropped, and not answered. [`Sent::Gone`] does not tell: a
+    /// Close is enough for that.
+    pub fn is_closed_within(&mut self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let socket = self.0.get_mut();
+        let mut buffer = vec![0; 64 * 1024];
+        while let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
+            let _ = socket.set_read_timeout(Some(left));
+            match socket.read(&mut buffer) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(_) => return true,
+            }
+        }
+        false
     }
 
     /// The next frame, a `subscribe`: its `data`.

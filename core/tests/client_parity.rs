@@ -547,7 +547,7 @@ fn an_error_of_one_connection_does_not_count_on_the_next() {
         first.send(error(1000));
         client.read_until_message("error");
         thread::scope(|scope| {
-            // The sync client waits for the answer to its Close.
+            // `reconnect()` waits for the answer to its Close.
             scope.spawn(move || while !matches!(first.read(), Sent::Gone(_) | Sent::Close) {});
             client.reconnect().unwrap();
         });

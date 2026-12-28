@@ -6,7 +6,7 @@ use crate::websocket::ConnectionEvent;
 use crate::MarketDataError;
 use futures_util::SinkExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
@@ -40,6 +40,23 @@ pub(crate) struct Writers {
     /// Set when a close is given up: whatever is stopping the writer then
     /// leaves the sink to it, and the socket with it, while it is writing.
     pub(crate) abandoned: AtomicBool,
+    /// Tells the current writer to finish; see [`finish`](Self::finish).
+    finish: std::sync::Mutex<Option<oneshot::Sender<()>>>,
+    /// Test hook: a connection being closed, its writer gone, before its
+    /// write half is taken.
+    #[cfg(test)]
+    pub(crate) before_close: crate::websocket::aio::connect_wait::TestPause,
+}
+
+impl Writers {
+    /// Have the current writer take nothing more, write what is queued and
+    /// end. Callers waiting for room in the queue get an error at once, also
+    /// while the writer is stuck in a write.
+    pub(crate) fn finish(&self) {
+        if let Some(finish) = self.finish.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            let _ = finish.send(());
+        }
+    }
 }
 
 /// Clears an [`abandoned`](Writers::abandoned) sink as the writer task ends,
@@ -81,7 +98,8 @@ pub(crate) async fn start_writer(
         let (tx, rx) = write_queue(0);
         (tx, rx, ())
     };
-    start_writer_with(sink, ws_sink, write_tx, writer_handle, writers, stream, shutdown_requested, queue)
+    let stopping = || shutdown_requested.is_some_and(|flag| flag.load(Ordering::SeqCst));
+    start_writer_with(sink, ws_sink, write_tx, writer_handle, writers, stream, stopping, queue)
         .await
         .map(|(tx, write_failed, ())| (tx, write_failed))
 }
@@ -105,11 +123,10 @@ pub(crate) fn write_queue(queued: usize) -> (tokio_mpsc::Sender<String>, tokio_m
 /// the writer is spawned, with nothing awaited in between. What it puts on
 /// the channel is therefore written first, and only after it has returned.
 ///
-/// With `shutdown_requested` given, nothing is installed and `sink` is
-/// dropped once shutdown has been requested, and `None` is returned (#110).
-/// The flag is read while `write_tx` is held: shutdown sets it before
-/// clearing `write_tx`, so a writer installed here is always the one it
-/// clears and closes.
+/// Once `stopping` returns true, nothing is installed, `sink` is dropped and
+/// `None` is returned (#110). It is called while `write_tx` is held: a
+/// shutdown or `reconnect()` sets its flag before clearing `write_tx`, so a
+/// writer installed here is always the one it clears and closes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn start_writer_with<T>(
     sink: WsSink,
@@ -118,13 +135,13 @@ pub(crate) async fn start_writer_with<T>(
     writer_handle: &Mutex<Option<JoinHandle<()>>>,
     writers: &Arc<Writers>,
     stream: StreamSender,
-    shutdown_requested: Option<&AtomicBool>,
+    stopping: impl Fn() -> bool,
     queue: impl FnOnce() -> (tokio_mpsc::Sender<String>, tokio_mpsc::Receiver<String>, T),
 ) -> Option<(tokio_mpsc::Sender<String>, oneshot::Receiver<WriteFailure>, T)> {
     // Both slots are held from here on, so nothing awaits once the writer is
     // spawned: a caller aborted inside this call cannot lose its handle.
     let mut write_tx = write_tx.lock().await;
-    if shutdown_requested.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+    if stopping() {
         return None;
     }
     let mut writer_handle = writer_handle.lock().await;
@@ -136,9 +153,18 @@ pub(crate) async fn start_writer_with<T>(
 
     let (tx, rx, queued) = queue();
     let (write_failed_tx, write_failed_rx) = oneshot::channel();
+    let (finish_tx, finish_rx) = oneshot::channel();
+    *writers.finish.lock().unwrap_or_else(PoisonError::into_inner) = Some(finish_tx);
     let current = writers.generation.fetch_add(1, Ordering::SeqCst) + 1;
-    let task =
-        run_writer_task(rx, Arc::clone(ws_sink), stream, write_failed_tx, Arc::clone(writers), current);
+    let task = run_writer_task(
+        rx,
+        finish_rx,
+        Arc::clone(ws_sink),
+        stream,
+        write_failed_tx,
+        Arc::clone(writers),
+        current,
+    );
     *writer_handle = Some(tokio::spawn(holding(task, writers.running.subscribe())));
     *write_tx = Some(tx.clone());
     Some((tx, write_failed_rx, queued))
@@ -151,7 +177,8 @@ pub(crate) async fn holding(task: impl std::future::Future<Output = ()>, _held: 
 
 /// Single-writer task body. Drains pre-serialized JSON strings from `rx`
 /// and writes them as text frames to the shared `ws_sink`. Exits when the
-/// channel closes or when a write fails.
+/// channel closes or when a write fails. `finish` closes the channel, with
+/// what is queued still written (#573).
 ///
 /// A failed write ends the connection, as it does on the sync client: the
 /// error goes to this connection's dispatch loop through `write_failed`,
@@ -160,6 +187,7 @@ pub(crate) async fn holding(task: impl std::future::Future<Output = ()>, _held: 
 /// unless this writer's connection was retired or replaced (#105).
 async fn run_writer_task(
     mut rx: tokio_mpsc::Receiver<String>,
+    mut finish: oneshot::Receiver<()>,
     ws_sink: Arc<Mutex<Option<WsSink>>>,
     stream: StreamSender,
     write_failed: oneshot::Sender<WriteFailure>,
@@ -168,13 +196,36 @@ async fn run_writer_task(
 ) {
     // Dropped after the guard of a write in progress.
     let _release = ReleaseSink { ws_sink: Arc::clone(&ws_sink), writers: Arc::clone(&writers) };
-    while let Some(text) = rx.recv().await {
+    let mut finishing = false;
+    loop {
+        let text = tokio::select! {
+            biased;
+            _ = &mut finish, if !finishing => {
+                finishing = true;
+                rx.close();
+                continue;
+            }
+            text = rx.recv() => text,
+        };
+        let Some(text) = text else { break };
         let mut sink_guard = ws_sink.lock().await;
         let Some(sink) = sink_guard.as_mut() else {
             // Sink has been cleared (disconnect/force_close). Stop draining.
             break;
         };
-        if let Err(e) = sink.send(Message::Text(text.into())).await {
+        let mut write = sink.send(Message::Text(text.into()));
+        let written = loop {
+            tokio::select! {
+                biased;
+                // Whoever waits for room need not wait for this write.
+                _ = &mut finish, if !finishing => {
+                    finishing = true;
+                    rx.close();
+                }
+                written = &mut write => break written,
+            }
+        };
+        if let Err(e) = written {
             // Same wording as the sync client's write error.
             let failure = WriteFailure {
                 message: format!("WebSocket write error: {e}"),

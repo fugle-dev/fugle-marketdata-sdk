@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Close frame from the server is still 2001, or 2012 at the connection limit
   ([what to change](MIGRATION.md#rust-sync-websocketclient-from-300-rc25-or-earlier-a-connection-lost-while-authenticating))
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)).
+- **Python, C#, Go, Java, C++, Rust** (async `WebSocketClient`): `ping()`, the
+  `subscriptions()` query and, in Rust, `send()` fail with `ConnectionError`
+  (code 2001) while the client is reconnecting. They reported success, and the
+  frame was lost. `subscribe()` and `unsubscribe()` still succeed and are sent
+  on the next connection. Node.js still does not report it
+  ([what to change](MIGRATION.md#websocket-ping-from-300-rc25-or-earlier-an-error-while-reconnecting))
+  ([#573](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/573)).
 
 ### Changed
 
@@ -47,6 +54,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **All languages** (in Rust, the async `WebSocketClient`): the socket of a
+  WebSocket connection that ends is closed at once, before a reconnect. After a
+  Close frame from the server, which was not answered, a heartbeat timeout or a
+  read or write error, it stayed open until the next connection was
+  authenticated or, with no reconnect, until `disconnect()`. With room for one
+  more connection only, the server could refuse the reconnect because of it. A
+  server that has stopped reading delays the reconnect by up to 500 ms
+  ([#573](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/573)).
+- **Rust** (async `WebSocketClient`): `reconnect()` closes the old connection
+  before it opens the new one, as on the sync client: it writes what is queued,
+  sends a Close frame and waits up to 2 seconds for the answer, 5 seconds in
+  all. After one that failed, `send()` returns `ConnectionError` (2001) instead
+  of writing to the old connection
+  ([#573](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/573)).
 - **Rust** (sync `WebSocketClient`), all as on the async client
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)):
   - A host name with several addresses is tried address by address, within

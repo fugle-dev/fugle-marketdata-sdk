@@ -1,6 +1,7 @@
 //! What a `connect()` / `wait_connected()` waiting on an automatic
 //! reconnect needs to know about it (#230).
 
+use crate::websocket::connect_gate::ConnectClaim;
 use crate::MarketDataError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -59,6 +60,10 @@ pub(crate) struct ConnectWaiters {
     /// hands the stored subscriptions over to its new connection.
     #[cfg(test)]
     pub(crate) replay_hold: TestPause,
+    /// Test hook: a `reconnect()` or `connect()` that ended the previous
+    /// connection, before it leaves the state `Disconnected`.
+    #[cfg(test)]
+    pub(crate) previous_ended: TestPause,
     /// Test hook: a `connect()` that found no dispatch task, before it
     /// claims the connect gate.
     #[cfg(test)]
@@ -149,9 +154,24 @@ impl ConnectWaiters {
     }
 }
 
+/// The connect gate, held by a call that opens a connection. Whatever the call
+/// ends in, dropped included, the waiters check the state again once the gate
+/// is free: a waiter goes on waiting while it is not (#573).
+pub(crate) struct Opening<'a> {
+    // Dropped in this order.
+    _claim: ConnectClaim,
+    _wake: WakeOnDrop<'a>,
+}
+
+impl<'a> Opening<'a> {
+    pub(crate) fn new(claim: ConnectClaim, waiters: &'a ConnectWaiters) -> Self {
+        Self { _claim: claim, _wake: WakeOnDrop(waiters) }
+    }
+}
+
 /// Wakes the waiters when dropped: held by a fresh `connect()`, so that
 /// whatever it ends in, a waiter checks the state again.
-pub(crate) struct WakeOnDrop<'a>(pub(crate) &'a ConnectWaiters);
+struct WakeOnDrop<'a>(&'a ConnectWaiters);
 
 impl Drop for WakeOnDrop<'_> {
     fn drop(&mut self) {
