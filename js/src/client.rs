@@ -10,6 +10,7 @@ use napi_derive::napi;
 use napi::bindgen_prelude::{FromNapiValue, PromiseRaw, TypeName, ValueType};
 use napi::{sys, Env};
 use marketdata_core::rest::params::EndpointSpec;
+use marketdata_core::rest::request::{parse_contract_type, parse_futopt_type, Request};
 use serde_json::{Map, Value};
 
 // ---------------------------------------------------------------------------
@@ -20,7 +21,8 @@ use serde_json::{Map, Value};
 // Every REST method here accepts that object as its first argument: the keys
 // are checked against `core::rest::params` and sent under the API names
 // through `RestClient::get_json`; a string first argument keeps the
-// positional form, which goes through the typed builders.
+// positional form, which goes through `core::rest::request` in the order the
+// typed builders send their fields.
 // ---------------------------------------------------------------------------
 
 /// The first argument of a REST method: positional, or the legacy params object.
@@ -206,6 +208,35 @@ fn unused_args(
         first.0,
         keys = keys(),
     )))
+}
+
+/// Send the positional form. Core's HTTP is synchronous (ureq), so off the
+/// async runtime.
+async fn send(client: marketdata_core::RestClient, request: Request) -> Settled {
+    Settled::blocking(move || request.send(&client)).await
+}
+
+/// The positional `type` of the futopt lists as the API spells it. This and
+/// [`futopt_contract_type`] are the only values the positional form checks;
+/// the object form sends them as given.
+fn futopt_type(value: &str) -> Result<&'static str, Settled> {
+    match parse_futopt_type(&value.to_uppercase()) {
+        Some(typ) => Ok(typ.as_str()),
+        None => Err(Settled::invalid_argument(format!(
+            "Invalid type '{value}': must be 'FUTURE' or 'OPTION'"
+        ))),
+    }
+}
+
+/// The positional `contractType` of the futopt lists as the API spells it.
+fn futopt_contract_type(value: Option<String>) -> Result<Option<&'static str>, Settled> {
+    let Some(value) = value else { return Ok(None) };
+    match parse_contract_type(&value.to_uppercase()) {
+        Some(contract_type) => Ok(Some(contract_type.as_code())),
+        None => Err(Settled::invalid_argument(format!(
+            "Invalid contractType '{value}': must be I/R/B/C/S/E"
+        ))),
+    }
 }
 
 /// Send the object form: the path param (`symbol` / `market`, or `product`
@@ -745,16 +776,10 @@ impl StockIntradayClient {
                 }
             };
 
-            // Use spawn_blocking since core uses synchronous HTTP (ureq)
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.quote().symbol(&symbol);
-                if let Some(ol) = effective_odd_lot {
-                    builder = builder.odd_lot(ol);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "intraday", "quote"])
+                .path_param(symbol)
+                .field("odd_lot", effective_odd_lot);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -784,9 +809,7 @@ impl StockIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "ticker"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.stock().intraday().ticker().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["stock", "intraday", "ticker"]).path_param(symbol)).await)
         })
     }
 
@@ -818,15 +841,10 @@ impl StockIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "candles"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.candles().symbol(&symbol);
-                if let Some(tf) = &timeframe {
-                    builder = builder.timeframe(tf);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "intraday", "candles"])
+                .path_param(symbol)
+                .field("timeframe", timeframe);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -856,9 +874,7 @@ impl StockIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "trades"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.stock().intraday().trades().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["stock", "intraday", "trades"]).path_param(symbol)).await)
         })
     }
 
@@ -888,9 +904,7 @@ impl StockIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "volumes"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.stock().intraday().volumes().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["stock", "intraday", "volumes"]).path_param(symbol)).await)
         })
     }
 
@@ -937,24 +951,13 @@ impl StockIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "intraday", "tickers"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.tickers().typ(&r#type);
-                if let Some(e) = &exchange {
-                    builder = builder.exchange(e);
-                }
-                if let Some(m) = &market {
-                    builder = builder.market(m);
-                }
-                if let Some(i) = &industry {
-                    builder = builder.industry(i);
-                }
-                if let Some(n) = is_normal {
-                    builder = builder.is_normal(n);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "intraday", "tickers"])
+                .field("type", Some(r#type))
+                .field("exchange", exchange)
+                .field("market", market)
+                .field("industry", industry)
+                .field("is_normal", is_normal);
+            Ok(send(inner, request).await)
         })
     }
 }
@@ -1007,21 +1010,12 @@ impl StockHistoricalClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "historical", "candles"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let hist = stock.historical();
-                let mut builder = hist.candles().symbol(&symbol);
-                if let Some(f) = from {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "historical", "candles"])
+                .path_param(symbol)
+                .field("from", from)
+                .field("to", to)
+                .field("timeframe", timeframe);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1051,9 +1045,7 @@ impl StockHistoricalClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "historical", "stats"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.stock().historical().stats().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["stock", "historical", "stats"]).path_param(symbol)).await)
         })
     }
 }
@@ -1094,15 +1086,10 @@ impl StockSnapshotClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "snapshot", "quotes"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let snap = stock.snapshot();
-                let mut builder = snap.quotes().market(&market);
-                if let Some(tf) = type_filter {
-                    builder = builder.type_filter(&tf);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "snapshot", "quotes"])
+                .path_param(market)
+                .field("type", type_filter);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1143,18 +1130,11 @@ impl StockSnapshotClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "snapshot", "movers"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let snap = stock.snapshot();
-                let mut builder = snap.movers().market(&market);
-                if let Some(d) = direction {
-                    builder = builder.direction(&d);
-                }
-                if let Some(c) = change {
-                    builder = builder.change(&c);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "snapshot", "movers"])
+                .path_param(market)
+                .field("direction", direction)
+                .field("change", change);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1186,15 +1166,10 @@ impl StockSnapshotClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "snapshot", "actives"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let snap = stock.snapshot();
-                let mut builder = snap.actives().market(&market);
-                if let Some(t) = trade {
-                    builder = builder.trade(&t);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "snapshot", "actives"])
+                .path_param(market)
+                .field("trade", trade);
+            Ok(send(inner, request).await)
         })
     }
 }
@@ -1250,24 +1225,13 @@ impl StockTechnicalClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "sma"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let tech = stock.technical();
-                let mut builder = tech.sma().symbol(&symbol);
-                if let Some(f) = from {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = period {
-                    builder = builder.period(p);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "technical", "sma"])
+                .path_param(symbol)
+                .field("from", from)
+                .field("to", to)
+                .field("timeframe", timeframe)
+                .field("period", period);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1314,24 +1278,13 @@ impl StockTechnicalClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "rsi"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let tech = stock.technical();
-                let mut builder = tech.rsi().symbol(&symbol);
-                if let Some(f) = from {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = period {
-                    builder = builder.period(p);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "technical", "rsi"])
+                .path_param(symbol)
+                .field("from", from)
+                .field("to", to)
+                .field("timeframe", timeframe)
+                .field("period", period);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1384,30 +1337,15 @@ impl StockTechnicalClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "kdj"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let tech = stock.technical();
-                let mut builder = tech.kdj().symbol(&symbol);
-                if let Some(f) = from {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = r_period {
-                    builder = builder.r_period(p);
-                }
-                if let Some(p) = k_period {
-                    builder = builder.k_period(p);
-                }
-                if let Some(p) = d_period {
-                    builder = builder.d_period(p);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "technical", "kdj"])
+                .path_param(symbol)
+                .field("from", from)
+                .field("to", to)
+                .field("timeframe", timeframe)
+                .field("r_period", r_period)
+                .field("k_period", k_period)
+                .field("d_period", d_period);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1460,30 +1398,15 @@ impl StockTechnicalClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "macd"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let tech = stock.technical();
-                let mut builder = tech.macd().symbol(&symbol);
-                if let Some(f) = from {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(f) = fast {
-                    builder = builder.fast(f);
-                }
-                if let Some(s) = slow {
-                    builder = builder.slow(s);
-                }
-                if let Some(s) = signal {
-                    builder = builder.signal(s);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "technical", "macd"])
+                .path_param(symbol)
+                .field("from", from)
+                .field("to", to)
+                .field("timeframe", timeframe)
+                .field("fast", fast)
+                .field("slow", slow)
+                .field("signal", signal);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1530,24 +1453,13 @@ impl StockTechnicalClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["stock", "technical", "bb"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let tech = stock.technical();
-                let mut builder = tech.bb().symbol(&symbol);
-                if let Some(f) = from {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = period {
-                    builder = builder.period(p);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "technical", "bb"])
+                .path_param(symbol)
+                .field("from", from)
+                .field("to", to)
+                .field("timeframe", timeframe)
+                .field("period", period);
+            Ok(send(inner, request).await)
         })
     }
 }
@@ -1638,18 +1550,10 @@ impl StockCorporateActionsClient {
                 None => None,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let ca = stock.corporate_actions();
-                let mut builder = ca.capital_changes();
-                if let Some(sd) = start_date {
-                    builder = builder.start_date(&sd);
-                }
-                if let Some(ed) = end_date {
-                    builder = builder.end_date(&ed);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "corporate-actions", "capital-changes"])
+                .field("start_date", start_date)
+                .field("end_date", end_date);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1692,18 +1596,10 @@ impl StockCorporateActionsClient {
                 None => None,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let ca = stock.corporate_actions();
-                let mut builder = ca.dividends();
-                if let Some(sd) = start_date {
-                    builder = builder.start_date(&sd);
-                }
-                if let Some(ed) = end_date {
-                    builder = builder.end_date(&ed);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "corporate-actions", "dividends"])
+                .field("start_date", start_date)
+                .field("end_date", end_date);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1746,18 +1642,10 @@ impl StockCorporateActionsClient {
                 None => None,
             };
 
-            Ok(Settled::blocking(move || {
-                let stock = inner.stock();
-                let ca = stock.corporate_actions();
-                let mut builder = ca.listing_applicants();
-                if let Some(sd) = start_date {
-                    builder = builder.start_date(&sd);
-                }
-                if let Some(ed) = end_date {
-                    builder = builder.end_date(&ed);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["stock", "corporate-actions", "listing-applicants"])
+                .field("start_date", start_date)
+                .field("end_date", end_date);
+            Ok(send(inner, request).await)
         })
     }
 }
@@ -1838,9 +1726,7 @@ impl FutOptIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "quote"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.futopt().intraday().quote().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["futopt", "intraday", "quote"]).path_param(symbol)).await)
         })
     }
 
@@ -1870,9 +1756,7 @@ impl FutOptIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "ticker"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.futopt().intraday().ticker().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["futopt", "intraday", "ticker"]).path_param(symbol)).await)
         })
     }
 
@@ -1904,15 +1788,10 @@ impl FutOptIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "candles"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                let futopt = inner.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.candles().symbol(&symbol);
-                if let Some(tf) = &timeframe {
-                    builder = builder.timeframe(tf);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["futopt", "intraday", "candles"])
+                .path_param(symbol)
+                .field("timeframe", timeframe);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -1942,9 +1821,7 @@ impl FutOptIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "trades"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.futopt().intraday().trades().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["futopt", "intraday", "trades"]).path_param(symbol)).await)
         })
     }
 
@@ -1974,9 +1851,7 @@ impl FutOptIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "volumes"], params).await,
             };
 
-            Ok(Settled::blocking(move || {
-                inner.futopt().intraday().volumes().symbol(&symbol).send()
-            }).await)
+            Ok(send(inner, Request::for_path(&["futopt", "intraday", "volumes"]).path_param(symbol)).await)
         })
     }
 
@@ -2022,56 +1897,16 @@ impl FutOptIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "tickers"], params).await,
             };
 
-            use marketdata_core::models::futopt::{ContractType, FutOptType};
+            let typ = take!(futopt_type(&typ));
+            let contract_type = take!(futopt_contract_type(contract_type));
 
-            let fut_opt_type = match typ.to_uppercase().as_str() {
-                "FUTURE" => FutOptType::Future,
-                "OPTION" => FutOptType::Option,
-                _ => {
-                    return Ok(Settled::invalid_argument(format!(
-                        "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
-                        typ
-                    )))
-                }
-            };
-
-            let ct_enum = if let Some(ct) = contract_type {
-                Some(match ct.to_uppercase().as_str() {
-                    "I" | "INDEX" => ContractType::Index,
-                    "R" | "RATE" => ContractType::Rate,
-                    "B" | "BOND" => ContractType::Bond,
-                    "C" | "CURRENCY" => ContractType::Currency,
-                    "S" | "STOCK" => ContractType::Stock,
-                    "E" | "ETF" => ContractType::Etf,
-                    _ => {
-                        return Ok(Settled::invalid_argument(format!(
-                            "Invalid contractType '{}': must be I/R/B/C/S/E",
-                            ct
-                        )))
-                    }
-                })
-            } else {
-                None
-            };
-
-            Ok(Settled::blocking(move || {
-                let futopt = inner.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.tickers().typ(fut_opt_type);
-                if let Some(e) = &exchange {
-                    builder = builder.exchange(e);
-                }
-                if after_hours.unwrap_or(false) {
-                    builder = builder.after_hours(true);
-                }
-                if let Some(ct) = ct_enum {
-                    builder = builder.contract_type(ct);
-                }
-                if let Some(sp) = is_spread {
-                    builder = builder.is_spread(sp);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["futopt", "intraday", "tickers"])
+                .field("type", Some(typ))
+                .field("exchange", exchange)
+                .field("after_hours", after_hours)
+                .field("contract_type", contract_type)
+                .field("is_spread", is_spread);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -2103,47 +1938,13 @@ impl FutOptIntradayClient {
                 RestArg::Params(params) => return get_with_params(&inner, &["futopt", "intraday", "products"], params).await,
             };
 
-            use marketdata_core::models::futopt::{ContractType, FutOptType};
+            let typ = take!(futopt_type(&typ));
+            let contract_type = take!(futopt_contract_type(contract_type));
 
-            // Parse typ parameter before spawn_blocking
-            let fut_opt_type = match typ.to_uppercase().as_str() {
-                "FUTURE" => FutOptType::Future,
-                "OPTION" => FutOptType::Option,
-                _ => {
-                    return Ok(Settled::invalid_argument(format!(
-                        "Invalid type '{}': must be 'FUTURE' or 'OPTION'",
-                        typ
-                    )))
-                }
-            };
-
-            // Parse optional contract type
-            let ct_enum = if let Some(ct) = contract_type {
-                Some(match ct.to_uppercase().as_str() {
-                    "I" | "INDEX" => ContractType::Index,
-                    "R" | "RATE" => ContractType::Rate,
-                    "B" | "BOND" => ContractType::Bond,
-                    "C" | "CURRENCY" => ContractType::Currency,
-                    "S" | "STOCK" => ContractType::Stock,
-                    "E" | "ETF" => ContractType::Etf,
-                    _ => {
-                        return Ok(Settled::invalid_argument(format!(
-                            "Invalid contractType '{}': must be I/R/B/C/S/E",
-                            ct
-                        )))
-                    }
-                })
-            } else {
-                None
-            };
-
-            Ok(Settled::blocking(move || {
-                let mut builder = inner.futopt().intraday().products().typ(fut_opt_type);
-                if let Some(ct) = ct_enum {
-                    builder = builder.contract_type(ct);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["futopt", "intraday", "products"])
+                .field("type", Some(typ))
+                .field("contract_type", contract_type);
+            Ok(send(inner, request).await)
         })
     }
 }
@@ -2214,33 +2015,16 @@ impl FutOptHistoricalClient {
                 }
             };
 
-            Ok(Settled::blocking(move || {
-                let futopt = inner.futopt();
-                let hist = futopt.historical();
-                let mut builder = hist.candles().symbol(&symbol);
-                if let Some(f) = from {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(ah) = after_hours {
-                    builder = builder.after_hours(ah);
-                }
-                if let Some(cm) = contract_month {
-                    builder = builder.contract_month(&cm);
-                }
-                if let Some(f) = fields {
-                    builder = builder.fields(&f);
-                }
-                if let Some(s) = sort {
-                    builder = builder.sort(&s);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["futopt", "historical", "candles"])
+                .path_param(symbol)
+                .field("from", from)
+                .field("to", to)
+                .field("contract_month", contract_month)
+                .field("fields", fields)
+                .field("timeframe", timeframe)
+                .field("sort", sort)
+                .field("after_hours", after_hours);
+            Ok(send(inner, request).await)
         })
     }
 
@@ -2286,21 +2070,12 @@ impl FutOptHistoricalClient {
                 }
             };
 
-            Ok(Settled::blocking(move || {
-                let futopt = inner.futopt();
-                let hist = futopt.historical();
-                let mut builder = hist.daily().product(&product);
-                if let Some(d) = date {
-                    builder = builder.date(&d);
-                }
-                if let Some(ah) = after_hours {
-                    builder = builder.after_hours(ah);
-                }
-                if let Some(cm) = contract_month {
-                    builder = builder.contract_month(&cm);
-                }
-                builder.send()
-            }).await)
+            let request = Request::for_path(&["futopt", "historical", "daily"])
+                .path_param(product)
+                .field("date", date)
+                .field("contract_month", contract_month)
+                .field("after_hours", after_hours);
+            Ok(send(inner, request).await)
         })
     }
 }

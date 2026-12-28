@@ -9,8 +9,9 @@
 //! movers, the technical periods) are positional arguments of the client
 //! method instead, so they cannot be left out.
 //!
-//! The records list fields by canonical name; [`to_query`] resolves each
-//! through the endpoint's table entry, which supplies the wire key
+//! The records list fields by canonical name; core's
+//! [`Request`](marketdata_core::rest::request::Request) resolves each through
+//! the endpoint's table entry, which supplies the wire key
 //! (`is_trial` → `isTrial`) and the flag literal (`odd_lot = true` →
 //! `type=oddlot`; `after_hours = true` → `session=afterhours` on the single-
 //! contract endpoints and `session=AFTERHOURS` on the list ones). Nothing on
@@ -22,31 +23,7 @@
 //! Keys only, never values: a value is sent as given and the server checks
 //! it. An `Option<String>` is sent even when empty.
 
-use marketdata_core::rest::params::EndpointSpec;
-
-use crate::errors::MarketDataError;
-
-/// A record field's value, before the table decides how it is sent.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Value {
-    /// Sent verbatim.
-    Str(String),
-    /// Sent as `true` / `false`.
-    Bool(bool),
-    /// A table flag: `true` sends the table's literal, `false` sends nothing.
-    Flag(bool),
-    /// Sent in decimal.
-    U32(u32),
-    /// Sent with Rust's `{}` (`2380.5` → `2380.5`, `2380.0` → `2380`); the
-    /// locale never applies.
-    F64(f64),
-}
-
-/// A field to send: the canonical name and the value.
-pub(crate) type Field = (&'static str, Value);
-
-/// One query pair as `RestClient::get_json` takes it.
-pub(crate) type Pair = (&'static str, String);
+use marketdata_core::rest::request::{Field, Value};
 
 /// A params record: the set fields, by canonical name.
 pub(crate) trait QueryParams: Default {
@@ -57,43 +34,6 @@ pub(crate) trait QueryParams: Default {
 /// sends nothing.
 pub(crate) fn fields_of<P: QueryParams>(params: Option<P>) -> Vec<Field> {
     params.unwrap_or_default().fields()
-}
-
-/// Resolve `fields` through `spec` into query pairs, in the order given.
-///
-/// A canonical name `spec` does not list is 1005 `INVALID_PARAMETER`.
-pub(crate) fn to_query(spec: &EndpointSpec, fields: Vec<Field>) -> Result<Vec<Pair>, MarketDataError> {
-    let mut pairs = Vec::with_capacity(fields.len());
-    for (canonical, value) in fields {
-        let Some(resolved) = spec.resolve(canonical) else {
-            let accepted: Vec<&str> = spec.names().collect();
-            return Err(marketdata_core::MarketDataError::invalid_parameter(
-                canonical,
-                format!(
-                    "`{}` does not accept `{canonical}`; accepted keys: {}",
-                    spec.path.join("."),
-                    accepted.join(", ")
-                ),
-            )
-            .into());
-        };
-        let name = resolved.spec.name;
-        match value {
-            Value::Str(s) => pairs.push((name, s)),
-            Value::Bool(b) => pairs.push((name, b.to_string())),
-            Value::Flag(true) => {
-                let flag = resolved
-                    .spec
-                    .flag
-                    .unwrap_or_else(|| panic!("`{canonical}` is not a flag in {}", spec.path.join("/")));
-                pairs.push((name, flag.to_string()));
-            }
-            Value::Flag(false) => {}
-            Value::U32(n) => pairs.push((name, n.to_string())),
-            Value::F64(f) => pairs.push((name, f.to_string())),
-        }
-    }
-    Ok(pairs)
 }
 
 /// Push the set fields of a record in declaration order.
@@ -156,7 +96,7 @@ pub struct OddLotParams {
 
 impl QueryParams for OddLotParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; odd_lot: Flag)
+        fields!(self; odd_lot: Bool)
     }
 }
 
@@ -178,7 +118,7 @@ pub struct StockCandlesParams {
 
 impl QueryParams for StockCandlesParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; timeframe: Str, odd_lot: Flag, sort: Str)
+        fields!(self; timeframe: Str, odd_lot: Bool, sort: Str)
     }
 }
 
@@ -202,7 +142,7 @@ pub struct StockTradesParams {
 
 impl QueryParams for StockTradesParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; odd_lot: Flag, offset: U32, limit: U32, sort: Str, is_trial: Bool)
+        fields!(self; odd_lot: Bool, offset: U32, limit: U32, sort: Str, is_trial: Bool)
     }
 }
 
@@ -382,7 +322,7 @@ pub struct FutOptProductsParams {
 
 impl QueryParams for FutOptProductsParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; exchange: Str, after_hours: Flag, contract_type: Str, status: Str)
+        fields!(self; exchange: Str, after_hours: Bool, contract_type: Str, status: Str)
     }
 }
 
@@ -409,7 +349,7 @@ pub struct FutOptTickersParams {
 
 impl QueryParams for FutOptTickersParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; exchange: Str, after_hours: Flag, product: Str, contract_type: Str, is_spread: Bool)
+        fields!(self; exchange: Str, after_hours: Bool, product: Str, contract_type: Str, is_spread: Bool)
     }
 }
 
@@ -426,7 +366,7 @@ pub struct AfterHoursParams {
 
 impl QueryParams for AfterHoursParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; after_hours: Flag)
+        fields!(self; after_hours: Bool)
     }
 }
 
@@ -444,7 +384,7 @@ pub struct FutOptCandlesParams {
 
 impl QueryParams for FutOptCandlesParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; after_hours: Flag, timeframe: Str)
+        fields!(self; after_hours: Bool, timeframe: Str)
     }
 }
 
@@ -465,7 +405,7 @@ pub struct FutOptTradesParams {
 
 impl QueryParams for FutOptTradesParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; after_hours: Flag, offset: U32, limit: U32, is_trial: Bool)
+        fields!(self; after_hours: Bool, offset: U32, limit: U32, is_trial: Bool)
     }
 }
 
@@ -510,7 +450,7 @@ impl QueryParams for FutOptHistoricalCandlesParams {
     fn fields(&self) -> Vec<Field> {
         fields!(self;
             from: Str, to: Str, contract_month: Str, fields: Str, timeframe: Str, sort: Str,
-            strike_price: F64, call_put: Str, after_hours: Flag,
+            strike_price: F64, call_put: Str, after_hours: Bool,
         )
     }
 }
@@ -534,15 +474,23 @@ pub struct FutOptDailyParams {
 
 impl QueryParams for FutOptDailyParams {
     fn fields(&self) -> Vec<Field> {
-        fields!(self; date: Str, after_hours: Flag, contract_month: Str)
+        fields!(self; date: Str, after_hours: Bool, contract_month: Str)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use marketdata_core::rest::params::ENDPOINTS;
+    use crate::errors::MarketDataError;
+    use marketdata_core::rest::params::{EndpointSpec, ENDPOINTS};
+    use marketdata_core::rest::request::Request;
     use std::collections::BTreeSet;
+
+    type Pair = (&'static str, String);
+
+    fn to_query(spec: &'static EndpointSpec, fields: Vec<Field>) -> Result<Vec<Pair>, MarketDataError> {
+        Ok(Request::new(spec).fields(fields).query()?)
+    }
 
     fn spec(path: &[&str]) -> &'static EndpointSpec {
         EndpointSpec::for_path(path).unwrap_or_else(|| panic!("{} is not in the table", path.join("/")))

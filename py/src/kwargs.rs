@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 
 use marketdata_core::rest::params::{EndpointSpec, ParamSpec};
+use marketdata_core::rest::request::Request;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDate, PyDateTime, PyDict};
@@ -298,9 +299,10 @@ impl<'py> Kwargs<'py> {
 
     /// Everything resolved must have been taken by the method; a leftover
     /// means the table lists a parameter this method has no keyword for.
-    pub fn finish(self) -> PyResult<()> {
+    /// Returns the endpoint's request, for the method to add its values to.
+    pub fn finish(self) -> PyResult<Request> {
         match self.path.into_iter().chain(self.given.into_values()).next() {
-            None => Ok(()),
+            None => Ok(Request::new(self.spec)),
             Some(given) => Err(PyTypeError::new_err(format!(
                 "{}() does not support '{}' yet",
                 self.method, given.key
