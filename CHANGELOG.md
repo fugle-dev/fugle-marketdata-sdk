@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([what to change](MIGRATION.md#rust-sync-websocketclient-from-300-rc25-or-earlier-a-connection-lost-while-authenticating))
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)).
 
+### Changed
+
+- **Node.js**: `futopt.intraday.products()` and `tickers()` with positional
+  arguments accept `'FUTURES'` and `'OPTIONS'` for `type`, in any case, as
+  Python does. They are sent as `FUTURE` and `OPTION`. The object form still
+  sends `type` as given, and the TypeScript type is unchanged (#565).
+
 ### Fixed
 
 - **Rust** (sync `WebSocketClient`), all as on the async client
