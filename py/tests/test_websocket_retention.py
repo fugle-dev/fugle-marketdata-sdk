@@ -279,7 +279,7 @@ RAISES = script("""
 
 def test_an_uncaught_exception_does_not_close_the_connection():
     with InProcessLoopbackServer(flood=True) as srv:
-        child = Child(srv.url, reconnect="off", script=RAISES)
+        child = Child(srv.url, reconnect="off", script=RAISES, end_on_error=False)
         try:
             child.wait_line("data")
             time.sleep(0.5)

@@ -24,6 +24,24 @@ if sys.platform == "win32":
     ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
 """
 
+# Python code a child runs first, so that a script that fails says why and ends.
+# Python waits for the non-daemon threads before it exits, among them the one that
+# keeps the program running while a connection made by `connect()` lasts: a
+# script that fails with one open would never end, and its test only time out.
+# Only for what the main module raises, not for an error that is printed while
+# the program goes on. Ctrl+C and `sys.exit()` keep their own ways out.
+END_ON_ERROR = """
+import os, sys
+def _end_on_error(kind, error, traceback):
+    sys.__excepthook__(kind, error, traceback)
+    main = traceback is not None and traceback.tb_frame.f_code.co_name == "<module>"
+    if main and issubclass(kind, Exception):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)
+sys.excepthook = _end_on_error
+"""
+
 # For a child that is to get a Ctrl+C of its own: on Windows that goes to every
 # process of a console, so it gets one, without a window.
 OWN_CONSOLE = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
@@ -185,7 +203,14 @@ def run_child(script, url, ctrl_c=False):
                 pytest.fail(f"child not up, stdout: {first + out!r}, stderr: {err}")
             out, err = press_ctrl_c(proc)
         else:
-            out, err = proc.communicate(timeout=CHILD_TIMEOUT_S)
+            try:
+                out, err = proc.communicate(timeout=CHILD_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, err = proc.communicate()
+                pytest.fail(
+                    f"still running {CHILD_TIMEOUT_S}s later, stdout: {out!r}, stderr: {err}"
+                )
     finally:
         # Only still running if something above raised.
         if proc.poll() is None:

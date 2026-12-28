@@ -22,6 +22,7 @@ import pytest
 
 from tests.exit_child import (
     CHILD_TIMEOUT_S,
+    END_ON_ERROR,
     HEED_CTRL_C,
     OWN_CONSOLE,
     PY_DIR,
@@ -51,7 +52,7 @@ PROMPT_S = 5
 AUTH_TIMEOUT_MS = 15000
 
 # `check()` lets the test look at the server while the child is alive.
-CLIENT = HEED_CTRL_C + textwrap.dedent("""
+CLIENT = HEED_CTRL_C + END_ON_ERROR + textwrap.dedent("""
     import os, signal, subprocess, sys, threading, time
     from fugle_marketdata import MarketDataError, ReconnectConfig, WebSocketClient
     url, product, how, key = sys.argv[1:5]

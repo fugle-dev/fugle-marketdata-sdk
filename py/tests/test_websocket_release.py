@@ -49,7 +49,7 @@ PRELUDE = textwrap.dedent("""
         deadline = time.monotonic() + 10
         while not condition():
             if time.monotonic() > deadline:
-                raise SystemExit("timed out waiting for " + what)
+                raise RuntimeError("timed out waiting for " + what)
             time.sleep(0.01)
 """ % (SUBSCRIPTIONS,))
 
@@ -109,8 +109,7 @@ def test_cancelled_disconnect_async_still_closes(monkeypatch, product, after, th
         try:
             child.wait_line("connected")
             child.wait_line("cancelled")
-            child.proc.wait(20)
-            assert_clean_exit(child)
+            assert_clean_exit(child, timeout=20)
             assert "disconnect" in child.lines, child.lines
             assert "problems []" in child.lines, child.lines
             if then != "leave":
@@ -174,8 +173,7 @@ def test_client_may_be_freed_on_a_runtime_thread(product):
     with InProcessLoopbackServer() as srv:
         child = Child(srv.url, product, "-", "off", script=FREED_ON_A_RUNTIME_THREAD)
         try:
-            child.proc.wait(90)
-            assert_clean_exit(child)
+            assert_clean_exit(child, timeout=90)
             assert child.lines == ["problems []"], child.lines
             assert "panicked" not in child.stderr(), child.stderr()
         finally:
@@ -245,7 +243,7 @@ ENDED = textwrap.dedent("""
             except MarketDataError:
                 pass
             else:
-                raise SystemExit("connected")
+                raise RuntimeError("connected")
         else:
             ws.connect()
             if mode == "given-up":
@@ -325,8 +323,7 @@ def test_an_ended_connection_keeps_no_thread_or_descriptor(end):
     env_product = "stock"
     child = Child("-", env_product, end, reconnect, script=PRELUDE + ENDED)
     try:
-        child.proc.wait(100)
-        assert_clean_exit(child)
+        assert_clean_exit(child, timeout=100)
         assert "flat" in child.lines, child.lines
         assert "problems []" in child.lines, child.lines
         if end.endswith("collected"):
