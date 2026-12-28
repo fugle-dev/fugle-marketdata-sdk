@@ -4,9 +4,12 @@ Run as ``ws_fork_child.py SCENARIO PRODUCT`` in a process of its own. The
 loopback server runs on threads of the parent, so the forked child does not
 have it, and the parent can watch and cut connections.
 
-Prints ``ok`` and exits 0, or says what went wrong.
+Prints ``ok`` and exits 0, or says what went wrong. A process of it that gets
+SIGABRT prints the stacks of its threads first, and so does a forked child that
+is killed for being stuck.
 """
 import asyncio
+import faulthandler
 import gc
 import multiprocessing
 import os
@@ -17,6 +20,24 @@ import time
 import warnings
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Before the fork, as a child may be stuck before it runs any code of its own.
+faulthandler.enable()
+faulthandler.register(signal.SIGALRM, chain=True)
+
+
+def note_in_child(text):
+    """Have each forked child say ``text`` when it has got this far."""
+    os.register_at_fork(
+        after_in_child=lambda: os.write(2, f"child {os.getpid()}: {text}\n".encode())
+    )
+
+
+# In the order of registration: the SDK registers its handler when imported.
+note_in_child("forked, before the SDK's at-fork handler")
+import fugle_marketdata  # noqa: E402, F401
+
+note_in_child("after the SDK's at-fork handler")
 
 from ws_loopback import SILENT_API_KEY, InProcessLoopbackServer  # noqa: E402
 
@@ -366,6 +387,22 @@ def reconnecting_parent(parent):
     assert parent.count("disconnect") == disconnects + 1
 
 
+def stuck_at_fork(_parent):
+    """For the test of the report: a child stuck before it runs our code."""
+    os.register_at_fork(after_in_child=threading.Event().wait)
+    wait(fork(lambda: None))
+
+
+def stuck_in_child(_parent):
+    """For the test of the report: a child that its alarm kills."""
+
+    def child():
+        signal.alarm(1)
+        threading.Event().wait()
+
+    wait(fork(child))
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
@@ -376,6 +413,8 @@ SCENARIOS = {
         busy_parent,
         connecting_parent,
         reconnecting_parent,
+        stuck_at_fork,
+        stuck_in_child,
     )
 }
 
