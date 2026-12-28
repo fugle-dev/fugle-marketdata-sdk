@@ -1780,6 +1780,48 @@ mod tests {
         assert_eq!(err.source_kind(), crate::ErrorKind::Network, "{err:?}");
     }
 
+    /// A frame that cannot be written ends the connection: `Error`, then
+    /// `Disconnected`, as `failed_write_without_reconnect_closes_the_connection`
+    /// has it for the async client (#570).
+    #[test]
+    fn a_failed_write_is_an_error_and_a_disconnect() {
+        let (stream, rx) = event_stream();
+        let shared = owner_shared(stream, HealthCheckConfig::disabled());
+        // Never reads: it would see the end of our half, and close.
+        let (_release, released) = mpsc::channel::<()>();
+        let mut ws = socket_to(move |_peer| {
+            let _ = released.recv();
+        });
+        tcp_stream(&mut ws).expect("plain tcp").shutdown(Shutdown::Write).expect("shutdown");
+        let (write_tx, write_rx) = mpsc::sync_channel(1);
+        write_tx.send("frame".to_string()).expect("queue");
+
+        let close = owner_loop(ws, write_rx, &shared);
+
+        assert_eq!(close, ConnectionClose::default());
+        let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let [StreamItem::Event(ConnectionEvent::Error(error)), StreamItem::Event(ConnectionEvent::Disconnected {
+            code: None,
+            reason,
+            intent: DisconnectIntent::Network,
+            will_reconnect: false,
+        })] = events.as_slice()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(error.code, error_code::WEBSOCKET);
+        assert!(error.message.starts_with("WebSocket write error: "), "{error:?}");
+        assert_eq!(&error.message, reason);
+        assert_eq!(
+            *shared.state.read().unwrap(),
+            ConnectionState::Closed {
+                code: None,
+                reason: reason.clone(),
+                intent: DisconnectIntent::Network,
+            }
+        );
+    }
+
     /// A plain WebSocket to a peer that completes the handshake and then
     /// never reads, its send buffers filled so the next write blocks. The
     /// returned sender releases the peer.
