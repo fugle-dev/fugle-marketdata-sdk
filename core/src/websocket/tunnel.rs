@@ -5,8 +5,8 @@
 use crate::proxy::{parse_connect_response, resolve, ConnectReject, ProxyEndpoint};
 use crate::websocket::ConnectionConfig;
 use crate::{MarketDataError, WebSocketErrorKind};
-use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,6 +44,27 @@ impl<'a> Deadline<'a> {
         } else {
             Ok(left)
         }
+    }
+
+    /// Connect to the first of `addrs` that accepts, in order. They share the
+    /// time left, and an abort is noticed between two of them. If none does,
+    /// the error is the last one's, reported by `io_error`.
+    pub(crate) fn connect(
+        &self,
+        addrs: impl IntoIterator<Item = SocketAddr>,
+        io_error: impl Fn(io::Error) -> MarketDataError,
+    ) -> Result<TcpStream, MarketDataError> {
+        let mut failure = None;
+        for addr in addrs {
+            match TcpStream::connect_timeout(&addr, self.remaining()?) {
+                Ok(tcp) => return Ok(tcp),
+                Err(e) if e.kind() == ErrorKind::TimedOut => failure = Some(Self::timed_out()),
+                Err(e) => failure = Some(io_error(e)),
+            }
+        }
+        Err(failure.unwrap_or_else(|| {
+            io_error(io::Error::new(ErrorKind::NotFound, "DNS returned no addresses"))
+        }))
     }
 }
 
@@ -141,19 +162,7 @@ impl Tunnel {
         let addrs = (self.proxy.host(), self.proxy.port())
             .to_socket_addrs()
             .map_err(|e| self.io_error(e.kind(), format!("DNS lookup failed: {e}")))?;
-        let mut failure = self.io_error(ErrorKind::NotFound, "DNS returned no addresses");
-        let mut connected = None;
-        for addr in addrs {
-            match TcpStream::connect_timeout(&addr, deadline.remaining()?) {
-                Ok(tcp) => {
-                    connected = Some(tcp);
-                    break;
-                }
-                Err(e) if e.kind() == ErrorKind::TimedOut => failure = Deadline::timed_out(),
-                Err(e) => failure = self.io_error(e.kind(), e),
-            }
-        }
-        let Some(mut tcp) = connected else { return Err(failure) };
+        let mut tcp = deadline.connect(addrs, |e| self.io_error(e.kind(), e))?;
 
         tcp.set_write_timeout(Some(deadline.remaining()?))
             .map_err(|e| self.io_error(e.kind(), e))?;
@@ -185,5 +194,63 @@ impl Tunnel {
             }
         }
         Ok(tcp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    const LONG: Duration = Duration::from_secs(10);
+
+    fn io_error(e: io::Error) -> MarketDataError {
+        MarketDataError::from_tungstenite(e.into())
+    }
+
+    /// An address nothing listens on: port 1 is below the range handed out to
+    /// other tests.
+    fn refusing() -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], 1))
+    }
+
+    #[test]
+    fn an_address_that_refuses_is_followed_by_the_next() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let accepting = listener.local_addr().unwrap();
+        let stop = AtomicBool::new(false);
+
+        let tcp = Deadline::new(LONG, &stop).connect([refusing(), accepting], io_error).unwrap();
+
+        assert_eq!(tcp.peer_addr().unwrap(), accepting);
+    }
+
+    #[test]
+    fn no_address_left_is_the_last_error() {
+        let stop = AtomicBool::new(false);
+        let deadline = Deadline::new(LONG, &stop);
+        for addrs in [vec![refusing(), refusing()], vec![]] {
+            let err = deadline.connect(addrs, io_error).unwrap_err();
+            assert!(
+                matches!(err, MarketDataError::WebSocketError { kind: WebSocketErrorKind::Io, .. }),
+                "{err:?}"
+            );
+        }
+    }
+
+    /// Neither a deadline that has passed nor an abort lets the next address
+    /// be tried, even one that would accept.
+    #[test]
+    fn the_deadline_and_an_abort_cover_every_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let accepting = [listener.local_addr().unwrap()];
+
+        let stop = AtomicBool::new(false);
+        let err = Deadline::new(Duration::ZERO, &stop).connect(accepting, io_error).unwrap_err();
+        assert!(matches!(err, MarketDataError::TimeoutError { .. }), "{err:?}");
+
+        let stop = AtomicBool::new(true);
+        let err = Deadline::new(LONG, &stop).connect(accepting, io_error).unwrap_err();
+        assert!(matches!(err, MarketDataError::ConnectionAborted), "{err:?}");
     }
 }
