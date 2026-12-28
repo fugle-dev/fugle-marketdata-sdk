@@ -65,7 +65,8 @@ pub type Field = (&'static str, Value);
 #[derive(Debug, Clone)]
 pub struct Request {
     spec: &'static EndpointSpec,
-    path_param: Option<String>,
+    /// See [`path_param()`](Self::path_param()).
+    pub path_param: Option<String>,
     fields: Vec<Field>,
 }
 
