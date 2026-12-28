@@ -16,6 +16,7 @@
 //! - [`future_into_py`] instead of `pyo3_async_runtimes::tokio::future_into_py`,
 //!   which attaches on a runtime thread to resolve its awaitable, or
 //!   [`coroutine`] / [`coroutine_from`], which are built on it;
+//! - [`Held`] around a Python object that such code may drop;
 //! - [`spawn_wait`] for a blocking-pool task that attaches now and then;
 //! - [`pass_or_park`] before a Python thread takes the GIL back in Rust code.
 //!
@@ -27,21 +28,34 @@
 //! [`while_inside`], which the coroutines do on their own. Refused there, it
 //! runs no Python code either, but returns to Python, which does what is left
 //! to do with none of our frames on the stack (#563).
+//!
+//! # Letting go of Python objects
+//!
+//! pyo3 puts an object dropped without the GIL on a list, behind a lock that it
+//! also takes whenever a thread attaches. A process forked while a thread adds
+//! to that list inherits the lock locked, and waits for it as soon as it
+//! enters our code, which is in `os.fork()` itself (#583). A thread that has the
+//! GIL does not fork meanwhile, so nothing here drops a Python object without
+//! it: that is what [`Held`] is for, and why the awaitables are resolved here
+//! and not by pyo3-async-runtimes, which drops three objects per call.
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyString, PyTuple};
-use pyo3::{PyTraverseError, PyVisit};
-use pyo3_async_runtimes::generic::{self, ContextExt, Runtime};
+use pyo3::types::{PyDict, PyString};
+use pyo3::IntoPyObjectExt;
+use pyo3_async_runtimes::err::RustPanic;
 use pyo3_async_runtimes::tokio::get_runtime;
-use pyo3_async_runtimes::TaskLocals;
+use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::future::Future;
+use std::future::{poll_fn, Future};
+use std::ops::Deref;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::Poll;
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -59,7 +73,6 @@ tokio::task_local! {
     /// Who started the work a task or blocking-pool closure does; inherited
     /// by the tasks it starts in turn.
     static ORIGIN: Origin;
-    static TASK_LOCALS: TaskLocals;
 }
 
 thread_local! {
@@ -309,48 +322,42 @@ impl Drop for MarkedInside {
     }
 }
 
-/// The event loop as pyo3-async-runtimes gets to see it: what it has the loop
-/// call goes through [`while_inside`].
-#[pyclass(frozen)]
-struct GatedLoop(Py<PyAny>);
+/// Python objects that may be dropped on any thread, attached or not: they are
+/// let go of with the GIL (#583), and not at all once the program is exiting and
+/// this thread is to stay out of Python.
+///
+/// Dropping it may wait for the GIL, so not while holding a lock that a thread
+/// with the GIL may wait for.
+pub(crate) struct Held<T>(Option<T>);
 
-#[pymethods]
-impl GatedLoop {
-    fn create_future<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.0.bind(py).call_method0(intern!(py, "create_future"))
+impl<T> Held<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(Some(value))
     }
 
-    #[pyo3(signature = (callback, *args, **kwargs))]
-    fn call_soon_threadsafe<'py>(
-        &self,
-        py: Python<'py>,
-        callback: Py<PyAny>,
-        args: &Bound<'py, PyTuple>,
-        kwargs: Option<&Bound<'py, PyDict>>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let callback = GatedCallback { callback, args: args.clone().unbind() };
-        self.0.bind(py).call_method(intern!(py, "call_soon_threadsafe"), (callback,), kwargs)
+    /// The value, for a caller that is attached or hands it on at once.
+    pub(crate) fn into_inner(mut self) -> T {
+        self.0.take().expect("only taken here and on drop")
     }
 }
 
-/// A callback that a [`GatedLoop`] was given, for the event loop to call.
-#[pyclass(frozen)]
-struct GatedCallback {
-    callback: Py<PyAny>,
-    args: Py<PyTuple>,
+impl<T> Deref for Held<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.0.as_ref().expect("only taken here and on drop")
+    }
 }
 
-#[pymethods]
-impl GatedCallback {
-    fn __call__(&self, py: Python<'_>) -> PyResult<()> {
-        while_inside(|| self.callback.bind(py).call1(self.args.bind(py)).map(drop)).unwrap_or(Ok(()))
-    }
-
-    /// The loop holds this until it calls it, and the future in `args` holds
-    /// the loop.
-    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        visit.call(&self.callback)?;
-        visit.call(&self.args)
+impl<T> Drop for Held<T> {
+    fn drop(&mut self) {
+        let mut value = self.0.take();
+        if value.is_none() {
+            return;
+        }
+        let _ = while_inside(|| attach(|_py| drop(value.take())));
+        // Still there only if refused.
+        std::mem::forget(value);
     }
 }
 
@@ -359,8 +366,12 @@ impl GatedCallback {
 pub(crate) const NONE: Option<()> = None;
 
 /// `pyo3_async_runtimes::tokio::future_into_py`, on the same runtime, except
-/// that an awaitable still pending when the program exits is not resolved,
-/// unless a running callback created it, or an `atexit` handler after ours.
+/// that no Python object is dropped without the GIL (see [`Held`]), and that an
+/// awaitable still pending when the program exits is not resolved, unless a
+/// running callback created it, or an `atexit` handler after ours.
+///
+/// What `fut` holds is dropped on a runtime thread: Python objects in it are to
+/// be in a [`Held`]. Its result may be or hold some.
 ///
 /// Call through [`while_inside`], as [`coroutine_from`] does.
 pub(crate) fn future_into_py<F, T>(py: Python<'_>, fut: F) -> PyResult<Bound<'_, PyAny>>
@@ -369,14 +380,166 @@ where
     T: for<'py> IntoPyObject<'py> + Send + 'static,
 {
     let origin = Origin::for_new_awaitable();
-    let running = generic::get_current_locals::<GatedRuntime>(py)?;
-    let event_loop = Bound::new(py, GatedLoop(running.event_loop(py).unbind()))?.into_any();
-    let locals = TaskLocals::new(event_loop).with_context(running.context(py));
-    let awaitable = ORIGIN.sync_scope(origin.clone(), || {
-        generic::future_into_py_with_locals::<GatedRuntime, F, T>(py, locals, fut)
-    })?;
+    let event_loop = pyo3_async_runtimes::get_running_loop(py)?;
+    let awaitable = event_loop.call_method0(intern!(py, "create_future"))?;
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    awaitable.call_method1(
+        intern!(py, "add_done_callback"),
+        (CancelTask(Mutex::new(Some(cancel))),),
+    )?;
+    let target = Held::new(Target {
+        event_loop: event_loop.unbind(),
+        awaitable: awaitable.clone().unbind(),
+    });
+    let resolver = origin.clone();
+    get_runtime().spawn(ORIGIN.scope(origin.clone(), async move {
+        let result = run_to_end(fut, cancelled).await;
+        let resolution = Held::new((target.into_inner(), result));
+        // Not here: waiting for the GIL would hold up the runtime's other tasks.
+        get_runtime().spawn_blocking(move || {
+            // `resolution` is leaked if refused.
+            let Some(_inside) = GATE.enter(&resolver) else { return };
+            Python::attach(|py| {
+                let (target, result) = resolution.into_inner();
+                target.resolve(py, result);
+            });
+        });
+    }));
     origin.end_when_done(&awaitable)?;
     Ok(awaitable)
+}
+
+/// Run `fut` until it is done, or the awaitable was cancelled, and drop it. The
+/// outer error is the message of a panic.
+async fn run_to_end<T>(
+    fut: impl Future<Output = PyResult<T>>,
+    mut cancelled: tokio::sync::oneshot::Receiver<()>,
+) -> Result<PyResult<T>, String> {
+    let mut fut = Box::pin(fut);
+    let mut may_be_cancelled = true;
+    let result = poll_fn(|cx| {
+        match catch_unwind(AssertUnwindSafe(|| fut.as_mut().poll(cx))) {
+            Ok(Poll::Ready(result)) => return Poll::Ready(Ok(result)),
+            Ok(Poll::Pending) => {}
+            Err(panic) => return Poll::Ready(Err(panic_message(&*panic))),
+        }
+        if may_be_cancelled {
+            match Pin::new(&mut cancelled).poll(cx) {
+                // Never seen: the awaitable is done.
+                Poll::Ready(Ok(())) => {
+                    return Poll::Ready(Ok(Err(PyRuntimeError::new_err("cancelled"))));
+                }
+                Poll::Ready(Err(_)) => may_be_cancelled = false,
+                Poll::Pending => {}
+            }
+        }
+        Poll::Pending
+    })
+    .await;
+    match catch_unwind(AssertUnwindSafe(|| drop(fut))) {
+        Ok(()) => result,
+        Err(panic) => {
+            drop(Held::new(result));
+            Err(panic_message(&*panic))
+        }
+    }
+}
+
+fn panic_message(panic: &(dyn Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown error".to_owned())
+}
+
+/// The awaitable that a task resolves, and its event loop.
+struct Target {
+    event_loop: Py<PyAny>,
+    awaitable: Py<PyAny>,
+}
+
+impl Target {
+    /// Have the event loop resolve the awaitable, unless it was cancelled. An
+    /// error, as when the loop is closed, is printed: there is nobody to raise
+    /// it to.
+    fn resolve<T>(self, py: Python<'_>, result: Result<PyResult<T>, String>)
+    where
+        T: for<'py> IntoPyObject<'py>,
+    {
+        let awaitable = self.awaitable.bind(py);
+        if is_cancelled_or_print(awaitable) {
+            return;
+        }
+        let result = match result {
+            Ok(result) => result.and_then(|value| value.into_py_any(py)),
+            Err(panic) => Err(RustPanic::new_err(format!("rust future panicked: {panic}"))),
+        };
+        let resolved = || {
+            let (complete, value) = match result {
+                Ok(value) => (awaitable.getattr(intern!(py, "set_result"))?, value),
+                Err(error) => {
+                    (awaitable.getattr(intern!(py, "set_exception"))?, error.into_py_any(py)?)
+                }
+            };
+            self.event_loop.bind(py).call_method1(
+                intern!(py, "call_soon_threadsafe"),
+                (Resolve, awaitable, complete, value),
+            )
+        };
+        if let Err(error) = resolved() {
+            error.print_and_set_sys_last_vars(py);
+        }
+    }
+}
+
+fn is_cancelled(awaitable: &Bound<'_, PyAny>) -> PyResult<bool> {
+    awaitable.call_method0(intern!(awaitable.py(), "cancelled"))?.is_truthy()
+}
+
+fn is_cancelled_or_print(awaitable: &Bound<'_, PyAny>) -> bool {
+    is_cancelled(awaitable).unwrap_or_else(|error| {
+        error.print_and_set_sys_last_vars(awaitable.py());
+        false
+    })
+}
+
+/// Runs on the event loop: resolves a still-pending awaitable.
+#[pyclass(frozen)]
+struct Resolve;
+
+#[pymethods]
+impl Resolve {
+    fn __call__(
+        &self,
+        awaitable: &Bound<'_, PyAny>,
+        complete: &Bound<'_, PyAny>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        while_inside(|| {
+            if !is_cancelled(awaitable)? {
+                complete.call1((value,))?;
+            }
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
+    }
+}
+
+/// Done callback of an awaitable: ends its task if it was cancelled.
+#[pyclass(frozen)]
+struct CancelTask(Mutex<Option<tokio::sync::oneshot::Sender<()>>>);
+
+#[pymethods]
+impl CancelTask {
+    fn __call__(&self, awaitable: &Bound<'_, PyAny>) {
+        if is_cancelled_or_print(awaitable) {
+            let cancel = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(cancel) = cancel {
+                let _ = cancel.send(());
+            }
+        }
+    }
 }
 
 type StartFn = Box<dyn for<'py> FnOnce(Python<'py>) -> PyResult<Bound<'py, PyAny>> + Send>;
@@ -455,48 +618,6 @@ pub(crate) fn spawn_wait(
     origin.end_when_done(awaitable)?;
     get_runtime().spawn_blocking(move || ORIGIN.sync_scope(origin, f));
     Ok(())
-}
-
-/// pyo3-async-runtimes' tokio runtime behind the gate.
-struct GatedRuntime;
-
-impl Runtime for GatedRuntime {
-    type JoinError = tokio::task::JoinError;
-    type JoinHandle = tokio::task::JoinHandle<()>;
-
-    fn spawn<F>(fut: F) -> Self::JoinHandle
-    where
-        F: Future<Output = ()> + Send + 'static,
-    {
-        get_runtime().spawn(ORIGIN.scope(Origin::current(), fut))
-    }
-
-    /// pyo3-async-runtimes calls this only to attach and resolve an
-    /// awaitable, so all of `f` is behind the gate.
-    fn spawn_blocking<F>(f: F) -> Self::JoinHandle
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        let origin = Origin::current();
-        get_runtime().spawn_blocking(move || {
-            if let Some(_inside) = GATE.enter(&origin) {
-                f();
-            }
-        })
-    }
-}
-
-impl ContextExt for GatedRuntime {
-    fn scope<F, R>(locals: TaskLocals, fut: F) -> Pin<Box<dyn Future<Output = R> + Send>>
-    where
-        F: Future<Output = R> + Send + 'static,
-    {
-        Box::pin(TASK_LOCALS.scope(locals, fut))
-    }
-
-    fn get_task_locals() -> Option<TaskLocals> {
-        TASK_LOCALS.try_with(TaskLocals::clone).ok()
-    }
 }
 
 /// The `os.register_at_fork` handler of a child: the threads counted inside

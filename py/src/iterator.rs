@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::exit_gate;
+use crate::exit_gate::{self, Held};
 use crate::handoff::{Handoff, Reader};
 use crate::websocket::message_to_dict;
 
@@ -149,8 +149,9 @@ fn yielded(py: Python<'_>, msg: &marketdata_core::WebSocketMessage, raw: bool) -
 struct AnextWait {
     handoff: Arc<Handoff>,
     raw: bool,
-    event_loop: Py<PyAny>,
-    future: Py<PyAny>,
+    // `Held`: the waiting thread may be the last to let go of them.
+    event_loop: Held<Py<PyAny>>,
+    future: Held<Py<PyAny>>,
     /// Set once the awaitable is done (resolved or cancelled): the waiting
     /// thread stops at its next wake-up.
     done: Arc<AtomicBool>,
@@ -475,8 +476,8 @@ impl MessageIterator {
         let wait = Arc::new(AnextWait {
             handoff: Arc::clone(&self.handoff),
             raw: self.raw,
-            event_loop: event_loop.clone().unbind(),
-            future: future.clone().unbind(),
+            event_loop: Held::new(event_loop.clone().unbind()),
+            future: Held::new(future.clone().unbind()),
             done,
         });
         if !direct && self.handoff.wait_readable(Duration::ZERO) != Ok(false) {

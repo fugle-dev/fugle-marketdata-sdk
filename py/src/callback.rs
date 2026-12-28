@@ -513,6 +513,16 @@ fn close_coroutine(py: Python<'_>, returned: &Bound<'_, PyAny>) -> Option<PyErr>
     ))
 }
 
+/// The last reference may be that of a stream reader or of a connect's task.
+impl Drop for CallbackRegistry {
+    fn drop(&mut self) {
+        let callbacks = self.callbacks.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if !callbacks.is_empty() {
+            drop(exit_gate::Held::new(std::mem::take(callbacks)));
+        }
+    }
+}
+
 impl Default for CallbackRegistry {
     fn default() -> Self {
         Self::new()
