@@ -12,6 +12,10 @@
 # Environment:
 #   GOOS / GOARCH    Honoured by `go build`, e.g. GOARCH=amd64 on an arm64 Mac
 #                    to link the darwin_amd64 archive.
+#   GOFLAGS          Honoured too: -tags=musl links the musl archive on Alpine.
+#   SMOKE_TLS        Set to 1 to also send one request with a fake key, which
+#                    must come back as an authentication error. Shows that TLS
+#                    works and the system's CA certificates are found.
 #   SMOKE_LINK_ONLY  Set to 1 to build and check linking but not run the
 #                    consumer, for a target the host cannot execute.
 set -euo pipefail
@@ -41,6 +45,7 @@ sed "s|@MODULE_PATH@|${MODULE_PATH}|" > main.go <<'GO'
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -58,6 +63,14 @@ func main() {
 	}
 	defer client.Destroy()
 	fmt.Printf("ok: %T\n", client.Stock().Intraday())
+	if os.Getenv("SMOKE_TLS") == "1" {
+		_, err := client.Stock().Intraday().GetQuote("2330", nil)
+		if !errors.Is(err, marketdata.ErrMarketDataErrorAuthError) {
+			fmt.Println("expected an authentication error for the fake key, got:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ok: TLS request completed:", err)
+	}
 }
 GO
 # The module's go.mod may require a newer patch release than the consumer
@@ -73,6 +86,11 @@ else
 fi
 if grep -q marketdata_uniffi deps.txt; then
   echo "error: consumer is dynamically linked to marketdata_uniffi; expected static linking" >&2
+  exit 1
+fi
+# A plain alpine image has no libgcc; the docs promise it needs none.
+if grep -q ld-musl deps.txt && grep -q libgcc_s deps.txt; then
+  echo "error: consumer needs libgcc_s, which a plain Alpine image does not have" >&2
   exit 1
 fi
 if [[ "${SMOKE_LINK_ONLY:-0}" == "1" ]]; then

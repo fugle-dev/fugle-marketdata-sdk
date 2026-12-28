@@ -47,6 +47,16 @@ jobs:
             target: aarch64-unknown-linux-gnu
             lib: libmarketdata_uniffi.so
             rid: linux-arm64
+          # Linux musl (Alpine), only used by the NuGet package. The C++ matrix
+          # below has no musl rows.
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            lib: libmarketdata_uniffi.so
+            rid: linux-musl-x64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            lib: libmarketdata_uniffi.so
+            rid: linux-musl-arm64
           # One macOS job builds both targets (see MACOS note above `build`).
           - os: macos-latest
             target: aarch64-apple-darwin
@@ -75,7 +85,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          shared-key: uniffi-default-release
+          # Per target: the glibc and musl rows share an OS and architecture.
+          shared-key: uniffi-default-release-${{ matrix.also_target && 'apple-darwin' || matrix.target }}
 
       # cargo-zigbuild links Linux targets against an older glibc.
       - name: Install cargo-zigbuild
@@ -85,7 +96,12 @@ jobs:
       - name: Build UniFFI cdylib
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
+          if [[ "${{ matrix.target }}" == *-linux-musl ]]; then
+            # A cdylib must link musl's libc.so dynamically; musl targets
+            # default to a static libc.
+            RUSTFLAGS='-C target-feature=-crt-static' \
+              cargo zigbuild --release -p marketdata-uniffi --target ${{ matrix.target }}
+          elif [[ "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild --release -p marketdata-uniffi --target ${{ matrix.target }}.2.17
           else
             for target in ${{ matrix.target }} ${{ matrix.also_target }}; do
@@ -97,13 +113,25 @@ jobs:
       # manylinux2014 Python wheels) so they load on older distributions such
       # as RHEL 8, Debian 11 and Amazon Linux 2.
       - name: Verify glibc baseline
-        if: runner.os == 'Linux'
+        if: endsWith(matrix.target, '-linux-gnu')
         run: |
           lib=target/${{ matrix.target }}/release/${{ matrix.lib }}
           max=$(readelf -V "$lib" | grep -o 'GLIBC_[0-9.]*' | sort -V -u | tail -1)
           echo "$lib requires $max"
           [[ "$(printf '%s\n' "$max" GLIBC_2.17 | sort -V | tail -1)" == "GLIBC_2.17" ]] \
             || { echo "::error::$lib requires $max, expected <= GLIBC_2.17"; exit 1; }
+
+      # Dynamically linked against musl's libc.so, no glibc symbol versions.
+      - name: Verify musl linkage
+        if: endsWith(matrix.target, '-musl')
+        run: |
+          lib=target/${{ matrix.target }}/release/${{ matrix.lib }}
+          readelf -d "$lib" | grep NEEDED
+          readelf -d "$lib" | grep -q 'NEEDED.*\[libc\.so\]' \
+            || { echo "::error::$lib: expected a dynamic dependency on musl libc.so"; exit 1; }
+          if readelf -V "$lib" | grep -q 'GLIBC_'; then
+            echo "::error::$lib references glibc symbol versions"; exit 1
+          fi
 
       - name: Upload native library artifact
         uses: actions/upload-artifact@v4
@@ -370,6 +398,15 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux_arm64
+          # Linux musl (Alpine), selected with `-tags musl`.
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            platform: linux_amd64_musl
+            musl: true
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux_arm64_musl
+            musl: true
           # Go on Windows links cgo with mingw-w64 gcc, which cannot consume
           # MSVC archives, so this target is cross-compiled with mingw.
           - os: ubuntu-latest
@@ -422,13 +459,13 @@ jobs:
       # linked: Apple `strip -S` once corrupted aws-lc's assembly objects (#343).
       # windows_amd64 is cross-built on Linux and is not smoke-tested.
       - name: Setup Go
-        if: ${{ !matrix.mingw }}
+        if: ${{ !matrix.mingw && !matrix.musl }}
         uses: actions/setup-go@v5
         with:
           go-version: '1.23'
 
       - name: Smoke test Go module (${{ matrix.platform }}${{ matrix.also_platform && format(' {0}', matrix.also_platform) || '' }})
-        if: ${{ !matrix.mingw }}
+        if: ${{ !matrix.mingw && !matrix.musl }}
         shell: bash
         run: |
           VERSION=$(grep -m1 '^version' uniffi/Cargo.toml | cut -d'"' -f2)
@@ -454,7 +491,7 @@ jobs:
       # only linking on the oldest supported glibc shows that it works there:
       # the runner's own glibc accepts symbols that older ones do not have.
       - name: Smoke test Go module on glibc 2.17
-        if: startsWith(matrix.platform, 'linux_')
+        if: startsWith(matrix.platform, 'linux_') && !matrix.musl
         run: |
           VERSION=$(grep -m1 '^version' uniffi/Cargo.toml | cut -d'"' -f2)
           docker run --rm \
@@ -463,6 +500,16 @@ jobs:
             -v "$RUNNER_TEMP/go-module-${{ matrix.platform }}:/module:ro" \
             "quay.io/pypa/manylinux2014_$(uname -m)" \
             bash -c 'export PATH=/opt/go/bin:$PATH; ldd --version | head -1; /scripts/smoke-go-module.sh /module "$1"' _ "$VERSION"
+
+      # Build on Alpine, with one TLS request.
+      - name: Smoke test Go module on Alpine
+        if: matrix.musl
+        run: |
+          VERSION=$(grep -m1 '^version' uniffi/Cargo.toml | cut -d'"' -f2)
+          module="$RUNNER_TEMP/go-module-${{ matrix.platform }}"
+          GO_PLATFORMS=${{ matrix.platform }} \
+            scripts/assemble-go-module.sh go-static "$module" "$VERSION"
+          scripts/smoke-go-module-alpine.sh "$module" "$VERSION"
 
       - name: Upload static library artifact
         uses: actions/upload-artifact@v4
@@ -496,7 +543,7 @@ jobs:
       - name: Arrange as <goos>_<goarch>/ and verify
         run: |
           mkdir -p uniffi-go-static
-          for platform in darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64; do
+          for platform in darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 linux_amd64_musl linux_arm64_musl windows_amd64; do
             src="downloads/uniffi-go-static-${platform}"
             if [[ ! -f "$src/libmarketdata_uniffi.a" || ! -s "$src/native-static-libs.txt" ]]; then
               echo "::error::Missing static library or native-static-libs.txt for ${platform}"
@@ -558,6 +605,18 @@ jobs:
           name: uniffi-default-aarch64-unknown-linux-gnu
           path: uniffi-all/linux-arm64/
 
+      - name: Download Linux x64 musl artifact (default)
+        uses: actions/download-artifact@v4
+        with:
+          name: uniffi-default-x86_64-unknown-linux-musl
+          path: uniffi-all/linux-musl-x64/
+
+      - name: Download Linux ARM64 musl artifact (default)
+        uses: actions/download-artifact@v4
+        with:
+          name: uniffi-default-aarch64-unknown-linux-musl
+          path: uniffi-all/linux-musl-arm64/
+
       - name: Download macOS ARM64 artifact (default)
         uses: actions/download-artifact@v4
         with:
@@ -585,6 +644,8 @@ jobs:
           echo "Verifying required libraries exist..."
           test -f uniffi-all/linux-x64/libmarketdata_uniffi.so || exit 1
           test -f uniffi-all/linux-arm64/libmarketdata_uniffi.so || exit 1
+          test -f uniffi-all/linux-musl-x64/libmarketdata_uniffi.so || exit 1
+          test -f uniffi-all/linux-musl-arm64/libmarketdata_uniffi.so || exit 1
           test -f uniffi-all/osx-arm64/libmarketdata_uniffi.dylib || exit 1
           test -f uniffi-all/osx-x64/libmarketdata_uniffi.dylib || exit 1
           test -f uniffi-all/win-x64/marketdata_uniffi.dll || exit 1

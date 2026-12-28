@@ -97,6 +97,8 @@ main().catch(console.error);
 
 The package targets `netstandard2.0`, `net8.0` and `net10.0`, and bundles native
 libraries for `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64` and `win-x64`.
+Releases after 3.0.0 add `linux-musl-x64` and `linux-musl-arm64`, which .NET
+picks by itself on Alpine.
 
 ```bash
 dotnet add package Fugle.MarketData --prerelease
@@ -119,7 +121,8 @@ in `/v3`, in `go get` and in every `import`; the repository it is published to
 | GOOS/GOARCH | Toolchain |
 |---|---|
 | `darwin/arm64`, `darwin/amd64` | Xcode command line tools |
-| `linux/amd64`, `linux/arm64` | gcc or clang |
+| `linux/amd64`, `linux/arm64` (glibc) | gcc or clang |
+| `linux/amd64`, `linux/arm64` (musl, e.g. Alpine) | gcc and `musl-dev`; build with `-tags musl` |
 | `windows/amd64` | MinGW-w64 gcc |
 
 ```bash
@@ -139,6 +142,22 @@ stream, err := marketdata.NewFugleWebSocketClient(marketdata.WithApiKey("your-ap
 Create clients with `NewFugleRestClient` and `NewFugleWebSocketClient`. The
 generated `NewRestClientWith*` / `NewWebsocketClient*` functions are a
 low-level layer; see [bindings/go/README.md](../bindings/go/README.md).
+
+### Go on Alpine
+
+Needs a release after 3.0.0. Go cannot tell Alpine's musl from glibc, so select
+the musl library with the build tag `musl`:
+
+```bash
+apk add gcc musl-dev
+CGO_ENABLED=1 go build -tags musl .
+```
+
+`go run` and `go test` need the tag too; `export GOFLAGS=-tags=musl` sets it for
+every command. The program runs on a plain `alpine` image with no extra
+packages. For a fully static executable add `-ldflags '-extldflags "-static"'`;
+an image without CA certificates, such as `scratch`, also needs a copy of
+`/etc/ssl/certs/ca-certificates.crt`.
 
 ## C++
 
@@ -418,6 +437,11 @@ you run on one of the supported RIDs; `dotnet --info` shows the current one.
 
 The module requires `CGO_ENABLED=1` and a C toolchain. On Windows, install
 MinGW-w64 and make sure its `gcc` is on `PATH`.
+
+### Go: "undefined reference to `fopen64'" on Alpine
+
+The build linked the glibc library. Add `-tags musl`; see
+[Go on Alpine](#go-on-alpine).
 
 ### C++: "dyld: Library not loaded: libmarketdata_uniffi.dylib"
 

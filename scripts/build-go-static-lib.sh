@@ -3,7 +3,7 @@
 # for scripts/assemble-go-module.sh.
 #
 # Usage:
-#   scripts/build-go-static-lib.sh <rust-target> <goos_goarch> <out-root>
+#   scripts/build-go-static-lib.sh <rust-target> <goos_goarch>[_musl] <out-root>
 #
 # Example:
 #   scripts/build-go-static-lib.sh aarch64-apple-darwin darwin_arm64 go-static/
@@ -54,7 +54,7 @@ export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-fat}"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-1}"
 
 case "$PLATFORM" in
-  darwin_arm64|darwin_amd64|linux_amd64|linux_arm64|windows_amd64) ;;
+  darwin_arm64|darwin_amd64|linux_amd64|linux_arm64|linux_amd64_musl|linux_arm64_musl|windows_amd64) ;;
   *) echo "error: unsupported platform '$PLATFORM'" >&2; exit 2 ;;
 esac
 
@@ -103,6 +103,10 @@ if [[ "$TARGET" == *-linux-gnu ]]; then
   # __isoc23_sscanf, and `go build` fails on any older distribution.
   CARGO_RUSTC=(cargo-zigbuild rustc)
   BUILD_TARGET="$TARGET.${GLIBC_VERSION:-2.17}"
+elif [[ "$TARGET" == *-linux-musl ]]; then
+  # zig supplies the musl headers for aws-lc's C code. musl targets take no
+  # version suffix.
+  CARGO_RUSTC=(cargo-zigbuild rustc)
 fi
 "${CARGO_RUSTC[@]}" --color never -p marketdata-uniffi --release --lib --crate-type staticlib \
   --target "$BUILD_TARGET" -- --print native-static-libs 2>&1 | tee "$LOG"
@@ -113,6 +117,18 @@ NATIVE_LIBS="$(sed -e $'s/\x1b\\[[0-9;]*m//g' "$LOG" | sed -n 's/.*note: native-
 if [[ -z "$NATIVE_LIBS" ]]; then
   echo "error: rustc did not report native-static-libs for $TARGET" >&2
   exit 1
+fi
+
+if [[ "$TARGET" == *-linux-musl ]]; then
+  # rustc names libgcc_s or libunwind for stack unwinding. Alpine's gcc has no
+  # libunwind, and a program linked to libgcc_s needs the libgcc package at
+  # runtime. gcc's static libgcc_eh has the same symbols, so the program runs
+  # on a bare Alpine image and can also be linked with -static.
+  NATIVE_LIBS="$(printf '%s\n' "$NATIVE_LIBS" | sed -E 's/-l(gcc_s|unwind)( |$)/-lgcc_eh\2/g')"
+  if [[ " $NATIVE_LIBS " != *" -lgcc_eh "* ]]; then
+    echo "error: expected -lgcc_s or -lunwind in native-static-libs for $TARGET, got: $NATIVE_LIBS" >&2
+    exit 1
+  fi
 fi
 
 LIB="$TARGET_DIR/$TARGET/release/libmarketdata_uniffi.a"

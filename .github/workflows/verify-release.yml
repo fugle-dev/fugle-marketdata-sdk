@@ -40,6 +40,8 @@ jobs:
       uniffi_version: ${{ steps.v.outputs.uniffi_version || steps.v.outputs.version }}
       channel: ${{ steps.v.outputs.channel }}
       npm_tag: ${{ steps.v.outputs.npm_tag }}
+      # Whether the C# and Go packages of this tag support Alpine (#560).
+      uniffi_musl: ${{ steps.musl.outputs.supported }}
     steps:
       - id: t
         run: echo "tag=${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}" >> "$GITHUB_OUTPUT"
@@ -54,6 +56,13 @@ jobs:
 
       - id: v
         run: python3 scripts/release-versions.py resolve --tag "${{ steps.t.outputs.tag }}" --github-output "$GITHUB_OUTPUT"
+
+      # The script came with the musl libraries, so older tags lack both.
+      - id: musl
+        run: |
+          supported=false
+          if [[ -f scripts/smoke-nuget-alpine.sh ]]; then supported=true; fi
+          echo "supported=$supported" >> "$GITHUB_OUTPUT"
 
   python:
     name: PyPI (${{ matrix.os }})
@@ -336,6 +345,39 @@ jobs:
             popd >/dev/null
           done
 
+  csharp-alpine:
+    name: NuGet (dotnet/sdk:10.0-alpine, ${{ matrix.os }})
+    needs: resolve
+    if: vars.PUBLISH_NUGET == 'true' && needs.resolve.outputs.uniffi_musl == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install from NuGet and construct client
+        env:
+          VERSION: ${{ needs.resolve.outputs.uniffi_version }}
+        run: |
+          docker run --rm -e VERSION mcr.microsoft.com/dotnet/sdk:10.0-alpine sh -euc '
+            dotnet new console -o /smoke
+            cd /smoke
+            ok=0
+            for i in $(seq 1 40); do
+              if dotnet add package Fugle.MarketData --version "$VERSION"; then ok=1; break; fi
+              echo "Attempt $i failed, retrying in 30s"; sleep 30
+              dotnet nuget locals http-cache --clear
+            done
+            [ "$ok" = 1 ]
+            cat > Program.cs <<CS
+          using FugleMarketData;
+          using var client = new RestClient(new RestClientOptions { ApiKey = "smoke-test-token" });
+          if (client.Stock == null || client.FutOpt == null) throw new System.Exception("missing REST accessors");
+          System.Console.WriteLine("OK: Fugle.MarketData loads its musl library and constructs clients");
+          CS
+            dotnet run
+          '
+
   go:
     name: Go module (${{ matrix.os }})
     needs: resolve
@@ -389,6 +431,53 @@ jobs:
           GO
           go get "$MODULE@$VERSION"
           go run .
+
+  go-alpine:
+    name: Go module (golang:1.23-alpine, ${{ matrix.os }})
+    needs: resolve
+    if: vars.PUBLISH_GO == 'true' && needs.resolve.outputs.uniffi_musl == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: go get and run with -tags musl
+        env:
+          VERSION: v${{ needs.resolve.outputs.uniffi_version }}
+          CGO_ENABLED: '1'
+          GOPROXY: direct
+          GONOSUMDB: github.com/fugle-dev/*
+        run: |
+          docker run --rm -e VERSION -e CGO_ENABLED -e GOPROXY -e GONOSUMDB golang:1.23-alpine sh -euc '
+            apk add --no-cache gcc git musl-dev
+            MAJOR=${VERSION#v}; MAJOR=${MAJOR%%.*}
+            MODULE=github.com/fugle-dev/fugle-marketdata-go/v$MAJOR
+            mkdir /smoke && cd /smoke
+            go mod init smoke
+            cat > main.go <<GO
+          package main
+
+          import (
+          	"fmt"
+
+          	marketdata "$MODULE"
+          )
+
+          func main() {
+          	client, err := marketdata.NewFugleRestClient(marketdata.WithApiKey("smoke-test-token"))
+          	if err != nil {
+          		panic(err)
+          	}
+          	if client == nil {
+          		panic("nil client")
+          	}
+          	fmt.Println("OK: fugle-marketdata-go links its musl library and constructs a client")
+          }
+          GO
+            go get "$MODULE@$VERSION"
+            go run -tags musl .
+          '
 
   # release-rust.yml is started at the end of the Release run, so the crates
   # reach crates.io after this workflow has already begun: wait for them, then

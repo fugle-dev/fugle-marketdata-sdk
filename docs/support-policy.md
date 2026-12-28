@@ -128,11 +128,14 @@ pip installs the legacy 2.x SDK instead and the Node.js package fails at
 |---|---|---|---|---|---|
 | Linux x64, glibc | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Linux arm64, glibc | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Linux x64, musl (e.g. Alpine) | ✓ | ✓ | — | — | — |
-| Linux arm64, musl | ✓ | ✓ | — | — | — |
+| Linux x64, musl (e.g. Alpine) | ✓ | ✓ | ✓ (1) | ✓ (1)(2) | — |
+| Linux arm64, musl | ✓ | ✓ | ✓ (1) | ✓ (1)(2) | — |
 | macOS x64 | ✓ | ✓ | ✓ | ✓ | ✓ |
 | macOS arm64 | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Windows x64 | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+(1) In releases after 3.0.0. (2) Build with `-tags musl`; see
+[Go on Alpine](INSTALL.md#go-on-alpine).
 
 Rust is compiled from source and has no prebuilt binaries. Per-platform
 details (glibc and macOS versions, toolchains) are in

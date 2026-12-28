@@ -15,10 +15,15 @@
 # cgo_<goos>_<goarch>.go per platform that links the static archive, so
 # `go get` works without LD_LIBRARY_PATH / DYLD_LIBRARY_PATH.
 #
+# Go cannot tell musl from glibc, so the linux_<goarch>_musl archives are
+# selected by the build tag `musl` (`go build -tags musl`), which also turns
+# the glibc ones off.
+#
 # Environment:
 #   GO_PLATFORMS  Space-separated platforms that must be present.
-#                 Default: "darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64".
-#                 Narrow it only for local experiments; releases need all five.
+#                 Default: "darwin_arm64 darwin_amd64 linux_amd64 linux_arm64
+#                 linux_amd64_musl linux_arm64_musl windows_amd64".
+#                 Narrow it only for local experiments; releases need all seven.
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -32,7 +37,7 @@ VERSION="${3#v}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/bindings/go/marketdata"
 DIST="$ROOT/bindings/go/dist"
-PLATFORMS="${GO_PLATFORMS:-darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64}"
+PLATFORMS="${GO_PLATFORMS:-darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 linux_amd64_musl linux_arm64_musl windows_amd64}"
 # The module path (".../v3") is not the repository URL: Go requires the major
 # version as a path suffix from v2 on.
 MODULE_PATH="$(awk '$1 == "module" { print $2; exit }' "$SRC/go.mod")"
@@ -89,7 +94,14 @@ for platform in $PLATFORMS; do
     # repeating it makes ld print "ignoring duplicate libraries" on each build.
     native_libs="$(printf '%s\n' $native_libs | grep -v -x -e '-lSystem' -e '-lc' | tr '\n' ' ' | sed 's/ *$//')"
   fi
-  sed -e "s|@PLATFORM@|$platform|g" -e "s|@NATIVE_LIBS@|$native_libs|" \
+  # The file name restricts cgo_<goos>_<goarch>.go to its platform. A name
+  # ending in _musl does not, so those files spell the platform out.
+  case "$platform" in
+    linux_*_musl) goarch="${platform#linux_}"; constraint="linux \\&\\& ${goarch%_musl} \\&\\& musl" ;;
+    linux_*)      constraint='!musl' ;;
+    *)            constraint='cgo' ;;
+  esac
+  sed -e "s|@PLATFORM@|$platform|g" -e "s|@CONSTRAINT@|$constraint|" -e "s|@NATIVE_LIBS@|$native_libs|" \
     "$DIST/cgo.go.tmpl" > "$OUT/cgo_$platform.go"
 done
 

@@ -29,8 +29,8 @@ on:
 
 jobs:
   # Copies the consolidated native libraries into runtimes/<rid>/native/ and
-  # packs. The nupkg is handed to `smoke` (both Linux platforms install and
-  # load it before anything is pushed) and to `push`.
+  # packs. The nupkg is handed to `smoke` and `smoke-alpine` (every Linux
+  # platform installs and loads it before anything is pushed) and to `push`.
   pack:
     name: Pack NuGet package
     runs-on: ubuntu-latest
@@ -67,6 +67,8 @@ jobs:
           echo "Creating runtimes directories..."
           mkdir -p bindings/csharp/MarketdataUniffi/runtimes/linux-x64/native
           mkdir -p bindings/csharp/MarketdataUniffi/runtimes/linux-arm64/native
+          mkdir -p bindings/csharp/MarketdataUniffi/runtimes/linux-musl-x64/native
+          mkdir -p bindings/csharp/MarketdataUniffi/runtimes/linux-musl-arm64/native
           mkdir -p bindings/csharp/MarketdataUniffi/runtimes/osx-arm64/native
           mkdir -p bindings/csharp/MarketdataUniffi/runtimes/osx-x64/native
           mkdir -p bindings/csharp/MarketdataUniffi/runtimes/win-x64/native
@@ -74,6 +76,8 @@ jobs:
           echo "Copying native libraries..."
           cp native-libs/linux-x64/*.so bindings/csharp/MarketdataUniffi/runtimes/linux-x64/native/
           cp native-libs/linux-arm64/*.so bindings/csharp/MarketdataUniffi/runtimes/linux-arm64/native/
+          cp native-libs/linux-musl-x64/*.so bindings/csharp/MarketdataUniffi/runtimes/linux-musl-x64/native/
+          cp native-libs/linux-musl-arm64/*.so bindings/csharp/MarketdataUniffi/runtimes/linux-musl-arm64/native/
           cp native-libs/osx-arm64/*.dylib bindings/csharp/MarketdataUniffi/runtimes/osx-arm64/native/
           cp native-libs/osx-x64/*.dylib bindings/csharp/MarketdataUniffi/runtimes/osx-x64/native/
           cp native-libs/win-x64/*.dll bindings/csharp/MarketdataUniffi/runtimes/win-x64/native/
@@ -114,7 +118,7 @@ jobs:
           retention-days: 5
 
   # Installs the packed nupkg from a local feed the way a user would from
-  # nuget.org, constructs a client, and runs it, on each Linux platform the
+  # nuget.org, constructs a client, and runs it, on each glibc platform the
   # package ships a native library for. Same check as Verify Release's, but
   # before the push, so a package whose runtimes/<rid>/native/ is missing or
   # does not load never reaches the registry.
@@ -174,9 +178,36 @@ jobs:
           CS
           dotnet run
 
+  # The same on Alpine (musl), plus one TLS request. Through `docker run`:
+  # JavaScript actions cannot run inside an arm64 Alpine job container.
+  smoke-alpine:
+    name: Smoke test (${{ matrix.rid }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-musl-x64
+          - os: ubuntu-24.04-arm
+            rid: linux-musl-arm64
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nuget-package
+          path: nupkg/
+
+      - name: Install from the local feed and make one TLS request
+        run: scripts/smoke-nuget-alpine.sh nupkg "${{ inputs.version }}" ${{ matrix.rid }}
+
   push:
     name: Push to NuGet
-    needs: [pack, smoke]
+    needs: [pack, smoke, smoke-alpine]
     if: ${{ !inputs.dry-run && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(github.workflow_ref, '/release.yml@') }}
     runs-on: ubuntu-latest
     permissions:

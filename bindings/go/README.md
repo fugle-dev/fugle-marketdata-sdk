@@ -30,11 +30,17 @@ platform and links it statically. No Rust toolchain is needed, and
 | macOS Intel | `darwin/amd64` | macOS 11 | Xcode Command Line Tools |
 | Linux x86-64 (glibc) | `linux/amd64` | glibc 2.17 | gcc or clang |
 | Linux ARM64 (glibc) | `linux/arm64` | glibc 2.17 | gcc or clang |
+| Linux x86-64 (musl, e.g. Alpine) | `linux/amd64` with `-tags musl` | musl 1.2 | gcc and `musl-dev` |
+| Linux ARM64 (musl, e.g. Alpine) | `linux/arm64` with `-tags musl` | musl 1.2 | gcc and `musl-dev` |
 | Windows x86-64 | `windows/amd64` | Windows 10 | [mingw-w64](https://www.mingw-w64.org/) gcc on `PATH` |
+
+Go cannot tell musl from glibc, so on Alpine every `go build`, `go run` and
+`go test` needs `-tags musl` (releases after 3.0.0). Without it the link fails
+with ``undefined reference to `fopen64'``. See
+[Go on Alpine](../../docs/INSTALL.md#go-on-alpine).
 
 Not supported in this release:
 
-- musl-based Linux such as Alpine
 - Windows builds that use MSVC instead of mingw-w64
 - `go mod vendor`, which does not copy the module's `lib/` directories
 
@@ -45,11 +51,12 @@ be edited directly. On each release:
 
 1. `scripts/build-go-static-lib.sh` builds `libmarketdata_uniffi.a` per platform
    with fat LTO, strips debug info, and records the system libraries the final
-   link needs. Linux archives are built against glibc 2.17 with
-   `cargo-zigbuild`.
+   link needs. Linux archives are built with `cargo-zigbuild`, against
+   glibc 2.17 or musl.
 2. `scripts/assemble-go-module.sh` copies this directory's Go sources, drops the
    monorepo-only `cgo.go` and tests, and generates one `cgo_<goos>_<goarch>.go`
-   per platform from `bindings/go/dist/cgo.go.tmpl`.
+   per platform from `bindings/go/dist/cgo.go.tmpl`. The build tag `musl`
+   selects between the glibc and musl files.
 3. `.github/workflows/publish-go.yml` smoke-tests the module, pushes it to the
    Go repository and tags `v<version>`, the release's version.
 
