@@ -9,8 +9,9 @@
 //! movers, the technical periods) are positional arguments of the client
 //! method instead, so they cannot be left out.
 //!
-//! The records list fields by canonical name;
-//! [`Request`](marketdata_core::rest::request::Request) resolves each through the endpoint's table entry, which supplies the wire key
+//! The records list fields by canonical name; core's
+//! [`Request`](marketdata_core::rest::request::Request) resolves each through
+//! the endpoint's table entry, which supplies the wire key
 //! (`is_trial` → `isTrial`) and the flag literal (`odd_lot = true` →
 //! `type=oddlot`; `after_hours = true` → `session=afterhours` on the single-
 //! contract endpoints and `session=AFTERHOURS` on the list ones). Nothing on

@@ -1296,10 +1296,10 @@ impl FutOptHistoricalClient {
 /// "F" and "O", which only this binding takes.
 fn parse_futopt_type(typ: &str) -> Result<marketdata_core::FutOptType, MarketDataError> {
     use marketdata_core::FutOptType;
-    match typ {
-        "F" | "f" => Ok(FutOptType::Future),
-        "O" | "o" => Ok(FutOptType::Option),
-        _ => marketdata_core::rest::request::parse_futopt_type(typ).ok_or_else(|| {
+    match typ.to_uppercase().as_str() {
+        "F" => Ok(FutOptType::Future),
+        "O" => Ok(FutOptType::Option),
+        upper => marketdata_core::rest::request::parse_futopt_type(upper).ok_or_else(|| {
             crate::errors::config_error(format!(
                 "Invalid FutOpt type: '{}'. Use 'F' for futures or 'O' for options.",
                 typ

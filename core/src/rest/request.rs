@@ -153,10 +153,13 @@ impl Request {
 }
 
 /// The `type` of the futopt list endpoints, as the bindings accept it: the
-/// API's value or its plural, in any case. `None` is for the binding to
-/// report, each with its own kind of error.
-pub fn parse_futopt_type(value: &str) -> Option<FutOptType> {
-    match value.to_uppercase().as_str() {
+/// API's value or its plural.
+///
+/// `upper` is in upper case already. The bindings accept any case, but not by
+/// the same rule: Python's is ASCII only, the others' is Unicode's. `None` is
+/// for the binding to report, each with its own kind of error.
+pub fn parse_futopt_type(upper: &str) -> Option<FutOptType> {
+    match upper {
         "FUTURE" | "FUTURES" => Some(FutOptType::Future),
         "OPTION" | "OPTIONS" => Some(FutOptType::Option),
         _ => None,
@@ -164,9 +167,9 @@ pub fn parse_futopt_type(value: &str) -> Option<FutOptType> {
 }
 
 /// The `contractType` of the futopt list endpoints: the API's letter or the
-/// word it stands for, in any case. `None` as for [`parse_futopt_type`].
-pub fn parse_contract_type(value: &str) -> Option<ContractType> {
-    match value.to_uppercase().as_str() {
+/// word it stands for. `upper` and `None` as for [`parse_futopt_type`].
+pub fn parse_contract_type(upper: &str) -> Option<ContractType> {
+    match upper {
         "I" | "INDEX" => Some(ContractType::Index),
         "R" | "RATE" => Some(ContractType::Rate),
         "B" | "BOND" => Some(ContractType::Bond),
@@ -229,12 +232,13 @@ mod tests {
     }
 
     #[test]
-    fn futopt_values_are_matched_in_any_case_and_in_full() {
+    fn futopt_values_are_matched_in_upper_case_and_in_full() {
         for (value, want) in [
             ("FUTURE", Some(FutOptType::Future)),
-            ("futures", Some(FutOptType::Future)),
-            ("Option", Some(FutOptType::Option)),
+            ("FUTURES", Some(FutOptType::Future)),
+            ("OPTION", Some(FutOptType::Option)),
             ("OPTIONS", Some(FutOptType::Option)),
+            ("future", None),
             // Accepted by the UniFFI binding only, which adds them itself.
             ("F", None),
             ("O", None),
@@ -244,11 +248,11 @@ mod tests {
             assert_eq!(parse_futopt_type(value), want, "{value:?}");
         }
         for (value, want) in [
-            ("i", Some(ContractType::Index)),
-            ("Rate", Some(ContractType::Rate)),
+            ("I", Some(ContractType::Index)),
+            ("RATE", Some(ContractType::Rate)),
             ("BOND", Some(ContractType::Bond)),
             ("C", Some(ContractType::Currency)),
-            ("stock", Some(ContractType::Stock)),
+            ("STOCK", Some(ContractType::Stock)),
             ("ETF", Some(ContractType::Etf)),
             ("Z", None),
             ("", None),

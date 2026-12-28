@@ -322,3 +322,13 @@ async def test_futopt_trades_async_negative_window_is_refused(client, server, kw
     with pytest.raises(OverflowError):
         await client.futopt.intraday.trades_async("TXFC4", **kwargs)
     assert server[1] == []
+
+
+@pytest.mark.parametrize("name", ["products", "tickers"])
+def test_futopt_values_ignore_ascii_case_only(client, server, name):
+    """Unicode's upper case of ``ı`` is ``I`` and of ``ſ`` is ``S`` (#565)."""
+    method = getattr(client.futopt.intraday, name)
+    for args, kwargs in [(("optıon",), {}), (("FUTURE",), {"contract_type": "ı"}), (("FUTURE",), {"contract_type": "ſ"})]:
+        with pytest.raises(ValueError):
+            method(*args, **kwargs)
+    assert server[1] == []

@@ -220,7 +220,7 @@ async fn send(client: marketdata_core::RestClient, request: Request) -> Settled 
 /// [`futopt_contract_type`] are the only values the positional form checks;
 /// the object form sends them as given.
 fn futopt_type(value: &str) -> Result<&'static str, Settled> {
-    match parse_futopt_type(value) {
+    match parse_futopt_type(&value.to_uppercase()) {
         Some(typ) => Ok(typ.as_str()),
         None => Err(Settled::invalid_argument(format!(
             "Invalid type '{value}': must be 'FUTURE' or 'OPTION'"
@@ -231,7 +231,7 @@ fn futopt_type(value: &str) -> Result<&'static str, Settled> {
 /// The positional `contractType` of the futopt lists as the API spells it.
 fn futopt_contract_type(value: Option<String>) -> Result<Option<&'static str>, Settled> {
     let Some(value) = value else { return Ok(None) };
-    match parse_contract_type(&value) {
+    match parse_contract_type(&value.to_uppercase()) {
         Some(contract_type) => Ok(Some(contract_type.as_code())),
         None => Err(Settled::invalid_argument(format!(
             "Invalid contractType '{value}': must be I/R/B/C/S/E"

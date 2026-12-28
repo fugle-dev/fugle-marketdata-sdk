@@ -259,5 +259,8 @@ pub mod urls {
 /// ```compile_fail,E0432
 /// use fugle_marketdata::rest::params;
 /// ```
+/// ```compile_fail,E0432
+/// use fugle_marketdata::rest::request;
+/// ```
 #[cfg(doctest)]
 struct NotExported;

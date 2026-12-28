@@ -2002,23 +2002,21 @@ impl FutOptIntradayClient {
 }
 
 /// Check `type` and `contract_type` of the futopt lists, and give them as the
-/// API spells them. Nothing else in the REST methods checks a value.
+/// API spells them.
 fn futopt_list_values(
     typ: &str,
     contract_type: Option<String>,
 ) -> PyResult<(&'static str, Option<&'static str>)> {
-    let typ = parse_futopt_type(typ).ok_or_else(|| {
-        pyo3::exceptions::PyValueError::new_err(format!(
-            "type must be 'FUTURE' or 'OPTION', got '{}'",
-            typ.to_ascii_uppercase()
-        ))
+    let typ = typ.to_ascii_uppercase();
+    let typ = parse_futopt_type(&typ).ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err(format!("type must be 'FUTURE' or 'OPTION', got '{typ}'"))
     })?;
     let contract_type = contract_type
         .map(|value| {
+            let value = value.to_ascii_uppercase();
             parse_contract_type(&value).ok_or_else(|| {
                 pyo3::exceptions::PyValueError::new_err(format!(
-                    "contract_type must be one of I/R/B/C/S/E, got '{}'",
-                    value.to_ascii_uppercase()
+                    "contract_type must be one of I/R/B/C/S/E, got '{value}'"
                 ))
             })
         })
