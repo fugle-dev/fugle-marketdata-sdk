@@ -97,7 +97,7 @@ main().catch(console.error);
 
 The package targets `netstandard2.0`, `net8.0` and `net10.0`, and bundles native
 libraries for `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64` and `win-x64`.
-Releases after 3.0.0 add `linux-musl-x64` and `linux-musl-arm64`, which .NET
+Releases after 3.0.0-rc.24 add `linux-musl-x64` and `linux-musl-arm64`, which .NET
 picks by itself on Alpine.
 
 ```bash
@@ -145,7 +145,7 @@ low-level layer; see [bindings/go/README.md](../bindings/go/README.md).
 
 ### Go on Alpine
 
-Needs a release after 3.0.0. Go cannot tell Alpine's musl from glibc, so select
+Needs a release after 3.0.0-rc.24. Go cannot tell Alpine's musl from glibc, so select
 the musl library with the build tag `musl`:
 
 ```bash

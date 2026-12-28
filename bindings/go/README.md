@@ -35,7 +35,7 @@ platform and links it statically. No Rust toolchain is needed, and
 | Windows x86-64 | `windows/amd64` | Windows 10 | [mingw-w64](https://www.mingw-w64.org/) gcc on `PATH` |
 
 Go cannot tell musl from glibc, so on Alpine every `go build`, `go run` and
-`go test` needs `-tags musl` (releases after 3.0.0). Without it the link fails
+`go test` needs `-tags musl` (releases after 3.0.0-rc.24). Without it the link fails
 with ``undefined reference to `fopen64'``. See
 [Go on Alpine](../../docs/INSTALL.md#go-on-alpine).
 

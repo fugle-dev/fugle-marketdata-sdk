@@ -87,8 +87,9 @@ queue options and [error codes](docs/errors.md).
 - **C++**: experimental. Tarballs attached to the GitHub Release; sync API
   only, C++20 ([install](docs/INSTALL.md#c-1)).
 - **Java** is not published ([bindings/java/README.md](bindings/java/README.md)).
-- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64
-  ([support policy](docs/support-policy.md#platforms)).
+- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64;
+  C# and Go also for Alpine (Linux musl) x64 / arm64, where Go needs
+  `-tags musl` ([support policy](docs/support-policy.md#platforms)).
 
 Code written against a 0.x pre-release: the **Breaking** sections under
 [Unreleased] and in the entries below list every change since.

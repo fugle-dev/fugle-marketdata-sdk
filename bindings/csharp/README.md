@@ -16,7 +16,7 @@ SDK and is offered from 3.0: there is no 1.x or 2.x (earlier pre-releases were
 numbered `0.x`).
 
 The package ships native libraries for `linux-x64`, `linux-arm64`, `osx-arm64`,
-`osx-x64` and `win-x64`. Releases after 3.0.0 also support Alpine
+`osx-x64` and `win-x64`. Releases after 3.0.0-rc.24 also support Alpine
 (`linux-musl-x64`, `linux-musl-arm64`), with nothing to configure.
 
 Start your code with `using FugleMarketData;`: that namespace holds the
