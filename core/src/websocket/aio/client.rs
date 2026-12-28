@@ -1,8 +1,11 @@
 //! Async WebSocket client (tokio-tungstenite).
 
 use crate::models::{Channel, SubscribeRequest, WebSocketRequest};
-use crate::websocket::aio::connect_wait::{ConnectWaiters, WakeOnDrop};
-use crate::websocket::aio::dispatch::dispatch_messages;
+use crate::websocket::aio::closing::{
+    close_lost, close_replaced, notified_when, DispatchTask, Stop, WriteSide,
+};
+use crate::websocket::aio::connect_wait::{ConnectWaiters, Opening};
+use crate::websocket::aio::dispatch::{dispatch_messages, Ended};
 use crate::websocket::aio::reconnect::{
     queue_subscriptions, tls_connector_for, try_reconnect,
 };
@@ -98,8 +101,9 @@ pub struct WebSocketClient {
     /// its `JoinHandle`, this can be waited on by several closes at once and
     /// keeps nothing of the runtime the task ran on (#458).
     dispatching: watch::Sender<()>,
-    // Internal handles
-    dispatch_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
+    /// The dispatch task. It stays here until it is gone, so that every close
+    /// can abort it.
+    dispatch_handle: Arc<Mutex<Option<DispatchTask>>>,
     writer_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
     /// See [`Writers`].
     writers: Arc<Writers>,
@@ -518,7 +522,7 @@ impl WebSocketClient {
     /// |---|---|
     /// | Never connected, or disconnected with no reconnect under way | Opens a connection |
     /// | Connected | Refused: `AlreadyConnected` (2011) |
-    /// | Another `connect()` in progress | Refused: `AlreadyConnected` (2011) |
+    /// | Another `connect()`, or a `reconnect()`, in progress | Refused: `AlreadyConnected` (2011) |
     /// | Automatic reconnect in progress (`Reconnecting`, the `Disconnected` between attempts, or an attempt's `Connecting` / `Authenticating`) | Waits for it, as [`wait_connected`](Self::wait_connected) |
     /// | `Closed` | Refused: `ClientClosed` (2010) |
     ///
@@ -544,7 +548,8 @@ impl WebSocketClient {
     /// - `disconnect()` or `force_close()` was called before the connection
     ///   was established (ConnectionAborted, code 2010); a socket already
     ///   opened is closed and the client stays `Closed`
-    /// - Already connected, or another `connect()` is in progress (code 2011)
+    /// - Already connected, or another `connect()` or a `reconnect()` is in
+    ///   progress (code 2011)
     /// - It waited on an automatic reconnect that gave up (ReconnectFailed,
     ///   code 3005, or AuthError when the credentials were rejected)
     /// - The credential is missing, blank or ambiguous (ConfigError)
@@ -558,14 +563,20 @@ impl WebSocketClient {
     pub async fn connect(&self) -> Result<(), MarketDataError> {
         // A subscription that could not be sent has been reported as an
         // `Error` event; the connection itself is up.
-        self.open().await.map(drop)
+        self.open(None).await.map(drop)
     }
 
     /// [`connect`](Self::connect), with the result of sending the stored
     /// subscriptions on the new connection as its `Ok` value: the first
     /// failure, for [`reconnect`](Self::reconnect) to return. A call that
     /// waited on someone else's connection sent nothing.
-    async fn open(&self) -> Result<Result<(), MarketDataError>, MarketDataError> {
+    ///
+    /// `opening` is the connect gate if the caller holds it, with no previous
+    /// connection left.
+    async fn open(
+        &self,
+        opening: Option<Opening<'_>>,
+    ) -> Result<Result<(), MarketDataError>, MarketDataError> {
         // Check if client is closed - cannot reconnect a closed client
         if self.is_closed().await {
             return Err(MarketDataError::ClientClosed);
@@ -575,35 +586,38 @@ impl WebSocketClient {
         // Read once: the handshake below sends what was checked here.
         let auth = self.credentials.current();
         auth.validate()?;
-        // Declared before the claim, so dropped after it: whatever this call
-        // ends in, a `wait_connected()` looks again with the gate released.
-        // This covers a first `connect()`, one cancelled mid-handshake, and
-        // the one `reconnect()` makes after stopping a reconnect (#230).
-        let _wake = WakeOnDrop(&self.waiters);
-        // Before the gate: a call that waits on a reconnect never holds it,
-        // so calls made at the same moment all wait instead of one refusing
-        // the others (#268).
-        if let Some(join) = self.join_dispatch_task().await {
-            join?;
-            return self.wait_connected().await.map(Ok);
-        }
-        #[cfg(test)]
-        self.waiters.before_claim.reached().await;
         // Held until this connection's dispatch task is running (#119).
-        let Some(claim) = self.connect_gate.try_claim() else {
-            return Err(MarketDataError::AlreadyConnected);
+        let _opening = match opening {
+            Some(opening) => opening,
+            None => {
+                // Before the gate: a call that waits on a reconnect never
+                // holds it, so calls made at the same moment all wait instead
+                // of one refusing the others (#268).
+                if let Some(join) = self.join_dispatch_task().await {
+                    join?;
+                    return self.wait_connected().await.map(Ok);
+                }
+                #[cfg(test)]
+                self.waiters.before_claim.reached().await;
+                let opening = self.claim_opening()?;
+                // Again under the claim: a `connect()` that finished since the
+                // first look has its dispatch task running.
+                if let Some(join) = self.join_dispatch_task().await {
+                    // Released before the wait, which a `reconnect()` may end
+                    // by connecting.
+                    drop(opening);
+                    #[cfg(test)]
+                    self.waiters.claim_released.reached().await;
+                    join?;
+                    return self.wait_connected().await.map(Ok);
+                }
+                // Of a `reconnect()` or `connect()` that was dropped halfway.
+                if self.has_previous_connection().await {
+                    self.end_previous_connection().await?;
+                }
+                opening
+            }
         };
-        // Again under the claim: a `connect()` that finished since the first
-        // look has its dispatch task running.
-        if let Some(join) = self.join_dispatch_task().await {
-            // Released before the wait, which a `reconnect()` may end by
-            // connecting.
-            drop(claim);
-            #[cfg(test)]
-            self.waiters.claim_released.reached().await;
-            join?;
-            return self.wait_connected().await.map(Ok);
-        }
         // The connection of that one, or a reconnect waited on, may have
         // closed the client for good since the check above: its stream has
         // ended, and would deliver nothing of a new connection (#441).
@@ -775,6 +789,107 @@ impl WebSocketClient {
                 self.stream.emit(ConnectionEvent::error(&err));
                 Err(err)
             }
+        }
+    }
+
+    /// Claim the connect gate, or `AlreadyConnected` while another
+    /// `connect()` or `reconnect()` holds it.
+    fn claim_opening(&self) -> Result<Opening<'_>, MarketDataError> {
+        let claim = self.connect_gate.try_claim().ok_or(MarketDataError::AlreadyConnected)?;
+        Ok(Opening::new(claim, &self.waiters))
+    }
+
+    /// End the previous connection, or the automatic reconnect in progress,
+    /// before another is opened (#573): once this returns `Ok`, its socket is
+    /// closed, its tasks are gone and the client is `Disconnected`. Nothing is
+    /// reported. The caller holds the connect gate, so this runs one at a
+    /// time. Does nothing if there is none.
+    ///
+    /// # Errors
+    ///
+    /// `ConnectionAborted` once `disconnect()` or `force_close()` is called,
+    /// at once: the connection is then the close's to end. `ClientClosed` if
+    /// the server closed it for good meanwhile.
+    async fn end_previous_connection(&self) -> Result<(), MarketDataError> {
+        // The task cannot change: only the holder of the gate starts one.
+        let task = self.dispatch_handle.lock().await.as_ref().map(|task| Arc::clone(&task.stop));
+        {
+            // `subscribe()` must not find the client `Connected` without a
+            // sender: it leaves the frame to the next connection from here on.
+            let mut slot = self.write_tx.lock().await;
+            // Nothing awaits from here to the notification, so a caller
+            // dropped in here has done all of it or none.
+            // Before the slot is cleared: a reconnect installing its
+            // connection checks this with `write_tx` held.
+            match task {
+                Some(task) => task.replace(),
+                // No task to do it: a write failing from here on is not
+                // reported (#105).
+                None => retire_writer(&self.writers),
+            }
+            let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+            // Compared and set under one lock, so a `Closed` recorded
+            // meanwhile is not overwritten.
+            let mut state = write_state(&self.state);
+            if matches!(*state, ConnectionState::Connected) {
+                *state = ConnectionState::Disconnected;
+            }
+            *slot = None;
+        }
+        // Not left to the dispatch task, which may itself wait for room in
+        // the queue. After the state changed, so that a `subscribe()` this
+        // releases knows that another connection follows.
+        self.writers.finish();
+        // Nobody else waits on this: no `connect()` is opening a connection.
+        self.shutdown_notify.notify_waiters();
+
+        let ended = async {
+            // The task has the same limit. Its handle stays in place, for a
+            // close to abort it if this call is dropped.
+            let limit = DEFAULT_SHUTDOWN_TIMEOUT + ABORT_TIMEOUT;
+            if timeout(limit, self.dispatching.closed()).await.is_err() {
+                if let Some(task) = self.dispatch_handle.lock().await.as_ref() {
+                    task.handle.abort();
+                }
+                self.dispatching.closed().await;
+            }
+            *self.dispatch_handle.lock().await = None;
+            // Left by a task stopped while it closed a lost connection, or by
+            // a `connect()` dropped before it had started its task.
+            self.write_side().close().await;
+        };
+        tokio::select! {
+            biased;
+            () = notified_when(&self.shutdown_notify, || self.stopping()) => {
+                return Err(MarketDataError::ConnectionAborted);
+            }
+            () = ended => {}
+        }
+        #[cfg(test)]
+        self.waiters.previous_ended.reached().await;
+        // One step with the check for a close reported meanwhile.
+        if !self.stream.connect_step(&self.state, ConnectionState::Disconnected, None) {
+            return Err(if self.stopping() {
+                MarketDataError::ConnectionAborted
+            } else {
+                MarketDataError::ClientClosed
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether anything of a previous connection is left to end: its task, or
+    /// its socket if a `connect()` was dropped before it had started one.
+    async fn has_previous_connection(&self) -> bool {
+        self.dispatch_handle.lock().await.is_some() || self.ws_sink.lock().await.is_some()
+    }
+
+    fn write_side(&self) -> WriteSide<'_> {
+        WriteSide {
+            ws_sink: &self.ws_sink,
+            write_tx: &self.write_tx,
+            writer_handle: &self.writer_handle,
+            writers: &self.writers,
         }
     }
 
@@ -1073,21 +1188,24 @@ impl WebSocketClient {
         }
     }
 
-    /// True while the dispatch task (dispatch loop + auto-reconnect) runs.
+    /// True while the dispatch task (dispatch loop + auto-reconnect) runs. One
+    /// that only closes the connection a `reconnect()` replaces does not
+    /// count: it will not connect again.
     async fn dispatch_task_running(&self) -> bool {
         self.dispatch_handle
             .lock()
             .await
             .as_ref()
-            .is_some_and(|h| !h.is_finished())
+            .is_some_and(|task| !task.handle.is_finished() && !task.stop.replaced())
     }
 
     /// Abort the dispatch task and wait until it is gone. `emit_event` never
     /// awaits, so an abort cannot leave an emit half done.
+    #[cfg(test)]
     async fn stop_dispatch_task(&self) {
-        if let Some(h) = self.dispatch_handle.lock().await.take() {
-            h.abort();
-            let _ = h.await;
+        if let Some(task) = self.dispatch_handle.lock().await.take() {
+            task.handle.abort();
+            let _ = task.handle.await;
         }
     }
 
@@ -1095,10 +1213,11 @@ impl WebSocketClient {
     /// their handles: one kept would keep the runtime the task was on, and
     /// its file descriptors, for as long as this client (#458).
     async fn stop_background_tasks(&self) {
-        for slot in [&self.dispatch_handle, &self.writer_handle] {
-            if let Some(task) = slot.lock().await.take() {
-                task.abort();
-            }
+        if let Some(task) = self.dispatch_handle.lock().await.take() {
+            task.handle.abort();
+        }
+        if let Some(task) = self.writer_handle.lock().await.take() {
+            task.abort();
         }
     }
 
@@ -1385,13 +1504,33 @@ impl WebSocketClient {
     /// Returns `ClientClosed` if the client has been closed.
     /// A closed client cannot be reconnected - create a new instance.
     /// Returns `ConnectionAborted` if `disconnect()` or `force_close()` is
-    /// called before the new connection is established (#121).
+    /// called before the new connection is established (#121), and
+    /// `AlreadyConnected` (2011) while a `connect()` or another `reconnect()`
+    /// is in progress.
     ///
-    /// From CONTEXT.md: "支援 reconnect() 方法讓使用者手動觸發重連"
-    /// Resets reconnection manager and attempts fresh connection.
+    /// The old connection is closed before the new one is opened, without a
+    /// `Disconnected`: what was queued is written, then a Close frame, and
+    /// the server gets 2 seconds to answer it. A server that is not reading
+    /// holds this up for 5 seconds; what it has not taken by then is lost,
+    /// except subscriptions, which the new connection is sent. An automatic
+    /// reconnect in progress is stopped at once.
     ///
-    /// A live connection (or an auto-reconnect in progress) is torn down
-    /// first without emitting `Disconnected`, matching the sync client.
+    /// Meanwhile the state is `Disconnected`, [`send`](Self::send) fails with
+    /// `ConnectionError` (2001), and `subscribe()` and `unsubscribe()` are
+    /// left to the new connection. A `send()` already waiting for room in the
+    /// outbound queue fails too, while the sync client still sends it if the
+    /// server makes room in time.
+    ///
+    /// If the new connection fails or its credentials are rejected, the
+    /// client stays `Disconnected`, with no connection. Call `connect()` or
+    /// this again, after [`set_credentials`](Self::set_credentials) if need
+    /// be.
+    ///
+    /// Dropping the returned future gives the reconnect up: the client is left
+    /// without a connection, no event says so, and no automatic reconnect
+    /// follows. The old connection still closes by itself within 5 seconds; a
+    /// `connect()` made meanwhile waits for that first, in addition to its
+    /// `connect_timeout`.
     pub async fn reconnect(&self) -> Result<(), MarketDataError> {
         // Check if client is closed - cannot reconnect a closed client
         if self.is_closed().await {
@@ -1404,13 +1543,12 @@ impl WebSocketClient {
             return Err(MarketDataError::ConnectionAborted);
         }
 
-        // Stop the old dispatch task before `connect()` re-arms the latch,
+        // Held until the new connection is up, or this call has ended.
+        let opening = self.claim_opening()?;
+        // Its dispatch task has to be gone before `open()` re-arms the latch,
         // so its socket's close cannot claim the new connection's
         // `Disconnected` (#41).
-        self.stop_dispatch_task().await;
-        // The old writer may still fail a write before `connect()` replaces
-        // it; that failure belongs to the connection being dropped (#105).
-        retire_writer(&self.writers);
+        self.end_previous_connection().await?;
 
         // Reset reconnection manager for fresh attempt
         {
@@ -1419,7 +1557,7 @@ impl WebSocketClient {
         }
 
         // `open()` sends the stored subscriptions itself.
-        self.open().await?
+        self.open(Some(opening)).await?
     }
 
     /// Send a WebSocket request message
@@ -1428,7 +1566,14 @@ impl WebSocketClient {
     ///
     /// # Errors
     ///
-    /// Returns `ClientClosed` if the client has been closed.
+    /// Returns `ClientClosed` if the client has been closed, and
+    /// `ConnectionError` (2001) while it is not connected: before `connect()`,
+    /// during an automatic reconnect or a [`reconnect`](Self::reconnect), and
+    /// after one that failed. Unlike a subscription, the request is not kept
+    /// for the next connection.
+    ///
+    /// `Ok` means queued. If the connection is lost before the request is
+    /// written, it is lost too.
     pub async fn send(&self, request: WebSocketRequest) -> Result<(), MarketDataError> {
         if self.is_closed().await {
             return Err(MarketDataError::ClientClosed);
@@ -1521,8 +1666,11 @@ impl WebSocketClient {
         let writers = Arc::clone(&self.writers);
         let subscriptions = Arc::clone(&self.subscriptions);
         let handoff = Arc::clone(&self.handoff);
-        let shutdown_requested = Arc::clone(&self.shutdown_requested);
-        let shutdown_notify = Arc::clone(&self.shutdown_notify);
+        let stop = Arc::new(Stop::new(
+            Arc::clone(&self.shutdown_requested),
+            Arc::clone(&self.shutdown_notify),
+        ));
+        let task_stop = Arc::clone(&stop);
         let waiters = Arc::clone(&self.waiters);
         let credentials = Arc::clone(&self.credentials);
 
@@ -1531,26 +1679,40 @@ impl WebSocketClient {
         let mut dispatch_handle = self.dispatch_handle.lock().await;
         let task = async move {
             // Dispatch → reconnect → dispatch loop (avoids recursive async which breaks Send)
+            let write_side = WriteSide {
+                ws_sink: &ws_sink,
+                write_tx: &write_tx_slot,
+                writer_handle: &writer_handle,
+                writers: &writers,
+            };
             let mut current_ws_read = ws_read;
             let mut current_write_failed = write_failed;
             loop {
-                let close = dispatch_messages(
-                    current_ws_read,
+                let ended = dispatch_messages(
+                    &mut current_ws_read,
                     stream.clone(),
                     &health,
                     &latency,
                     Arc::clone(&subscriptions),
                     Arc::clone(&write_tx_slot),
-                    Arc::clone(&shutdown_requested),
+                    &stop,
                     Arc::clone(&reconnection),
                     Arc::clone(&state),
                     &mut current_write_failed,
                 )
                 .await;
-                // The connection is gone. Retire its writer while the
-                // receiver is still alive, so a write failing from here on
-                // is never reported as `Error` (#105).
+                // The connection is gone, or going. Retire its writer while
+                // the receiver is still alive, so a write failing from here
+                // on is never reported as `Error` (#105).
                 retire_writer(&writers);
+                let close = match ended {
+                    Ended::Lost(close) => close,
+                    Ended::Replaced => {
+                        close_replaced(current_ws_read, &write_side).await;
+                        break;
+                    }
+                };
+                drop(current_ws_read);
 
                 // Graceful-shutdown short-circuit: when `disconnect()` /
                 // `shutdown_with_timeout()` set the flag, the dispatch
@@ -1559,13 +1721,17 @@ impl WebSocketClient {
                 // to tear down. A server Close that arrived before the flag
                 // was set has already been propagated as a `Disconnected`
                 // event; one arriving after it is the ack of our own Close
-                // and is swallowed by the dispatch loop.
-                if shutdown_requested.load(std::sync::atomic::Ordering::SeqCst) {
+                // and is swallowed by the dispatch loop. Likewise for
+                // `reconnect()`, which closes what is left itself.
+                if stop.stopping() {
                     break;
                 }
 
                 // A `connect()` from here on waits for the outcome (#230).
                 waiters.reconnect_started();
+                // Also when no reconnect follows: the socket would otherwise
+                // stay open until the client is closed or dropped (#573).
+                close_lost(&write_side, &stop).await;
                 // Attempt auto-reconnect; returns new streams on success.
                 match try_reconnect(
                     close,
@@ -1579,8 +1745,7 @@ impl WebSocketClient {
                     Arc::clone(&writers),
                     Arc::clone(&subscriptions),
                     Arc::clone(&handoff),
-                    Arc::clone(&shutdown_requested),
-                    Arc::clone(&shutdown_notify),
+                    Arc::clone(&stop),
                     Arc::clone(&waiters),
                     Arc::clone(&credentials),
                 )
@@ -1607,7 +1772,8 @@ impl WebSocketClient {
             // The state is final for this task; waiters read it (#230).
             waiters.reconnect_finished();
         };
-        *dispatch_handle = Some(tokio::spawn(holding(task, self.dispatching.subscribe())));
+        let handle = tokio::spawn(holding(task, self.dispatching.subscribe()));
+        *dispatch_handle = Some(DispatchTask { handle, stop: task_stop });
     }
 
     /// Internal: Install `sink` and spawn the writer task that drains the
@@ -1627,7 +1793,7 @@ impl WebSocketClient {
             &self.writer_handle,
             &self.writers,
             self.stream.clone(),
-            None,
+            || false,
             queue,
         )
         .await
@@ -1636,9 +1802,21 @@ impl WebSocketClient {
     }
 
     /// Internal: Push a JSON string onto the outbound write channel. Returns
-    /// `ConnectionError` if the writer task is not running (e.g., disconnected).
+    /// `ConnectionError` if not connected, `ClientClosed` if closed.
+    ///
+    /// The state decides, not the slot alone: a lost connection leaves
+    /// `Connected` before its sender is cleared (#573). A new one sets both
+    /// with the slot held.
     async fn enqueue_write(&self, json: String) -> Result<(), MarketDataError> {
-        let sender = { self.write_tx.lock().await.clone() };
+        let sender = {
+            let slot = self.write_tx.lock().await;
+            let state = read_state(&self.state);
+            match *state {
+                ConnectionState::Connected => slot.clone(),
+                ConnectionState::Closed { .. } => return Err(MarketDataError::ClientClosed),
+                _ => None,
+            }
+        };
         send_on(sender, json).await
     }
 }
@@ -1657,7 +1835,7 @@ impl Drop for WebSocketClient {
         let dispatch = self.dispatch_handle.try_lock().ok().and_then(|mut slot| slot.take());
         // Read before the task is told to stop, which may end it at once. A
         // `disconnect()` cancelled earlier has told it already.
-        let running = self.stopping() || dispatch.as_ref().is_some_and(|task| !task.is_finished());
+        let running = self.stopping() || dispatch.as_ref().is_some_and(|task| !task.handle.is_finished());
         self.shutdown_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         self.shutdown_notify.notify_waiters();
         // As in `force_close()`: a write failing from here on belongs to the
@@ -1666,7 +1844,7 @@ impl Drop for WebSocketClient {
         // Before the abort, which may end the task while it still reports.
         self.stream.client_dropped(&self.state, running);
         if let Some(task) = dispatch {
-            task.abort();
+            task.handle.abort();
         }
         // Locked only by a reconnect replacing the writer this instant. It
         // either sees the flag above, or its writer ends when the dispatch
@@ -1691,12 +1869,13 @@ impl Drop for StopTasksOnDrop<'_> {
         if let Ok(mut sink) = self.0.ws_sink.try_lock() {
             *sink = None;
         }
-        for slot in [&self.0.dispatch_handle, &self.0.writer_handle] {
-            // Locked otherwise only for an instant: by another close, which
-            // stops the task itself, or to see whether it runs.
-            if let Some(task) = slot.try_lock().ok().and_then(|mut slot| slot.take()) {
-                task.abort();
-            }
+        // Locked otherwise only for an instant: by another close, which
+        // stops the task itself, or to see whether it runs.
+        if let Some(task) = self.0.dispatch_handle.try_lock().ok().and_then(|mut slot| slot.take()) {
+            task.handle.abort();
+        }
+        if let Some(task) = self.0.writer_handle.try_lock().ok().and_then(|mut slot| slot.take()) {
+            task.abort();
         }
     }
 }
@@ -1723,6 +1902,10 @@ async fn send_on(
 #[cfg(test)]
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
+
+#[cfg(test)]
+#[path = "closing_tests.rs"]
+mod closing_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3116,8 +3299,8 @@ mod write_failure_tests {
         (url, drop_it)
     }
 
-    /// Drop the connection on the server, then fail a write on it: once the
-    /// close is reported, the failure is not reported as `Error` (#105).
+    /// Drop the connection on the server, then try to write on it: once the
+    /// close is reported, no `Error` follows (#105).
     async fn assert_lost_connection_write_is_silent(reconnection: ReconnectionConfig) {
         let will = reconnection.enabled;
         let (url, drop_it) = dropping_server(None).await;
@@ -3151,9 +3334,9 @@ mod write_failure_tests {
             .expect("dispatch task exits");
         }
 
-        // The lost connection's writer is still running; its write fails.
-        break_writes(&client).await;
-        client.send_text("late").await.expect("queued");
+        // The lost connection's writer is gone, or going: nothing is written
+        // on it any more, and nothing fails unasked (#573).
+        client.send_text("late").await.expect_err("queued on a lost connection");
         tokio::time::sleep(Duration::from_millis(300)).await;
 
         assert_no_event(&client);

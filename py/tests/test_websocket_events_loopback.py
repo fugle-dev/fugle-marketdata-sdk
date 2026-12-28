@@ -710,6 +710,35 @@ def test_last_disconnect_survives_the_reconnect_then_your_disconnect_is_client(p
 
 @hard_timeout
 @pytest.mark.parametrize("product", PRODUCTS)
+def test_ping_while_reconnecting_is_a_connection_error(product):
+    """No connection to send on: 2001, also for ``subscriptions()`` (#573)."""
+    from fugle_marketdata import ReconnectConfig, WebSocketClient
+
+    with InProcessLoopbackServer() as srv:
+        # A reconnect that does not come during the test.
+        reconnect = ReconnectConfig(max_attempts=1, initial_delay_ms=60_000, max_delay_ms=60_000)
+        ws = getattr(
+            WebSocketClient(api_key="test-key", base_url=srv.url, reconnect=reconnect), product
+        )
+        recorder = Recorder(ws)
+        try:
+            ws.connect()
+            recorder.wait_for("authenticated", TIMEOUT_S)
+            ws.ping()
+
+            srv.drop_connections()
+            recorder.wait_for("disconnect", TIMEOUT_S)
+
+            for call in (ws.ping, ws.subscriptions):
+                with pytest.raises(ConnectionError) as caught:
+                    call()
+                assert caught.value.code == 2001, caught.value
+        finally:
+            disconnect_quietly(ws)
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
 def test_last_disconnect_is_not_overwritten_when_the_reconnect_is_given_up(product):
     with InProcessLoopbackServer() as srv:
         ws = _reconnecting_ws(srv.url, product)

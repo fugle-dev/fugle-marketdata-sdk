@@ -3019,6 +3019,40 @@ mod tests {
         );
     }
 
+    /// There is no connection to send on while an automatic reconnect waits:
+    /// `ping()` and the `subscriptions()` query fail (#573).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ping_while_reconnecting_is_a_connection_error() {
+        let server = MockWsServer::start().await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(
+            &server,
+            Arc::clone(&listener),
+            Some(ReconnectConfigRecord {
+                enabled: Some(true),
+                max_attempts: 1,
+                // Does not come during the test.
+                initial_delay_ms: 60_000,
+                max_delay_ms: 60_000,
+            }),
+        );
+        client.connect_impl().await.expect("connect");
+        client.ping_impl(None).await.expect("connected");
+
+        server.drop_transport().await;
+        listener.wait_for("reconnecting(1)").await;
+
+        for result in [client.ping_impl(None).await, client.query_subscriptions_impl().await] {
+            match result {
+                Err(MarketDataError::ConnectionError { info, .. }) => {
+                    assert_eq!(info.code, marketdata_core::error_code::CONNECTION, "{info:?}");
+                }
+                other => panic!("expected ConnectionError, got {other:?}"),
+            }
+        }
+        client.disconnect_impl().await;
+    }
+
     fn credentials(api_key: Option<&str>, bearer_token: Option<&str>, sdk_token: Option<&str>) -> CredentialsRecord {
         CredentialsRecord {
             api_key: api_key.map(str::to_string),

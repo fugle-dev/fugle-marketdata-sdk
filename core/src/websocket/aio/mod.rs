@@ -7,6 +7,7 @@
 
 pub mod admission;
 pub mod client;
+pub(crate) mod closing;
 pub mod connect_slot;
 pub(crate) mod connect_wait;
 pub mod dispatch;

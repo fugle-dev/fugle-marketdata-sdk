@@ -2,6 +2,7 @@
 //! messages onto the client's stream, and sends the health check's probe.
 
 use crate::tracing_compat::{debug, warn};
+use crate::websocket::aio::closing::Stop;
 use crate::websocket::aio::writer::WriteFailure;
 use crate::websocket::aio::{SharedState, WsStream};
 use crate::websocket::connection_event::{
@@ -20,7 +21,6 @@ use crate::websocket::{
 };
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc as tokio_mpsc, oneshot, Mutex};
@@ -31,8 +31,19 @@ use tokio_tungstenite::tungstenite::Message;
 /// long a socket that keeps delivering data can postpone the report.
 const WRITE_FAILURE_DRAIN_LIMIT: usize = 256;
 
+/// How [`dispatch_messages`] ended.
+pub(crate) enum Ended {
+    /// The connection is over.
+    Lost(ConnectionClose),
+    /// `reconnect()` replaces the connection, which is still up. Nothing was
+    /// reported.
+    Replaced,
+}
+
 /// What ended one wait of the dispatch loop.
 enum Next {
+    /// The client is being closed, or the connection replaced.
+    Stop,
     Frame(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
     /// The liveness deadline passed; poll the liveness state again.
     Deadline,
@@ -100,13 +111,15 @@ async fn send_probe(
 /// 2. Server sends Close frame (returns the close code from the frame)
 /// 3. WebSocket error occurs, reading or writing (returns no close code)
 /// 4. Task is aborted by disconnect() (task cancelled at .await point)
+/// 5. `reconnect()` replaces the connection (returns [`Ended::Replaced`])
 ///
 /// The function is cancellation-safe: aborting at any `.await` point
 /// will not leave resources in an inconsistent state.
 ///
 /// # Arguments
 ///
-/// * `ws_read` - The read half of the WebSocket stream
+/// * `ws_read` - The read half of the WebSocket stream. Borrowed, as a
+///   replaced connection is read further while it closes
 /// * `stream` - The client's stream: parsed messages and connection events
 /// * `health` - Liveness detection (see [`HealthCheckConfig`]): each read is
 ///   bounded by the next [`Liveness`] deadline, a probe is queued on
@@ -119,6 +132,7 @@ async fn send_probe(
 /// * `subscriptions` - Subscription manager for `subscribed` event handling
 /// * `write_tx` - The client's outbound queue, for unsubscribing what was
 ///   unsubscribed before its `subscribed` ack arrived (#136)
+/// * `stop` - Whether this task is to stop. Nothing is reported from then on
 /// * `reconnection` - Reconnect policy, consulted for each `Disconnected`'s
 ///   `will_reconnect` so it matches the decision the caller makes next
 /// * `state` - The client's connection state, updated to match each
@@ -137,17 +151,17 @@ async fn send_probe(
 /// reconnect decision takes into account (#201).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dispatch_messages(
-    mut ws_read: WsStream,
+    ws_read: &mut WsStream,
     stream: StreamSender,
     health: &HealthCheckConfig,
     latency: &LatencyWaiters,
     subscriptions: Arc<SubscriptionManager>,
     write_tx: Arc<Mutex<Option<tokio_mpsc::Sender<String>>>>,
-    shutdown_requested: Arc<AtomicBool>,
+    stop: &Stop,
     reconnection: Arc<Mutex<ReconnectionManager>>,
     state: SharedState,
     write_failed: &mut oneshot::Receiver<WriteFailure>,
-) -> ConnectionClose {
+) -> Ended {
     let _fail_waiters = FailWaitersOnDrop(latency);
     let mut liveness = Liveness::new(health, Instant::now());
     // A probe waiting for room in a full write queue.
@@ -161,16 +175,24 @@ pub(crate) async fn dispatch_messages(
     let mut last_error_code: Option<i32> = None;
     let will_reconnect = |intent: DisconnectIntent, close: ConnectionClose| {
         let reconnection = Arc::clone(&reconnection);
-        let shutdown_requested = shutdown_requested.load(Ordering::SeqCst);
+        let stopping = stop.stopping();
         async move {
             let mgr = reconnection.lock().await;
-            will_reconnect_after(&mgr, intent, close, shutdown_requested)
+            will_reconnect_after(&mgr, intent, close, stopping)
         }
     };
     // The close this loop returns when no Close frame carried a code.
     let no_code = |last_error_code: Option<i32>| ConnectionClose { code: None, last_error_code };
+    // Registered before the flag is first read, below.
+    let stopped = stop.notify.notified();
+    tokio::pin!(stopped);
+    stopped.as_mut().enable();
+    let mut notified = false;
 
     loop {
+        if stop.replaced() {
+            return Ended::Replaced;
+        }
         // A socket that always has data never returns `Pending`, and frames
         // decoded from tungstenite's buffer spend no coop budget, so without
         // this the loop would keep its worker until the socket drains. Tasks
@@ -199,7 +221,7 @@ pub(crate) async fn dispatch_messages(
                         // may still be on its way to a server that has
                         // nothing to send, and can no longer be probed. The
                         // close has its own timeout (#478).
-                        if shutdown_requested.load(Ordering::SeqCst) {
+                        if stop.stopping() {
                             break;
                         }
                         report_heartbeat_timeout(
@@ -208,7 +230,7 @@ pub(crate) async fn dispatch_messages(
                             elapsed,
                             will_reconnect(DisconnectIntent::Network, no_code(last_error_code)).await,
                         );
-                        return no_code(last_error_code);
+                        return Ended::Lost(no_code(last_error_code));
                     }
                 }
             }
@@ -238,6 +260,9 @@ pub(crate) async fn dispatch_messages(
         } else {
             tokio::select! {
                 biased;
+                // Before the read, which may be ready every time. Of a client
+                // being closed, the server's answer is still to be read.
+                () = stopped.as_mut(), if !notified => Next::Stop,
                 read = async {
                     match deadline {
                         Some(at) => tokio::time::timeout_at(at, ws_read.next()).await.ok(),
@@ -272,6 +297,10 @@ pub(crate) async fn dispatch_messages(
         let frame_result = match next {
             Next::Frame(frame) => frame,
             Next::Deadline => continue,
+            Next::Stop => {
+                notified = true;
+                continue;
+            }
             Next::ProbeQueued => {
                 probe_send = None;
                 continue;
@@ -286,8 +315,8 @@ pub(crate) async fn dispatch_messages(
                 // client's write-error path: `Error`, then `Disconnected`,
                 // both suppressed when shutdown was caller-initiated, and
                 // both held back once the close was reported (#159).
-                if shutdown_requested.load(Ordering::SeqCst) {
-                    return no_code(last_error_code);
+                if stop.stopping() {
+                    return Ended::Lost(no_code(last_error_code));
                 }
                 let will_reconnect =
                     will_reconnect(DisconnectIntent::Network, no_code(last_error_code)).await;
@@ -297,7 +326,7 @@ pub(crate) async fn dispatch_messages(
                     message,
                     will_reconnect,
                 );
-                return no_code(last_error_code);
+                return Ended::Lost(no_code(last_error_code));
             }
             Next::WriterGone => {
                 // The writer stopped without a failure (its queue or sink
@@ -317,7 +346,7 @@ pub(crate) async fn dispatch_messages(
                 // itself, and a duplicate `Disconnected { intent: Network }`
                 // here would race ahead of it (the client-initiated
                 // local socket close manifests as EOF on the read half).
-                if !shutdown_requested.load(Ordering::SeqCst) {
+                if !stop.stopping() {
                     stream.connection_lost(
                         &state,
                         None,
@@ -326,7 +355,7 @@ pub(crate) async fn dispatch_messages(
                         will_reconnect(DisconnectIntent::Network, no_code(last_error_code)).await,
                     );
                 }
-                return no_code(last_error_code);
+                return Ended::Lost(no_code(last_error_code));
             }
         };
 
@@ -403,7 +432,7 @@ pub(crate) async fn dispatch_messages(
                 if let Some((code, reason, intent)) = peer_close_disconnect(
                     code,
                     close_frame.as_ref().map(|cf| cf.reason.to_string()),
-                    shutdown_requested.load(Ordering::SeqCst),
+                    stop.stopping(),
                 ) {
                     let will_reconnect = will_reconnect(intent, close).await;
                     stream.connection_lost(
@@ -414,7 +443,7 @@ pub(crate) async fn dispatch_messages(
                         will_reconnect,
                     );
                 }
-                return close;
+                return Ended::Lost(close);
             }
             Ok(Message::Ping(_)) => {
                 // Server sent ping, tokio-tungstenite auto-responds with pong
@@ -434,8 +463,8 @@ pub(crate) async fn dispatch_messages(
                 // and the shutdown path already emits the canonical
                 // `Disconnected { intent: Client }`. Once it has, neither
                 // event follows it (#159).
-                if shutdown_requested.load(Ordering::SeqCst) {
-                    return no_code(last_error_code);
+                if stop.stopping() {
+                    return Ended::Lost(no_code(last_error_code));
                 }
                 let err_msg = format!("WebSocket error: {}", e);
                 let will_reconnect =
@@ -449,7 +478,7 @@ pub(crate) async fn dispatch_messages(
                     err_msg,
                     will_reconnect,
                 );
-                return no_code(last_error_code);
+                return Ended::Lost(no_code(last_error_code));
             }
             Ok(Message::Frame(_)) => {
                 // Raw frames shouldn't appear in normal usage

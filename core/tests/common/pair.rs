@@ -1,5 +1,5 @@
 //! Runs one scenario against both `WebSocketClient`s (#570), for
-//! `client_parity.rs` and `client_differences.rs`.
+//! `client_parity.rs`, `client_differences.rs` and `connection_end.rs`.
 //!
 //! The scenario is a plain function on one thread. It holds both ends: a
 //! [`Client`], sync or async behind the same methods, and each connection the
@@ -14,7 +14,7 @@ use marketdata_core::{
     StreamReceiver, Symbols, WebSocketMessage, WebSocketRequest,
 };
 use serde_json::{json, Value};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
@@ -123,6 +123,10 @@ impl Client {
 
     pub fn shutdown_with_timeout(&self, timeout: Duration) -> Result<(), MarketDataError> {
         call!(self, shutdown_with_timeout(timeout))
+    }
+
+    pub fn force_close(&self) -> Result<(), MarketDataError> {
+        call!(self, force_close())
     }
 
     pub fn send(&self, request: WebSocketRequest) -> Result<(), MarketDataError> {
@@ -355,6 +359,16 @@ impl Connection {
         self.0.flush().expect("flush the close");
     }
 
+    /// End the server's half of the connection, without a Close.
+    pub fn half_close(&self) {
+        self.0.get_ref().shutdown(std::net::Shutdown::Write).expect("shutdown");
+    }
+
+    /// Another handle on the socket, to write to it while this one reads.
+    pub fn socket(&self) -> TcpStream {
+        self.0.get_ref().try_clone().expect("second handle")
+    }
+
     /// Wait for what the client does next.
     pub fn read(&mut self) -> Sent {
         self.read_within(WAIT).expect("the client did nothing")
@@ -379,6 +393,25 @@ impl Connection {
             }
             Err(e) => Sent::Gone(e.to_string()),
         })
+    }
+
+    /// Whether the client closes the socket within `limit`. What it still
+    /// sends is dropped, and not answered. [`Sent::Gone`] does not tell: a
+    /// Close is enough for that.
+    pub fn is_closed_within(&mut self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let socket = self.0.get_mut();
+        let mut buffer = vec![0; 64 * 1024];
+        while let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
+            let _ = socket.set_read_timeout(Some(left));
+            match socket.read(&mut buffer) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(_) => return true,
+            }
+        }
+        false
     }
 
     /// The next frame, a `subscribe`: its `data`.

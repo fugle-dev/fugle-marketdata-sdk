@@ -120,6 +120,18 @@ The async client and the other languages do not change.
 - If your own retry around `connect()` relies on `is_retryable()`, it stops at
   the second and third rows. Automatic reconnect does not use it and retries as before.
 
+## WebSocket `ping()`, from 3.0.0-rc.25 or earlier: an error while reconnecting
+
+In Python, C#, Go, Java, C++ and on the async Rust client, `ping()` and the
+`subscriptions()` query fail with code 2001 while an automatic reconnect is in
+progress, as does `send()` in Rust. They reported success, but nothing was sent
+([#573](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/573)).
+
+- Code that calls `ping()` on a timer has to handle 2001: skip that ping, the
+  client is already reconnecting.
+- `subscribe()` and `unsubscribe()` do not change: they succeed, and are sent on
+  the next connection.
+
 ## TLS certificate errors: from 3.0.0-rc.20 or earlier
 
 **A rejected server certificate has its own code**

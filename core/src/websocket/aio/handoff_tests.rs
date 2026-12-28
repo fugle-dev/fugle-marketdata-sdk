@@ -227,10 +227,13 @@ async fn a_handoff_cannot_come_between_recording_and_sending() {
     };
     reached.recv_timeout(WAIT).expect("recorded");
 
-    let (at_handoff, hand_over) = client.waiters.replay_hold.arm();
     server.drop_connection(0);
-    at_handoff.await.expect("held");
-    hand_over.send(()).expect("resume");
+    // It may get no further than closing the lost connection, which takes the
+    // write slot too (#573).
+    wait_for(&client, |item| {
+        matches!(item, StreamItem::Event(ConnectionEvent::Disconnected { .. }))
+    })
+    .await;
     // Long enough for a handoff nothing holds back.
     let receiver = client.stream_receiver();
     let handed_over = tokio::task::spawn_blocking(move || {

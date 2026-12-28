@@ -63,7 +63,7 @@ pub(crate) const WRITE_QUEUE_CAPACITY: usize = 64;
 /// Close frame is sent. Caps the worst-case latency of `disconnect()` /
 /// `shutdown_with_timeout()` on the sync side; the supervisor thread
 /// returns even if the peer never replies.
-const CLOSE_ACK_DEADLINE: Duration = Duration::from_secs(2);
+pub(crate) const CLOSE_ACK_DEADLINE: Duration = Duration::from_secs(2);
 
 /// Longest a supervisor told to stop may go without finishing the write of a
 /// frame before its socket is shut down under it (#426).
