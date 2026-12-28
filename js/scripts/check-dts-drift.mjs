@@ -8,7 +8,8 @@
  * not compiler-checked bindings, and can silently drift from the Rust models
  * that were audited against real payloads.
  *
- * This script re-derives the wire field names from `core/src/models/**\/*.rs`
+ * This script re-derives the wire field names from
+ * `core/tests/rest_models/models/**\/*.rs` and `core/src/models/**\/*.rs`
  * (the `#[serde(rename = "...")]` attribute, or the bare field name when
  * there's no rename — these structs do NOT use `rename_all`, so an unrenamed
  * field's wire name is its literal Rust name) and diffs them against the
@@ -31,10 +32,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const JS_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(JS_DIR, '..');
 const DTS_PATH = path.join(JS_DIR, 'index.d.ts');
-const MODELS_DIR = path.join(REPO_ROOT, 'core', 'src', 'models');
+// `core/src/models` holds the three that WebSocket messages use as well.
+const MODELS_DIRS = [
+  path.join(REPO_ROOT, 'core', 'tests', 'rest_models', 'models'),
+  path.join(REPO_ROOT, 'core', 'src', 'models'),
+];
 
 // ============================================================================
-// 1. Parse core/src/models/**/*.rs -> { StructName: [wireFieldName, ...] }
+// 1. Parse the .rs files under MODELS_DIRS -> { StructName: [wireFieldName, ...] }
 // ============================================================================
 
 function listRustFiles(dir) {
@@ -123,8 +128,6 @@ function extractRustStructs(fileText) {
     const endIdx = findMatchingBrace(fileText, braceIdx);
     if (endIdx === -1) continue;
     const body = fileText.slice(braceIdx + 1, endIdx);
-    // Last definition wins if a name repeats across files — shouldn't happen,
-    // but don't silently merge if it does.
     structs[name] = parseStructFields(body);
   }
   return structs;
@@ -132,10 +135,12 @@ function extractRustStructs(fileText) {
 
 function loadRustStructs() {
   const structs = {};
-  for (const file of listRustFiles(MODELS_DIR)) {
+  for (const file of MODELS_DIRS.flatMap(listRustFiles)) {
     const text = fs.readFileSync(file, 'utf8');
     const found = extractRustStructs(text);
     for (const [name, fields] of Object.entries(found)) {
+      // Which of the two to compare with would depend on the file order.
+      if (structs[name]) throw new Error(`"pub struct ${name}" is defined twice, again in ${file}`);
       structs[name] = fields;
     }
   }
@@ -250,7 +255,7 @@ const INTERFACE_TO_STRUCT = {
 // Interfaces that are intentionally NOT checked against a core struct,
 // with the reason why. Keep this list honest — anything not here and not in
 // INTERFACE_TO_STRUCT fails the build (see "unmapped interface" below).
-const CORPORATE_ACTIONS = 'core model does not describe this response';
+const CORPORATE_ACTIONS = 'no Rust type describes this response';
 
 const INTENTIONALLY_UNMAPPED = {
   // Envelope types: the server wraps a `data` array in metadata, but the
@@ -260,8 +265,8 @@ const INTENTIONALLY_UNMAPPED = {
   TickersResponse: 'envelope type, not a core struct',
   FutOptTickersResponse: 'envelope type, not a core struct',
 
-  // Corporate actions: typed from the public API documentation and 1.x; the
-  // core models do not describe these responses.
+  // Corporate actions: typed from the public API documentation and 1.x; there
+  // is no Rust type for these responses.
   CapitalReductionRaw: CORPORATE_ACTIONS,
   ParValueChangeRaw: CORPORATE_ACTIONS,
   EtfSplitOrMergeRaw: CORPORATE_ACTIONS,
@@ -328,7 +333,7 @@ const INTENTIONALLY_UNMAPPED = {
 // payload) to carry a field the core model doesn't model.
 const KNOWN_EXTRA = {
   // The Fugle API returns `referencePrice` and `serial` on
-  // `intraday/quote/{symbol}`. `core::models::quote::Quote` has carried both
+  // `intraday/quote/{symbol}`. The Rust `Quote` has carried both
   // since commit 9d7986f ("fix(core): Quote 補上 referencePrice 與
   // serial..."), so this entry is currently a no-op — kept so the check
   // survives if a future refactor drops either field from the struct again
@@ -360,6 +365,7 @@ function main() {
   const dtsInterfaces = extractDtsInterfaces(dtsText);
 
   let failed = false;
+  let comparedFields = 0;
   const problems = [];
 
   for (const [interfaceName, dtsFields] of Object.entries(dtsInterfaces)) {
@@ -387,7 +393,7 @@ function main() {
       failed = true;
       problems.push(
         `MISSING STRUCT: interface "${interfaceName}" maps to struct "${structName}", but no ` +
-          `"pub struct ${structName}" was found under core/src/models/. Renamed or removed?`
+          `"pub struct ${structName}" was found under core/tests/rest_models/ or core/src/models/. Renamed or removed?`
       );
       continue;
     }
@@ -397,6 +403,7 @@ function main() {
     const dtsSet = new Set(dtsFields);
 
     const extraInDts = dtsFields.filter((f) => !structSet.has(f) && !knownExtra.has(f));
+    comparedFields += dtsFields.filter((f) => structSet.has(f)).length;
     const knownMissing = new Set(KNOWN_MISSING[interfaceName] || []);
     const missingFromDts = structFields.filter((f) => !dtsSet.has(f) && !knownMissing.has(f));
 
@@ -426,14 +433,14 @@ function main() {
   }
 
   if (failed) {
-    console.error('check-dts-drift: found js/index.d.ts drift from core/src/models/**/*.rs\n');
+    console.error('check-dts-drift: found js/index.d.ts drift from the Rust response types\n');
     console.error(problems.join('\n\n'));
     console.error(`\n${problems.length} problem(s) found.`);
     process.exit(1);
   }
 
   console.log(
-    `check-dts-drift: OK (${Object.keys(INTERFACE_TO_STRUCT).length} interfaces checked, ` +
+    `check-dts-drift: OK (${Object.keys(INTERFACE_TO_STRUCT).length} interfaces and ${comparedFields} fields checked, ` +
       `${Object.keys(INTENTIONALLY_UNMAPPED).length} intentionally unmapped)`
   );
 }

@@ -69,7 +69,7 @@ pub struct FutOptLastTrade {
     ///
     /// Note this differs from [`FutOptQuote::serial`] on the *same* response,
     /// which really is a number.
-    #[serde(default, deserialize_with = "crate::models::common::deserialize_serial")]
+    #[serde(default, deserialize_with = "crate::models::lenient::deserialize_serial")]
     pub serial: Option<String>,
 }
 
@@ -104,55 +104,6 @@ pub struct FutOptTradingHalt {
 /// Which fields the server actually sends varies by contract, by session and
 /// by whether a trial (試撮) is running, and a payload that omits one must not
 /// fail the whole decode.
-///
-/// # Example
-///
-/// ```rust
-/// use marketdata_core::models::futopt::FutOptQuote;
-///
-/// let json = r#"{
-///     "date": "2026-08-05",
-///     "type": "FUTURE",
-///     "exchange": "TAIFEX",
-///     "market": "FUTURES",
-///     "symbol": "TXFH6",
-///     "openPrice": 17520.0,
-///     "highPrice": 17580.0,
-///     "lowPrice": 17480.0,
-///     "lastPrice": 17550.0,
-///     "lastSize": 2,
-///     "avgPrice": 17530.0,
-///     "change": 50.0,
-///     "changePercent": 0.29,
-///     "amplitude": 0.57,
-///     "bids": [{"price": 17549.0, "size": 50}],
-///     "asks": [{"price": 17550.0, "size": 30}],
-///     "total": {
-///         "tradeValue": 8765000000.0,
-///         "tradeVolume": 50000,
-///         "tradeVolumeAtBid": 24000,
-///         "tradeVolumeAtAsk": 26000,
-///         "transaction": 31234,
-///         "time": 1785900000000
-///     },
-///     "priceLimits": {"price": 19250.0, "bid": 19250.0, "ask": 15750.0, "curb": 0.0},
-///     "lastTrade": {
-///         "bid": 17549.0, "ask": 17550.0, "price": 17550.0,
-///         "size": 2, "time": 1785900000000, "serial": "00981234"
-///     },
-///     "tradingHalt": {"isHalted": false, "time": 0},
-///     "isContinuous": true,
-///     "isOpen": true,
-///     "serial": 981234,
-///     "lastUpdated": 1785900000000
-/// }"#;
-///
-/// let quote: FutOptQuote = serde_json::from_str(json).unwrap();
-/// assert_eq!(quote.symbol, "TXFH6");
-/// assert_eq!(quote.last_price, Some(17550.0));
-/// assert!(!quote.is_trial, "no trial session in this payload");
-/// assert_eq!(quote.price_limits.unwrap().price, Some(19250.0));
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FutOptQuote {
     // === Response metadata ===
@@ -280,7 +231,7 @@ pub struct FutOptQuote {
     #[serde(
         rename = "isTrial",
         default,
-        deserialize_with = "crate::models::common::deserialize_bool_lenient"
+        deserialize_with = "crate::models::lenient::deserialize_bool_lenient"
     )]
     pub is_trial: bool,
 
@@ -612,5 +563,51 @@ mod tests {
         let quote: FutOptQuote = serde_json::from_str(json).unwrap();
         assert_eq!(quote.name.as_deref(), Some("臺股期貨"));
         assert_eq!(quote.previous_close, Some(17500.0));
+    }
+
+    #[test]
+    fn fut_opt_quote_example() {
+        let json = r#"{
+            "date": "2026-08-05",
+            "type": "FUTURE",
+            "exchange": "TAIFEX",
+            "market": "FUTURES",
+            "symbol": "TXFH6",
+            "openPrice": 17520.0,
+            "highPrice": 17580.0,
+            "lowPrice": 17480.0,
+            "lastPrice": 17550.0,
+            "lastSize": 2,
+            "avgPrice": 17530.0,
+            "change": 50.0,
+            "changePercent": 0.29,
+            "amplitude": 0.57,
+            "bids": [{"price": 17549.0, "size": 50}],
+            "asks": [{"price": 17550.0, "size": 30}],
+            "total": {
+                "tradeValue": 8765000000.0,
+                "tradeVolume": 50000,
+                "tradeVolumeAtBid": 24000,
+                "tradeVolumeAtAsk": 26000,
+                "transaction": 31234,
+                "time": 1785900000000
+            },
+            "priceLimits": {"price": 19250.0, "bid": 19250.0, "ask": 15750.0, "curb": 0.0},
+            "lastTrade": {
+                "bid": 17549.0, "ask": 17550.0, "price": 17550.0,
+                "size": 2, "time": 1785900000000, "serial": "00981234"
+            },
+            "tradingHalt": {"isHalted": false, "time": 0},
+            "isContinuous": true,
+            "isOpen": true,
+            "serial": 981234,
+            "lastUpdated": 1785900000000
+        }"#;
+
+        let quote: FutOptQuote = serde_json::from_str(json).unwrap();
+        assert_eq!(quote.symbol, "TXFH6");
+        assert_eq!(quote.last_price, Some(17550.0));
+        assert!(!quote.is_trial, "no trial session in this payload");
+        assert_eq!(quote.price_limits.unwrap().price, Some(19250.0));
     }
 }

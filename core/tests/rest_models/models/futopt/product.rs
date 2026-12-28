@@ -28,36 +28,6 @@ where
 ///
 /// This matches the data array items in RestFutOptIntradayProductsResponse.
 /// Used to discover available futures and options contracts.
-///
-/// # Example
-///
-/// ```rust
-/// use marketdata_core::models::futopt::Product;
-///
-/// let json = r#"{
-///     "type": "FUTURE",
-///     "symbol": "TX",
-///     "name": "臺股期貨",
-///     "underlyingSymbol": "FITX",
-///     "contractType": "I",
-///     "contractSize": 200,
-///     "statusCode": "N",
-///     "tradingCurrency": "TWD",
-///     "quoteAcceptable": true,
-///     "startDate": "1998-07-21",
-///     "canBlockTrade": true,
-///     "expiryType": "S",
-///     "underlyingType": "I",
-///     "marketCloseGroup": 1,
-///     "endSession": "1"
-/// }"#;
-///
-/// let product: Product = serde_json::from_str(json).unwrap();
-/// assert_eq!(product.symbol, "TX");
-/// assert_eq!(product.contract_type.as_deref(), Some("I"));
-/// // the server sends endSession as a string — accepted as i32
-/// assert_eq!(product.end_session, Some(1));
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Product {
     // === Product identification ===
@@ -160,27 +130,6 @@ impl Product {
 /// Response wrapper for products endpoint (futopt/intraday/products)
 ///
 /// Contains metadata about the query and the list of matching products.
-///
-/// # Example
-///
-/// ```rust
-/// use marketdata_core::models::futopt::ProductsResponse;
-///
-/// let json = r#"{
-///     "exchange": "TAIFEX",
-///     "type": "FUTURE",
-///     "session": "REGULAR",
-///     "contractType": "I",
-///     "status": "N",
-///     "data": [
-///         {"symbol": "TX", "name": "臺股期貨", "contractType": "I"},
-///         {"symbol": "TE", "name": "電子期貨", "contractType": "I"}
-///     ]
-/// }"#;
-///
-/// let response: ProductsResponse = serde_json::from_str(json).unwrap();
-/// assert_eq!(response.data.len(), 2);
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ProductsResponse {
     /// Exchange code (TAIFEX)
@@ -426,5 +375,50 @@ mod tests {
         assert!(product.is_option());
         assert!(!product.is_future());
         assert!(product.is_index_product());
+    }
+
+    #[test]
+    fn product_example() {
+        let json = r#"{
+            "type": "FUTURE",
+            "symbol": "TX",
+            "name": "臺股期貨",
+            "underlyingSymbol": "FITX",
+            "contractType": "I",
+            "contractSize": 200,
+            "statusCode": "N",
+            "tradingCurrency": "TWD",
+            "quoteAcceptable": true,
+            "startDate": "1998-07-21",
+            "canBlockTrade": true,
+            "expiryType": "S",
+            "underlyingType": "I",
+            "marketCloseGroup": 1,
+            "endSession": "1"
+        }"#;
+
+        let product: Product = serde_json::from_str(json).unwrap();
+        assert_eq!(product.symbol, "TX");
+        assert_eq!(product.contract_type.as_deref(), Some("I"));
+        // the server sends endSession as a string — accepted as i32
+        assert_eq!(product.end_session, Some(1));
+    }
+
+    #[test]
+    fn products_response_example() {
+        let json = r#"{
+            "exchange": "TAIFEX",
+            "type": "FUTURE",
+            "session": "REGULAR",
+            "contractType": "I",
+            "status": "N",
+            "data": [
+                {"symbol": "TX", "name": "臺股期貨", "contractType": "I"},
+                {"symbol": "TE", "name": "電子期貨", "contractType": "I"}
+            ]
+        }"#;
+
+        let response: ProductsResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(response.data.len(), 2);
     }
 }

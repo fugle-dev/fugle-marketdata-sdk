@@ -64,11 +64,8 @@ pub use websocket::reconnection::{
 
 // Re-export model types for convenience
 pub use models::{
-    // Common types
-    PriceLevel, TotalStats, TradeInfo, TradingHalt,
-    // REST response types
-    HistoricalCandle, HistoricalCandlesResponse, IntradayCandle, IntradayCandlesResponse,
-    Quote, Ticker, Trade, TradesResponse, VolumeAtPrice, VolumesResponse,
+    // Parts of the streaming data
+    PriceLevel, TotalStats, TradeInfo,
     // WebSocket types
     AuthRequest, Channel, Symbols, UnsubscribeRequest, WebSocketMessage, WebSocketRequest,
 };
@@ -85,11 +82,7 @@ pub use websocket::channels::{parse_channel_data, parse_stream_message, ChannelD
 pub use websocket::StockSubscription;
 
 // Re-export FutOpt types (Phase 5)
-pub use models::futopt::{
-    ContractType, FutOptChannel, FutOptLastTrade, FutOptPriceLevel, FutOptPriceLimitLevel,
-    FutOptQuote, FutOptSession, FutOptTicker, FutOptTotalStats, FutOptType, OptionRight, Product,
-    ProductsResponse,
-};
+pub use models::futopt::{ContractType, FutOptChannel, FutOptSession, FutOptType, OptionRight};
 pub use websocket::channels::FutOptSubscription;
 
 // Re-export the async module + runtime (gated behind `tokio-comp`).

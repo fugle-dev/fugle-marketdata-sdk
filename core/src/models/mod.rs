@@ -1,63 +1,26 @@
-//! Data models for Fugle Market Data API responses
+//! WebSocket messages and the parameter types of the clients.
 //!
-//! These models match the official Fugle marketdata SDK response structures.
+//! REST responses are returned as the server's own JSON, so there are no types
+//! for them here. The ones that describe the wire format for the tests are in
+//! `core/tests/rest_models`.
 //!
-//! # REST API Models
-//! - [`Quote`] - Real-time stock quote (intraday/quote/{symbol})
-//! - [`Ticker`] - Stock ticker info (intraday/ticker/{symbol})
-//! - [`Trade`], [`TradesResponse`] - Trade data (intraday/trades/{symbol})
-//! - [`IntradayCandle`], [`IntradayCandlesResponse`] - Intraday candles
-//! - [`HistoricalCandle`], [`HistoricalCandlesResponse`] - Historical candles
-//! - [`VolumeAtPrice`], [`VolumesResponse`] - Volume profile
-//!
-//! # WebSocket Models
 //! - [`Channel`] - WebSocket channel types
 //! - [`SubscribeRequest`], [`UnsubscribeRequest`] - Subscription management
 //! - [`WebSocketMessage`], [`WebSocketRequest`] - Message wrappers
 //! - [`AuthRequest`] - Authentication
+//! - [`streaming`] - Typed data of the streaming channels
+//! - [`futopt`] - FutOpt channels and parameter values
 
-mod candle;
 mod common;
 pub mod futopt;
-mod historical;
-mod ownership;
-mod quote;
-mod snapshot;
+mod lenient;
 pub mod streaming;
 mod subscription;
 pub mod symbols;
-mod technical;
-mod ticker;
-mod trade;
-mod volume;
 
-// Common types
-pub use common::{PriceLevel, TotalStats, TradeInfo, TradingHalt};
+// Parts of the streaming data
+pub use common::{PriceLevel, TotalStats, TradeInfo};
 
-// REST response types
-pub use candle::{
-    HistoricalCandle, HistoricalCandlesResponse, IntradayCandle, IntradayCandlesResponse,
-};
-pub use historical::StatsResponse;
-pub use ownership::{
-    DirectorHolding, DirectorHoldingsEntry, DirectorHoldingsResponse, EtfHoldingComponent,
-    EtfHoldingsEntry, EtfHoldingsResponse, InstitutionalInvestorTrade, InstitutionalTradesEntry,
-    InstitutionalTradesResponse, TdccDistributionEntry, TdccDistributionLevel,
-    TdccDistributionResponse,
-};
-pub use quote::Quote;
-pub use ticker::Ticker;
-pub use technical::{
-    BbDataPoint, BbResponse, KdjDataPoint, KdjResponse, MacdDataPoint, MacdResponse, RsiDataPoint,
-    RsiResponse, SmaDataPoint, SmaResponse,
-};
-pub use snapshot::{
-    Active, ActivesResponse, Mover, MoversResponse, SnapshotQuote, SnapshotQuotesResponse,
-};
-pub use trade::{Trade, TradesResponse};
-pub use volume::{VolumeAtPrice, VolumesResponse};
-
-// WebSocket types
 pub use subscription::{
     AuthRequest, Channel, SubscribeRequest, UnsubscribeRequest, WebSocketMessage, WebSocketRequest,
 };

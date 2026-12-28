@@ -27,7 +27,7 @@ pub struct Trade {
 
     /// Server-assigned monotonic sequence number (dedup / pagination anchor),
     /// normalised to a string: a number or a zero-padded string on the wire.
-    #[serde(default, deserialize_with = "crate::models::common::deserialize_serial")]
+    #[serde(default, deserialize_with = "crate::models::lenient::deserialize_serial")]
     pub serial: Option<String>,
 
     /// Cumulative volume at this trade (session total so far). For indices this

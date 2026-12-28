@@ -1,9 +1,7 @@
-//! Guards the optional typed models against silently losing fields.
+//! Guards the typed models against silently losing fields.
 //!
-//! REST responses reach callers as raw JSON, so these models are no longer on
-//! the return path — they exist for Rust callers who want static types via
-//! `serde_json::from_value`. That makes them easy to forget about, which is
-//! how `Quote` came to be missing `referencePrice` and `serial` for as long as
+//! REST responses reach callers as raw JSON, so these models are not on the
+//! return path. That makes them easy to forget about, which is how `Quote` came to be missing `referencePrice` and `serial` for as long as
 //! it did: nothing failed, the fields just vanished.
 //!
 //! Each test here decodes a real recorded response into its model, serializes
@@ -22,7 +20,7 @@ fn is_known_deviation(path: &str) -> bool {
     // `serial` is normalised to a string. The server types it as a number for
     // stock and as a zero-padded string for futopt (`"00379320"`), and parsing
     // the latter as a number would drop the leading zeros. See
-    // `deserialize_serial` in core/src/models/common.rs.
+    // `deserialize_serial` in core/src/models/lenient.rs.
     path.ends_with(".serial")
 }
 
@@ -160,12 +158,12 @@ const STOCK_QUOTE_2330: &str = r#"{
 
 #[test]
 fn stock_quote_model_keeps_every_field_the_server_sent() {
-    assert_model_is_lossless::<marketdata_core::models::Quote>(STOCK_QUOTE_2330);
+    assert_model_is_lossless::<crate::models::Quote>(STOCK_QUOTE_2330);
 }
 
 #[test]
 fn stock_quote_reference_price_is_the_basis_for_change() {
-    let q: marketdata_core::models::Quote = serde_json::from_str(STOCK_QUOTE_2330).unwrap();
+    let q: crate::models::Quote = serde_json::from_str(STOCK_QUOTE_2330).unwrap();
 
     let reference = q.reference_price.expect("referencePrice must decode");
     let last = q.last_price.expect("lastPrice must decode");
@@ -178,7 +176,7 @@ fn stock_quote_reference_price_is_the_basis_for_change() {
 
 #[test]
 fn stock_quote_carries_its_own_serial() {
-    let q: marketdata_core::models::Quote = serde_json::from_str(STOCK_QUOTE_2330).unwrap();
+    let q: crate::models::Quote = serde_json::from_str(STOCK_QUOTE_2330).unwrap();
 
     // The quote's own sequence number, distinct from the last trade's.
     assert_eq!(q.serial, Some(6152257));
