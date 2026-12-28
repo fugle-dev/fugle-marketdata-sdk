@@ -326,8 +326,14 @@ impl Drop for MarkedInside {
 /// let go of with the GIL (#583), and not at all once the program is exiting and
 /// this thread is to stay out of Python.
 ///
-/// Dropping it may wait for the GIL, so not while holding a lock that a thread
-/// with the GIL may wait for.
+/// Dropping it may wait for the GIL, so:
+///
+/// - not while holding a lock that a thread with the GIL may wait for;
+/// - work on a client's own runtime is not to hold one. A thread with the GIL
+///   may free that runtime, which waits for its workers to end
+///   ([`ClientRuntime`](crate::client_runtime::ClientRuntime)): one that waits
+///   for the GIL would never. Hold it on the runtime shared by the awaitables,
+///   or on a thread of its own.
 pub(crate) struct Held<T>(Option<T>);
 
 impl<T> Held<T> {
