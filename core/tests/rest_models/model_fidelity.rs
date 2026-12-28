@@ -1,8 +1,9 @@
 //! Guards the typed models against silently losing fields.
 //!
 //! REST responses reach callers as raw JSON, so these models are not on the
-//! return path. That makes them easy to forget about, which is how `Quote` came to be missing `referencePrice` and `serial` for as long as
-//! it did: nothing failed, the fields just vanished.
+//! return path. That makes them easy to forget about, which is how `Quote` came
+//! to be missing `referencePrice` and `serial` for as long as it did: nothing
+//! failed, the fields just vanished.
 //!
 //! Each test here decodes a real recorded response into its model, serializes
 //! it back, and asserts that every key the server sent survived the round

@@ -31,11 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`fugle-marketdata-core` only**: the REST response types (`Quote`,
   `Ticker`, `TradesResponse`, `models::futopt::FutOptQuote` and the rest) are
-  no longer part of the crate; the SDK never returned them. This affects only
+  no longer part of the crate; no REST method returns them. This affects only
   projects that depend on `fugle-marketdata-core` directly, which carries no
   compatibility promise. Users of `fugle-marketdata` and of the Python,
   Node.js, C#, Go, Java and C++ packages are not affected: none of these
-  exported the types. REST responses are still `serde_json::Value`; for static
+  export the types. REST responses are still `serde_json::Value`; for static
   types, declare a struct with the fields you use and decode into it with
   `serde_json::from_value`. The WebSocket types, `FutOptType` and
   `ContractType` stay (#566).

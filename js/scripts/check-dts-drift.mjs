@@ -114,6 +114,13 @@ function findMatchingBrace(text, openBraceIdx) {
   return -1;
 }
 
+// A name defined twice is an error: which of the two gets compared would
+// depend on their order.
+function addStruct(structs, name, fields, where) {
+  if (structs[name]) throw new Error(`"pub struct ${name}" is defined twice, again in ${where}`);
+  structs[name] = fields;
+}
+
 function extractRustStructs(fileText) {
   const structs = {};
   const re = /pub struct (\w+)/g;
@@ -128,7 +135,7 @@ function extractRustStructs(fileText) {
     const endIdx = findMatchingBrace(fileText, braceIdx);
     if (endIdx === -1) continue;
     const body = fileText.slice(braceIdx + 1, endIdx);
-    structs[name] = parseStructFields(body);
+    addStruct(structs, name, parseStructFields(body), 'the same file');
   }
   return structs;
 }
@@ -139,9 +146,7 @@ function loadRustStructs() {
     const text = fs.readFileSync(file, 'utf8');
     const found = extractRustStructs(text);
     for (const [name, fields] of Object.entries(found)) {
-      // Which of the two to compare with would depend on the file order.
-      if (structs[name]) throw new Error(`"pub struct ${name}" is defined twice, again in ${file}`);
-      structs[name] = fields;
+      addStruct(structs, name, fields, file);
     }
   }
   return structs;
@@ -193,7 +198,7 @@ function extractDtsInterfaces(fileText) {
 // 3. Interface <-> struct mapping, and interfaces intentionally left unmapped
 // ============================================================================
 
-// `js/index.d.ts` interface name -> core model struct name.
+// `js/index.d.ts` interface name -> Rust struct name.
 const INTERFACE_TO_STRUCT = {
   PriceLevel: 'PriceLevel',
   TradeInfo: 'TradeInfo',
@@ -252,7 +257,7 @@ const INTERFACE_TO_STRUCT = {
   FutOptDailyResponse: 'FutOptDailyResponse',
 };
 
-// Interfaces that are intentionally NOT checked against a core struct,
+// Interfaces that are intentionally NOT checked against a Rust struct,
 // with the reason why. Keep this list honest — anything not here and not in
 // INTERFACE_TO_STRUCT fails the build (see "unmapped interface" below).
 const CORPORATE_ACTIONS = 'no Rust type describes this response';
@@ -262,8 +267,8 @@ const INTENTIONALLY_UNMAPPED = {
   // enclosing endpoint's own response struct differs per params, and these
   // envelopes are simple enough to eyeball. `data`'s element type IS checked
   // (via FutOptTickerResponse/TickerResponse).
-  TickersResponse: 'envelope type, not a core struct',
-  FutOptTickersResponse: 'envelope type, not a core struct',
+  TickersResponse: 'envelope type, not a Rust struct',
+  FutOptTickersResponse: 'envelope type, not a Rust struct',
 
   // Corporate actions: typed from the public API documentation and 1.x; there
   // is no Rust type for these responses.
@@ -328,9 +333,9 @@ const INTENTIONALLY_UNMAPPED = {
 };
 
 // Per-interface fields that are known to be in the `.d.ts` but NOT (yet, or
-// ever) on the mapped core struct, with the reason. Use sparingly — this is
+// ever) on the mapped Rust struct, with the reason. Use sparingly — this is
 // an escape hatch for cases where the wire response is known (from a real
-// payload) to carry a field the core model doesn't model.
+// payload) to carry a field the Rust struct doesn't have.
 const KNOWN_EXTRA = {
   // The Fugle API returns `referencePrice` and `serial` on
   // `intraday/quote/{symbol}`. The Rust `Quote` has carried both
@@ -347,7 +352,7 @@ const KNOWN_EXTRA = {
   Active: ['lastPrice'],
 };
 
-// Per-interface fields on the core struct that are left out of the `.d.ts` on
+// Per-interface fields on the Rust struct that are left out of the `.d.ts` on
 // purpose.
 const KNOWN_MISSING = {
   // Neither the API documentation nor 1.x has these in the response.

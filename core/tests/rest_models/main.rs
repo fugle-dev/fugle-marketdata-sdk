@@ -6,6 +6,6 @@
 //! TypeScript declarations.
 
 mod model_fidelity;
-#[allow(dead_code, reason = "the fields are read by check-dts-drift.mjs")]
+#[allow(dead_code, reason = "check-dts-drift.mjs reads the fields, and not every helper method has a test")]
 mod models;
 mod response_shapes;
