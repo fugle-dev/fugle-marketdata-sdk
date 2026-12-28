@@ -95,31 +95,11 @@ impl Connection {
     /// ends. `meanwhile` runs on a thread of its own.
     fn fail_write(self, runtime: &Runtime, meanwhile: impl FnOnce(Peer) + Send + 'static) -> Outcome {
         let Self { client, stop, mut ws_read, _sink, socket: _socket, server } = self;
-        let (failed, mut write_failed) = oneshot::channel();
-        let reset = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
-        failed
-            .send(WriteFailure {
-                error: MarketDataError::from_tungstenite(tungstenite::Error::Io(reset)),
-                message: WRITE_ERROR.to_string(),
-            })
-            .unwrap();
         let peer = Peer { server, stop: Arc::clone(&stop), shutdown: Arc::clone(&client.shutdown_requested) };
         let started = Instant::now();
         let meanwhile = std::thread::spawn(move || meanwhile(peer));
         let ended = runtime.block_on(async {
-            let health = HealthCheckConfig::disabled();
-            let ended = dispatch_messages(
-                &mut ws_read,
-                client.stream.clone(),
-                &health,
-                &client.latency,
-                Arc::clone(&client.subscriptions),
-                Arc::clone(&client.write_tx),
-                &stop,
-                Arc::clone(&client.reconnection),
-                Arc::clone(&client.state),
-                &mut write_failed,
-            );
+            let ended = dispatch_after_failed_write(&client, &stop, &mut ws_read);
             timeout(Duration::from_secs(10), ended).await
         });
         let after = started.elapsed();
@@ -128,6 +108,31 @@ impl Connection {
         let items = std::iter::from_fn(|| client.stream_receiver().try_receive()).collect();
         Outcome { items, after }
     }
+}
+
+/// Run the dispatch loop with a write that has failed already.
+async fn dispatch_after_failed_write(client: &WebSocketClient, stop: &Stop, ws_read: &mut WsStream) -> Ended {
+    let (failed, mut write_failed) = oneshot::channel();
+    let reset = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+    failed
+        .send(WriteFailure {
+            error: MarketDataError::from_tungstenite(tungstenite::Error::Io(reset)),
+            message: WRITE_ERROR.to_string(),
+        })
+        .unwrap();
+    dispatch_messages(
+        ws_read,
+        client.stream.clone(),
+        &HealthCheckConfig::disabled(),
+        &client.latency,
+        Arc::clone(&client.subscriptions),
+        Arc::clone(&client.write_tx),
+        stop,
+        Arc::clone(&client.reconnection),
+        Arc::clone(&client.state),
+        &mut write_failed,
+    )
+    .await
 }
 
 /// What a test acts on while the dispatch loop runs.
@@ -261,6 +266,55 @@ fn a_server_that_keeps_sending_does_not_extend_the_time_limit() {
     outcome.assert_failed(ErrorKind::Network, WRITE_ERROR);
     assert!((2..WRITE_FAILURE_DRAIN_LIMIT).contains(&outcome.messages()), "{}", outcome.messages());
     assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME * 2, "{:?}", outcome.after);
+}
+
+/// A frame late in the wait leaves only the rest of it, not another 500 ms.
+/// On a paused clock, which only this test moves: it never lets the runtime
+/// go idle, as that would move the clock too.
+#[test]
+fn a_late_frame_does_not_start_the_time_limit_again() {
+    async fn let_it_run() {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+    let runtime = current_thread();
+    let mut connection = Connection::open(&runtime);
+    runtime.block_on(async {
+        tokio::time::pause();
+        let Connection { client, stop, ws_read, server, .. } = &mut connection;
+        let ended = dispatch_after_failed_write(client, stop, ws_read);
+        tokio::pin!(ended);
+        let margin = Duration::from_millis(10);
+        let late = WRITE_FAILURE_DRAIN_TIME - Duration::from_millis(100);
+
+        let until_just_before = async {
+            let_it_run().await;
+            tokio::time::advance(late).await;
+            server.send(Message::Text(r#"{"event":"data"}"#.into())).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while client.stream_receiver().try_receive().is_none() {
+                assert!(Instant::now() < deadline, "the frame was not read");
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(WRITE_FAILURE_DRAIN_TIME - late - margin).await;
+            let_it_run().await;
+        };
+        tokio::select! {
+            biased;
+            _ = ended.as_mut() => panic!("ended before the time limit"),
+            () = until_just_before => {}
+        }
+        let just_after = async {
+            tokio::time::advance(margin * 2).await;
+            let_it_run().await;
+        };
+        tokio::select! {
+            biased;
+            ended = ended.as_mut() => assert!(matches!(ended, Ended::Lost(_))),
+            () = just_after => panic!("still waiting after the time limit"),
+        }
+    });
 }
 
 /// Even with frames there to be read: the thread is busy past the limit while
