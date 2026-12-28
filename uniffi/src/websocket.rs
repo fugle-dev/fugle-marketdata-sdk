@@ -1207,8 +1207,13 @@ impl WebSocketClient {
         // From here a `disconnect()` gets the client to abort (#411). One
         // since the `connect()` was called found none (#451).
         let Ok(handshake) = opening.handshake(Arc::clone(&core_ws), reader.clone()) else {
-            // Closed as an aborted one is, so `is_closed()` stays true.
-            let _ = core_ws.disconnect().await;
+            // It never began to connect, so the listener is told nothing: a
+            // `disconnected` would pass for the end of a connection made since.
+            // Dropped rather than disconnected, the client ends its stream,
+            // and with it the reader, without one.
+            drop(core_ws);
+            // Its state is not `Closed` then; see `is_closed()`.
+            self.slot.if_closed(|| *lock_state(&self.state) = None);
             return Err(marketdata_core::MarketDataError::ConnectionAborted.into());
         };
 
@@ -3978,8 +3983,114 @@ mod tests {
         assert_client_closed(first.await.unwrap().expect_err("the first connect() was aborted"));
         assert!(client.is_connected(), "the new connection is gone");
         assert!(!client.is_closed(), "the state of the first connect() replaced the new one's");
-        assert_eq!(listener.connected_count.load(Ordering::SeqCst), 1);
+        assert_nothing_of_the_aborted_connect(&client, &listener);
         client.disconnect_impl().await;
+        until("a reader did not end", || Arc::strong_count(&listener) == 2);
+    }
+
+    /// Nothing of a connect aborted before it opened its connection reaches
+    /// the listener, or `last_disconnect()`: to the listener it would be the
+    /// end of the one connected since. The listener is held by the test, the
+    /// client, and the reader of that connection: with no other left, the
+    /// aborted connect's reader has ended.
+    fn assert_nothing_of_the_aborted_connect(client: &WebSocketClient, listener: &Arc<TestListener>) {
+        until("the reader of the aborted connect did not end", || Arc::strong_count(listener) == 3);
+        until("not authenticated", || listener.events().len() >= 2);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let events = listener.events();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0], "connected");
+        assert!(events[1].starts_with("authenticated"), "{events:?}");
+        assert!(client.last_disconnect().is_none(), "{:?}", client.last_disconnect());
+        assert!(client.is_connected());
+    }
+
+    /// The same with nothing connected since: no event either, and
+    /// `is_closed()`.
+    #[tokio::test]
+    async fn a_connect_aborted_before_it_opens_a_connection_reports_nothing() {
+        let server = MockWsServer::start().await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        BEFORE_HANDSHAKE.with(|slot| {
+            let client = Arc::clone(&client);
+            // Nothing to wait for yet.
+            *slot.borrow_mut() = Some(Box::new(move || drop(client.begin_disconnect())));
+        });
+        assert_client_closed(client.connect_impl().await.expect_err("the client was disconnected"));
+        assert!(client.is_closed());
+        // This test and `client` hold the last two.
+        until("its reader did not end", || Arc::strong_count(&listener) == 2);
+        assert!(listener.events().is_empty(), "{:?}", listener.events());
+        assert!(client.last_disconnect().is_none());
+        client.disconnect_impl().await;
+        assert!(listener.events().is_empty(), "{:?}", listener.events());
+    }
+
+    /// The same through the C++ calls.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn connect_sync_right_after_a_disconnect_that_found_no_connection_to_abort() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockWsServer::start_with_capacity(2));
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+        BEFORE_HANDSHAKE.with(|slot| {
+            let client = Arc::clone(&client);
+            *slot.borrow_mut() = Some(Box::new(move || {
+                client.disconnect_sync();
+                let next = std::thread::spawn({
+                    let client = Arc::clone(&client);
+                    move || client.connect_sync()
+                });
+                next.join().unwrap().expect("connect right after the disconnect");
+            }));
+        });
+        assert_client_closed(client.connect_sync().expect_err("the first one was aborted"));
+        assert_nothing_of_the_aborted_connect(&client, &listener);
+        // Its runtime was left in place.
+        client.ping_sync(None).expect("ping");
+        client.disconnect_sync();
+        until("a reader did not end", || Arc::strong_count(&listener) == 2);
+    }
+
+    /// A `connect()` dropped during its handshake leaves its listener method
+    /// running: the next `disconnect()` waits for that one.
+    #[tokio::test]
+    async fn disconnect_waits_for_the_listener_of_a_dropped_connect() {
+        let server = MockWsServer::start().await;
+        server.set_auth_response(serde_json::json!({"event": "pong"}));
+        let listener = Arc::new(HookListener::default());
+        let client = hook_client(&server, &listener);
+        let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        let (entered_tx, held) = (Mutex::new(entered_tx), Mutex::new(held));
+        let returned = Arc::new(AtomicBool::new(false));
+        let _ = listener.connected_hook.set(Box::new({
+            let returned = Arc::clone(&returned);
+            move |_, _| {
+                let _ = entered_tx.lock().unwrap().send(());
+                let _ = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10));
+                returned.store(true, Ordering::SeqCst);
+            }
+        }));
+
+        let mut connecting = Box::pin(client.connect_impl());
+        while entered.try_recv().is_err() {
+            assert!(poll_once(&mut connecting).await.is_none(), "connect() returned");
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        drop(connecting);
+
+        let mut disconnecting = Box::pin(client.disconnect_impl());
+        tokio::select! {
+            () = &mut disconnecting => panic!("did not wait for the listener"),
+            () = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+        }
+        assert!(!returned.load(Ordering::SeqCst));
+        let_go.send(()).unwrap();
+        disconnecting.await;
+        assert!(returned.load(Ordering::SeqCst), "returned before the listener did");
     }
 
     /// #568: `disconnect_sync()` with nothing to close still ends a
@@ -4001,10 +4112,12 @@ mod tests {
     /// state of that one does not hide that the client was disconnected.
     #[tokio::test]
     async fn is_closed_after_ending_a_connect_that_follows_a_failed_one() {
-        let server = MockWsServer::start().await;
+        let server = MockWsServer::start_with_capacity(2).await;
+        server.set_auth_response(serde_json::json!({
+            "event": "error", "code": 1000, "data": {"message": "Invalid token"}
+        }));
         let client = mock_client(&server, Arc::new(TestListener::new()), no_reconnect());
-        drop(server);
-        client.connect_impl().await.expect_err("the server is gone");
+        client.connect_impl().await.expect_err("rejected");
         assert!(!client.is_closed(), "failed, not closed");
 
         let attempt = client.slot.begin();
@@ -4014,7 +4127,7 @@ mod tests {
         assert!(client.is_closed());
 
         // As before: the next one has a state of its own.
-        client.connect_impl().await.expect_err("the server is gone");
+        client.connect_impl().await.expect_err("rejected");
         assert!(!client.is_closed(), "failed, not closed");
     }
 

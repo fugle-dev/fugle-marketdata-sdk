@@ -2312,18 +2312,20 @@ fn park_reader_thread(
     guard.push(ParkedReader { handle, stop });
 }
 
-/// Parks the reader it still holds when dropped.
-struct ParkOnDrop<'a> {
-    reader: Option<std::thread::JoinHandle<()>>,
-    parked: &'a ParkedReaders,
-}
-
-impl Drop for ParkOnDrop<'_> {
-    fn drop(&mut self) {
-        if let Some(reader) = self.reader.take() {
-            park_reader_thread(self.parked, reader, None);
-        }
-    }
+/// Give up a connect that a `disconnect()` ended before it could abort it.
+///
+/// It never began to connect, so the callbacks are told nothing, and
+/// `last_disconnect` stays: a `disconnect` would pass for the end of a
+/// connection made since. Dropped rather than disconnected, the client ends
+/// its stream, and with it the reader, without one. That takes no callback to
+/// return, so only the next `disconnect()` waits for the reader.
+fn give_up_unopened(
+    client: Arc<marketdata_core::aio::WebSocketClient>,
+    reader: ConnectingReader,
+    parked: &ParkedReaders,
+) {
+    drop(client);
+    park_reader_thread(parked, reader.abandon(), None);
 }
 
 /// Take the parked readers to wait for, setting their stop flags: from here
@@ -2510,16 +2512,7 @@ impl AsyncConnect {
         let handshake = match opening.handshake(Arc::clone(&ws_client), reader) {
             Ok(handshake) => handshake,
             Err(reader) => {
-                // One came before. It had no callback to wait for, so this
-                // waits for the `disconnect` one that core's close makes. If
-                // this is cancelled meanwhile, the next `disconnect()` does.
-                let ended = reader.ended.clone();
-                let mut reader =
-                    ParkOnDrop { reader: Some(reader.abandon()), parked: &parked_readers };
-                let _ = ws_client.disconnect().await;
-                drop(ws_client);
-                let _ = tokio::task::spawn_blocking(move || ended.wait()).await;
-                join_reader_thread_async(reader.reader.take()).await;
+                give_up_unopened(ws_client, reader, &parked_readers);
                 return Err(errors::to_py_err(marketdata_core::MarketDataError::ConnectionAborted));
             }
         };
@@ -3242,21 +3235,8 @@ impl ProductClient {
         let handshake = match opening.own()?.handshake(Arc::clone(&ws_client), reader) {
             Ok(handshake) => OwnProcess::new(handshake),
             Err(reader) => {
-                // One came before. It had no callback to wait for, so this
-                // waits for the `disconnect` one that core's close makes.
-                let reader = OwnProcess::new(reader.abandon());
-                let closed = self.connect_step(py, "abort", pid, runtime, async move {
-                    let _ = ws_client.disconnect().await;
-                });
-                // Left behind in a forked child.
-                if let Some(reader) = reader.into_own() {
-                    match &closed {
-                        Ok(()) => join_reader_thread(py, reader),
-                        // Raised at once; the next `disconnect()` waits.
-                        Err(_) => park_reader_thread(&session.parked_readers, reader, None),
-                    }
-                }
-                return closed.map(|()| Err(marketdata_core::MarketDataError::ConnectionAborted));
+                give_up_unopened(ws_client, reader, &session.parked_readers);
+                return Ok(Err(marketdata_core::MarketDataError::ConnectionAborted));
             }
         };
 

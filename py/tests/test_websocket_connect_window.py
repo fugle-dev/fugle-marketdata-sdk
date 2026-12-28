@@ -6,8 +6,10 @@ It used to go on and connect. The moments are reached by holding the connect
 there, not by timing.
 """
 import asyncio
+import gc
 import threading
 import time
+import weakref
 
 import pytest
 
@@ -63,6 +65,13 @@ def hold_at(tmp_path, monkeypatch):
     (tmp_path / "go").touch()
 
 
+def wait_until(done):
+    deadline = time.monotonic() + TIMEOUT_S
+    while not done():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.005)
+
+
 def start_connect(ws):
     """``ws.connect()`` on a thread; the list gets its error, or ``None``."""
     outcome = []
@@ -101,9 +110,10 @@ def test_disconnect_before_the_connection_can_be_aborted(server, hold_at, site, 
         thread.join(TIMEOUT_S)
         assert not thread.is_alive()
         assert_aborted(outcome[0])
-        # Fired by the time `connect()` raised, though `disconnect()` had no
-        # callback to wait for yet. Not let in yet, it had nothing to close.
-        assert rec.names() == (["disconnect"] if site == "ws_hold_open" else [])
+        # It never opened a connection, so none has ended.
+        time.sleep(0.3)
+        assert rec.names() == []
+        assert ws.last_disconnect is None
         assert ws.is_connected() is False
         assert ws.is_closed() is True
         assert server._server.connections_accepted == 0
@@ -132,7 +142,9 @@ def test_disconnect_async_before_the_connection_can_be_aborted(server, hold_at, 
 
     try:
         assert_aborted(asyncio.run(scenario()))
-        assert rec.names() == (["disconnect"] if site == "ws_hold_open" else [])
+        time.sleep(0.3)
+        assert rec.names() == []
+        assert ws.last_disconnect is None
         assert ws.is_connected() is False
         assert ws.is_closed() is True
         assert server._server.connections_accepted == 0
@@ -169,6 +181,7 @@ def test_closed_after_ending_a_connect_that_follows_a_failed_one(server, hold_at
 def test_connect_right_after_leaves_the_new_connection_alone(server, hold_at, product):
     hold = hold_at("ws_hold_open")
     ws = product_ws(server.url, product)
+    rec = Recorder(ws)
     thread, outcome = start_connect(ws)
     try:
         hold.wait_reached()
@@ -184,6 +197,7 @@ def test_connect_right_after_leaves_the_new_connection_alone(server, hold_at, pr
         assert_aborted(outcome[0])
         assert ws.is_closed() is False
         assert ws.is_connected() is True
+        assert_nothing_of_the_aborted_connect(ws, rec)
         # On a runtime of its own, still there.
         assert ws.measure_latency(timeout_ms=5000) > 0
         assert server._server.connections_accepted == 1
@@ -197,6 +211,7 @@ def test_connect_right_after_leaves_the_new_connection_alone(server, hold_at, pr
 def test_connect_async_right_after_leaves_the_new_connection_alone(server, hold_at, product):
     hold = hold_at("ws_hold_open")
     ws = product_ws(server.url, product)
+    rec = Recorder(ws)
 
     async def scenario():
         first = asyncio.ensure_future(ws.connect_async())
@@ -210,6 +225,7 @@ def test_connect_async_right_after_leaves_the_new_connection_alone(server, hold_
         assert_aborted(aborted.value)
         assert ws.is_closed() is False
         assert ws.is_connected() is True
+        await to_thread(assert_nothing_of_the_aborted_connect, ws, rec)
         assert await ws.measure_latency_async(timeout_ms=5000) > 0
         await ws.disconnect_async()
 
@@ -235,45 +251,114 @@ def test_disconnect_async_leaves_a_connect_run_after_it_alone(server, product):
         disconnect_quietly(ws)
 
 
+def assert_nothing_of_the_aborted_connect(ws, rec):
+    """It never opened a connection, so a ``disconnect`` would be taken for
+    the end of the one made since."""
+    time.sleep(0.3)
+    assert rec.names() == ["connect", "authenticated"]
+    assert ws.last_disconnect is None
+    assert ws.is_connected() is True
+
+
+def open_during_an_aborted_connect(ws, hold):
+    """Abort a ``connect()`` before it has a connection; end it once another
+    one has connected."""
+    thread, outcome = start_connect(ws)
+    hold.wait_reached()
+    ws.disconnect()
+    ws.connect()
+    hold.release()
+    thread.join(TIMEOUT_S)
+    assert not thread.is_alive()
+    assert_aborted(outcome[0])
+
+
 @pytest.mark.parametrize("product", PRODUCTS)
-def test_disconnect_waits_for_the_callback_of_a_cancelled_connect(server, hold_at, product):
-    """Aborted before its connection could be, then cancelled while it waits
-    for its ``disconnect`` callback."""
+def test_the_iterator_of_the_new_connection_outlasts_the_aborted_one(server, hold_at, product):
     hold = hold_at("ws_hold_open")
     ws = product_ws(server.url, product)
-    running, let_go, finished = threading.Event(), threading.Event(), threading.Event()
+    try:
+        open_during_an_aborted_connect(ws, hold)
+        reading = threading.Thread(target=lambda: list(ws.messages()), daemon=True)
+        reading.start()
+        reading.join(0.3)
+        assert reading.is_alive(), "ended with the aborted connect"
+        ws.disconnect()
+        reading.join(TIMEOUT_S)
+        assert not reading.is_alive()
+    finally:
+        disconnect_quietly(ws)
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_the_iterator_of_a_lost_connection_ends(server, hold_at, product):
+    """Read from while a connect in place of that connection is aborted."""
+    ws = product_ws(server.url, product)
+    try:
+        ws.connect()
+        messages = ws.messages()
+        server.close_connections()
+        wait_until(lambda: not ws.is_connected())
+        hold = hold_at("ws_hold_open")
+        thread, outcome = start_connect(ws)
+        hold.wait_reached()
+        ws.disconnect()
+        hold.release()
+        thread.join(TIMEOUT_S)
+        assert_aborted(outcome[0])
+        reading = threading.Thread(target=lambda: list(messages), daemon=True)
+        reading.start()
+        reading.join(TIMEOUT_S)
+        assert not reading.is_alive()
+    finally:
+        disconnect_quietly(ws)
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+@pytest.mark.parametrize("how", ["sync", "async", "cancelled"])
+def test_the_reader_of_the_aborted_connect_ends(server, hold_at, how, product):
+    """It holds the callbacks until it does."""
+    hold = hold_at("ws_hold_open")
+    ws = product_ws(server.url, product)
 
     def callback(*_):
-        running.set()
-        let_go.wait(TIMEOUT_S)
-        finished.set()
+        pass
 
     ws.on("disconnect", callback)
+    held = weakref.ref(callback)
+    del callback
 
     async def scenario():
         connect = asyncio.ensure_future(ws.connect_async())
         await to_thread(hold.wait_reached)
         await ws.disconnect_async()
+        if how == "cancelled":
+            connect.cancel()
         hold.release()
-        assert await to_thread(running.wait, TIMEOUT_S)
-        connect.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await connect
-        # The connect's own task may take a moment to be dropped.
-        await asyncio.sleep(0.2)
-        closing = asyncio.ensure_future(ws.disconnect_async())
-        done, _ = await asyncio.wait([closing], timeout=0.3)
-        assert not done, "did not wait for the callback"
-        let_go.set()
-        await asyncio.wait_for(closing, TIMEOUT_S)
-        assert finished.is_set()
+        with pytest.raises((MarketDataError, asyncio.CancelledError)):
+            await asyncio.wait_for(connect, TIMEOUT_S)
 
-    try:
-        asyncio.run(scenario())
-    finally:
-        let_go.set()
+    if how == "sync":
+        thread, outcome = start_connect(ws)
+        hold.wait_reached()
+        ws.disconnect()
         hold.release()
-        disconnect_quietly(ws)
+        thread.join(TIMEOUT_S)
+        assert_aborted(outcome[0])
+        # Its traceback holds the client.
+        del thread, outcome
+    else:
+        asyncio.run(scenario())
+    del ws, scenario
+
+    def ended():
+        # What a thread without the GIL let go of is released by the next call
+        # into the SDK.
+        product_ws(server.url, product)
+        gc.collect()
+        return held() is None
+
+    wait_until(ended)
 
 
 @pytest.mark.parametrize("product", PRODUCTS)

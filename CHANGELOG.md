@@ -48,9 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The `disconnect()` came after `connect()` was called and before its
     connection could be aborted, for `connect_async()` also before its task
     first ran. No connection is opened now, and `is_closed()` is `True`.
-    `disconnect()` may return before the `disconnect` callback of that
-    connect has run; `connect()` raises only once it has. A `connect()` made
-    right after the `disconnect()` is not affected by the one that ends.
+    As none was opened, there is no `disconnect` callback either, and
+    `last_disconnect` stays as it was. A `connect()` made right after the
+    `disconnect()` is not affected by the one that ends.
   - `connect()` was waiting for the automatic reconnect, the server closed
     the connection for good, and the `disconnect()` came before `connect()`
     had opened a new one.
@@ -62,7 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing to close and returned, and the connection was opened (#568).
 - **C#, Go and C++: a `connect()` right after a `disconnect()` is no longer
   refused with `AlreadyConnected` (2011)** when that `disconnect()` ended
-  another `connect()` before its connection could be aborted (#568).
+  another `connect()` before its connection could be aborted. The one that
+  ended calls no `on_disconnected`, as it opened no connection (#568).
 
 ## [3.0.0] - Unreleased
 
