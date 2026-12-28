@@ -91,7 +91,10 @@ CANCELLED = script("""
         if mode == "disconnect":
             ws.disconnect()
         if mode != "leave":
-            say("returned %d" % len(keepalives()))
+            say("returned")
+            # The thread may still be ending when the disconnect returns.
+            wait(lambda: not keepalives(), "the keepalive thread to end")
+            say("no keepalive")
 
     run()
     say("problems %r" % problems)
@@ -115,7 +118,8 @@ def test_cancelled_disconnect_async_still_closes(monkeypatch, product, after, th
             assert "problems []" in child.lines, child.lines
             if then != "leave":
                 # It returned only once the close was over.
-                assert child.lines.index("disconnect") < child.lines.index("returned 0"), child.lines
+                assert child.lines.index("disconnect") < child.lines.index("returned"), child.lines
+                assert "no keepalive" in child.lines, child.lines
             srv.release_close()
             wait_until(lambda: srv.open_connections == 0)
         finally:
