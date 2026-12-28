@@ -55,9 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Python:** on Linux before Python 3.14, a program could end with SIGABRT
   (`FATAL: exception not rethrown`) instead of its own exit code if a daemon
   thread started waiting for the next `messages()` item while the program was
-  exiting (#563). So it could if the thread let go of a client whose connection
-  was still open, by issuing the `ResourceWarning`; a daemon thread no longer
-  issues it at that point.
+  exiting (#563). The same could happen when the thread let go of a client
+  whose connection was still open, because of the `ResourceWarning`; a daemon
+  thread no longer issues it at that point.
 
 ### Internal
 
