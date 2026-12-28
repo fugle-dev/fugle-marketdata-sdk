@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **Rust** (sync `WebSocketClient`): a connection that fails while `connect()`
+  or an automatic reconnect waits to be authenticated is now a `WebSocketError`
+  (code 3002), as on the async client. It was a `ConnectionError` (2001). If the
+  server ends the connection without a Close frame, `source_kind()` is now
+  `Protocol` instead of `Network`, and `is_retryable()` is `false` instead of
+  `true`; they are unchanged for a connection that is reset, or a `wss` one cut
+  off without the TLS `close_notify`. Automatic reconnect retries as before. A
+  Close frame from the server is still 2001, or 2012 at the connection limit
+  ([what to change](MIGRATION.md#rust-sync-websocketclient-from-300-rc25-or-earlier-a-connection-lost-while-authenticating))
+  ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)).
+
+### Fixed
+
+- **Rust** (sync `WebSocketClient`), all as on the async client
+  ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)):
+  - A host name with several addresses is tried address by address, within
+    `connect_timeout`. Only the first was tried, so `localhost` failed where it
+    is `::1` first and the server listens on `127.0.0.1` only (#526).
+  - A URL with an IPv6 address, such as `ws://[::1]:8080` or `wss://[::1]:8443`,
+    works. Connecting to one directly always failed.
+  - `auth_timeout` ends the wait on time. An unrelated message from the server
+    could nearly double it, and one arriving in small pieces could extend it
+    further.
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the

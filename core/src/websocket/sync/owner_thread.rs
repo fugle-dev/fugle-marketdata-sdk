@@ -31,8 +31,8 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock, PoisonError};
 use std::time::{Duration, Instant};
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Connector, Message, WebSocket};
+use tungstenite::stream::{MaybeTlsStream, Mode};
+use tungstenite::{Message, WebSocket};
 
 /// Short read-timeout used as the polling interval on the owner thread.
 /// The owner cycles between blocking reads (bounded by this duration) and
@@ -42,6 +42,10 @@ const READ_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Longest wait between two looks at a handshake in progress.
 const HANDSHAKE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Longest wait of one socket read while authenticating, and so how late the
+/// end of `auth_timeout` may be noticed when a frame arrives in pieces.
+const AUTH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Write timeout of the socket while the health check's probe is enabled.
 ///
@@ -412,7 +416,8 @@ impl TestPause {
     }
 }
 
-/// Build a fresh TLS-wrapped WebSocket via `tungstenite::client_tls_with_config`.
+/// Open a fresh WebSocket, with TLS for `wss`. Every address of the host is
+/// tried in turn (#526).
 ///
 /// Transport failures — DNS, TCP, TLS and the HTTP upgrade — are reported
 /// through `MarketDataError::from_tungstenite` like the async client's, so both
@@ -429,21 +434,19 @@ pub(crate) fn do_blocking_connect(
     tls_config: Arc<rustls::ClientConfig>,
     stop: &AtomicBool,
 ) -> Result<SyncWs, MarketDataError> {
-    use std::net::ToSocketAddrs;
-
     let url: url::Url = config.url.parse().map_err(|e: url::ParseError| {
         MarketDataError::ConnectionError {
             msg: format!("Invalid URL: {e}"),
         }
     })?;
-    let host = url.host_str().ok_or_else(|| MarketDataError::ConnectionError {
+    let host = url.host().ok_or_else(|| MarketDataError::ConnectionError {
         msg: "URL missing host".to_string(),
     })?;
-    let port = url.port_or_known_default().ok_or_else(|| {
-        MarketDataError::ConnectionError {
+    if url.port_or_known_default().is_none() {
+        return Err(MarketDataError::ConnectionError {
             msg: "URL missing port".to_string(),
-        }
-    })?;
+        });
+    }
 
     let tunnel = Tunnel::for_config(config)?;
     let deadline = Deadline::new(config.connect_timeout, stop);
@@ -454,24 +457,15 @@ pub(crate) fn do_blocking_connect(
         let io_error = |e: std::io::Error, what: &str| {
             tungstenite::Error::Io(std::io::Error::new(e.kind(), format!("{what}: {e}")))
         };
-        let addrs: Vec<_> = (host, port)
-            .to_socket_addrs()
-            .map_err(|e| MarketDataError::from_tungstenite(io_error(e, "DNS lookup failed")))?
-            .collect();
-        if addrs.is_empty() {
-            return Err(MarketDataError::from_tungstenite(tungstenite::Error::Io(
-                std::io::Error::new(ErrorKind::NotFound, "DNS returned no addresses"),
-            )));
-        }
-
-        // A TCP connect that runs out of `connect_timeout` is a `TimeoutError`,
-        // as on the async client.
-        TcpStream::connect_timeout(&addrs[0], deadline.remaining()?).map_err(|e| {
-            if e.kind() == ErrorKind::TimedOut {
-                Deadline::timed_out()
-            } else {
-                MarketDataError::from_tungstenite(io_error(e, "TCP connect failed"))
-            }
+        // Takes an IPv6 address out of its brackets, which a lookup of
+        // `host_str()` would not (#564).
+        let addrs = url
+            .socket_addrs(|| None)
+            .map_err(|e| MarketDataError::from_tungstenite(io_error(e, "DNS lookup failed")))?;
+        // One that runs out of `connect_timeout` is a `TimeoutError`, as on
+        // the async client.
+        deadline.connect(addrs, |e| {
+            MarketDataError::from_tungstenite(io_error(e, "TCP connect failed"))
         })?
     };
     tcp.set_nodelay(true).ok();
@@ -484,9 +478,9 @@ pub(crate) fn do_blocking_connect(
     tcp.set_read_timeout(None).map_err(socket_error)?;
     tcp.set_write_timeout(None).map_err(socket_error)?;
     tcp.set_nonblocking(true).map_err(socket_error)?;
-    let connector = Connector::Rustls(tls_config);
-    let mut attempt =
-        tungstenite::client_tls_with_config(config.url.as_str(), Socket::new(tcp), None, Some(connector));
+    let stream = wrap_tls(&config.url, &host, Socket::new(tcp), tls_config)
+        .map_err(MarketDataError::from_tungstenite)?;
+    let mut attempt = tungstenite::client::client_with_config(config.url.as_str(), stream, None);
     let mut pause = Duration::from_millis(1);
     let mut ws = loop {
         match attempt {
@@ -508,6 +502,36 @@ pub(crate) fn do_blocking_connect(
     Ok(ws)
 }
 
+/// The stream for `url` on `socket`: with TLS for `wss`, handshaken by the
+/// first write. tungstenite's own wrapper takes the name to verify from the
+/// URL with an IPv6 address still in its brackets, which is not a valid one
+/// (#564).
+fn wrap_tls(
+    url: &str,
+    host: &url::Host<&str>,
+    socket: Socket,
+    tls_config: Arc<rustls::ClientConfig>,
+) -> tungstenite::Result<MaybeTlsStream<Socket>> {
+    use rustls::pki_types::ServerName;
+    use tungstenite::client::{uri_mode, IntoClientRequest};
+    use tungstenite::error::TlsError;
+
+    match uri_mode(url.into_client_request()?.uri())? {
+        Mode::Plain => Ok(MaybeTlsStream::Plain(socket)),
+        Mode::Tls => {
+            let name = match *host {
+                url::Host::Domain(name) => ServerName::try_from(name.to_owned())
+                    .map_err(|_| TlsError::InvalidDnsName)?,
+                url::Host::Ipv4(ip) => ServerName::from(std::net::IpAddr::from(ip)),
+                url::Host::Ipv6(ip) => ServerName::from(std::net::IpAddr::from(ip)),
+            };
+            let session =
+                rustls::ClientConnection::new(tls_config, name).map_err(TlsError::from)?;
+            Ok(MaybeTlsStream::Rustls(rustls::StreamOwned::new(session, socket)))
+        }
+    }
+}
+
 /// Apply `set_read_timeout` to the underlying `TcpStream`, going through the
 /// `MaybeTlsStream::Rustls` wrapper. Without the explicit downcast,
 /// `set_read_timeout` is unreachable through the WebSocket facade.
@@ -522,6 +546,13 @@ pub(crate) fn set_read_timeout(ws: &mut SyncWs, t: Option<Duration>) {
 fn set_write_timeout(ws: &mut SyncWs, t: Option<Duration>) {
     if let Some(tcp) = tcp_stream(ws) {
         let _ = tcp.set_write_timeout(t);
+    }
+}
+
+/// Make reads of the socket fail from `until` on; see [`Socket`].
+fn set_read_until(ws: &mut SyncWs, until: Option<Instant>) {
+    if let Some(socket) = socket(ws) {
+        socket.read_until = until;
     }
 }
 
@@ -601,9 +632,7 @@ pub(crate) fn do_auth_handshake(
         Err(e) => return AuthHandshake::Failed(e),
     };
     if let Err(e) = ws.send(Message::Text(auth_json.into())) {
-        return AuthHandshake::Failed(MarketDataError::ConnectionError {
-            msg: format!("Failed to send auth frame: {e}"),
-        });
+        return AuthHandshake::Failed(MarketDataError::from_tungstenite(e));
     }
 
     let handshake = await_auth_response(ws, config.auth_timeout);
@@ -616,19 +645,33 @@ pub(crate) fn do_auth_handshake(
 }
 
 /// Read frames off `ws` until a terminal auth outcome arrives or
-/// `auth_timeout` elapses.
+/// `auth_timeout` elapses, in the middle of a frame too (#564). A failed read
+/// is reported like the async client's.
 fn await_auth_response(ws: &mut SyncWs, auth_timeout: Duration) -> AuthHandshake {
+    let deadline = Instant::now().checked_add(auth_timeout);
+    set_read_until(ws, deadline);
+    let handshake = read_auth_response(ws, deadline);
+    // The connection outlives the handshake.
+    set_read_until(ws, None);
+    set_write_timeout(ws, None);
+    handshake
+}
+
+/// The loop of [`await_auth_response`]; no `deadline` is one too far off to
+/// tell.
+fn read_auth_response(ws: &mut SyncWs, deadline: Option<Instant>) -> AuthHandshake {
     let mut frames = Vec::new();
-    // Read auth response with overall wall-clock timeout
-    // (`ConnectionConfig::auth_timeout`, shared with the async client).
-    set_read_timeout(ws, Some(auth_timeout));
-    let deadline = Instant::now() + auth_timeout;
     loop {
-        if Instant::now() >= deadline {
+        let left = deadline.map_or(AUTH_POLL_INTERVAL, |at| at.saturating_duration_since(Instant::now()));
+        if left.is_zero() {
             return AuthHandshake::Failed(MarketDataError::TimeoutError {
                 operation: "WebSocket authentication".to_string(),
             });
         }
+        // A read may also write: the answer to a ping.
+        let slice = left.min(AUTH_POLL_INTERVAL).max(Duration::from_millis(1));
+        set_read_timeout(ws, Some(slice));
+        set_write_timeout(ws, Some(slice));
 
         match ws.read() {
             Ok(Message::Text(text)) => {
@@ -658,11 +701,7 @@ fn await_auth_response(ws: &mut SyncWs, auth_timeout: Duration) -> AuthHandshake
                 // Timed-out poll. Loop to re-check overall deadline.
                 continue;
             }
-            Err(e) => {
-                return AuthHandshake::Failed(MarketDataError::ConnectionError {
-                    msg: format!("Auth read error: {e}"),
-                });
-            }
+            Err(e) => return AuthHandshake::Failed(MarketDataError::from_tungstenite(e)),
         }
     }
 }
@@ -1720,6 +1759,25 @@ mod tests {
         )
         .expect("client handshake");
         ws
+    }
+
+    /// An auth frame that cannot be sent is a `WebSocketError`, as on the
+    /// async client (#564).
+    #[test]
+    fn auth_frame_that_cannot_be_sent_is_a_websocket_error() {
+        let (stream, _rx) = event_stream();
+        let config = ConnectionConfig::new("ws://127.0.0.1", AuthRequest::with_api_key("k"));
+        let mut ws = socket_to(|mut peer| while peer.read().is_ok() {});
+        tcp_stream(&mut ws).expect("plain tcp").shutdown(Shutdown::Write).expect("shutdown");
+
+        let AuthHandshake::Failed(err) =
+            do_auth_handshake(&mut ws, config.auth.clone(), &config, &stream)
+        else {
+            panic!("the auth frame was sent")
+        };
+
+        assert_eq!(err.info().code, error_code::WEBSOCKET, "{err:?}");
+        assert_eq!(err.source_kind(), crate::ErrorKind::Network, "{err:?}");
     }
 
     /// A plain WebSocket to a peer that completes the handshake and then

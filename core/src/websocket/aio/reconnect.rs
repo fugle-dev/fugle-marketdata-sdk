@@ -686,6 +686,36 @@ mod tests {
         assert_eq!(events[3], "m:error");
     }
 
+    /// An auth frame that cannot be sent is a `WebSocketError`, as on the
+    /// sync client (#564).
+    #[tokio::test]
+    async fn auth_frame_that_cannot_be_sent_is_a_websocket_error() {
+        let (stream, _rx) = event_stream();
+        let config = ConnectionConfig::new(
+            answering_url("{}").await,
+            AuthRequest::with_api_key("k"),
+        );
+        let addr = config.url.trim_start_matches("ws://").to_string();
+        let tcp = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let tcp = tcp.into_std().expect("std socket");
+        let handle = tcp.try_clone().expect("second handle");
+        let tcp = tokio::net::TcpStream::from_std(tcp).expect("tokio socket");
+        let (ws, _) = tokio_tungstenite::client_async(&config.url, MaybeTlsStream::Plain(tcp))
+            .await
+            .expect("client handshake");
+        handle.shutdown(std::net::Shutdown::Write).expect("shutdown");
+        let (mut sink, mut read) = ws.split();
+
+        let AuthHandshake::Failed(err) =
+            authenticate(&mut sink, &mut read, config.auth.clone(), &config, &stream).await
+        else {
+            panic!("the auth frame was sent")
+        };
+
+        assert_eq!(err.info().code, error_code::WEBSOCKET, "{err:?}");
+        assert_eq!(err.source_kind(), crate::ErrorKind::Network, "{err:?}");
+    }
+
     #[tokio::test]
     async fn replay_reports_each_failed_batch_and_keeps_going() {
         let (tx, rx) = event_stream();

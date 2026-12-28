@@ -100,6 +100,26 @@ retry at the same time.
 
 ---
 
+## Rust sync `WebSocketClient`, from 3.0.0-rc.25 or earlier: a connection lost while authenticating
+
+A connection that fails while the sync client waits to be authenticated now has
+the same error as on the async client
+([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)). It
+applies to `connect()` and to the `Error` event of a failed reconnect attempt.
+The async client and the other languages do not change.
+
+| | Before | Now |
+|---|---|---|
+| The connection is reset, a `wss` one is cut off without the TLS `close_notify`, or the credentials cannot be sent | `ConnectionError` (2001), `Network`, retryable | `WebSocketError` (3002), `Network`, retryable |
+| The server ends the connection without a Close frame, otherwise | `ConnectionError` (2001), `Network`, retryable | `WebSocketError` (3002), `Protocol`, not retryable |
+| The server sends an invalid or oversized WebSocket frame | `ConnectionError` (2001), `Network`, retryable | `WebSocketError` (3002), `Protocol`, not retryable |
+| The server sends a Close frame | 2001, or 2012 at the connection limit | the same |
+
+- Code that compares the code with 2001, or matches `ConnectionError`, to catch
+  a lost connection needs 3002 / `WebSocketError` as well.
+- If your own retry around `connect()` relies on `is_retryable()`, it stops at
+  the second and third rows. Automatic reconnect does not use it and retries as before.
+
 ## TLS certificate errors: from 3.0.0-rc.20 or earlier
 
 **A rejected server certificate has its own code**

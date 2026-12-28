@@ -60,11 +60,14 @@
 //!    `Connecting` → `Error`, on both clients with code `WEBSOCKET` (3002)
 //!    and the transport error's kind (DNS, TCP, TLS, or the upgrade's HTTP
 //!    status), `TLS_CERTIFICATE` (2013) when the server's certificate is
-//!    rejected (#456), or `TIMEOUT` (3001) when `connect_timeout` ran out. A successful reconnect goes through the same sequence, and
-//!    replays the stored subscriptions only after its `Authenticated`: an
-//!    `Error` for one that could not be replayed (`Failed to resubscribe …`)
-//!    follows that `Authenticated` and is read in the state `Connected`
-//!    (#174). It is a failure of the replay, never of the handshake, which
+//!    rejected (#456), or `TIMEOUT` (3001) when `connect_timeout` ran out.
+//!    A transport that fails during the auth handshake is `WEBSOCKET` too,
+//!    after `Connected` (#564); a Close frame from the server is `CONNECTION`
+//!    or `CONNECTION_LIMIT`. A successful reconnect goes through the same
+//!    sequence, and replays the stored subscriptions only after its
+//!    `Authenticated`: an `Error` for one that could not be replayed
+//!    (`Failed to resubscribe …`) follows that `Authenticated` and is read in
+//!    the state `Connected` (#174). It is a failure of the replay, never of the handshake, which
 //!    ends in exactly one of the three events above.
 //! 3. Each authenticated connection yields at most one
 //!    [`Disconnected`](ConnectionEvent::Disconnected); a
