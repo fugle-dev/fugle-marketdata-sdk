@@ -2,46 +2,19 @@
 //! [`WebSocketClient`]: open one, wait on the automatic reconnect of the one
 //! stored, or refuse (#119, #230, #268).
 //!
-//! For code that stores the client of its current connection and replaces it
-//! on the next `connect()`, as the language bindings do. The client's own
-//! [`connect()`](WebSocketClient::connect) cannot decide this: it does not
-//! see the client before it.
+//! The client's own [`connect()`](WebSocketClient::connect) cannot decide
+//! this: it does not see the client before it.
+//! [`ConnectSlot`](crate::websocket::aio::connect_slot::ConnectSlot) does,
+//! with the rules here; [`Attempt::admit`] is the way in.
 //!
-//! [`ConnectSlot`](crate::websocket::aio::connect_slot::ConnectSlot) builds
-//! on this: it also keeps the connection and settles how a connect ends.
-//!
-//! # Use
-//!
-//! The caller keeps one [`ConnectGate`] for all its connections, and with
-//! each stored client a [`Delivered`] it feeds:
-//!
-//! - [`Delivered::observe`] with each [`ConnectionEvent`] of that client,
-//!   before the event is handed to the callbacks.
-//! - [`Delivered::connect_succeeded`] once, after the connection is
-//!   installed (see below).
-//!
-//! A `connect()` then goes:
-//!
-//! 1. [`admit`], with a closure that reads the stored connection.
-//! 2. [`Admission::Joined`], or an error: return it. Nothing was opened and
-//!    the stored connection is as it was.
-//! 3. [`Admission::Open`]: build a new client with a new `Delivered`,
-//!    connect it, store the two in place of the old connection, call
-//!    `connect_succeeded()`. Keep the [`ConnectClaim`] until the connection
-//!    is stored, or the connect has failed; only then drop it. Dropped
-//!    earlier, a second `connect()` would open a connection beside this one
-//!    (#119). A `disconnect()` that aborts the connect may drop it at once,
-//!    if the aborted connect can then no longer store its connection (#474).
+//! [`Attempt::admit`]: crate::websocket::aio::connect_slot::Attempt::admit
 
 use crate::websocket::aio::WebSocketClient;
 use crate::websocket::ConnectionEvent;
 use crate::MarketDataError;
-use std::fmt;
 use std::future::Future;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-
-pub use crate::websocket::connect_gate::{ConnectClaim, ConnectGate};
 
 /// Whether the caller's callbacks were last handed the connection as up, as
 /// a `connect()` decides between refusing and waiting on a reconnect (#230).
@@ -93,43 +66,31 @@ impl Delivered {
     }
 }
 
-/// The connection the caller has stored, as [`admit`] reads it.
-///
-/// `#[non_exhaustive]`: build it with [`new`](Self::new).
+/// The connection the caller has stored, as [`admit_with`] reads it.
 #[derive(Clone)]
-#[non_exhaustive]
-pub struct StoredConnection {
+pub(crate) struct StoredConnection {
     /// The connection's client.
-    pub client: Arc<WebSocketClient>,
+    pub(crate) client: Arc<WebSocketClient>,
     /// What has been delivered of it.
-    pub delivered: Delivered,
+    pub(crate) delivered: Delivered,
 }
 
 impl StoredConnection {
     /// `client` as stored, with the record of what has been delivered of it.
-    pub fn new(client: Arc<WebSocketClient>, delivered: Delivered) -> Self {
+    pub(crate) fn new(client: Arc<WebSocketClient>, delivered: Delivered) -> Self {
         Self { client, delivered }
     }
 }
 
-impl fmt::Debug for StoredConnection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredConnection")
-            .field("state", &self.client.state())
-            .field("delivered", &self.delivered)
-            .finish_non_exhaustive()
-    }
-}
-
-/// What [`admit`] decided.
+/// What a connect is to do; see
+/// [`Attempt::admit`](crate::websocket::aio::connect_slot::Attempt::admit).
 ///
 /// Exhaustive on purpose, so a caller's `match` covers every outcome; a new
 /// variant would be a breaking change.
 #[derive(Debug)]
-#[must_use = "`Open` carries the claim on the gate: dropping it lets another connect open a connection beside this one"]
-pub enum Admission<C = ConnectClaim> {
-    /// Open a new connection. Hold the claim until it is stored, or has
-    /// failed.
+#[must_use = "`Open` keeps other connects out: dropping it lets the next one in"]
+pub enum Admission<C> {
+    /// Open a new connection.
     Open(C),
     /// The stored connection's automatic reconnect is up; it is kept as is.
     Joined,
@@ -172,9 +133,18 @@ pub(crate) fn join_ended(result: Result<(), MarketDataError>) -> Result<bool, Ma
     }
 }
 
+/// What lets in one connect that opens a connection at a time.
+pub(crate) trait Gate {
+    /// Keeps others out until dropped.
+    type Claim;
+
+    /// Claim the gate, or the error the connect ends in.
+    fn claim(&self) -> Result<Self::Claim, MarketDataError>;
+}
+
 /// Decide what a `connect()` does, before anything of the stored connection
-/// is replaced: open a new connection under `gate`, or wait here on the
-/// automatic reconnect of the stored one.
+/// is replaced: open a new connection under `gate`, or wait here, through
+/// `wait`, on the automatic reconnect of the stored one.
 ///
 /// `current` reads the stored connection. It may be called more than once,
 /// and never across an await, so it may take a lock.
@@ -190,49 +160,9 @@ pub(crate) fn join_ended(result: Result<(), MarketDataError>) -> Result<bool, Ma
 /// calls made at the same moment all wait, instead of one refusing the
 /// others (#268).
 ///
-/// What is stored has to be a client that connected, or one whose
-/// `connect()` is under way. A wait on a client that never connected ends
-/// at once in `ConnectionError`, and the decision is made again on what is
-/// stored then; if the store keeps alternating between two such clients,
-/// neither closed nor handed over as up, this does not return.
-///
-/// # Errors
-///
-/// - `AlreadyConnected` (2011) while the stored connection was last handed
-///   over as up, or while another connect that opens a connection holds
-///   `gate`.
-/// - What the wait on a reconnect ended in: `ConnectionAborted` (2010) on
-///   `disconnect()` / `force_close()`, `ReconnectFailed` (3005) when the
-///   attempts ran out, `AuthError` when the credentials were rejected.
-///
 /// A wait that ends in `ClientClosed` or `ConnectionError` is not an error
 /// here: nothing is left to wait for, so that client is treated as one to
 /// replace and the decision is made again.
-pub async fn admit(
-    gate: &ConnectGate,
-    current: impl FnMut() -> Option<StoredConnection>,
-) -> Result<Admission, MarketDataError> {
-    admit_with(gate, current, |client| async move { client.wait_connected().await }).await
-}
-
-/// What lets in one connect that opens a connection at a time.
-pub(crate) trait Gate {
-    /// Keeps others out until dropped.
-    type Claim;
-
-    /// Claim the gate, or the error the connect ends in.
-    fn claim(&self) -> Result<Self::Claim, MarketDataError>;
-}
-
-impl Gate for ConnectGate {
-    type Claim = ConnectClaim;
-
-    fn claim(&self) -> Result<ConnectClaim, MarketDataError> {
-        self.try_claim().ok_or(MarketDataError::AlreadyConnected)
-    }
-}
-
-/// [`admit`], waiting on a reconnect through `wait`.
 pub(crate) async fn admit_with<G, W, F>(
     gate: &G,
     mut current: impl FnMut() -> Option<StoredConnection>,
@@ -275,12 +205,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::websocket::connect_gate::{ConnectClaim, ConnectGate};
     use crate::websocket::{ConnectionConfig, DisconnectIntent};
     use crate::AuthRequest;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
     type Admission = super::Admission<ConnectClaim>;
+
+    impl Gate for ConnectGate {
+        type Claim = ConnectClaim;
+
+        fn claim(&self) -> Result<ConnectClaim, MarketDataError> {
+            self.try_claim().ok_or(MarketDataError::AlreadyConnected)
+        }
+    }
 
     fn client() -> Arc<WebSocketClient> {
         let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key("test-key"));
@@ -467,7 +406,7 @@ mod tests {
         ));
     }
 
-    // --- admit ---
+    // --- admit_with ---
 
     #[tokio::test]
     async fn nothing_stored_opens_and_holds_the_gate_until_the_claim_drops() {
@@ -710,33 +649,5 @@ mod tests {
             assert_eq!(format!("{error:?}"), expected);
             assert!(!gate.is_busy());
         }
-    }
-
-    // --- admit, on the client's own wait_connected() ---
-
-    #[tokio::test]
-    async fn admit_opens_in_place_of_a_client_with_no_reconnect_under_way() {
-        // Never connected: `wait_connected()` ends in `ConnectionError`.
-        let gate = ConnectGate::default();
-        let client = client();
-        let result = admit(&gate, || Some(reconnecting(&client))).await;
-        assert!(matches!(result, Ok(Admission::Open(_))));
-    }
-
-    #[tokio::test]
-    async fn admit_opens_in_place_of_a_closed_client() {
-        let gate = ConnectGate::default();
-        let closed = closed_client().await;
-        let result = admit(&gate, || Some(authenticated(&closed))).await;
-        assert!(matches!(result, Ok(Admission::Open(_))));
-    }
-
-    #[test]
-    fn admit_is_send_for_a_send_reader() {
-        fn assert_send<T: Send>(_: &T) {}
-        let gate = ConnectGate::default();
-        let stored = std::sync::Mutex::new(None::<StoredConnection>);
-        let admission = admit(&gate, || stored.lock().unwrap().clone());
-        assert_send(&admission);
     }
 }

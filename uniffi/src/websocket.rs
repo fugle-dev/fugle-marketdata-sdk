@@ -1048,7 +1048,7 @@ impl WebSocketClient {
     /// [`connect_impl`](Self::connect_impl), and whether it opened a
     /// connection of its own.
     ///
-    /// Decided by core's `admit()` before anything of the stored connection
+    /// Decided by core's `Attempt::admit()` before anything of the stored connection
     /// is replaced (#119, #230): none stored, or a closed one, opens a new
     /// connection; one the listener was last handed as up is refused with
     /// 2011; any other is reconnecting, and this waits on core's

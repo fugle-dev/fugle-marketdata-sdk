@@ -2,8 +2,8 @@
 //! opening a connection (#119). An async `connect()` that waits on a
 //! reconnect does not go through the gate (#268).
 //!
-//! Public as `aio::admission::ConnectGate`, for code that opens each
-//! connection on a new client and needs one gate across them (#271).
+//! For each client's own `connect()`. Code that opens each connection on a
+//! new client has `aio::connect_slot` for this (#568).
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};

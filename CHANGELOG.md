@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([what to change](MIGRATION.md#rust-sync-websocketclient-from-300-rc25-or-earlier-a-connection-lost-while-authenticating))
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)).
 
+### Changed
+
+- **`fugle-marketdata-core`: `aio::admission::admit()` is replaced by
+  `aio::connect_slot`** (#568), along with `StoredConnection`, `ConnectGate`
+  and `ConnectClaim`. Only code that manages connections itself, as the
+  language bindings do, used them; the `fugle-marketdata` crate is unchanged
+  ([details](rust/PUBLIC-API.md)).
+
 ### Fixed
 
 - **Rust** (sync `WebSocketClient`), all as on the async client

@@ -573,6 +573,39 @@ async fn a_weak_slot_does_not_keep_the_connection() {
     assert_eq!(Arc::strong_count(&client), 1);
 }
 
+// --- admit, on the client's own wait_connected() ---
+
+/// Store `client` as `name`, handed over as up; the record of what was
+/// delivered of it.
+async fn store(slot: &Slot, client: &Arc<WebSocketClient>, name: &'static str) -> Delivered {
+    let opening = open(slot).await;
+    let delivered = opening.delivered();
+    stored(settle(opening.handshake(Arc::clone(client), shake(name)).unwrap(), Ok(())));
+    assert!(delivered.is_authenticated());
+    delivered
+}
+
+#[tokio::test]
+async fn admit_opens_in_place_of_a_client_with_no_reconnect_under_way() {
+    // Never connected: `wait_connected()` ends in `ConnectionError`.
+    let slot = slot();
+    store(&slot, &client(), "a").await.observe(&lost());
+    let result = slot.begin().admit().await;
+    assert!(matches!(result, Ok(Admission::Open(_))));
+}
+
+#[tokio::test]
+async fn admit_opens_in_place_of_a_closed_client() {
+    let slot = slot();
+    let closed = client();
+    store(&slot, &closed, "a").await;
+    closed.force_close().await.unwrap();
+    assert!(closed.is_closed_sync());
+    let result = slot.begin().admit().await;
+    assert!(matches!(result, Ok(Admission::Open(_))));
+}
+
+/// `admit()` included.
 #[test]
 fn a_connect_can_move_between_threads() {
     fn assert_send<T: Send>(_: &T) {}
