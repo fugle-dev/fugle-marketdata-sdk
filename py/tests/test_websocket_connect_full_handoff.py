@@ -169,3 +169,31 @@ def test_authenticated_that_fits_is_there_on_return(server, product):
         assert ws.messages_dropped_total() == 0
     finally:
         disconnect_quietly(ws)
+
+
+# With room in the queue, `connect()` waits for `authenticated` as before: it
+# does not return while the reader is held after the first message, which is the
+# one ahead of `authenticated`, or `authenticated` itself, not reported yet.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+@pytest.mark.parametrize("before", [1, 0])
+def test_no_early_return_while_there_is_room(server, tmp_path, monkeypatch, product, before):
+    if not is_debug_build():
+        pytest.skip("release build: nothing holds the stream reader")
+    monkeypatch.setenv(PANIC_ENV, f"ws_hold_handoff:{tmp_path}")
+    source = Server(server, before=before)
+    ws = product_ws(source.url, product)
+    connecting = start_connect(ws)
+    try:
+        wait_until((tmp_path / "reached").exists, "the first message")
+        thread, _ = connecting
+        thread.join(0.5)
+        assert thread.is_alive(), "connect() returned before `authenticated` was delivered"
+        (tmp_path / "go").touch()
+        assert_returns(connecting)
+        messages = ws.messages()
+        names = [name_of(messages.try_recv()) for _ in range(before + 1)]
+        assert names == [f"before-{i}" for i in range(before)] + ["authenticated"]
+    finally:
+        (tmp_path / "go").touch()
+        disconnect_quietly(ws)
