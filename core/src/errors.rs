@@ -1023,27 +1023,49 @@ mod tests {
         assert!(err.is_retryable());
     }
 
+    /// The server sent something invalid. 0.6.0: not retryable (was in 0.5.x).
     #[test]
     fn test_from_tungstenite_protocol_error() {
-        // 0.6.0: Protocol kind is NOT retryable (was retryable in 0.5.x).
-        use tokio_tungstenite::tungstenite::Error as WsError;
         use tokio_tungstenite::tungstenite::error::ProtocolError;
+        use tokio_tungstenite::tungstenite::Error as WsError;
 
-        let ws_err = WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake);
-        let err = MarketDataError::from_tungstenite(ws_err);
+        for violation in [
+            ProtocolError::InvalidOpcode(3),
+            ProtocolError::NonZeroReservedBits,
+            ProtocolError::ReceivedAfterClosing,
+            ProtocolError::InvalidCloseSequence,
+            ProtocolError::MissingUpgradeWebSocketHeader,
+        ] {
+            let err = MarketDataError::from_tungstenite(WsError::Protocol(violation));
+
+            assert_eq!(err.to_error_code(), 3002, "{err:?}");
+            assert!(
+                matches!(err, MarketDataError::WebSocketError { kind: WebSocketErrorKind::Protocol, .. }),
+                "{err:?}"
+            );
+            assert_eq!(err.source_kind(), ErrorKind::Protocol, "{err:?}");
+            assert!(!err.is_retryable(), "{err:?}");
+        }
+    }
+
+    /// `tungstenite` calls the end of a connection without a Close frame a
+    /// protocol error; to a caller the connection was lost (#580).
+    #[test]
+    fn an_end_without_a_close_is_a_lost_connection() {
+        use tokio_tungstenite::tungstenite::error::ProtocolError;
+        use tokio_tungstenite::tungstenite::Error as WsError;
+
+        let err = MarketDataError::from_tungstenite(WsError::Protocol(
+            ProtocolError::ResetWithoutClosingHandshake,
+        ));
 
         assert_eq!(err.to_error_code(), 3002);
-        assert!(matches!(
-            err,
-            MarketDataError::WebSocketError {
-                kind: WebSocketErrorKind::Protocol,
-                ..
-            }
-        ));
         assert!(
-            !err.is_retryable(),
-            "Protocol violations must not retry (0.6.0+); retry against the same SDK + server combo will keep failing"
+            matches!(err, MarketDataError::WebSocketError { kind: WebSocketErrorKind::Io, .. }),
+            "{err:?}"
         );
+        assert_eq!(err.source_kind(), ErrorKind::Network);
+        assert!(err.is_retryable());
     }
 
     #[test]
@@ -1120,20 +1142,6 @@ mod tests {
             msg: "throttle".to_string(),
         };
         assert_eq!(err.source_kind(), ErrorKind::RateLimit);
-    }
-
-    #[test]
-    fn tungstenite_protocol_routes_to_protocol_kind() {
-        use tokio_tungstenite::tungstenite::error::ProtocolError;
-        use tokio_tungstenite::tungstenite::Error as WsError;
-        let ws_err = WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake);
-        let err = MarketDataError::from_tungstenite(ws_err);
-        match err {
-            MarketDataError::WebSocketError { kind, .. } => {
-                assert_eq!(kind, WebSocketErrorKind::Protocol);
-            }
-            other => panic!("expected WebSocketError, got {other:?}"),
-        }
     }
 
     #[test]

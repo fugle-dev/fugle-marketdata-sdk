@@ -3,8 +3,7 @@
 //! opens, and `send()` fails instead of losing the frame.
 //!
 //! What the server sees first, a Close or not, is checked only where it is
-//! promised. The `source_kind` of an end without a Close is left out: it may
-//! change (#526).
+//! promised.
 
 #![cfg(feature = "tokio-comp")]
 

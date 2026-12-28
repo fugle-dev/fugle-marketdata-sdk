@@ -4,8 +4,9 @@
 //!
 //! - a host name with several addresses is tried address by address (#526),
 //!   and an IPv6 address in the URL works, with TLS too;
-//! - a transport failure during authentication has the same `code`,
-//!   `source_kind` and `is_retryable()`;
+//! - a connection that fails, while authenticating or later, has the same
+//!   `code`, `source_kind` and `is_retryable()`: `Network` where it was lost,
+//!   `Protocol` where the server sent something invalid (#580);
 //! - `auth_timeout` ends the wait whatever the server sends meanwhile: an
 //!   unrelated frame, or one that arrives a byte at a time.
 
@@ -13,7 +14,7 @@
 
 use marketdata_core::tls::TlsConfig;
 use marketdata_core::{
-    error_code, AuthRequest, ConnectionConfig, ErrorKind, MarketDataError, ReconnectionConfig,
+    error_code, AuthRequest, ConnectionConfig, ConnectionEvent, ErrorKind, MarketDataError, ReconnectionConfig,
     StreamItem, StreamReceiver,
 };
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
@@ -183,7 +184,11 @@ type TlsSocket = WebSocket<rustls::StreamOwned<rustls::ServerConnection, TcpStre
 
 /// [`both`] against a `wss://` server on `host`, with a certificate for
 /// `names` from a CA the clients trust, that runs `serve`.
-fn both_with_tls(host: &str, names: &[&str], serve: fn(TlsSocket)) -> [Outcome; 2] {
+fn both_with_tls(
+    host: &str,
+    names: &[&str],
+    serve: impl FnOnce(TlsSocket) + Copy + Send + 'static,
+) -> [Outcome; 2] {
     let (server, ca_pem) = certificate(names);
     both(|| {
         let listener = TcpListener::bind(format!("{host}:0")).unwrap();
@@ -247,25 +252,160 @@ fn a_connection_reset_during_auth_is_the_same_error() {
     assert_failed_alike(outcomes, ErrorKind::Network, true);
 }
 
-/// The server ends the connection without a Close frame.
-#[test]
-fn a_connection_dropped_during_auth_is_the_same_error() {
-    let outcomes = both(|| {
-        local(|mut ws| {
-            ws.read().expect("auth frame");
-        })
-    });
-    assert_failed_alike(outcomes, ErrorKind::Protocol, false);
+/// When a server does what a test is about.
+#[derive(Debug, Clone, Copy)]
+enum When {
+    /// `connect()` waits for the answer to its credentials.
+    Authenticating,
+    Connected,
 }
 
-/// With TLS, a connection that ends without its `close_notify` was cut off:
-/// a transport failure, unlike the same without TLS.
+impl When {
+    const ALL: [Self; 2] = [Self::Authenticating, Self::Connected];
+
+    fn wait<S: Read + Write>(self, ws: &mut WebSocket<S>) {
+        match self {
+            Self::Authenticating => drop(ws.read().expect("auth frame")),
+            Self::Connected => authenticate(ws),
+        }
+    }
+}
+
+/// The connection failed at `when`: `connect()` did, or it was reported as an
+/// `Error` event.
+fn assert_failed_at(when: When, what: &str, outcomes: [Outcome; 2], kind: ErrorKind) {
+    if let When::Authenticating = when {
+        println!("{when:?}, {what}");
+        return assert_failed_alike(outcomes, kind, kind == ErrorKind::Network);
+    }
+    for Outcome { client, result, stream, _keep, .. } in outcomes {
+        assert!(result.is_ok(), "{client}, {what}: {result:?}");
+        let deadline = Instant::now() + WAIT;
+        let error = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match stream.receive_timeout(left) {
+                Ok(Some(StreamItem::Event(ConnectionEvent::Error(error)))) => break error,
+                Ok(Some(_)) => {}
+                other => panic!("{client}, {what}: {other:?}"),
+            }
+        };
+        assert_eq!(
+            (error.code, error.source_kind),
+            (error_code::WEBSOCKET, kind),
+            "{client}, {what}: {error:?}"
+        );
+    }
+}
+
+/// The server ends the connection without a Close frame, between two frames
+/// or inside one: the network's fault, like a reset (#580).
 #[test]
-fn a_tls_connection_dropped_during_auth_is_the_same_error() {
-    let outcomes = both_with_tls("127.0.0.1", &["127.0.0.1"], |mut ws| {
-        ws.read().expect("auth frame");
+fn a_connection_that_ends_without_a_close_is_a_network_failure() {
+    let starts: [(&str, &[u8]); 2] = [
+        ("between frames", &[]),
+        // The header of a text frame of 50 bytes, and the first of them.
+        ("inside a frame", &[0x81, 50, b'{']),
+    ];
+    for when in When::ALL {
+        for (what, sent) in starts {
+            let outcomes = both(|| {
+                local(move |mut ws| {
+                    when.wait(&mut ws);
+                    ws.get_mut().write_all(sent).unwrap();
+                })
+            });
+            assert_failed_at(when, what, outcomes, ErrorKind::Network);
+        }
+    }
+}
+
+/// With TLS it makes no difference whether the server ends the TLS session
+/// first (`close_notify`) or the connection is cut off (#580).
+#[test]
+fn a_tls_connection_that_ends_without_a_close_is_a_network_failure() {
+    fn cut_off(when: When, mut ws: TlsSocket) {
+        when.wait(&mut ws);
+    }
+    fn end_tls(when: When, mut ws: TlsSocket) {
+        when.wait(&mut ws);
+        let tls = ws.get_mut();
+        tls.conn.send_close_notify();
+        tls.flush().unwrap();
+    }
+    let ends: [(&str, fn(When, TlsSocket)); 2] = [("cut off", cut_off), ("close_notify", end_tls)];
+    for when in When::ALL {
+        for (what, end) in ends {
+            let outcomes =
+                both_with_tls("127.0.0.1", &["127.0.0.1"], move |ws| end(when, ws));
+            assert_failed_at(when, what, outcomes, ErrorKind::Network);
+        }
+    }
+}
+
+/// What the server sent is wrong, and would be again: not the network's fault.
+#[test]
+fn an_invalid_frame_is_a_protocol_failure() {
+    let frames: [(&str, &[u8]); 7] = [
+        ("reserved opcode", &[0x83, 0]),
+        ("reserved bit", &[0xc1, 0]),
+        ("masked", &[0x82, 0x80, 1, 2, 3, 4]),
+        ("a continuation of nothing", &[0x80, 0]),
+        ("a ping in fragments", &[0x09, 0]),
+        // The header of a binary frame of 1 GiB; none of it follows.
+        ("over the size limit", &[0x82, 127, 0, 0, 0, 0, 0x40, 0, 0, 0]),
+        ("text that is not UTF-8", &[0x81, 1, 0xff]),
+    ];
+    for when in When::ALL {
+        for (what, frame) in frames {
+            let outcomes = both(|| {
+                local(move |mut ws| {
+                    when.wait(&mut ws);
+                    ws.get_mut().write_all(frame).unwrap();
+                    // Until the client gives up on the connection.
+                    while ws.read().is_ok() {}
+                })
+            });
+            assert_failed_at(when, what, outcomes, ErrorKind::Protocol);
+        }
+    }
+}
+
+/// A server that answers the upgrade request with `answer`, then ends the
+/// connection.
+fn answer_upgrade(answer: &'static [u8]) -> ConnectionConfig {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (mut tcp, _) = listener.accept().unwrap();
+        // All of the request: data left unread turns the end into a reset.
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            tcp.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        tcp.write_all(answer).unwrap();
     });
-    assert_failed_alike(outcomes, ErrorKind::Network, true);
+    config(&format!("ws://127.0.0.1:{port}/"))
+}
+
+#[test]
+fn an_invalid_upgrade_answer_is_a_protocol_failure() {
+    for answer in [
+        &b"this is not HTTP\r\n\r\n"[..],
+        b"HTTP/1.1 101 Switching Protocols\r\n\r\n",
+    ] {
+        assert_failed_alike(both(|| answer_upgrade(answer)), ErrorKind::Protocol, false);
+    }
+}
+
+/// Current behaviour, not a decision: whether this is the network's fault too,
+/// as it is once the connection is upgraded, is open (#580).
+#[test]
+fn a_connection_that_ends_during_the_upgrade_is_a_protocol_failure() {
+    for answer in [&b""[..], b"HTTP/1.1 101 Switch"] {
+        assert_failed_alike(both(|| answer_upgrade(answer)), ErrorKind::Protocol, false);
+    }
 }
 
 fn assert_timed_out_on_time(outcomes: [Outcome; 2]) {
