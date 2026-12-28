@@ -111,10 +111,10 @@ they are constructed, so set `SSL_CERT_FILE`, if you use it, before that.
 
 ### Child Processes
 
-If you use the `*_async` methods, start child processes with `spawn` or
-`forkserver`, not `fork`, and create a client in each. `multiprocessing` and
-`ProcessPoolExecutor` fork by default on Linux up to Python 3.13, so choose the
-start method yourself:
+If you use the `*_async` methods or `async for`, start child processes with
+`spawn` or `forkserver`, not `fork`, and create a client in each.
+`multiprocessing` and `ProcessPoolExecutor` fork by default on Linux up to
+Python 3.13, so choose the start method yourself:
 
 ```python
 import asyncio
@@ -159,8 +159,9 @@ server) can use a client made before the fork, or one of its own:
 | Has used no `*_async` method | Work | Work |
 | Has used one, on any client | Work | Never complete |
 
-`async with` on a WebSocket client counts as a `*_async` method; `async for` over
-`messages()` does not.
+`async with` on a WebSocket client and `async for` over `messages()` count as
+`*_async` methods. An `async for` may happen to work where the table says it
+never completes, as when messages are queued already; do not rely on it.
 
 The parent may fork while its calls are in progress, except as follows. The SDK
 cannot prevent these:
@@ -188,10 +189,11 @@ client reports about its connections starts over (`is_closed()` is `False`,
 `local_subscriptions()` is empty), and
 `disconnect()` returns without closing anything. To stream in the child, call
 `connect()` there: it opens a connection of the child's own, with the callbacks
-registered before the fork. Use `connect()` and `disconnect()` for it, not
-`connect_async()` and `disconnect_async()`, once the parent has used any
-`*_async` method (`disconnect_async()` still returns when the child has no
-connection of its own).
+registered before the fork. Once the parent has used any `*_async` method, or
+`async for`, use `connect()` and `disconnect()` for it, not `connect_async()`
+and `disconnect_async()`, and read its messages with callbacks or a plain `for`
+over `messages()`, not `async for`. (`disconnect_async()` still returns when the
+child has no connection of its own.)
 
 ### WebSocket Streaming
 

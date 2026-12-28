@@ -112,8 +112,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inside `os.fork()`, even if the child never used the SDK. It happened mostly
   while `*_async()` calls were in progress
   ([#583](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/583)).
-  `*_async()` calls still never complete in a forked child once the parent has
-  used one; the [README](py/README.md#child-processes) says what to use instead.
+  `*_async()` calls and `async for` over `messages()` still do not work in a
+  forked child once the parent has used either; the
+  [README](py/README.md#child-processes) says what to use instead.
   Two more things change with this fix:
   - An object that one of the SDK's threads is the last to hold, such as a
     WebSocket callback, is freed at once, and its `__del__` runs on that thread.
