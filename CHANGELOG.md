@@ -78,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all. After one that failed, `send()` returns `ConnectionError` (2001) instead
   of writing to the old connection
   ([#573](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/573)).
+- **Rust** (sync `WebSocketClient`): a write that fails after the server's Close
+  frame has arrived no longer hides it. `Disconnected` carries the server's
+  code and reason with intent `Server`, without an `Error` or `HeartbeatTimeout`
+  before it, and messages received before the Close are delivered. For this, up
+  to 256 frames that have already arrived are read, for at most 500 ms. The
+  client could reconnect once more after a Close with code 1000 or after its
+  credentials were rejected
+  ([#574](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/574)).
 - **Rust** (sync `WebSocketClient`), all as on the async client
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)):
   - A host name with several addresses is tried address by address, within

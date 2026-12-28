@@ -69,6 +69,14 @@ pub(crate) const CLOSE_ACK_DEADLINE: Duration = Duration::from_secs(2);
 /// frame before its socket is shut down under it (#426).
 const WRITE_STALL_LIMIT: Duration = Duration::from_secs(5);
 
+/// Most frames read after a failed write before it is reported, as on the
+/// async client.
+const WRITE_FAILURE_DRAIN_LIMIT: usize = 256;
+
+/// Longest those frames are read for: a few large ones would otherwise take
+/// long to get through.
+const WRITE_FAILURE_DRAIN_TIME: Duration = Duration::from_millis(500);
+
 pub(crate) type SyncWs = WebSocket<MaybeTlsStream<Socket>>;
 
 /// The TCP connection under a [`SyncWs`], whose reads can be made to stop.
@@ -85,11 +93,13 @@ pub(crate) struct Socket {
     read_until: Option<Instant>,
     /// Reads fail while this is set.
     interrupt: Option<Arc<AtomicBool>>,
+    /// Writes go nowhere, and succeed; see [`read_only_what_arrived`].
+    discard_writes: bool,
 }
 
 impl Socket {
     pub(crate) fn new(tcp: TcpStream) -> Self {
-        Self { tcp, read_until: None, interrupt: None }
+        Self { tcp, read_until: None, interrupt: None, discard_writes: false }
     }
 }
 
@@ -106,14 +116,23 @@ impl Read for Socket {
 
 impl Write for Socket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.discard_writes {
+            return Ok(buf.len());
+        }
         self.tcp.write(buf)
     }
 
     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+        if self.discard_writes {
+            return Ok(bufs.iter().map(|buf| buf.len()).sum());
+        }
         self.tcp.write_vectored(bufs)
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        if self.discard_writes {
+            return Ok(());
+        }
         self.tcp.flush()
     }
 }
@@ -243,6 +262,10 @@ pub(crate) struct OwnerShared {
     /// and the sender, before it checks whether the client is closing.
     #[cfg(test)]
     pub sender_read: TestPause,
+    /// Test hook: a write has failed, and what arrived before is about to be
+    /// read.
+    #[cfg(test)]
+    pub write_failed: TestPause,
 }
 
 impl OwnerShared {
@@ -580,6 +603,29 @@ fn on_inbound(liveness: &mut Option<Liveness<Instant>>) {
     }
 }
 
+/// Prepare a connection whose write failed for reading what has already
+/// arrived, before it is dropped: reads do not wait, and end after
+/// [`WRITE_FAILURE_DRAIN_TIME`].
+///
+/// Nothing is written to it from here on. A read would otherwise first try to
+/// write what is left of the failed frame (TLS) or the Pong for a Ping, and
+/// fail again instead of getting to a Close.
+fn read_only_what_arrived(ws: &mut SyncWs) {
+    if let Some(socket) = socket(ws) {
+        socket.discard_writes = true;
+        socket.read_until = Some(Instant::now() + WRITE_FAILURE_DRAIN_TIME);
+        let _ = socket.tcp.set_nonblocking(true);
+    }
+}
+
+/// A write that ends the connection, not reported yet.
+enum FailedWrite {
+    Failed(tungstenite::Error),
+    /// A probe that could not be written before its deadline, and the window
+    /// of the health check.
+    ProbeTimedOut(Duration),
+}
+
 /// What became of a probe written by the owner thread.
 enum ProbeWrite {
     Sent,
@@ -748,7 +794,7 @@ fn stop_connection(
 /// of the last `error` frame it delivered, which the supervisor's reconnect
 /// decision takes into account (#201). On `should_stop` returns code
 /// `Some(1000)` after sending a close frame, or `None` without one when
-/// `abort` is also set.
+/// `abort` is also set or a write has failed.
 fn owner_loop(
     mut ws: SyncWs,
     write_rx: mpsc::Receiver<String>,
@@ -775,14 +821,46 @@ fn owner_loop(
     let mut last_error_code: Option<i32> = None;
     // The close this loop returns when no Close frame carried a code.
     let no_code = |last_error_code: Option<i32>| ConnectionClose { code: None, last_error_code };
+    // A failed write waiting for the frames that arrived before it, with how
+    // many more of them are read. Nothing is written from then on.
+    let mut failed_write: Option<(FailedWrite, usize)> = None;
 
     loop {
         if shared.should_stop.load(Ordering::SeqCst) {
+            if failed_write.is_some() {
+                return no_code(last_error_code);
+            }
             return stop_connection(&mut ws, write_rx, shared, last_error_code);
         }
 
-        // 1. Try a bounded read
-        match ws.read() {
+        // 1. Try a bounded read. After a failed write, only of what has
+        // arrived: a Close among it decides the report and the reconnect, not
+        // the write (#574).
+        let read = match failed_write.take() {
+            None => ws.read(),
+            Some((failure, frames_left)) => {
+                #[cfg(test)]
+                shared.write_failed.reached();
+                match (frames_left > 0).then(|| ws.read()) {
+                    Some(Ok(message)) => {
+                        failed_write = Some((failure, frames_left - 1));
+                        Ok(message)
+                    }
+                    Some(Err(_)) | None => {
+                        match failure {
+                            FailedWrite::Failed(e) => report_write_error(shared, e, last_error_code),
+                            FailedWrite::ProbeTimedOut(_)
+                                if shared.should_stop.load(Ordering::SeqCst) => {}
+                            FailedWrite::ProbeTimedOut(window) => {
+                                report_heartbeat_timeout(shared, window, last_error_code);
+                            }
+                        }
+                        return no_code(last_error_code);
+                    }
+                }
+            }
+        };
+        match read {
             Ok(Message::Text(text)) => {
                 on_inbound(&mut liveness);
                 debug!(
@@ -932,6 +1010,10 @@ fn owner_loop(
             }
         }
 
+        if failed_write.is_some() {
+            continue;
+        }
+
         // 2. Liveness check: send the probe when it is due, or declare the
         // connection dead. Not once told to stop: the queue is still to be
         // sent, and the wait for the server has its own limit (#478). A
@@ -954,12 +1036,14 @@ fn owner_loop(
                                 if stopping() {
                                     break;
                                 }
-                                report_heartbeat_timeout(shared, liveness.window(), last_error_code);
-                                return no_code(last_error_code);
+                                let failure = FailedWrite::ProbeTimedOut(liveness.window());
+                                failed_write = Some((failure, WRITE_FAILURE_DRAIN_LIMIT));
+                                break;
                             }
                             ProbeWrite::Failed(e) => {
-                                report_write_error(shared, e, last_error_code);
-                                return no_code(last_error_code);
+                                failed_write =
+                                    Some((FailedWrite::Failed(e), WRITE_FAILURE_DRAIN_LIMIT));
+                                break;
                             }
                         }
                     }
@@ -972,6 +1056,11 @@ fn owner_loop(
                     }
                 }
             }
+        }
+
+        if failed_write.is_some() {
+            read_only_what_arrived(&mut ws);
+            continue;
         }
 
         // 3. Drain outbound queue (non-blocking). A `force_close()` that
@@ -994,8 +1083,9 @@ fn owner_loop(
                 },
             };
             if let Err(e) = ws.send(Message::Text(json.into())) {
-                report_write_error(shared, e, last_error_code);
-                return no_code(last_error_code);
+                failed_write = Some((FailedWrite::Failed(e), WRITE_FAILURE_DRAIN_LIMIT));
+                read_only_what_arrived(&mut ws);
+                break;
             }
             shared.note_write();
         }
@@ -1640,6 +1730,7 @@ mod tests {
             replay_hold: TestPause::default(),
             before_supervisor: TestPause::default(),
             sender_read: TestPause::default(),
+            write_failed: TestPause::default(),
         }
     }
 
@@ -1830,14 +1921,22 @@ mod tests {
         let mut ws = socket_to(move |_peer| {
             let _ = released.recv();
         });
-        let tcp = tcp_stream(&mut ws).expect("plain tcp");
+        fill(&mut ws);
+        (ws, release)
+    }
+
+    /// Fill the send buffers of a connection whose peer does not read.
+    fn fill(ws: &mut SyncWs) {
+        let tcp = tcp_stream(ws).expect("plain tcp");
         tcp.set_nonblocking(true).expect("nonblocking");
         // Fill until not even one byte has fit for a while: the kernel can
         // free a little room after the first `WouldBlock`.
         let chunk = [0u8; 64 * 1024];
         let mut full_since: Option<Instant> = None;
         while full_since.is_none_or(|since| since.elapsed() < Duration::from_millis(300)) {
-            match tcp.write(&chunk) {
+            // With little room left macOS refuses the large write, while one as
+            // short as a probe would still fit.
+            match tcp.write(&chunk).or_else(|_| tcp.write(&chunk[..1])) {
                 Ok(_) => full_since = None,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     full_since.get_or_insert_with(Instant::now);
@@ -1847,7 +1946,345 @@ mod tests {
             }
         }
         tcp.set_nonblocking(false).expect("blocking");
-        (ws, release)
+    }
+
+    /// How the owner loop ended, what it put on the stream, and when.
+    struct Ended {
+        close: ConnectionClose,
+        items: Vec<StreamItem>,
+        after: Duration,
+    }
+
+    /// Run the owner loop on `ws` with a frame to write.
+    fn run_with_a_frame_queued(ws: SyncWs, health: HealthCheckConfig) -> Ended {
+        let (stream, rx) = event_stream();
+        // Messages are accepted from here on.
+        assert!(stream.authenticated(serde_json::Value::Null, Vec::new()));
+        rx.try_recv().expect("Authenticated");
+        let shared = owner_shared(stream, health);
+        let (write_tx, write_rx) = mpsc::sync_channel(1);
+        write_tx.send("frame".to_string()).expect("queue");
+        let started = Instant::now();
+        let close = owner_loop(ws, write_rx, &shared);
+        let after = started.elapsed();
+        Ended { close, items: std::iter::from_fn(|| rx.try_recv().ok()).collect(), after }
+    }
+
+    const DATA: &str = r#"{"event":"data"}"#;
+
+    /// A data frame for the owner loop to read, so that it goes on to write,
+    /// with `rest` right behind it in the same write to the socket. The peer
+    /// then does nothing more, and does not read. Returns once all of it has
+    /// arrived.
+    fn socket_with(rest: impl FnOnce(&mut WebSocket<TcpStream>) + Send + 'static) -> SyncWs {
+        let (connected, handshaken) = mpsc::channel::<()>();
+        let mut ws = socket_to(move |mut peer| {
+            // Not together with the end of the handshake, which is read by now.
+            handshaken.recv().expect("connected");
+            peer.write(Message::Text(DATA.into())).expect("data");
+            rest(&mut peer);
+            let _ = peer.flush();
+            // Until the client is gone, without reading.
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        connected.send(()).expect("peer");
+        wait_for_data(&mut ws);
+        ws
+    }
+
+    fn wait_for_data(ws: &mut SyncWs) {
+        tcp_stream(ws).expect("tcp").peek(&mut [0]).expect("peek");
+    }
+
+    fn close_1000(peer: &mut WebSocket<TcpStream>) {
+        let frame = tungstenite::protocol::CloseFrame { code: 1000.into(), reason: "bye".into() };
+        peer.close(Some(frame)).expect("close");
+    }
+
+    fn shut_writes(ws: &mut SyncWs) {
+        tcp_stream(ws).expect("tcp").shutdown(Shutdown::Write).expect("shutdown");
+    }
+
+    /// A probe is due as soon as a frame has been read.
+    fn probe_at_once() -> HealthCheckConfig {
+        HealthCheckConfig {
+            probe_enabled: true,
+            idle_probe_after: Some(Duration::from_nanos(1)),
+            probe_timeout: Some(Duration::from_millis(300)),
+            ..HealthCheckConfig::default()
+        }
+    }
+
+    /// The stream's items: `messages` messages, then these events.
+    fn split(ended: &Ended, messages: usize) -> &[StreamItem] {
+        let (read, events) = ended.items.split_at(messages);
+        assert!(read.iter().all(|item| matches!(item, StreamItem::Message(_))), "{read:?}");
+        events
+    }
+
+    fn assert_closed_by_the_server(ended: &Ended) {
+        let events = split(ended, 1);
+        assert!(
+            matches!(
+                events,
+                [StreamItem::Event(ConnectionEvent::Disconnected {
+                    code: Some(1000),
+                    reason,
+                    intent: DisconnectIntent::Server,
+                    will_reconnect: false,
+                })] if reason == "bye"
+            ),
+            "{events:?}"
+        );
+        assert_eq!(ended.close, ConnectionClose { code: Some(1000), last_error_code: None });
+    }
+
+    /// After `messages` messages, exactly what a failed write is reported as.
+    fn assert_write_error(ended: &Ended, messages: usize) {
+        let events = split(ended, messages);
+        let [StreamItem::Event(ConnectionEvent::Error(error)), StreamItem::Event(ConnectionEvent::Disconnected {
+            code: None,
+            reason,
+            intent: DisconnectIntent::Network,
+            will_reconnect: false,
+        })] = events
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(error.code, error_code::WEBSOCKET);
+        assert!(error.message.starts_with("WebSocket write error: "), "{error:?}");
+        assert_eq!(&error.message, reason);
+        assert_eq!(ended.close, ConnectionClose::default());
+    }
+
+    /// Without waiting for more to arrive.
+    fn assert_at_once(ended: &Ended) {
+        assert!(ended.after < WRITE_FAILURE_DRAIN_TIME, "{:?}", ended.after);
+    }
+
+    /// As `failed_write_does_not_hide_a_close_already_received` has it for the
+    /// async client (#574).
+    #[test]
+    fn a_failed_write_does_not_hide_a_close_already_received() {
+        let mut ws = socket_with(close_1000);
+        shut_writes(&mut ws);
+        let ended = run_with_a_frame_queued(ws, HealthCheckConfig::disabled());
+        assert_closed_by_the_server(&ended);
+        assert_at_once(&ended);
+    }
+
+    /// The async client still has this wrong (#584).
+    #[test]
+    fn a_failed_write_does_not_hide_a_close_behind_a_ping() {
+        let mut ws = socket_with(|peer| {
+            peer.write(Message::Ping("p".into())).expect("ping");
+            close_1000(peer);
+        });
+        shut_writes(&mut ws);
+        assert_closed_by_the_server(&run_with_a_frame_queued(ws, HealthCheckConfig::disabled()));
+    }
+
+    #[test]
+    fn a_failed_probe_does_not_hide_a_close_already_received() {
+        let mut ws = socket_with(close_1000);
+        shut_writes(&mut ws);
+        assert_closed_by_the_server(&run_with_a_frame_queued(ws, probe_at_once()));
+    }
+
+    #[test]
+    fn a_probe_that_cannot_be_written_in_time_does_not_hide_a_close_already_received() {
+        let mut ws = socket_with(close_1000);
+        fill(&mut ws);
+        assert_closed_by_the_server(&run_with_a_frame_queued(ws, probe_at_once()));
+    }
+
+    #[test]
+    fn a_failed_write_or_probe_with_nothing_behind_it_is_reported_at_once() {
+        for health in [HealthCheckConfig::disabled(), probe_at_once()] {
+            let mut ws = socket_with(|_| {});
+            shut_writes(&mut ws);
+            let ended = run_with_a_frame_queued(ws, health);
+            assert_write_error(&ended, 1);
+            assert_at_once(&ended);
+        }
+    }
+
+    #[test]
+    fn a_probe_that_cannot_be_written_in_time_with_nothing_behind_it_is_a_heartbeat_timeout() {
+        let mut ws = socket_with(|_| {});
+        fill(&mut ws);
+        let ended = run_with_a_frame_queued(ws, probe_at_once());
+        let events = split(&ended, 1);
+        assert!(
+            matches!(
+                events,
+                [
+                    StreamItem::Event(ConnectionEvent::HeartbeatTimeout { .. }),
+                    StreamItem::Event(ConnectionEvent::Disconnected {
+                        code: None,
+                        reason,
+                        intent: DisconnectIntent::Network,
+                        will_reconnect: false,
+                    }),
+                ] if reason == "Heartbeat timeout after 300ms"
+            ),
+            "{events:?}"
+        );
+        assert_eq!(ended.close, ConnectionClose::default());
+    }
+
+    #[test]
+    fn a_failed_write_is_reported_after_a_limited_number_of_frames() {
+        let mut ws = socket_with(|peer| {
+            for _ in 0..WRITE_FAILURE_DRAIN_LIMIT + 50 {
+                peer.write(Message::Text(DATA.into())).expect("data");
+            }
+            close_1000(peer);
+        });
+        shut_writes(&mut ws);
+        let ended = run_with_a_frame_queued(ws, HealthCheckConfig::disabled());
+        assert_write_error(&ended, 1 + WRITE_FAILURE_DRAIN_LIMIT);
+    }
+
+    /// The whole of it does not take long. Whether the time limit ends it or a
+    /// moment with nothing to read is up to the two ends' speed; for the limit
+    /// itself see `what_arrived_is_read_for_a_limited_time`.
+    #[test]
+    fn a_failed_write_is_reported_in_time_while_large_frames_keep_arriving() {
+        let mut ws = socket_to(|mut peer| {
+            peer.send(Message::Text(DATA.into())).expect("data");
+            let text = format!(r#"{{"event":"data","data":"{}"}}"#, "x".repeat(8 << 20));
+            let large = Message::Text(text.into());
+            while peer.send(large.clone()).is_ok() {}
+        });
+        shut_writes(&mut ws);
+        let ended = run_with_a_frame_queued(ws, HealthCheckConfig::disabled());
+        assert_write_error(&ended, ended.items.len() - 2);
+        let limit = READ_POLL_INTERVAL + WRITE_FAILURE_DRAIN_TIME + Duration::from_secs(1);
+        assert!(ended.after < limit, "{:?}", ended.after);
+    }
+
+    /// Even with a frame there to be read.
+    #[test]
+    fn what_arrived_is_read_for_a_limited_time() {
+        let mut ws = socket_with(|_| {});
+        read_only_what_arrived(&mut ws);
+        std::thread::sleep(WRITE_FAILURE_DRAIN_TIME);
+        let read = ws.read();
+        assert!(
+            matches!(&read, Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::TimedOut),
+            "{read:?}"
+        );
+    }
+
+    /// Told to stop once a write has failed, the loop ends without a report
+    /// and without the closing handshake: with a frame it has already
+    /// received, and with none; for a write and for a probe.
+    #[test]
+    fn told_to_stop_after_a_failed_write_nothing_is_reported() {
+        for frame_behind in [true, false] {
+            for (health, break_writes) in [
+                (HealthCheckConfig::disabled(), shut_writes as fn(&mut SyncWs)),
+                (probe_at_once(), fill),
+            ] {
+                let mut ws = socket_with(move |peer| {
+                    if frame_behind {
+                        peer.write(Message::Text(DATA.into())).expect("data");
+                    }
+                });
+                break_writes(&mut ws);
+                let (stream, rx) = event_stream();
+                let shared = owner_shared(stream, health);
+                let (write_tx, write_rx) = mpsc::sync_channel(1);
+                write_tx.send("frame".to_string()).expect("queue");
+                let (reached, resume) = shared.write_failed.arm();
+
+                let (close, after) = std::thread::scope(|scope| {
+                    let running = scope.spawn(|| owner_loop(ws, write_rx, &shared));
+                    reached.recv_timeout(Duration::from_secs(10)).expect("the write failed");
+                    shared.should_stop.store(true, Ordering::SeqCst);
+                    let resumed = Instant::now();
+                    resume.send(()).expect("resume");
+                    (running.join().expect("owner loop"), resumed.elapsed())
+                });
+
+                assert_eq!(close, ConnectionClose::default(), "{frame_behind}");
+                assert!(rx.try_recv().is_err(), "{frame_behind}");
+                assert!(after < Duration::from_secs(1), "{after:?}");
+            }
+        }
+    }
+
+    /// A `wss` connection whose server sends a data frame and the first
+    /// `part` of the record with its Close, in one write.
+    fn tls_socket_with_part_of_a_close(part: fn(usize) -> usize) -> SyncWs {
+        let key = rcgen::KeyPair::generate().expect("key");
+        let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+            .and_then(|params| params.self_signed(&key))
+            .expect("certificate");
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let server = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).expect("key"),
+            )
+            .expect("server config");
+        let tls = crate::tls::TlsConfig {
+            root_cert_pem: Some(cert.pem().into_bytes()),
+            ..Default::default()
+        };
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (connected, handshaken) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().expect("accept");
+            let session = rustls::ServerConnection::new(Arc::new(server)).expect("session");
+            let mut peer =
+                tungstenite::accept(rustls::StreamOwned::new(session, tcp)).expect("handshake");
+            handshaken.recv().expect("connected");
+            let rustls::StreamOwned { conn, sock } = peer.get_mut();
+            let mut record = |frame: &[u8]| {
+                let mut record = Vec::new();
+                conn.writer().write_all(frame).expect("frame");
+                conn.write_tls(&mut record).expect("record");
+                record
+            };
+            let mut bytes = record(&[&[0x81, DATA.len() as u8], DATA.as_bytes()].concat());
+            let close = record(b"\x88\x05\x03\xe8bye");
+            bytes.extend(&close[..part(close.len())]);
+            sock.write_all(&bytes).expect("write");
+            std::thread::sleep(Duration::from_secs(5));
+        });
+
+        let url = format!("wss://localhost:{}/", addr.port());
+        let stream = wrap_tls(
+            &url,
+            &url::Host::Domain("localhost"),
+            Socket::new(TcpStream::connect(addr).expect("connect")),
+            crate::tls::build_rustls_config(&tls).expect("tls"),
+        )
+        .expect("wrap");
+        let mut ws = tungstenite::client(url, stream).expect("client handshake").0;
+        connected.send(()).expect("peer");
+        wait_for_data(&mut ws);
+        ws
+    }
+
+    #[test]
+    fn a_failed_write_does_not_wait_for_the_rest_of_a_tls_record() {
+        let mut whole = tls_socket_with_part_of_a_close(|len| len);
+        shut_writes(&mut whole);
+        assert_closed_by_the_server(&run_with_a_frame_queued(whole, HealthCheckConfig::disabled()));
+
+        let mut half = tls_socket_with_part_of_a_close(|len| len / 2);
+        shut_writes(&mut half);
+        let ended = run_with_a_frame_queued(half, HealthCheckConfig::disabled());
+        assert_write_error(&ended, 1);
+        assert_at_once(&ended);
     }
 
     /// A probe that cannot be written gets its verdict at its own deadline,
