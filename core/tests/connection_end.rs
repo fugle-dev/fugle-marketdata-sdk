@@ -40,9 +40,6 @@ const LATER: Duration = Duration::from_secs(60);
 /// still accepts.
 const BIG: usize = 14 * 1024 * 1024;
 
-/// What the outbound queue holds.
-const QUEUE: usize = 64;
-
 fn ping(state: impl Into<String>) -> WebSocketRequest {
     WebSocketRequest::ping(Some(state.into()))
 }
@@ -110,14 +107,36 @@ fn reconnect_given_up(client: &Client) {
         .expect_err("reconnect() returned");
 }
 
-/// Get the async client's writer stuck in a frame, with the queue behind it
-/// full of `0`, `1`, ...
-fn stall(client: &Client) {
-    client.send(ping("x".repeat(BIG))).unwrap();
-    // The writer takes the big one off the queue.
-    thread::sleep(SETTLE);
-    for i in 0..QUEUE {
-        client.send(ping(i.to_string())).unwrap();
+/// The frames that get the writer stuck. A single one is not enough on
+/// Windows: a socket with room takes a write whole, whatever its size.
+const STUCK: usize = 2;
+
+/// Get the async client's writer stuck and the queue behind it full, with
+/// [`STUCK`] big frames, then `0`, `1`, ... Returns how many of those.
+fn stall(client: &Client) -> usize {
+    for _ in 0..STUCK {
+        client.send(ping("x".repeat(BIG))).unwrap();
+    }
+    let (inner, runtime) = parts(client);
+    for i in 0..1000 {
+        let send = async { tokio::time::timeout(SETTLE, inner.send(ping(i.to_string()))).await };
+        match runtime.block_on(send) {
+            Ok(sent) => sent.unwrap(),
+            Err(_) => return i,
+        }
+    }
+    panic!("the queue never filled");
+}
+
+/// Closes the client if the test fails, which ends the calls that wait for
+/// room: a `thread::scope` would wait for them forever.
+struct CloseOnPanic<'a>(&'a Client);
+
+impl Drop for CloseOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self.0.force_close();
+        }
     }
 }
 
@@ -293,6 +312,7 @@ fn a_send_waiting_for_room_is_released_when_the_connection_ends() {
     stall(&client);
 
     thread::scope(|scope| {
+        let _close = CloseOnPanic(&client);
         let sends = [0, 1, 2].map(|_| scope.spawn(|| client.send(ping("waiting"))));
         thread::sleep(SETTLE);
         assert!(sends.iter().all(|send| !send.is_finished()), "the queue has room");
@@ -414,9 +434,10 @@ fn reconnect_releases_the_calls_waiting_for_room() {
     client.subscribe("2330");
     first.read_subscribe();
     client.unsubscribe(["trades:2330"]);
-    stall(&client);
+    let queued = stall(&client);
 
     thread::scope(|scope| {
+        let _close = CloseOnPanic(&client);
         let send = scope.spawn(|| client.send(ping("waiting")));
         let subscribe = scope.spawn(|| client.subscribe("2317"));
         first.ack("2330", "A");
@@ -430,8 +451,10 @@ fn reconnect_releases_the_calls_waiting_for_room() {
             subscribe.join().unwrap();
         });
         assert!(!reconnect.is_finished(), "did not wait for the queue");
-        first.read();
-        for i in 0..QUEUE {
+        for _ in 0..STUCK {
+            assert!(first.read() == pinged(&"x".repeat(BIG)), "not a big frame");
+        }
+        for i in 0..queued {
             assert_eq!(first.read(), pinged(&i.to_string()));
         }
         assert_closed(&mut first);
@@ -498,7 +521,18 @@ fn reconnect_gives_up_on_a_server_that_does_not_read() {
 
     let took = at.elapsed();
     assert!(took >= Duration::from_secs(4) && took < Duration::from_secs(8), "took {took:?}");
-    assert!(matches!(first.read(), Sent::Gone(_)), "the old connection");
+    // The old connection was cut off, with no Close and the queue not sent.
+    // Of the big frames, Windows has taken some whole.
+    let big = pinged(&"x".repeat(BIG));
+    let mut whole = 0;
+    let end = loop {
+        match first.read() {
+            sent if sent == big => whole += 1,
+            end => break end,
+        }
+    };
+    assert!(matches!(end, Sent::Gone(_)), "{end:?} after {whole} big frames");
+    assert!(whole == 0 || cfg!(windows), "{whole} big frames arrived");
     let mut second = server.accept();
     assert_eq!(client.frames_sent(&mut second), []);
 }
