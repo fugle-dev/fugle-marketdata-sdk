@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import sys
 import tempfile
 import textwrap
@@ -267,6 +268,60 @@ class TestNetwork(Case):
         errors = self.check("true")
         self.assertEqual(len(errors), 1)
         self.assertIn("matches no command", errors[0])
+
+
+class TestShell(Case):
+    """ci.yml's Windows job ran three `cargo test` lines in PowerShell, which
+    reported only the last one's result."""
+
+    TWO = "cargo test --test a\ncargo test --test b\n"
+
+    def check(self, run: str = TWO, step: dict | None = None, job: dict | None = None, top: dict | None = None) -> list[str]:
+        job = {"runs-on": "windows-latest", **(job or {}), "steps": [{"name": "Test", "run": run, **(step or {})}]}
+        # JSON is YAML.
+        self.write({".github/workflows/ci.yml": json.dumps({"on": "pull_request", **(top or {}), "jobs": {"job": job}})})
+        return cc.check_shell(self.workflows())
+
+    def test_several_lines_without_a_shell_are_reported(self):
+        errors = self.check()
+        self.assertEqual(len(errors), 1)
+        self.assertIn("job `job` step `Test`", errors[0])
+
+    def test_a_shell_on_the_step_or_in_defaults_passes(self):
+        bash = {"defaults": {"run": {"shell": "bash"}}}
+        self.assertEqual(self.check(step={"shell": "bash"}), [])
+        self.assertEqual(self.check(job=bash), [])
+        self.assertEqual(self.check(top=bash), [])
+        # Other defaults do not name a shell.
+        self.assertEqual(len(self.check(job={"defaults": {"run": {"working-directory": "js"}}})), 1)
+
+    def test_one_command_passes(self):
+        self.assertEqual(self.check("cargo test --test a\n"), [])
+        self.assertEqual(self.check("# why\n\ncargo test \\\n  --test a\n"), [])
+
+    def test_the_runner_can_come_from_the_matrix(self):
+        def matrix(m):
+            return {"runs-on": "${{ matrix.os }}", "strategy": {"matrix": m}}
+
+        self.assertEqual(len(self.check(job=matrix({"os": ["ubuntu-latest", "windows-latest"]}))), 1)
+        self.assertEqual(len(self.check(job=matrix({"include": [{"os": "ubuntu-latest"}, {"os": "windows-latest"}]}))), 1)
+        self.assertEqual(len(self.check(job=matrix("${{ fromJSON(inputs.matrix) }}"))), 1)
+        # A Windows target built on Linux.
+        self.assertEqual(self.check(job=matrix({"include": [{"os": "ubuntu-latest", "target": "x86_64-pc-windows-gnu"}]})), [])
+        self.assertEqual(self.check(job={"runs-on": "ubuntu-latest"}), [])
+
+    def test_conditions(self):
+        self.assertEqual(len(self.check(step={"if": "runner.os == 'Windows'"})), 1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for condition in ("runner.os == 'Linux'", "runner.os == 'macOS'", "runner.os != 'Windows'"):
+                self.assertEqual(self.check(step={"if": condition}), [])
+        self.assertEqual(out.getvalue(), "")
+        for condition in ("endsWith(matrix.target, '-musl')", "runner.os == 'Linux' || matrix.all"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(self.check(step={"if": condition}), [])
+            self.assertIn("step `Test`", out.getvalue())
 
 
 class TestScriptsTests(Case):
