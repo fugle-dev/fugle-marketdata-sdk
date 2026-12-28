@@ -383,6 +383,10 @@ None of these are version slots, so neither `bump` nor `check` touches them:
   about pinning a release candidate ("still 0.x until 3.0.0 is out"), and in
   the table write `cargo add fugle-marketdata` instead of `@=<version>`.
   `bindings/go/README.md` has the same note about the earlier numbering.
+- The Alpine (Linux musl) notes that say the support comes in releases after
+  3.0.0-rc.24: `bindings/csharp/README.md`, `bindings/go/README.md`,
+  `docs/INSTALL.md` (C# and Go on Alpine) and note (1) of
+  `docs/support-policy.md`.
 - `CHANGELOG.md`: the date of the 3.0.0 section, and drop its "Draft" note.
 - `uniffi/Cargo.toml`: the `(EXPERIMENTAL)` description and the
   `[package.metadata]` alpha status. C++ stays experimental in its own docs.
