@@ -101,7 +101,12 @@ impl Handoff {
     /// Queue `message`, waiting while the queue is full. Once `stop` is set a
     /// message that would wait is discarded instead, so `disconnect()` never
     /// waits on an iterator nobody reads.
-    pub(crate) fn push(&self, message: WebSocketMessage, stop: &AtomicBool) {
+    ///
+    /// `before_wait` is called once before the first wait, if there is one,
+    /// without the queue's lock: what keeps an iterator from being made has to
+    /// go first (#586).
+    pub(crate) fn push(&self, message: WebSocketMessage, stop: &AtomicBool, before_wait: impl FnOnce()) {
+        let mut before_wait = Some(before_wait);
         let mut state = self.lock();
         while self.capacity.is_some_and(|capacity| state.items.len() >= capacity) {
             if stop.load(Ordering::SeqCst) || state.closed {
@@ -117,6 +122,13 @@ impl Handoff {
                     hook();
                     state = self.lock();
                 }
+            }
+            if let Some(before_wait) = before_wait.take() {
+                drop(state);
+                before_wait();
+                state = self.lock();
+                // There may be room by now, or no more use in waiting.
+                continue;
             }
             state = self
                 .writable
@@ -224,14 +236,50 @@ mod tests {
         WebSocketMessage::parse(&format!(r#"{{"event":"data","id":"{id}"}}"#)).unwrap()
     }
 
+    /// Once, before the wait, and not at all when there is room (#586).
+    #[test]
+    fn before_wait_is_called_only_when_push_waits() {
+        let handoff = Arc::new(Handoff::new(Some(1)));
+        let stop = AtomicBool::new(false);
+        handoff.push(message(0), &stop, || panic!("there was room"));
+
+        let calls = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            let pushing = scope.spawn(|| {
+                handoff.push(message(1), &stop, || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                })
+            });
+            // Long enough to wait more than once.
+            thread::sleep(STOP_POLL * 3);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert!(!pushing.is_finished());
+            assert_eq!(handoff.try_receive().and_then(|m| m.id), Some("0".into()));
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(handoff.try_receive().and_then(|m| m.id), Some("1".into()));
+    }
+
+    /// The room `before_wait` makes is used without waiting.
+    #[test]
+    fn push_looks_again_after_before_wait() {
+        let handoff = Handoff::new(Some(1));
+        let stop = AtomicBool::new(false);
+        handoff.push(message(0), &stop, || {});
+        let mut taken = None;
+        handoff.push(message(1), &stop, || taken = handoff.try_receive());
+        assert_eq!(taken.and_then(|m| m.id), Some("0".into()));
+        assert_eq!(handoff.try_receive().and_then(|m| m.id), Some("1".into()));
+    }
+
     #[test]
     fn full_queue_holds_the_reader_until_an_iterator_reads() {
         let handoff = Arc::new(Handoff::new(Some(1)));
         let stop = Arc::new(AtomicBool::new(false));
-        handoff.push(message(0), &stop);
+        handoff.push(message(0), &stop, || {});
         let reader = {
             let (handoff, stop) = (Arc::clone(&handoff), Arc::clone(&stop));
-            thread::spawn(move || handoff.push(message(1), &stop))
+            thread::spawn(move || handoff.push(message(1), &stop, || {}))
         };
         thread::sleep(Duration::from_millis(100));
         assert!(!reader.is_finished(), "push must wait while the queue is full");
@@ -244,10 +292,10 @@ mod tests {
     fn stop_discards_a_message_that_would_wait() {
         let handoff = Arc::new(Handoff::new(Some(1)));
         let stop = Arc::new(AtomicBool::new(false));
-        handoff.push(message(0), &stop);
+        handoff.push(message(0), &stop, || {});
         let reader = {
             let (handoff, stop) = (Arc::clone(&handoff), Arc::clone(&stop));
-            thread::spawn(move || handoff.push(message(1), &stop))
+            thread::spawn(move || handoff.push(message(1), &stop, || {}))
         };
         stop.store(true, Ordering::SeqCst);
         reader.join().unwrap();
@@ -261,7 +309,7 @@ mod tests {
         let handoff = Handoff::new(None);
         let stop = AtomicBool::new(false);
         assert_eq!(handoff.receive(Some(Duration::from_millis(20))).map(|m| m.is_none()), Ok(true));
-        handoff.push(message(0), &stop);
+        handoff.push(message(0), &stop, || {});
         handoff.close();
         assert!(matches!(handoff.receive(None), Ok(Some(_))));
         assert!(handoff.receive(None).is_err());
@@ -272,7 +320,7 @@ mod tests {
         let handoff = Handoff::new(None);
         let stop = AtomicBool::new(false);
         assert_eq!(handoff.wait_readable(Duration::from_millis(20)), Ok(false));
-        handoff.push(message(0), &stop);
+        handoff.push(message(0), &stop, || {});
         assert_eq!(handoff.wait_readable(Duration::from_millis(20)), Ok(true));
         handoff.close();
         // Closed, not drained: the message is still there to take.
