@@ -1,5 +1,5 @@
 //! Runs one scenario against both `WebSocketClient`s (#570), for
-//! `client_parity.rs` and `client_differences.rs`.
+//! `client_parity.rs`, `client_differences.rs` and `connection_end.rs`.
 //!
 //! The scenario is a plain function on one thread. It holds both ends: a
 //! [`Client`], sync or async behind the same methods, and each connection the
@@ -123,6 +123,10 @@ impl Client {
 
     pub fn shutdown_with_timeout(&self, timeout: Duration) -> Result<(), MarketDataError> {
         call!(self, shutdown_with_timeout(timeout))
+    }
+
+    pub fn force_close(&self) -> Result<(), MarketDataError> {
+        call!(self, force_close())
     }
 
     pub fn send(&self, request: WebSocketRequest) -> Result<(), MarketDataError> {
@@ -353,6 +357,16 @@ impl Connection {
         let frame = code.map(|code| CloseFrame { code: code.into(), reason: "bye".into() });
         self.0.close(frame).expect("close");
         self.0.flush().expect("flush the close");
+    }
+
+    /// End the server's half of the connection, without a Close.
+    pub fn half_close(&self) {
+        self.0.get_ref().shutdown(std::net::Shutdown::Write).expect("shutdown");
+    }
+
+    /// Another handle on the socket, to write to it while this one reads.
+    pub fn socket(&self) -> TcpStream {
+        self.0.get_ref().try_clone().expect("second handle")
     }
 
     /// Wait for what the client does next.
