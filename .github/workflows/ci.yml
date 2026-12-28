@@ -115,7 +115,11 @@ jobs:
         with:
           shared-key: ci-rust-windows
 
+      # Windows runs `run:` in PowerShell by default, which takes the last
+      # command's result: a failure in an earlier line would pass. bash stops at
+      # the first one. check-ci-coverage.py requires a named shell here.
       - name: Test stalled writes and the sync client
+        shell: bash
         run: |
           cargo test --locked -p fugle-marketdata-core --all-features --test sync_write_stall
           cargo test --locked -p fugle-marketdata-core --all-features --test client_parity --test client_differences

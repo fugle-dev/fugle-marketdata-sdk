@@ -39,6 +39,13 @@ network  every command that runs tests in a Linux job of a pull-request
          so are the tests of our own scripts (`scripts/test_*.py`), which do not
          use the SDK. Jobs on Windows and macOS are skipped: the script needs
          Linux. Any other exception is listed, with its reason, in UNGUARDED.
+shell    every `run:` of more than one line that can run on Windows names its
+         shell, on the step or in `defaults`. The default there is PowerShell,
+         which takes the last command's result, so a failure in an earlier line
+         passes; `shell: bash` stops at the first one. Applies to every
+         workflow. A step whose `if:` rules Windows out through `runner.os` is
+         skipped; one with any other `if:` is printed as a note, because this
+         script does not evaluate conditions.
 scripts  every `scripts/test_*.py` is invoked by a pull-request workflow.
 paths    a workflow with an `on.<event>.paths` filter covers everything its
          steps read: the workflow file itself; every tracked file, directory
@@ -457,6 +464,49 @@ def check_network(workflows: list[Workflow]) -> list[str]:
     return errors
 
 
+def may_run_on_windows(job: dict) -> bool:
+    """Whether `runs-on`, or the matrix key it names, can be a Windows runner."""
+    runs_on = str(job.get("runs-on", ""))
+    values = [runs_on]
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    for key in re.findall(r"matrix\.([\w-]+)", runs_on):
+        if not isinstance(matrix, dict):  # an expression: its values are unknown
+            return True
+        values.append(matrix.get(key))
+        include = matrix.get("include") or []
+        values += [row.get(key) for row in include] if isinstance(include, list) else ["windows"]
+    return "windows" in str(values).lower()
+
+
+NOT_WINDOWS = re.compile(r"runner\.os\s*(?:==\s*'(?:Linux|macOS)'|!=\s*'Windows')")
+WINDOWS = re.compile(r"runner\.os\s*==\s*'Windows'")
+
+
+def check_shell(workflows: list[Workflow]) -> list[str]:
+    errors, undecided = [], []
+    for wf in workflows:
+        for job_id, job in (wf.doc.get("jobs") or {}).items():
+            if not may_run_on_windows(job):
+                continue
+            defaults = [((d.get("defaults") or {}).get("run") or {}).get("shell") for d in (job, wf.doc)]
+            for i, step in enumerate(job.get("steps") or [], 1):
+                run = step.get("run")
+                if not isinstance(run, str) or step.get("shell") or any(defaults):
+                    continue
+                lines = [s for s in map(str.strip, run.replace("\\\n", " ").splitlines()) if s and not s.startswith("#")]
+                if len(lines) < 2:
+                    continue
+                where = f"{wf.path} job `{job_id}` step `{step.get('name', i)}`"
+                condition = str(step.get("if", ""))
+                if not condition or WINDOWS.search(condition):
+                    errors.append(f"[shell] {where} can run several lines on Windows without naming a shell; PowerShell ignores a failure before the last one, so add `shell: bash`")
+                elif "||" in condition or not NOT_WINDOWS.search(condition):
+                    undecided.append(where)
+    if undecided:
+        note(f"[shell] {len(undecided)} step(s) name no shell and are assumed to skip Windows because of their `if:`: " + ", ".join(undecided))
+    return errors
+
+
 def script_inputs(script: str) -> list[str] | str:
     """What `<script> inputs` prints, or an error message."""
     out = subprocess.run([sys.executable, script, "inputs"], cwd=ROOT, capture_output=True, text=True)
@@ -521,6 +571,7 @@ def main() -> int:
         "jest": check_jest,
         "pytest": check_pytest,
         "network": check_network,
+        "shell": check_shell,
         "scripts": check_scripts_tests,
         "paths": check_paths,
     }
