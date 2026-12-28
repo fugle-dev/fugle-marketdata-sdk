@@ -2,24 +2,15 @@
 
 use marketdata_core::MarketDataError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::{errors, exit_gate, types};
+use crate::{errors, exit_gate};
 
 /// How often a call waiting on the main thread handles signals.
 const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
-
-/// [`send_blocking`], with the response as a dict.
-pub(crate) fn request(
-    py: Python<'_>,
-    send: impl FnOnce() -> Result<serde_json::Value, MarketDataError> + Send + 'static,
-) -> PyResult<Py<PyDict>> {
-    types::value_to_dict(py, &send_blocking(py, send)?)
-}
 
 /// Send a blocking REST request with the GIL released.
 ///

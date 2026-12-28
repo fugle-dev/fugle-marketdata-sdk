@@ -80,6 +80,10 @@ pub mod futopt;
 #[doc(hidden)]
 pub mod params;
 
+// The request a binding builds from that table; hidden likewise.
+#[doc(hidden)]
+pub mod request;
+
 // Re-export public types
 pub use auth::Auth;
 pub use client::{
