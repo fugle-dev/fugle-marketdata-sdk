@@ -573,6 +573,25 @@ async fn publish_runs_until_a_later_connect_is_let_in() {
 }
 
 #[tokio::test]
+async fn if_closed_runs_until_a_later_connect_is_let_in() {
+    let slot = slot();
+    let ran = |slot: &Slot| {
+        let ran = Cell::new(false);
+        slot.if_closed(|| ran.set(true));
+        ran.get()
+    };
+    assert!(!ran(&slot), "never connected");
+    let attempt = slot.begin();
+    let _ = disconnect(&slot);
+    assert!(is_2010(&attempt.admit().await));
+    assert!(ran(&slot));
+    let handshake = handshaking(&slot, "a").await;
+    assert!(slot.closed() && !ran(&slot), "a later connect is under way");
+    stored(settle(handshake, Ok(())));
+    assert!(!ran(&slot));
+}
+
+#[tokio::test]
 async fn a_weak_slot_does_not_keep_the_connection() {
     let slot = slot();
     let client = client();

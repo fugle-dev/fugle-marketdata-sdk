@@ -932,8 +932,8 @@ impl WebSocketClient {
     pub fn is_closed(&self) -> bool {
         match self.state_handle() {
             Some(state) => state.is_closed(),
-            // No connection yet: a `disconnect()` may have ended the first
-            // `connect()` before it made one.
+            // Never connected, or a `disconnect()` ended the last `connect()`
+            // before it made a connection.
             None => self.slot.closed(),
         }
     }
@@ -1089,7 +1089,12 @@ impl WebSocketClient {
             Ok(Admission::Joined) => (ConnectPath::Joined, Ok(None)),
             Err(e @ CoreError::AlreadyConnected) => (ConnectPath::Refused, Err(e.into())),
             // What the wait on the reconnect ended in, or a `disconnect()`.
-            Err(e) => (ConnectPath::Joined, Err(e.into())),
+            Err(e) => {
+                // The state of a connect that failed before this one would
+                // hide that the client was disconnected.
+                self.slot.if_closed(|| *lock_state(&self.state) = None);
+                (ConnectPath::Joined, Err(e.into()))
+            }
         }
     }
 
@@ -3990,6 +3995,27 @@ mod tests {
         assert_client_closed(client.connect_sync().expect_err("the client was disconnected"));
         assert!(client.is_closed());
         assert!(client.client().is_none());
+    }
+
+    /// #568: ended before it was let in, after a connect that had failed. The
+    /// state of that one does not hide that the client was disconnected.
+    #[tokio::test]
+    async fn is_closed_after_ending_a_connect_that_follows_a_failed_one() {
+        let server = MockWsServer::start().await;
+        let client = mock_client(&server, Arc::new(TestListener::new()), no_reconnect());
+        drop(server);
+        client.connect_impl().await.expect_err("the server is gone");
+        assert!(!client.is_closed(), "failed, not closed");
+
+        let attempt = client.slot.begin();
+        client.disconnect_impl().await;
+        let (_, result) = client.connect_with_path(attempt).await;
+        assert_client_closed(result.map(drop).expect_err("the client was disconnected"));
+        assert!(client.is_closed());
+
+        // As before: the next one has a state of its own.
+        client.connect_impl().await.expect_err("the server is gone");
+        assert!(!client.is_closed(), "failed, not closed");
     }
 
     /// Poll `future` once.

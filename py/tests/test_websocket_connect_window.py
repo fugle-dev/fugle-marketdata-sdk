@@ -142,6 +142,30 @@ def test_disconnect_async_before_the_connection_can_be_aborted(server, hold_at, 
 
 
 @pytest.mark.parametrize("product", PRODUCTS)
+def test_closed_after_ending_a_connect_that_follows_a_failed_one(server, hold_at, product):
+    ws = product_ws(server.url, product)
+    server.reject_auth()
+    with pytest.raises(AuthError):
+        ws.connect()
+    assert ws.is_closed() is False
+
+    hold = hold_at("ws_hold_run")
+    thread, outcome = start_connect(ws)
+    try:
+        hold.wait_reached()
+        ws.disconnect()
+        hold.release()
+        thread.join(TIMEOUT_S)
+        assert not thread.is_alive()
+        assert_aborted(outcome[0])
+        assert ws.is_closed() is True
+    finally:
+        hold.release()
+        thread.join(TIMEOUT_S)
+        disconnect_quietly(ws)
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
 def test_connect_right_after_leaves_the_new_connection_alone(server, hold_at, product):
     hold = hold_at("ws_hold_open")
     ws = product_ws(server.url, product)

@@ -228,6 +228,16 @@ impl<O: SlotOwner> ConnectSlot<O> {
         self.lock().closed
     }
 
+    /// Run `then` if the client is [`closed`](Self::closed) and no connect has
+    /// been let in since, so it cannot undo what a later one sets in
+    /// [`Opening::publish`].
+    pub fn if_closed(&self, then: impl FnOnce()) {
+        let state = self.lock();
+        if state.closed && state.stored.is_none() && state.connecting.is_none() {
+            then();
+        }
+    }
+
     /// How far the connect let in has got.
     pub fn phase(&self) -> Phase {
         match &self.lock().connecting {

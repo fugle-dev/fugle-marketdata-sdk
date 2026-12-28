@@ -243,7 +243,8 @@ It replaces what the 3.0.0 release candidates had in `aio::admission`:
 the public API, and `Admission` is now generic.
 
 - `+` `aio::connect_slot::ConnectSlot<O: SlotOwner>` (`new`, `begin`,
-  `disconnect`, `with_stored`, `client`, `closed`, `phase`, `downgrade`;
+  `disconnect`, `with_stored`, `client`, `closed`, `if_closed`, `phase`,
+  `downgrade`;
   `Clone`) and `WeakConnectSlot` (`upgrade`) — the stored connection and the
   connect in progress, under one lock.
 - `+` `aio::connect_slot::{Attempt, Opening, Handshake, FailedConnect}` — the
