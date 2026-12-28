@@ -32,7 +32,8 @@
 
 use crate::errors::{ErrorInfo, MarketDataError};
 use crate::models::StreamMessage;
-use marketdata_core::aio::admission::{admit, Admission, ConnectClaim, ConnectGate, Delivered, StoredConnection};
+use marketdata_core::aio::admission::{Admission, Delivered};
+use marketdata_core::aio::connect_slot::{ConnectSlot, GivenUp, Opening, Settled, SlotOwner, Stored};
 use marketdata_core::aio::WebSocketClient as CoreWebSocketClient;
 use marketdata_core::websocket::{ConnectionEvent, StreamItem, StreamReceiver};
 use marketdata_core::AuthRequest;
@@ -523,9 +524,9 @@ pub struct WebSocketClient {
     /// Never reused, unlike the client's address: what [`READER_OF`] holds on
     /// its stream reader threads.
     id: u64,
-    /// The connection and what `connect()` / `disconnect()` hand over to
-    /// each other, under one lock (#126, #121).
-    connection: std::sync::Mutex<ConnectionSlot>,
+    /// The connection, and what `connect()` / `disconnect()` hand over to
+    /// each other (#126, #121).
+    slot: ConnectSlot<Readers>,
     listener: Arc<dyn WebSocketListener>,
     /// The constructor's credential, which builds the endpoint config. The
     /// one sent in the auth frame, in the field of its kind (#91), is the
@@ -564,10 +565,6 @@ pub struct WebSocketClient {
     /// `connect()`, whose core client is a new one, for the 3006 warning;
     /// core gives it once per handle (#226, #242).
     reconnect_conflict: marketdata_core::ReconnectConflictHandle,
-    /// Held by a `connect()` while it opens a connection, so a concurrent
-    /// one is refused rather than opening a second connection (#119). A
-    /// `connect()` that joins a reconnect does not take it (#268).
-    connect_gate: ConnectGate,
     /// Tokio runtime for sync wrappers (C++ feature). Kept alive for background tasks.
     ///
     /// A call clones it out rather than hold the lock while it waits (#465).
@@ -618,7 +615,7 @@ impl WebSocketClient {
     ) -> Arc<Self> {
         Arc::new(Self {
             id: NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed),
-            connection: std::sync::Mutex::new(ConnectionSlot::default()),
+            slot: ConnectSlot::new(Readers::default()),
             listener,
             credentials: std::sync::Mutex::new(marketdata_core::CredentialsHandle::new(auth.clone()).ok()),
             auth,
@@ -635,7 +632,6 @@ impl WebSocketClient {
             last_disconnect: LastDisconnect::default(),
             callback_failures: CallbackFailures::default(),
             reconnect_conflict: marketdata_core::ReconnectConflictHandle::default(),
-            connect_gate: ConnectGate::default(),
             #[cfg(feature = "cpp")]
             sync_runtime: std::sync::Mutex::new(None),
         })
@@ -1056,7 +1052,7 @@ impl WebSocketClient {
     /// is replaced (#119, #230): none stored, or a closed one, opens a new
     /// connection; one the listener was last handed as up is refused with
     /// 2011; any other is reconnecting, and this waits on core's
-    /// `wait_connected()` without taking the connect gate (#268), so any
+    /// `wait_connected()` without keeping others out (#268), so any
     /// number of calls wait together, as on core's client. Not core's
     /// `is_active()`: between reconnect attempts the state is `Disconnected`,
     /// and a connect let through there would leave the old reconnect loop
@@ -1064,7 +1060,7 @@ impl WebSocketClient {
     ///
     /// A wait that ends with nothing left to wait for — the client closed
     /// without the reconnect giving up, or core has no reconnect under way
-    /// (`ConnectionError`) — claims the gate and opens a new connection in
+    /// (`ConnectionError`) — is followed by a new connection in
     /// place of that one. Unless a `disconnect()` has run since this was
     /// called: then it is 2010, as for a connect under way (#451).
     ///
@@ -1073,27 +1069,20 @@ impl WebSocketClient {
     /// use the connection (#405).
     async fn connect_with_path(&self) -> (ConnectPath, Result<Option<Opened>, MarketDataError>) {
         use marketdata_core::MarketDataError as CoreError;
-        // Read before the first await, as in `disconnect_impl`.
+        // Both before the first await, as in `disconnect_impl`: a
+        // `disconnect()` from here on ends this connect (#451).
+        let attempt = self.slot.begin();
         let in_listener = self.in_listener_method();
-        let disconnects = lock_connection(&self.connection).disconnects;
-        match admit(&self.connect_gate, || self.current_stored()).await {
-            Ok(Admission::Open(claim)) => {
-                let result = self.open_connection(claim, in_listener, disconnects).await;
+        match attempt.admit().await {
+            Ok(Admission::Open(opening)) => {
+                let result = self.open_connection(opening, in_listener).await;
                 (ConnectPath::Opened, result.map(Some))
             }
             Ok(Admission::Joined) => (ConnectPath::Joined, Ok(None)),
             Err(e @ CoreError::AlreadyConnected) => (ConnectPath::Refused, Err(e.into())),
-            // What the wait on the reconnect ended in.
+            // What the wait on the reconnect ended in, or a `disconnect()`.
             Err(e) => (ConnectPath::Joined, Err(e.into())),
         }
-    }
-
-    /// The stored connection, as core's `admit()` reads it.
-    fn current_stored(&self) -> Option<StoredConnection> {
-        lock_connection(&self.connection)
-            .current
-            .as_ref()
-            .map(|c| StoredConnection::new(Arc::clone(&c.ws), c.delivered.clone()))
     }
 
     /// Core's connection config for this client's endpoint, before the
@@ -1119,14 +1108,12 @@ impl WebSocketClient {
     }
 
     /// Open, authenticate and store a new connection, for a `connect()` that
-    /// holds the connect gate with `claim`; `in_listener` is
-    /// [`in_listener_method`](Self::in_listener_method) and `disconnects`
-    /// [`ConnectionSlot::disconnects`] as it was called.
+    /// was let in; `in_listener` is
+    /// [`in_listener_method`](Self::in_listener_method) as it was called.
     async fn open_connection(
         &self,
-        claim: ConnectClaim,
+        opening: Opening<Readers>,
         in_listener: bool,
-        disconnects: u64,
     ) -> Result<Opened, MarketDataError> {
         let mut config = self.endpoint_config()?;
         // Apply TLS customization if provided (custom CA / accept_invalid_certs).
@@ -1167,11 +1154,16 @@ impl WebSocketClient {
             CoreWebSocketClient::new(config)
         };
 
-        *self
-            .messages_dropped
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(core_ws.messages_dropped_handle());
-        *lock_state(&self.state) = Some(core_ws.state_handle());
+        #[cfg(test)]
+        run_before_handshake();
+        opening.publish(|| {
+            *self
+                .messages_dropped
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(core_ws.messages_dropped_handle());
+            *lock_state(&self.state) = Some(core_ws.state_handle());
+        });
         let core_ws = Arc::new(core_ws);
         // Before connect(): it warns about the previous connection's close.
         core_ws.use_reconnect_conflict_handle(&self.reconnect_conflict);
@@ -1186,7 +1178,6 @@ impl WebSocketClient {
         // Its own `stopping` per connection, so a reader still draining a
         // previous connection never sees a later connection's flag.
         let stopping = Arc::new(AtomicBool::new(false));
-        let delivered = Delivered::default();
         let (release_authenticated, released) = std::sync::mpsc::channel();
         let kept = KeptClient::default();
         let reader = spawn_stream_reader(
@@ -1194,37 +1185,18 @@ impl WebSocketClient {
             core_ws.stream_receiver(),
             Arc::clone(&self.listener),
             Arc::clone(&stopping),
-            delivered.clone(),
+            opening.delivered(),
             Arc::clone(&self.callback_failures),
             Arc::clone(&self.last_disconnect),
             released,
             kept.clone(),
         );
-        #[cfg(test)]
-        run_before_handshake();
-        // A `disconnect()` from here on is for this connection. One since the
-        // `connect()` was called, as while it waited on a reconnect, found
-        // nothing of it to abort (#451).
-        let disconnected = {
-            let mut slot = lock_connection(&self.connection);
-            let disconnected = slot.disconnects != disconnects;
-            if !disconnected {
-                slot.handshaking = Some(Handshake {
-                    ws: Arc::downgrade(&core_ws),
-                    reader: reader.clone(),
-                    claim,
-                });
-            }
-            disconnected
-        };
-        if disconnected {
+        // From here a `disconnect()` gets the client to abort (#411). One
+        // since the `connect()` was called found none (#451).
+        let Ok(handshake) = opening.handshake(Arc::clone(&core_ws), reader.clone()) else {
             // Closed as an aborted one is, so `is_closed()` stays true.
             let _ = core_ws.disconnect().await;
             return Err(marketdata_core::MarketDataError::ConnectionAborted.into());
-        }
-        let _abandoned = AbandonHandshake {
-            connection: &self.connection,
-            ws: Arc::downgrade(&core_ws),
         };
 
         // Connect to server
@@ -1233,43 +1205,37 @@ impl WebSocketClient {
         run_after_connected();
         #[cfg(feature = "cpp")]
         let (connection_ws, connection_reader) = (Arc::downgrade(&core_ws), reader.clone());
-        let connection = Connection { ws: core_ws, stopping, reader, delivered, kept };
+        drop(core_ws);
+        let connection = Connection { stopping, reader, kept };
 
         // Stored in one step, or given up in one step: a `disconnect()` that
-        // ran during the handshake has taken the entry, for this one to close
-        // the connection instead (#121). Another `connect()` may have made its
-        // own since (#474).
-        let cancelled = {
-            let mut slot = lock_connection(&self.connection);
-            // With the claim: released once the connection is stored.
-            let own = slot.take_handshake(&Arc::downgrade(&connection.ws));
-            if own.is_some() && connected.is_ok() {
-                // Under the lock, so a `connect()` sees it with the
-                // connection.
-                connection.delivered.connect_succeeded();
+        // ran during the handshake has taken this connect out, for it to
+        // close the connection instead (#121). Another `connect()` may have
+        // made its own since (#474).
+        let settled = handshake.settle(
+            connected,
+            |_ws, _reader, _lost| {
                 #[cfg(not(feature = "cpp"))]
-                connection.kept.set(&connection.ws);
-                slot.current = Some(connection.clone());
+                connection.kept.set(_ws);
+                connection.clone()
+            },
+            |_| (),
+        );
+        match settled {
+            Settled::Stored { replaced } => drop(replaced),
+            // `hold` goes with it: this returns without waiting for the
+            // listener, and lets the next connect in.
+            Settled::Failed { error, .. } => return Err(error.into()),
+            Settled::Aborted { error, client, connected } => {
+                if connected {
+                    // The same close as `disconnect()`, so `on_disconnected`
+                    // is delivered and the reader ends. `close` waits for that
+                    // reader, so it is released first (#405).
+                    drop(release_authenticated);
+                    self.close(client, connection, in_listener).await;
+                }
+                return Err(error.into());
             }
-            own.is_none()
-        };
-
-        // `disconnect()` aborts the handshake through core, which reports a
-        // connect it had not yet begun as `ClientClosed`.
-        let connected = connected.map_err(|e| match e {
-            marketdata_core::MarketDataError::ClientClosed if cancelled => {
-                marketdata_core::MarketDataError::ConnectionAborted
-            }
-            e => e,
-        });
-        connected?;
-        if cancelled {
-            // The same close as `disconnect()`, so `on_disconnected` is
-            // delivered and the reader ends. `close` waits for that reader, so
-            // it is released first (#405).
-            drop(release_authenticated);
-            self.close(connection, in_listener).await;
-            return Err(marketdata_core::MarketDataError::ConnectionAborted.into());
         }
 
         Ok(Opened {
@@ -1291,10 +1257,10 @@ impl WebSocketClient {
         READER_OF.get() == self.id
     }
 
-    /// Close `connection` and wait for its listener calls (#126); see
-    /// [`wait_for`](Self::wait_for).
-    async fn close(&self, connection: Connection, in_listener: bool) {
-        let Connection { ws, stopping, reader, kept, .. } = connection;
+    /// Close the `connection` of `ws` and wait for its listener calls (#126);
+    /// see [`wait_for`](Self::wait_for).
+    async fn close(&self, ws: Arc<CoreWebSocketClient>, connection: Connection, in_listener: bool) {
+        let Connection { stopping, reader, kept } = connection;
         // Also if this is cancelled below: without the final event the
         // reader would keep the client, and the client the reader.
         let _release = ReleaseKept(kept);
@@ -1461,43 +1427,35 @@ impl WebSocketClient {
         self.finish_disconnect(disconnect, in_listener).await;
     }
 
-    /// What a `disconnect()` does at once, in one step under the
-    /// `connection` lock.
+    /// What a `disconnect()` does at once, in one step: take what there is to
+    /// close, a `connect()` still running included (#121, #411), and let the
+    /// next connect in, one in `on_disconnected` too (#474).
     ///
     /// The connection to close is handed over with the reader the other
     /// callers are to wait for; or, with none to close, the reader this call
     /// waits for is read in the same step, so a `connect()` begun afterwards
     /// is not taken for one it has to wait on (#278).
     fn begin_disconnect(&self) -> Disconnect {
-        let mut slot = lock_connection(&self.connection);
-        slot.disconnects += 1;
-        let taken = slot.current.take();
-        // Of a `connect()` still running: it gives up its connection instead
-        // of storing it (#121). It may run beside a stored connection the
-        // server had closed, which this call takes as well (#411).
-        //
-        // Its claim is released here, in the same step: as with a stored
-        // connection taken, the client may connect again from now on, in
-        // `on_disconnected` too (#474).
-        let (handshaking, aborted) = match slot.handshaking.take() {
-            Some(Handshake { ws, reader, claim }) => {
-                drop(claim);
-                (Some(ws), reader)
+        let (found, readers) = self.slot.disconnect(|owner, found| {
+            let handshake = found.aborted.as_ref().and_then(|connect| connect.handshake.as_ref());
+            if found.stored.is_some() || handshake.is_some() {
+                let aborted = handshake.cloned().flatten();
+                owner.closing = Closing {
+                    stored: found.stored.as_ref().and_then(|stored| stored.own.reader.clone()),
+                    aborted: aborted.clone(),
+                };
+                Closing { stored: None, aborted }
+            } else {
+                // Those last given up. Not older ones: a listener method still
+                // running there may be waiting for something the caller holds.
+                owner.closing.clone()
             }
-            None => (None, None),
-        };
-        let readers = if taken.is_some() || handshaking.is_some() {
-            slot.closing = Closing {
-                stored: taken.as_ref().and_then(|taken| taken.reader.clone()),
-                aborted: aborted.clone(),
-            };
-            Closing { stored: None, aborted }
-        } else {
-            // Those last given up. Not older ones: a listener method still
-            // running there may be waiting for something the caller holds.
-            slot.closing.clone()
-        };
-        Disconnect { taken, readers, handshaking }
+        });
+        Disconnect {
+            taken: found.stored,
+            readers,
+            handshaking: found.aborted.and_then(|connect| connect.client),
+        }
     }
 
     /// Close and wait for what [`begin_disconnect`](Self::begin_disconnect)
@@ -1507,11 +1465,11 @@ impl WebSocketClient {
         // `disconnect()` makes the `connect()` return `ConnectionAborted` at
         // once (#411). The clone is dropped before the waits below, as the
         // reader ends once the client is gone.
-        if let Some(ws) = disconnect.handshaking.and_then(|ws| ws.upgrade()) {
+        if let Some(ws) = disconnect.handshaking {
             let _ = ws.disconnect().await;
         }
-        if let Some(connection) = disconnect.taken {
-            self.close(connection, in_listener).await;
+        if let Some(Stored { client, own, .. }) = disconnect.taken {
+            self.close(client, own, in_listener).await;
         } else {
             #[cfg(test)]
             run_after_nothing_to_close();
@@ -1527,7 +1485,7 @@ impl WebSocketClient {
 
     /// The current core client, cloned out so no lock is held across awaits.
     fn client(&self) -> Option<Arc<CoreWebSocketClient>> {
-        lock_connection(&self.connection).current.as_ref().map(|connection| Arc::clone(&connection.ws))
+        self.slot.client()
     }
 }
 
@@ -1640,10 +1598,9 @@ impl WebSocketClient {
                 .sync_runtime
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let ours = lock_connection(&self.connection)
-                .current
-                .as_ref()
-                .is_some_and(|current| std::ptr::eq(Arc::as_ptr(&current.ws), opened.ws.as_ptr()));
+            let ours = self
+                .client()
+                .is_some_and(|current| std::ptr::eq(Arc::as_ptr(&current), opened.ws.as_ptr()));
             if ours {
                 *guard = Some(Arc::new(rt));
                 // Only now, so `on_authenticated` can call the `*_sync`
@@ -1753,22 +1710,24 @@ impl WebSocketClient {
         let in_listener = self.in_listener_method();
         // Taken out rather than held: while this waits for the listener
         // (#126), a callback calling a `*_sync` method must not block on
-        // the lock. Lock order: `sync_runtime`, then `connection`.
+        // the lock. Lock order: `sync_runtime`, then the slot.
         let (disconnect, rt) = {
             let mut guard = self
                 .sync_runtime
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Whatever there is to close: a `connect_sync()` that has yet to
+            // open its connection is ended by it (#568).
+            let disconnect = self.begin_disconnect();
             // No runtime, no connection, none on the way and none aborted
             // that is still ending.
             if guard.is_none() {
-                let slot = lock_connection(&self.connection);
-                let aborting = slot.closing.aborted.as_ref().is_some_and(|r| !r.has_finished());
-                if slot.current.is_none() && slot.handshaking.is_none() && !aborting {
+                let aborting = disconnect.readers.aborted.as_ref().is_some_and(|r| !r.has_finished());
+                if disconnect.taken.is_none() && disconnect.handshaking.is_none() && !aborting {
                     return;
                 }
             }
-            (self.begin_disconnect(), guard.take())
+            (disconnect, guard.take())
         };
         // While `connect_sync()` runs, its runtime is not stored yet (#411).
         let rt = rt.map_or_else(
@@ -1918,64 +1877,33 @@ fn spawn_stream_reader(
     Some(StreamReader { finished })
 }
 
-/// What `connect()` and `disconnect()` hand over to each other, all under
-/// the `connection` lock so neither can miss the other (#121, #126).
+/// The owner's part in a client's [`ConnectSlot`].
 #[derive(Default)]
-struct ConnectionSlot {
-    /// The open connection, until `disconnect()` takes it.
-    current: Option<Connection>,
-    /// The connection a `connect()` is still handshaking. A `disconnect()`
-    /// takes it out, and that `connect()` then closes its connection instead
-    /// of storing it (#121).
-    handshaking: Option<Handshake>,
-    /// How many `disconnect()`s there have been. A `connect()` that has no
-    /// entry in `handshaking` yet, as while it waits on a reconnect, sees
-    /// from it that there was one (#451).
-    disconnects: u64,
+struct Readers {
     /// Readers of what was last given up, which is closed or closing, so
     /// waiting for them always ends. A connection still in use never lands
     /// here.
     closing: Closing,
 }
 
-impl ConnectionSlot {
-    /// Take the entry of the `connect()` handshaking on `ws`. After a
-    /// `disconnect()` aborted that one, the entry may be a later one's.
-    fn take_handshake(&mut self, ws: &std::sync::Weak<CoreWebSocketClient>) -> Option<Handshake> {
-        self.handshaking.take_if(|entry| entry.ws.ptr_eq(ws))
-    }
-}
+impl SlotOwner for Readers {
+    type Stored = Connection;
+    /// The stream reader, for `disconnect()` to wait for; `None` if the
+    /// thread could not be started.
+    type Handshake = Option<StreamReader>;
 
-/// A `connect()` that has yet to store its connection.
-struct Handshake {
-    /// Its core client, for `disconnect()` to abort it (#411). Weak, so it
-    /// keeps no stream open.
-    ws: std::sync::Weak<CoreWebSocketClient>,
-    /// Its stream reader, for `disconnect()` to wait for.
-    reader: Option<StreamReader>,
-    /// Keeps other connects out. Here rather than with the `connect()`, so a
-    /// `disconnect()` that aborts it can let the next one in (#474).
-    claim: ConnectClaim,
-}
-
-/// Takes out the entry of a `connect()` that ends without settling it: its
-/// future dropped, or a panic. Else the claim would never be released.
-struct AbandonHandshake<'a> {
-    connection: &'a std::sync::Mutex<ConnectionSlot>,
-    ws: std::sync::Weak<CoreWebSocketClient>,
-}
-
-impl Drop for AbandonHandshake<'_> {
-    fn drop(&mut self) {
-        let mut slot = lock_connection(self.connection);
-        if let Some(entry) = slot.take_handshake(&self.ws) {
+    fn given_up(&mut self, reader: Option<StreamReader>, why: GivenUp) {
+        match why {
             // It ends now that the core client is gone.
-            slot.closing = Closing { stored: None, aborted: entry.reader };
+            GivenUp::Dropped => self.closing = Closing { stored: None, aborted: reader },
+            // A `connect()` that failed waits for no listener method, and
+            // neither does the next `disconnect()`.
+            GivenUp::Superseded => {}
         }
     }
 }
 
-/// See [`ConnectionSlot::closing`].
+/// See [`Readers::closing`].
 #[derive(Clone, Default)]
 struct Closing {
     /// Of the stored connection.
@@ -1987,11 +1915,11 @@ struct Closing {
 /// What a `disconnect()` found to do.
 struct Disconnect {
     /// The stored connection, to close.
-    taken: Option<Connection>,
+    taken: Option<Stored<Connection>>,
     /// The readers to wait for besides that of `taken`.
     readers: Closing,
     /// The core client of a handshake to abort.
-    handshaking: Option<std::sync::Weak<CoreWebSocketClient>>,
+    handshaking: Option<Arc<CoreWebSocketClient>>,
 }
 
 /// What a `connect()` opened.
@@ -2007,17 +1935,13 @@ struct Opened {
     reader: Option<StreamReader>,
 }
 
-/// A connection whose `connect()` succeeded.
+/// What is kept with the core client of a connection.
 #[derive(Clone)]
 struct Connection {
-    /// Async methods clone the client out before awaiting.
-    ws: Arc<CoreWebSocketClient>,
     /// Tells this connection's stream reader that `disconnect()` was called.
     stopping: Arc<AtomicBool>,
     /// `None` if the thread could not be started.
     reader: Option<StreamReader>,
-    /// What the stream reader has handed the listener, for `connect()`.
-    delivered: Delivered,
     /// The core client its stream reader keeps.
     kept: KeptClient,
 }
@@ -2185,12 +2109,6 @@ fn lock_state(
     state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Lock `connection`, recovering from poison: the slot is only ever
-/// assigned or taken whole.
-fn lock_connection(connection: &std::sync::Mutex<ConnectionSlot>) -> std::sync::MutexGuard<'_, ConnectionSlot> {
-    connection.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 #[cfg(test)]
 thread_local! {
     /// Run once by a `disconnect()` polled on this thread that found no
@@ -2209,8 +2127,8 @@ fn run_after_nothing_to_close() {
 
 #[cfg(test)]
 thread_local! {
-    /// Run once by a `connect()` polled on this thread, right before a
-    /// `disconnect()` can find its connection.
+    /// Run once by a `connect()` polled on this thread, once it was let in
+    /// and before a `disconnect()` can find its connection.
     static BEFORE_HANDSHAKE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
 }
@@ -2302,6 +2220,7 @@ pub fn new_websocket_client_with_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use marketdata_core::aio::connect_slot::Phase;
     use marketdata_core::testing::MockWsServer;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2461,7 +2380,7 @@ mod tests {
                     AFTER_CONNECTED.with(|slot| *slot.borrow_mut() = None);
                     let Some(client) = client.upgrade() else { return };
                     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                    while lock_connection(&client.connection).handshaking.is_some()
+                    while client.slot.phase() == Phase::Handshaking
                         && std::time::Instant::now() < deadline
                     {
                         std::thread::yield_now();
@@ -3862,7 +3781,7 @@ mod tests {
             async move { client.disconnect_impl().await }
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while client.connect_gate.is_busy() {
+        while client.slot.phase() != Phase::Idle {
             assert!(std::time::Instant::now() < deadline, "the claim was not released");
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
@@ -3992,6 +3911,57 @@ mod tests {
 
         client.connect_impl().await.expect("connect after disconnect()");
         client.disconnect_impl().await;
+    }
+
+    /// #568: disconnected once let in, before its connection can be aborted.
+    /// The next connect is let in at once, and the late one leaves it alone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_right_after_a_disconnect_that_found_no_connection_to_abort() {
+        let server = MockWsServer::start_with_capacity(2).await;
+        let listener = Arc::new(TestListener::new());
+        let client = mock_client(&server, Arc::clone(&listener), no_reconnect());
+
+        let (at_tx, mut at_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (resume, paused) = std::sync::mpsc::channel::<()>();
+        let first = tokio::task::spawn_blocking({
+            let client = Arc::clone(&client);
+            move || {
+                BEFORE_HANDSHAKE.with(|slot| {
+                    *slot.borrow_mut() = Some(Box::new(move || {
+                        let _ = at_tx.send(());
+                        let _ = paused.recv_timeout(std::time::Duration::from_secs(20));
+                    }));
+                });
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                rt.block_on(client.connect_impl())
+            }
+        });
+        at_rx.recv().await.expect("about to open its connection");
+        assert_eq!(client.slot.phase(), Phase::Opening);
+        client.disconnect_impl().await;
+
+        client.connect_impl().await.expect("connect right after the disconnect");
+        resume.send(()).unwrap();
+        assert_client_closed(first.await.unwrap().expect_err("the first connect() was aborted"));
+        assert!(client.is_connected(), "the new connection is gone");
+        assert!(!client.is_closed(), "the state of the first connect() replaced the new one's");
+        assert_eq!(listener.connected_count.load(Ordering::SeqCst), 1);
+        client.disconnect_impl().await;
+    }
+
+    /// #568: `disconnect_sync()` with nothing to close still ends a
+    /// `connect_sync()` that has begun.
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn disconnect_sync_ends_a_connect_that_has_only_begun() {
+        let client = WebSocketClient::new("test-key".to_string(), Arc::new(TestListener::new()));
+        let attempt = client.slot.begin();
+        client.disconnect_sync();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(matches!(
+            rt.block_on(attempt.admit()),
+            Err(marketdata_core::MarketDataError::ConnectionAborted)
+        ));
     }
 
     /// Poll `future` once.
@@ -4636,7 +4606,7 @@ mod tests {
             at_rx.recv_timeout(ABORT_LIMIT).expect("first connect_sync()");
         }
         let deadline = std::time::Instant::now() + ABORT_LIMIT;
-        while client.client().is_some() || lock_connection(&client.connection).handshaking.is_some() {
+        while client.client().is_some() || client.slot.phase() == Phase::Handshaking {
             assert!(std::time::Instant::now() < deadline, "not disconnected");
             std::thread::yield_now();
         }
@@ -5427,7 +5397,7 @@ mod tests {
         });
         // Its request, or already the end of the connect it aborted.
         until("disconnect() did not start", || {
-            lock_connection(&client.connection).handshaking.is_none()
+            client.slot.phase() != Phase::Handshaking
         });
         // If it was not aborted already, the handshake completes now: `connect()`
         // gives the connection up instead of storing it (#121).
@@ -5480,7 +5450,7 @@ mod tests {
                 });
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 let mut started = true;
-                while lock_connection(&client.connection).handshaking.is_none() {
+                while client.slot.phase() != Phase::Handshaking {
                     if std::time::Instant::now() >= deadline {
                         started = false;
                         break;
@@ -5592,7 +5562,7 @@ mod tests {
                     }
                 });
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                while lock_connection(&client.connection).handshaking.is_some() {
+                while client.slot.phase() == Phase::Handshaking {
                     assert!(std::time::Instant::now() < deadline, "disconnect() did not start");
                     std::thread::yield_now();
                 }

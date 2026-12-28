@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     could nearly double it, and one arriving in small pieces could extend it
     further.
 - **Python: a `disconnect()` during `connect()` always ends it with
-  `ConnectionAborted` (2010)**, as C#, Go and C++ already do
+  `ConnectionAborted` (2010)**, as in C# and Go
   ([#568](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/568)). In
   two cases `connect()` / `connect_async()` went on and opened a connection
   that the `disconnect()` was meant to prevent:
@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `connect()` was waiting for the automatic reconnect, the server closed
     the connection for good, and the `disconnect()` came before `connect()`
     had opened a new one.
+- **C++: a `disconnect()` that comes just as `connect()` begins ends it**
+  with `ConnectionAborted` (2010), as in the other languages. It found
+  nothing to close and returned, and the connection was opened (#568).
+- **C#, Go and C++: a `connect()` right after a `disconnect()` is no longer
+  refused with `AlreadyConnected` (2011)** when that `disconnect()` ended
+  another `connect()` before its connection could be aborted (#568).
 
 ## [3.0.0] - Unreleased
 
