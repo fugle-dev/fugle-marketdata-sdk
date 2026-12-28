@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     could nearly double it, and one arriving in small pieces could extend it
     further.
 
+### Internal
+
+- **Node.js:** `ws.stock` and `ws.futopt` share one WebSocket worker
+  implementation instead of a copy each (#567). No behavior change.
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
