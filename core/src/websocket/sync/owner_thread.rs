@@ -1230,6 +1230,8 @@ fn open_reconnected(
     let (write_rx, failures, open) = {
         let _handoff = shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
         let resubscribe = resubscribe();
+        #[cfg(test)]
+        let resubscribe = shared.subscriptions.with_unbuildable(resubscribe);
         // The replay queues every resubscribe frame before this thread starts
         // draining, so the channel must hold them all, and nothing else may
         // get on it first, or `send` would block forever (#587).

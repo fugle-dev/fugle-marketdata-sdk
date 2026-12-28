@@ -332,6 +332,8 @@ impl WebSocketClient {
             // Ids a previous connection issued are stale.
             self.shared.subscriptions.clear_server_ids();
             let frames = frame_resubscribe(self.shared.subscriptions.get_all());
+            #[cfg(test)]
+            let frames = self.shared.subscriptions.with_unbuildable(frames);
             let (write_tx, write_rx) =
                 mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + frames.len());
             #[cfg(test)]

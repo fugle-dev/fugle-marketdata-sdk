@@ -18,6 +18,8 @@ pub(crate) mod liveness;
 pub mod stream;
 pub(crate) mod stream_queue;
 pub(crate) mod protocol;
+#[cfg(test)]
+pub(crate) mod queue_reader;
 pub mod reconnection;
 pub mod report_throttle;
 #[doc(hidden)]
