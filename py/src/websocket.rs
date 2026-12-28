@@ -1875,7 +1875,7 @@ const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Wait, without the GIL, until the reader drops its [`AuthenticatedDelivered`].
 ///
-/// Hold no lock or connect claim here: the callbacks waited for may call
+/// Hold no lock and no step of a connect here: the callbacks waited for may call
 /// `disconnect()` or `connect()`. A `disconnect()` elsewhere needs no
 /// signal of its own, since the reader goes on once the running callback
 /// returns. A `connect()` from a callback does not wait for itself: the
@@ -2312,6 +2312,20 @@ fn park_reader_thread(
     guard.push(ParkedReader { handle, stop });
 }
 
+/// Parks the reader it still holds when dropped.
+struct ParkOnDrop<'a> {
+    reader: Option<std::thread::JoinHandle<()>>,
+    parked: &'a ParkedReaders,
+}
+
+impl Drop for ParkOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(reader) = self.reader.take() {
+            park_reader_thread(self.parked, reader, None);
+        }
+    }
+}
+
 /// Take the parked readers to wait for, setting their stop flags: from here
 /// they no longer wait for an iterator to make room, as after `disconnect()`.
 fn take_parked_readers(parked: &ParkedReaders) -> Vec<std::thread::JoinHandle<()>> {
@@ -2497,11 +2511,15 @@ impl AsyncConnect {
             Ok(handshake) => handshake,
             Err(reader) => {
                 // One came before. It had no callback to wait for, so this
-                // waits for the `disconnect` one that core's close makes.
-                let reader = reader.abandon();
+                // waits for the `disconnect` one that core's close makes. If
+                // this is cancelled meanwhile, the next `disconnect()` does.
+                let ended = reader.ended.clone();
+                let mut reader =
+                    ParkOnDrop { reader: Some(reader.abandon()), parked: &parked_readers };
                 let _ = ws_client.disconnect().await;
                 drop(ws_client);
-                join_reader_thread_async(Some(reader)).await;
+                let _ = tokio::task::spawn_blocking(move || ended.wait()).await;
+                join_reader_thread_async(reader.reader.take()).await;
                 return Err(errors::to_py_err(marketdata_core::MarketDataError::ConnectionAborted));
             }
         };
@@ -2606,7 +2624,10 @@ fn disconnect_async_awaitable<'py>(
     })?;
     // Before this returns, so a `disconnect()` that follows waits for it.
     let (in_flight, earlier) = closing.start();
-    let close = close_connection(slot, parked_readers, from_callback);
+    // Here too: a `connect_async()` run after this one is not to be found, and
+    // aborted, by it (#568).
+    let target = CloseTarget::take(&slot, from_callback, None);
+    let close = close_connection(target, parked_readers, from_callback);
     exit_gate::spawn(&awaitable, async move {
         let result = close.await;
         // A connection made by `connect()` runs on the client's runtime, which
@@ -2628,11 +2649,10 @@ fn disconnect_async_awaitable<'py>(
 
 /// What `disconnect_async()` does; see `ProductClient::disconnect`.
 async fn close_connection(
-    slot: Slot,
+    mut target: CloseTarget,
     parked_readers: Arc<ParkedReaders>,
     from_callback: bool,
 ) -> PyResult<()> {
-    let mut target = CloseTarget::take(&slot, from_callback, None);
     let held = target.live.as_ref().map(|live| live.own.held.clone());
     let readers = std::mem::take(&mut target.readers);
 

@@ -140,6 +140,13 @@ pub(crate) trait Gate {
 
     /// Claim the gate, or the error the connect ends in.
     fn claim(&self) -> Result<Self::Claim, MarketDataError>;
+
+    /// The error of a connect that is to end here, whatever is stored. Asked
+    /// after each look at the stored connection, so one stored since the
+    /// connect was ended is not taken for its own.
+    fn check(&self) -> Result<(), MarketDataError> {
+        Ok(())
+    }
 }
 
 /// Decide what a `connect()` does, before anything of the stored connection
@@ -176,12 +183,14 @@ where
     let mut gave_up: Option<Arc<WebSocketClient>> = None;
     loop {
         let mut stored = classify(current(), gave_up.as_ref());
+        gate.check()?;
         let mut claim = None;
         if matches!(stored, Stored::Replace) {
             claim = Some(gate.claim()?);
             // Again under the claim: a connect that finished since the first
             // look has stored its connection.
             stored = classify(current(), gave_up.as_ref());
+            gate.check()?;
         }
         let client = match (stored, claim) {
             (Stored::Join(client), claim) => {

@@ -1,7 +1,7 @@
 """``disconnect()`` during the part of a ``connect()`` that has nothing to close
 yet: before it is let in, and before its connection can be aborted (#568).
 
-The connect ends with 2010, as in C#, Go and Java, and leaves no connection.
+The connect ends with 2010, as in C# and Go, and leaves no connection.
 It used to go on and connect. The moments are reached by holding the connect
 there, not by timing.
 """
@@ -192,6 +192,62 @@ def test_connect_async_right_after_leaves_the_new_connection_alone(server, hold_
     try:
         asyncio.run(scenario())
     finally:
+        hold.release()
+        disconnect_quietly(ws)
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_async_leaves_a_connect_run_after_it_alone(server, product):
+    ws = product_ws(server.url, product)
+
+    async def scenario():
+        for _ in range(20):
+            await asyncio.gather(ws.disconnect_async(), ws.connect_async())
+            assert ws.is_connected() is True
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        disconnect_quietly(ws)
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_waits_for_the_callback_of_a_cancelled_connect(server, hold_at, product):
+    """Aborted before its connection could be, then cancelled while it waits
+    for its ``disconnect`` callback."""
+    hold = hold_at("ws_hold_open")
+    ws = product_ws(server.url, product)
+    running, let_go, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def callback(*_):
+        running.set()
+        let_go.wait(TIMEOUT_S)
+        finished.set()
+
+    ws.on("disconnect", callback)
+
+    async def scenario():
+        connect = asyncio.ensure_future(ws.connect_async())
+        await to_thread(hold.wait_reached)
+        await ws.disconnect_async()
+        hold.release()
+        assert await to_thread(running.wait, TIMEOUT_S)
+        connect.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await connect
+        # The connect's own task may take a moment to be dropped.
+        await asyncio.sleep(0.2)
+        closing = asyncio.ensure_future(ws.disconnect_async())
+        done, _ = await asyncio.wait([closing], timeout=0.3)
+        assert not done, "did not wait for the callback"
+        let_go.set()
+        await asyncio.wait_for(closing, TIMEOUT_S)
+        assert finished.is_set()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        let_go.set()
         hold.release()
         disconnect_quietly(ws)
 

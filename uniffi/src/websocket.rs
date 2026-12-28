@@ -33,7 +33,7 @@
 use crate::errors::{ErrorInfo, MarketDataError};
 use crate::models::StreamMessage;
 use marketdata_core::aio::admission::{Admission, Delivered};
-use marketdata_core::aio::connect_slot::{ConnectSlot, GivenUp, Opening, Settled, SlotOwner, Stored};
+use marketdata_core::aio::connect_slot::{Attempt, ConnectSlot, GivenUp, Opening, Settled, SlotOwner, Stored};
 use marketdata_core::aio::WebSocketClient as CoreWebSocketClient;
 use marketdata_core::websocket::{ConnectionEvent, StreamItem, StreamReceiver};
 use marketdata_core::AuthRequest;
@@ -930,7 +930,12 @@ impl WebSocketClient {
     /// or attempts exhausted). False while reconnecting and before the first
     /// `connect()`.
     pub fn is_closed(&self) -> bool {
-        self.state_handle().is_some_and(|state| state.is_closed())
+        match self.state_handle() {
+            Some(state) => state.is_closed(),
+            // No connection yet: a `disconnect()` may have ended the first
+            // `connect()` before it made one.
+            None => self.slot.closed(),
+        }
     }
 }
 
@@ -1042,7 +1047,9 @@ impl WebSocketClient {
     /// `connect_sync` needs the path, so the C++ build has no other caller.
     #[cfg(any(not(feature = "cpp"), test))]
     async fn connect_impl(&self) -> Result<(), MarketDataError> {
-        self.connect_with_path().await.1.map(drop)
+        // Before the first await: a `disconnect()` from here on ends this
+        // connect (#451).
+        self.connect_with_path(self.slot.begin()).await.1.map(drop)
     }
 
     /// [`connect_impl`](Self::connect_impl), and whether it opened a
@@ -1067,11 +1074,12 @@ impl WebSocketClient {
     /// The `Ok` of an opened connection carries what holds its
     /// `on_authenticated` back, for the caller to drop once the listener may
     /// use the connection (#405).
-    async fn connect_with_path(&self) -> (ConnectPath, Result<Option<Opened>, MarketDataError>) {
+    async fn connect_with_path(
+        &self,
+        attempt: Attempt<Readers>,
+    ) -> (ConnectPath, Result<Option<Opened>, MarketDataError>) {
         use marketdata_core::MarketDataError as CoreError;
-        // Both before the first await, as in `disconnect_impl`: a
-        // `disconnect()` from here on ends this connect (#451).
-        let attempt = self.slot.begin();
+        // Read before the first await, as in `disconnect_impl`.
         let in_listener = self.in_listener_method();
         match attempt.admit().await {
             Ok(Admission::Open(opening)) => {
@@ -1568,9 +1576,14 @@ impl WebSocketClient {
     /// Called from a listener method, it holds up the listener until the
     /// reconnect ends.
     pub fn connect_sync(&self) -> Result<(), MarketDataError> {
+        // Before anything else, as starting a runtime takes a while: a
+        // `disconnect_sync()` from here on ends this connect (#568).
+        let attempt = self.slot.begin();
+        #[cfg(test)]
+        run_before_runtime();
         let rt = tokio::runtime::Runtime::new()
             .map_err(|e| crate::errors::other_error(e.to_string()))?;
-        let (path, result) = rt.block_on(self.connect_with_path());
+        let (path, result) = rt.block_on(self.connect_with_path(attempt));
         // A connect that opened nothing — refused, or joined the reconnect of
         // the live connection — leaves that connection's runtime in place;
         // replacing it would abort that connection's tasks (#119, #230).
@@ -2131,6 +2144,21 @@ thread_local! {
     /// and before a `disconnect()` can find its connection.
     static BEFORE_HANDSHAKE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
+}
+
+#[cfg(all(test, feature = "cpp"))]
+thread_local! {
+    /// Run once by a `connect_sync()` on this thread, before it starts its
+    /// runtime.
+    static BEFORE_RUNTIME: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(all(test, feature = "cpp"))]
+fn run_before_runtime() {
+    if let Some(hook) = BEFORE_RUNTIME.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
 }
 
 #[cfg(test)]
@@ -3668,7 +3696,7 @@ mod tests {
     }
 
     /// Calls that start at the same moment on different threads all wait:
-    /// none is refused because another holds the connect gate while it
+    /// none is refused because another keeps others out while it
     /// decides (#268).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn parallel_connects_during_backoff_all_wait() {
@@ -3955,13 +3983,13 @@ mod tests {
     #[test]
     fn disconnect_sync_ends_a_connect_that_has_only_begun() {
         let client = WebSocketClient::new("test-key".to_string(), Arc::new(TestListener::new()));
-        let attempt = client.slot.begin();
-        client.disconnect_sync();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        assert!(matches!(
-            rt.block_on(attempt.admit()),
-            Err(marketdata_core::MarketDataError::ConnectionAborted)
-        ));
+        BEFORE_RUNTIME.with(|slot| {
+            let client = Arc::clone(&client);
+            *slot.borrow_mut() = Some(Box::new(move || client.disconnect_sync()));
+        });
+        assert_client_closed(client.connect_sync().expect_err("the client was disconnected"));
+        assert!(client.is_closed());
+        assert!(client.client().is_none());
     }
 
     /// Poll `future` once.

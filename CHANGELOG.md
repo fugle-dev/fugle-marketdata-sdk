@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `connect()` was waiting for the automatic reconnect, the server closed
     the connection for good, and the `disconnect()` came before `connect()`
     had opened a new one.
+- **Python: `disconnect_async()` closes only what was there when it was
+  run**, not a `connect_async()` run right after it, as in
+  `asyncio.gather(ws.disconnect_async(), ws.connect_async())` (#568).
 - **C++: a `disconnect()` that comes just as `connect()` begins ends it**
   with `ConnectionAborted` (2010), as in the other languages. It found
   nothing to close and returned, and the connection was opened (#568).

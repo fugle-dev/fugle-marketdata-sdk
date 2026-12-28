@@ -9,7 +9,7 @@
 //! # A `connect()`
 //!
 //! Each step takes the one before it, and dropping any of them gives the
-//! connect up:
+//! connect up (an [`Attempt`] has nothing to give up yet):
 //!
 //! 1. [`ConnectSlot::begin`], on the thread that called `connect()` and
 //!    before anything else: a `disconnect()` from here on ends this connect.
@@ -288,14 +288,7 @@ impl<O: SlotOwner> Gate for Attempt<O> {
     fn claim(&self) -> Result<Opening<O>, MarketDataError> {
         let mut guard = self.slot.lock();
         let state = &mut *guard;
-        if state.disconnects != self.disconnects {
-            // It found nothing of this connect. The last thing to have
-            // happened, unless something came after it.
-            if state.stored.is_none() && state.connecting.is_none() {
-                state.closed = true;
-            }
-            return Err(MarketDataError::ConnectionAborted);
-        }
+        self.not_disconnected(state)?;
         if state.connecting.is_some() || state.failed.as_ref().is_some_and(|failed| failed.holds) {
             return Err(MarketDataError::AlreadyConnected);
         }
@@ -309,9 +302,26 @@ impl<O: SlotOwner> Gate for Attempt<O> {
             delivered: Delivered::default(),
         })
     }
+
+    fn check(&self) -> Result<(), MarketDataError> {
+        self.not_disconnected(&mut self.slot.lock())
+    }
 }
 
 impl<O: SlotOwner> Attempt<O> {
+    /// `ConnectionAborted` if there was a `disconnect()` since this began.
+    fn not_disconnected(&self, state: &mut State<O>) -> Result<(), MarketDataError> {
+        if state.disconnects == self.disconnects {
+            return Ok(());
+        }
+        // It found nothing of this connect. The last thing to have happened,
+        // unless something came after it.
+        if state.stored.is_none() && state.connecting.is_none() {
+            state.closed = true;
+        }
+        Err(MarketDataError::ConnectionAborted)
+    }
+
     /// Decide what this connect does, as
     /// [`admission`](crate::websocket::aio::admission) has it: open a new
     /// connection, or wait here on the automatic reconnect of the stored one.
@@ -322,7 +332,7 @@ impl<O: SlotOwner> Attempt<O> {
     ///   handed over as up, or while another connect is let in, one that
     ///   failed and still has its [`FailedConnect`] included.
     /// - `ConnectionAborted` (2010) if there was a `disconnect()` since this
-    ///   connect began, whatever it would have opened a connection for.
+    ///   connect began, whatever has been stored since.
     /// - What the wait on a reconnect ended in: `ConnectionAborted` (2010) on
     ///   `disconnect()`, `ReconnectFailed` (3005), `AuthError`.
     pub async fn admit(self) -> Result<Admission<Opening<O>>, MarketDataError> {

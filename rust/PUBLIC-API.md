@@ -248,7 +248,7 @@ the public API, and `Admission` is now generic.
   connect in progress, under one lock.
 - `+` `aio::connect_slot::{Attempt, Opening, Handshake, FailedConnect}` — the
   steps of one connect. Each is made by the one before it, and dropping any
-  of them gives the connect up. `Attempt::admit()` (async) opens a new
+  of them gives the connect up (an `Attempt` has nothing to give up yet). `Attempt::admit()` (async) opens a new
   connection, waits on the stored one's automatic reconnect, or fails with
   `AlreadyConnected` (2011); after a `disconnect()` it fails with
   `ConnectionAborted` (2010).

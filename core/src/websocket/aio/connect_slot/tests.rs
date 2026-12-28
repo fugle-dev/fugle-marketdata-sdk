@@ -225,8 +225,7 @@ async fn a_disconnect_aborts_a_connect_at_every_step() {
         if at == At::Begun {
             assert!(disconnect(&slot).is_empty());
             next(&slot).await;
-            // Refused as the next one is up; without that one, see below.
-            assert!(is_2011(&attempt.admit().await));
+            assert!(is_2010(&attempt.admit().await), "2010, not 2011: it was disconnected");
         } else {
             let opening = opened(attempt.admit().await);
             if at == At::Opening {
@@ -289,6 +288,19 @@ async fn a_disconnect_ends_a_connect_that_has_only_begun() {
     assert_eq!(slot.phase(), Phase::Idle);
     // One begun after it is not affected.
     let _opening = open(&slot).await;
+}
+
+/// The same with the next connection reconnecting: that is not waited for.
+#[tokio::test]
+async fn a_disconnected_connect_does_not_join_the_next_ones_reconnect() {
+    let slot = slot();
+    let attempt = slot.begin();
+    let _ = disconnect(&slot);
+    store(&slot, &client(), "next").await.observe(&lost());
+    let result = attempt.admit_waiting(|_| async { panic!("waited") }).await;
+    assert!(is_2010(&result));
+    assert_eq!(stored_name(&slot), Some("next"));
+    assert!(!slot.closed());
 }
 
 /// The same with the next connect under way: that one is not marked closed.
