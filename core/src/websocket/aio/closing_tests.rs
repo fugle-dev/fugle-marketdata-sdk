@@ -384,7 +384,7 @@ async fn the_gate_is_free_when_those_waiting_for_it_are_woken() {
     let config = ConnectionConfig::new("ws://127.0.0.1:1", AuthRequest::with_api_key("test-key"));
     let client = Arc::new(WebSocketClient::new(config));
     let opening = client.claim_opening().expect("free");
-    let mut waiting = Box::pin(client.wait_connected());
+    let mut waiting = std::pin::pin!(client.wait_connected());
     let woken = Arc::new(Woken(Arc::clone(&client), std::sync::Mutex::default()));
     let waker = std::task::Waker::from(Arc::clone(&woken));
     let mut context = std::task::Context::from_waker(&waker);
