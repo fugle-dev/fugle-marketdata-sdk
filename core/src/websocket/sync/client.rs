@@ -857,7 +857,14 @@ impl WebSocketClient {
     /// Send an arbitrary WebSocket request frame.
     ///
     /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
+    /// Returns `ConnectionError` (2001) while there is no connection to send
+    /// on: before [`connect`](Self::connect), and during a reconnect until
+    /// the stored subscriptions have been queued on the new connection. The
+    /// frame is not sent later. Wait for
+    /// [`Authenticated`](ConnectionEvent::Authenticated) before trying again.
+    ///
+    /// Returns `ClientClosed` if the client has been closed, and
+    /// [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     pub fn send(&self, request: WebSocketRequest) -> Result<(), MarketDataError> {
         if self.is_closed() {

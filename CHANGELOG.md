@@ -57,6 +57,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `auth_timeout` ends the wait on time. An unrelated message from the server
     could nearly double it, and one arriving in small pieces could extend it
     further.
+- **Rust** (sync `WebSocketClient`): an automatic reconnect no longer hangs when
+  other threads keep calling `send()`. They could fill the new connection's
+  outbound queue before the stored subscriptions were on it, and the client then
+  stayed in `Authenticating` for good, without an event or another attempt. The
+  subscriptions are now queued first. Until they are, `send()` returns
+  `ConnectionError` (2001), as it does during the rest of a reconnect; it works
+  again once `Authenticated` is reported. No other language uses the sync
+  client, and the async client was not affected
+  ([#587](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/587)).
 - **Python: a `disconnect()` during `connect()` always ends it with
   `ConnectionAborted` (2010)**, as in C# and Go
   ([#568](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/568)). In

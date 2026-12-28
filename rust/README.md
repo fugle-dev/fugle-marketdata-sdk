@@ -421,6 +421,12 @@ After a reconnect the SDK restores the stored subscriptions itself. There is
 no need to subscribe again on `ConnectionEvent::Authenticated`; see
 [Subscriptions after a reconnect](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/configuration.md#subscriptions-after-a-reconnect).
 
+On the sync client, `send()` returns `ConnectionError` (2001) during a
+reconnect, until the stored subscriptions have been queued on the new
+connection, and the frame is not sent later. Wait for `Authenticated` before
+sending again instead of retrying in a loop. `subscribe()` and `unsubscribe()`
+succeed meanwhile, and take effect on the new connection.
+
 ```rust,no_run
 use fugle_marketdata::websocket::ReconnectionConfig;
 use std::time::Duration;
