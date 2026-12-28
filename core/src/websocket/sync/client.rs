@@ -132,6 +132,8 @@ impl WebSocketClient {
             #[cfg(test)]
             replay_hold: Default::default(),
             #[cfg(test)]
+            before_replay: Default::default(),
+            #[cfg(test)]
             supervisor_stopped: Default::default(),
             #[cfg(test)]
             leaving_connected: Default::default(),
@@ -332,6 +334,8 @@ impl WebSocketClient {
             let frames = frame_resubscribe(self.shared.subscriptions.get_all());
             let (write_tx, write_rx) =
                 mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + frames.len());
+            #[cfg(test)]
+            self.shared.before_replay.reached();
             let failures = queue_subscriptions(frames, &write_tx);
             *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
             // A client closed meanwhile is not reopened: its stream has

@@ -230,6 +230,9 @@ pub(crate) struct OwnerShared {
     /// hands the stored subscriptions over to its new connection.
     #[cfg(test)]
     pub replay_hold: TestPause,
+    /// Test hook: a new connection about to queue the stored subscriptions.
+    #[cfg(test)]
+    pub before_replay: TestPause,
     /// Test hook: a `reconnect()` whose old supervisor has ended.
     #[cfg(test)]
     pub supervisor_stopped: TestPause,
@@ -1232,6 +1235,8 @@ fn open_reconnected(
         let (write_tx, write_rx) =
             mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + resubscribe.len());
         *shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx.clone());
+        #[cfg(test)]
+        shared.before_replay.reached();
         let failures = queue_subscriptions(resubscribe, &write_tx);
         let open =
             shared.stream.connect_step(&shared.state, ConnectionState::Connected, None);
@@ -1638,6 +1643,7 @@ mod tests {
             supervisor_stopped: TestPause::default(),
             leaving_connected: TestPause::default(),
             replay_hold: TestPause::default(),
+            before_replay: TestPause::default(),
             before_supervisor: TestPause::default(),
             sender_read: TestPause::default(),
         }
