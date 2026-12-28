@@ -121,12 +121,13 @@ The async client and the other languages do not change.
 
 ## WebSocket `source_kind`, from 3.0.0-rc.25 or earlier: a connection that ends without a Close frame
 
-When the server ends a WebSocket connection without a Close frame, the error is
-now classified as a network failure
-([#580](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/580)). A
-connection that is reset, or a `wss` one cut off without the TLS `close_notify`,
-already was. It applies to all languages: to the `error` event, and to
-`connect()` when it fails while it waits to be authenticated.
+When the server ends a WebSocket connection without a Close frame, or before it
+has answered the WebSocket upgrade, the error is now classified as a network
+failure ([#580](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/580)).
+A connection that is reset, or a `wss` one cut off without the TLS
+`close_notify`, already was. It applies to all languages: to the `error` event,
+and to `connect()` when it fails during the upgrade or while it waits to be
+authenticated.
 
 | | Before | Now |
 |---|---|---|
@@ -138,11 +139,13 @@ already was. It applies to all languages: to the `error` event, and to
 - Code that stops on `protocol`, or when `is_retryable()` is `false`, now retries
   here. Limit the attempts and wait between them, as for other network errors.
 - Code that treated `protocol` as a lost connection needs `network`. Still
-  `protocol`: an invalid or oversized frame, and a connection the server ends,
-  without a reset, before it has answered the WebSocket upgrade.
-- Code that matches the message: while the client waits to be authenticated it
-  now has `(Io)` and `transport error` where it had `(Protocol)` and
-  `protocol violation`. `Connection reset without closing handshake` stays.
+  `protocol`: an invalid or oversized frame, and an invalid answer to the
+  WebSocket upgrade.
+- Code that matches the message: where `connect()` or a reconnect attempt fails
+  it now has `(Io)` and `transport error` where it had `(Protocol)` and
+  `protocol violation`.
+  `Connection reset without closing handshake`, or `Handshake not finished`
+  during the upgrade, stays.
 - Automatic reconnect does not use this value and does not change.
 - On the sync Rust client, a connection lost while authenticating, in `connect()`
   or in a reconnect attempt, was already `Network` and retryable; only its

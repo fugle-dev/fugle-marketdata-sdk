@@ -180,14 +180,27 @@ fn certificate(names: &[&str]) -> (Arc<rustls::ServerConfig>, String) {
     (Arc::new(server), ca_pem)
 }
 
-type TlsSocket = WebSocket<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>;
+type TlsStream = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
 
 /// [`both`] against a `wss://` server on `host`, with a certificate for
-/// `names` from a CA the clients trust, that runs `serve`.
+/// `names` from a CA the clients trust, that runs `serve` once upgraded.
 fn both_with_tls(
     host: &str,
     names: &[&str],
-    serve: impl FnOnce(TlsSocket) + Copy + Send + 'static,
+    serve: impl FnOnce(WebSocket<TlsStream>) + Copy + Send + 'static,
+) -> [Outcome; 2] {
+    both_with_tls_stream(host, names, move |tls| {
+        if let Ok(ws) = tungstenite::accept(tls) {
+            serve(ws);
+        }
+    })
+}
+
+/// [`both_with_tls`], before the upgrade.
+fn both_with_tls_stream(
+    host: &str,
+    names: &[&str],
+    serve: impl FnOnce(TlsStream) + Copy + Send + 'static,
 ) -> [Outcome; 2] {
     let (server, ca_pem) = certificate(names);
     both(|| {
@@ -197,9 +210,7 @@ fn both_with_tls(
         thread::spawn(move || {
             let (tcp, _) = listener.accept().unwrap();
             let session = rustls::ServerConnection::new(server).unwrap();
-            if let Ok(ws) = tungstenite::accept(rustls::StreamOwned::new(session, tcp)) {
-                serve(ws);
-            }
+            serve(rustls::StreamOwned::new(session, tcp));
         });
         let mut config = config(&format!("wss://{host}:{port}/"));
         config.tls = TlsConfig::default();
@@ -229,15 +240,17 @@ fn a_certificate_for_another_name_is_rejected_at_an_ipv6_address() {
     }
 }
 
-fn assert_failed_alike(outcomes: [Outcome; 2], kind: ErrorKind, retryable: bool) {
-    for Outcome { client, result, .. } in outcomes {
+/// `connect()` failed. Returns the two messages.
+fn assert_failed_alike(outcomes: [Outcome; 2], kind: ErrorKind, retryable: bool) -> [String; 2] {
+    outcomes.map(|Outcome { client, result, .. }| {
         let err = result.expect_err(client);
         assert_eq!(
             (err.info().code, err.source_kind(), err.is_retryable()),
             (error_code::WEBSOCKET, kind, retryable),
             "{client}: {err:?}"
         );
-    }
+        err.to_string()
+    })
 }
 
 /// The server resets the connection while the client waits for its answer.
@@ -391,41 +404,98 @@ fn an_invalid_frame_is_a_protocol_failure() {
     }
 }
 
-/// A server that answers the upgrade request with `answer`, then ends the
-/// connection.
-fn answer_upgrade(answer: &'static [u8]) -> ConnectionConfig {
+/// All of the upgrade request: data left unread turns the end into a reset.
+fn read_upgrade_request(stream: &mut impl Read) {
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        request.push(byte[0]);
+    }
+}
+
+/// A server that runs `serve` with its first connection, not upgraded.
+fn raw(serve: impl FnOnce(TcpStream) + Send + 'static) -> ConnectionConfig {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        let (mut tcp, _) = listener.accept().unwrap();
-        // All of the request: data left unread turns the end into a reset.
-        let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
-            let mut byte = [0];
-            tcp.read_exact(&mut byte).unwrap();
-            request.push(byte[0]);
-        }
-        tcp.write_all(answer).unwrap();
-    });
+    thread::spawn(move || serve(listener.accept().unwrap().0));
     config(&format!("ws://127.0.0.1:{port}/"))
 }
 
+/// A server that answers the upgrade request with `answer`, then ends the
+/// connection.
+fn answer_upgrade(answer: &'static [u8]) -> ConnectionConfig {
+    raw(move |mut tcp| {
+        read_upgrade_request(&mut tcp);
+        tcp.write_all(answer).unwrap();
+    })
+}
+
+/// An answer that is wrong stays wrong, also when the connection ends right
+/// after it.
 #[test]
 fn an_invalid_upgrade_answer_is_a_protocol_failure() {
     for answer in [
         &b"this is not HTTP\r\n\r\n"[..],
+        b"nor is this",
         b"HTTP/1.1 101 Switching Protocols\r\n\r\n",
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+          Sec-WebSocket-Accept: wrong\r\n\r\n",
     ] {
         assert_failed_alike(both(|| answer_upgrade(answer)), ErrorKind::Protocol, false);
     }
 }
 
-/// Current behaviour, not a decision: whether this is the network's fault too,
-/// as it is once the connection is upgraded, is open (#580).
+/// None of the answer to the upgrade request, or the start of a valid one.
+const UNFINISHED_ANSWERS: [&[u8]; 2] = [b"", b"HTTP/1.1 101 Switch"];
+
+/// [`is_plain_end`], before the connection is upgraded.
+fn is_plain_end_of_upgrade(message: &str) -> bool {
+    message.contains("Handshake not finished")
+}
+
+/// The server ends the connection before it has answered the upgrade: a lost
+/// connection, as it is once upgraded (#580).
 #[test]
-fn a_connection_that_ends_during_the_upgrade_is_a_protocol_failure() {
-    for answer in [&b""[..], b"HTTP/1.1 101 Switch"] {
-        assert_failed_alike(both(|| answer_upgrade(answer)), ErrorKind::Protocol, false);
+fn a_connection_that_ends_during_the_upgrade_is_a_network_failure() {
+    for answer in UNFINISHED_ANSWERS {
+        let messages =
+            assert_failed_alike(both(|| answer_upgrade(answer)), ErrorKind::Network, true);
+        assert!(messages.iter().all(|m| is_plain_end_of_upgrade(m)), "{messages:?}");
+    }
+}
+
+#[test]
+fn a_connection_reset_during_the_upgrade_is_a_network_failure() {
+    let outcomes = both(|| {
+        raw(|tcp| {
+            // Closing a socket with unread data in it sends a reset.
+            tcp.peek(&mut [0]).unwrap();
+        })
+    });
+    let messages = assert_failed_alike(outcomes, ErrorKind::Network, true);
+    assert!(!messages.iter().any(|m| is_plain_end_of_upgrade(m)), "{messages:?}");
+}
+
+/// With and without the TLS `close_notify`, as once upgraded.
+#[test]
+fn a_tls_connection_that_ends_during_the_upgrade_is_a_network_failure() {
+    for answer in UNFINISHED_ANSWERS {
+        for close_notify in [false, true] {
+            let outcomes = both_with_tls_stream("127.0.0.1", &["127.0.0.1"], move |mut tls| {
+                read_upgrade_request(&mut tls);
+                tls.write_all(answer).unwrap();
+                if close_notify {
+                    tls.conn.send_close_notify();
+                }
+                tls.flush().unwrap();
+            });
+            let messages = assert_failed_alike(outcomes, ErrorKind::Network, true);
+            assert!(
+                messages.iter().all(|m| is_plain_end_of_upgrade(m) == close_notify),
+                "close_notify {close_notify}: {messages:?}"
+            );
+        }
     }
 }
 

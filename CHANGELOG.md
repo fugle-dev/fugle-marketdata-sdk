@@ -26,14 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([what to change](MIGRATION.md#websocket-ping-from-300-rc25-or-earlier-an-error-while-reconnecting))
   ([#573](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/573)).
 - **All languages**: when the server ends a WebSocket connection without a
-  Close frame, `source_kind` is now `network` instead of `protocol`, as it
-  already was for a connection that is reset, or a `wss` one cut off without the
-  TLS `close_notify`. In Rust, `WebSocketErrorKind` is `Io` instead of
-  `Protocol` and `is_retryable()` is `true` instead of `false`. It applies while
-  the client waits to be authenticated, where the message of the error also
-  starts differently, and after that. The code does not change, and automatic
-  reconnect does not either. Invalid frames, and a connection that ends in the
-  middle of the WebSocket upgrade, are still `protocol`
+  Close frame, or before it has answered the WebSocket upgrade, `source_kind` is
+  now `network` instead of `protocol`, as it already was for a connection that
+  is reset, or a `wss` one cut off without the TLS `close_notify`. In Rust,
+  `WebSocketErrorKind` is `Io` instead of `Protocol` and `is_retryable()` is
+  `true` instead of `false`. Where `connect()` or a reconnect attempt fails, the
+  message of the error also starts differently. The code does not change, and
+  automatic reconnect does not either. Invalid frames and invalid answers to the upgrade are still
+  `protocol`
   ([what to change](MIGRATION.md#websocket-source_kind-from-300-rc25-or-earlier-a-connection-that-ends-without-a-close-frame))
   ([#580](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/580)).
 
