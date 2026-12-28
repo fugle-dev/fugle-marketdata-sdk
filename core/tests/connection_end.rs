@@ -464,6 +464,26 @@ fn reconnect_fails_a_latency_measurement_at_once() {
     });
 }
 
+/// A server that does not answer the Close holds `reconnect()` up for 2
+/// seconds, not the 5 it gets to take what is queued.
+#[test]
+fn reconnect_waits_two_seconds_for_the_answer_to_its_close() {
+    both(|kind| {
+        let server = Server::start([]);
+        let client = kind.client(&server, ReconnectionConfig::disabled());
+        client.connect().unwrap();
+        let mut first = server.accept();
+
+        let at = Instant::now();
+        client.reconnect().unwrap();
+
+        let took = at.elapsed();
+        assert!(took >= Duration::from_millis(1900) && took < Duration::from_secs(4), "took {took:?}");
+        // Read only now, so that it was not answered.
+        assert_closed(&mut first);
+    });
+}
+
 /// A server that reads nothing holds `reconnect()` up for 5 seconds at most.
 #[test]
 fn reconnect_gives_up_on_a_server_that_does_not_read() {
@@ -537,6 +557,24 @@ fn force_close_after_a_reconnect_given_up_closes_the_socket() {
 
     // Its Close was not answered: the task alone would wait 2 seconds.
     assert!(first.is_closed_within(AT_ONCE), "the socket is still open");
+}
+
+/// With no other call, and a server that reads nothing: the task closes the
+/// socket once its 5 seconds are over.
+#[test]
+fn a_reconnect_given_up_closes_the_socket_of_a_server_that_does_not_read() {
+    let server = Server::start([]);
+    let client = async_client(&server, ReconnectionConfig::disabled());
+    client.connect().unwrap();
+    let mut first = server.accept();
+    stall(&client);
+    reconnect_given_up(&client);
+
+    // Reading earlier would let the task end the connection in order.
+    thread::sleep(Duration::from_millis(5500));
+
+    assert!(first.is_closed_within(PROMPT), "the socket is still open");
+    assert_eq!(server.accepted(), 1);
 }
 
 #[test]
