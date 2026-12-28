@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from tests import exit_child
-from tests.exit_child import BUSY_LOOP, CHILD_TIMEOUT_S, assert_clean
+from tests.exit_child import BUSY_LOOP, CHILD_TIMEOUT_S, STUCK_AT_EXIT, assert_clean
 from tests.ws_loopback import InProcessLoopbackServer, LoopbackServer
 
 RUNS = 20
@@ -325,6 +325,93 @@ def test_exit_waits_for_a_daemon_thread_in_python_code_a_method_called(server, s
         results = list(pool.map(lambda _: run_child(script, server.url), range(RUNS)))
     for result in results:
         assert_clean(result)
+
+
+CALL_AFTER_THE_EXIT_HANDLER = STUCK_AT_EXIT + textwrap.dedent("""
+    import warnings
+    from fugle_marketdata import WebSocketClient
+    ready = threading.Event()
+    class Loop(asyncio.SelectorEventLoop):
+        def create_future(self):
+            if exited.is_set():
+                stuck()
+            return super().create_future()
+    class Callback:
+        def __call__(self, message):
+            pass
+        def __del__(self):
+            stuck()
+    async def main():
+        ws = WebSocketClient(api_key="k", base_url=sys.argv[1]).stock
+        if CALL == "last reference":
+            # Freeing the client, which only the coroutine holds, frees this.
+            ws.on("message", Callback())
+            coroutine = ws.disconnect_async()
+            del ws
+            call = lambda: coroutine
+        else:
+            await ws.connect_async()
+            messages = ws.messages()
+            await messages.__anext__()
+        if CALL == "bound":
+            call = messages.__anext__  # looked up before the exit
+        elif CALL == "async for":
+            async def call():
+                async for _ in messages:
+                    pass
+        elif CALL == "subscribe_async":
+            call = lambda: ws.subscribe_async("trades", "2330")
+        elif CALL == "unclosed":
+            warnings.simplefilter("always")
+            warnings.showwarning = stuck
+            async def call():
+                nonlocal ws
+                del ws
+                stuck()
+        ready.set()
+        exited.wait()
+        await call()
+    def work():
+        loop = Loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(main())
+    threading.Thread(target=work, daemon=True).start()
+    assert ready.wait(15)
+""")
+
+
+@pytest.mark.timeout(120, method="thread")
+@pytest.mark.parametrize("call", ["async for", "bound", "subscribe_async", "last reference", "unclosed"])
+def test_exit_ends_a_daemon_thread_whose_call_came_after_the_exit_handler(server, call):
+    """See ``STUCK_AT_EXIT``: none of the SDK's frames may be on its stack (#563).
+    ``subscribe_async`` never had one there; the others crashed on Python 3.12."""
+    script = f"CALL = {call!r}" + CALL_AFTER_THE_EXIT_HANDLER
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: exit_child.run_child(script, server.url), range(RUNS)))
+    for result in results:
+        assert_clean(result)
+        assert result[1] == "inside True\ntorn down"
+
+
+@pytest.mark.timeout(60, method="thread")
+def test_unclosed_client_let_go_of_in_an_exit_handler_is_warned_about(server):
+    """Only a daemon thread does not get the warning then."""
+    script = (
+        textwrap.dedent("""
+            import warnings
+            def registered_before_import():
+                global ws
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    ws = None
+                print([w.category.__name__ for w in caught], flush=True)
+            atexit.register(registered_before_import)
+        """)
+        + ASYNC_HELD
+    )
+    result = run_child(script, server.url)
+    assert_clean(result)
+    assert result[1] == "['ResourceWarning']\n"
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork on Windows")

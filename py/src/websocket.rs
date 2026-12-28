@@ -1327,8 +1327,9 @@ impl Drop for CloseOnDrop {
         if !ended {
             // Usually on the thread that frees the client, which is attached;
             // on a runtime thread if an awaitable held the state last.
-            // There it is not issued once the program is exiting (#395).
-            let _ = exit_gate::attach(warn_unclosed);
+            // Once the program is exiting it is issued only on the thread that
+            // runs the `atexit` handlers or in a running callback (#395, #563).
+            let _ = exit_gate::attach(|py| exit_gate::while_inside(|| warn_unclosed(py)));
         }
     }
 }

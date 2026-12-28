@@ -6,7 +6,7 @@
 //! dict (#246).
 
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyType};
+use pyo3::types::{PyDict, PyString, PyType};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -264,6 +264,53 @@ impl Deliver {
     }
 }
 
+/// Give `MessageIterator` its `__anext__`, a Python function: once the program
+/// is exiting, a daemon thread gets a future that nothing resolves, and
+/// `create_future()` is not to run with our frames on the stack (#563; see
+/// `exit_gate`).
+///
+/// From source, as `errors::install_str` does, so that the class has it however
+/// the extension was loaded.
+pub(crate) fn install_anext(py: Python<'_>) -> PyResult<()> {
+    let namespace = PyDict::new(py);
+    namespace.set_item("__name__", "fugle_marketdata")?;
+    py.run(ANEXT, Some(&namespace), None)?;
+    let anext = namespace.get_item("__anext__")?.expect("defined just above");
+    anext.setattr("__qualname__", "MessageIterator.__anext__")?;
+    py.get_type::<MessageIterator>().setattr("__anext__", anext)
+}
+
+const ANEXT: &std::ffi::CStr = cr#"
+from asyncio import get_running_loop
+
+def __anext__(self, /):
+    """Get next message from stream (async)
+
+    Returns:
+        dict: Message data containing event, channel, symbol, data fields
+            (str: the frame as sent, from a `messages(raw=True)` iterator)
+
+    Raises:
+        StopAsyncIteration: When the connection is gone and every message was read
+
+    Note: While messages are queued the awaitable comes back already
+    done, with no turn of the event loop; one delivery in every 32 in a
+    row goes through the loop so other tasks run. A done awaitable holds
+    its message and cannot be cancelled: `cancel()` returns False and the
+    message is its `result()`, so check `done()` before cancelling one
+    (after `asyncio.wait`, around `asyncio.gather`). `async for` and a
+    plain `await` lose no message; `asyncio.wait_for` loses none with a
+    timeout longer than a turn of the event loop (see the stub for
+    shorter ones). With nothing queued the wait runs on
+    tokio's blocking pool, off the event loop, and a cancelled awaitable
+    takes no message: the next read gets it. One still pending when its
+    event loop closes is dropped silently, and its wait ends within
+    about a second.
+    """
+    awaitable = self._anext_or_none()
+    return get_running_loop().create_future() if awaitable is None else awaitable
+"#;
+
 #[pymethods]
 impl MessageIterator {
     /// `MessageIterator[str]` / `MessageIterator[Message]` in annotations:
@@ -380,30 +427,10 @@ impl MessageIterator {
         slf
     }
 
-    /// Get next message from stream (async)
-    ///
-    /// Returns:
-    ///     dict: Message data containing event, channel, symbol, data fields
-    ///         (str: the frame as sent, from a `messages(raw=True)` iterator)
-    ///
-    /// Raises:
-    ///     StopAsyncIteration: When the connection is gone and every message was read
-    ///
-    /// Note: While messages are queued the awaitable comes back already
-    /// done, with no turn of the event loop; one delivery in every 32 in a
-    /// row goes through the loop so other tasks run. A done awaitable holds
-    /// its message and cannot be cancelled: `cancel()` returns False and the
-    /// message is its `result()`, so check `done()` before cancelling one
-    /// (after `asyncio.wait`, around `asyncio.gather`). `async for` and a
-    /// plain `await` lose no message; `asyncio.wait_for` loses none with a
-    /// timeout longer than a turn of the event loop (see the stub for
-    /// shorter ones). With nothing queued the wait runs on
-    /// tokio's blocking pool, off the event loop, and a cancelled awaitable
-    /// takes no message: the next read gets it. One still pending when its
-    /// event loop closes is dropped silently, and its wait ends within
-    /// about a second.
-    fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        exit_gate::while_inside(|| self.anext(py)).unwrap_or_else(|| exit_gate::pending(py))
+    /// `__anext__`, see [`install_anext`]. `None` on a daemon thread once the
+    /// program is exiting.
+    fn _anext_or_none<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        exit_gate::while_inside(|| self.anext(py)).transpose()
     }
 
     /// `__anext__` waits currently on the blocking pool, over all iterators.
@@ -415,7 +442,7 @@ impl MessageIterator {
 }
 
 impl MessageIterator {
-    /// See `__anext__`.
+    /// See [`install_anext`].
     fn anext<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let event_loop = pyo3_async_runtimes::tokio::get_current_locals(py)?.event_loop(py);
         let future = event_loop.call_method0(pyo3::intern!(py, "create_future"))?;

@@ -82,6 +82,30 @@ BUSY_LOOP = textwrap.dedent("""
         assert inside.wait(15)
 """)
 
+# Ends the program with a daemon thread in Python code that it entered after the
+# SDK's ``atexit`` handler, and stays in: ``stuck()``. The thread calls the SDK
+# once ``exited`` is set. Before 3.14 CPython then unwinds its stack. Goes
+# before the import of the SDK: handlers run last registered first.
+STUCK_AT_EXIT = textwrap.dedent("""
+    import asyncio, atexit, os, sys, threading, time
+    exited, inside = threading.Event(), threading.Event()
+    def stuck(*args, **kwargs):
+        inside.set()
+        while True:
+            pass
+    class SlowTeardown:
+        # Finalization has started: time for the thread to ask for the GIL.
+        def __del__(self, sleep=time.sleep, write=os.write):
+            sleep(0.5)
+            write(1, b"torn down")
+    # Not a global of this module, which the thread's frames may keep alive.
+    sys.slow_teardown = SlowTeardown()
+    def after_the_sdk_handler():
+        exited.set()
+        print("inside", inside.wait(15), flush=True)
+    atexit.register(after_the_sdk_handler)
+""")
+
 
 class Keyboard:
     """Presses Ctrl+C for ``proc``, started with ``**OWN_CONSOLE``: SIGINT, and
@@ -173,5 +197,5 @@ def run_child(script, url, ctrl_c=False):
 def assert_clean(result, allowed=(0,)):
     returncode, _, err = result
     assert returncode in allowed, f"exit code {returncode}, stderr: {err}"
-    for word in ("Fatal", "Segmentation", "panicked"):
+    for word in ("Fatal", "FATAL", "Segmentation", "panicked"):
         assert word not in err
