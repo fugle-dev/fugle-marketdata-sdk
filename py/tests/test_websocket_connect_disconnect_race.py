@@ -1,13 +1,12 @@
 """Blocking ``connect()`` racing ``disconnect()`` on a connected client (#271).
 
 ``connect()`` decides what to do with the GIL released, so a ``disconnect()``
-can take the connection and the runtime in between. The connect then opens a
-new connection, as when the disconnect came first; it used to raise
-``RuntimeError("Runtime not initialized")``.
+can take the connection and the runtime in between. The connect is then
+aborted (#568); it used to raise ``RuntimeError("Runtime not initialized")``.
 
 Whichever call wins, ``connect()`` either succeeds or is refused with a
 ``WebSocketError``: 2011 while the connection is still stored, 2010 when the
-disconnect aborts the connection it is opening.
+disconnect comes after the connect was called.
 """
 import threading
 

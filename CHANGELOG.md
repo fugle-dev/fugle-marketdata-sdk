@@ -32,6 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `auth_timeout` ends the wait on time. An unrelated message from the server
     could nearly double it, and one arriving in small pieces could extend it
     further.
+- **Python: a `disconnect()` during `connect()` always ends it with
+  `ConnectionAborted` (2010)**, as C#, Go and C++ already do
+  ([#568](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/568)). In
+  two cases `connect()` / `connect_async()` went on and opened a connection
+  that the `disconnect()` was meant to prevent:
+  - The `disconnect()` came after `connect()` was called and before its
+    connection could be aborted, for `connect_async()` also before its task
+    first ran. No connection is opened now, and `is_closed()` is `True`.
+    `disconnect()` may return before the `disconnect` callback of that
+    connect has run; `connect()` raises only once it has. A `connect()` made
+    right after the `disconnect()` is not affected by the one that ends.
+  - `connect()` was waiting for the automatic reconnect, the server closed
+    the connection for good, and the `disconnect()` came before `connect()`
+    had opened a new one.
 
 ## [3.0.0] - Unreleased
 

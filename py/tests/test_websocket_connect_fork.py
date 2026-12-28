@@ -140,3 +140,79 @@ def test_the_child_gets_an_error_and_exits(server, debug_env, moment, key, produ
         f"parent {parent} 0 {connected} {[callback]}",
     ]
     assert lines == expected + (["latency True"] if connected else [])
+
+
+HELD = CLIENT + textwrap.dedent("""
+    directory, raises = os.environ["HOLD_DIR"], RAISES
+    path = lambda name: os.path.join(directory, name)
+    forked = []
+
+    class Raised(Exception):
+        pass
+
+    def wait_for(name):
+        deadline = time.monotonic() + 20
+        while not os.path.exists(path(name)):
+            assert time.monotonic() < deadline, "timed out waiting for " + name
+            time.sleep(0.001)
+
+    def handler(*_):
+        # The main thread is between two looks at the result, which is made,
+        # and another thread takes the lock its owner takes when dropped.
+        open(path("go"), "w").close()
+        wait_for("done")
+        wait_for("locked")
+        forked.append(os.fork())
+        if forked[0]:
+            open(path("unlock"), "w").close()
+            return
+        # Ends the child should it be stuck.
+        signal.alarm(10)
+        if raises:
+            raise Raised
+    signal.signal(signal.SIGUSR1, handler)
+
+    def interrupt():
+        wait_for("reached")
+        os.kill(os.getpid(), signal.SIGUSR1)
+    threading.Thread(target=interrupt, daemon=True).start()
+
+    try:
+        ws.connect()
+        outcome = "returned"
+    except Exception as e:
+        outcome = "%s %s" % (type(e).__name__, FORKED in str(e))
+
+    assert forked, "did not fork"
+    if not forked[0]:
+        say("child", outcome, ws.is_connected())
+        ws.connect()
+        say("child connected", ws.is_connected())
+        ws.disconnect()
+    else:
+        status = os.waitpid(forked[0], 0)[1]
+        say("parent", outcome, status, ws.is_connected())
+        say("latency", ws.measure_latency(timeout_ms=5000) > 0)
+        ws.disconnect()
+""").replace("FORKED", repr(FORKED))
+
+
+# The result holds the connect's place, which it gives up when dropped, taking
+# a lock. The child drops that result, and has no thread to release the lock
+# (#568).
+@pytest.mark.parametrize("raises", [False, True], ids=["returns", "raises"])
+@pytest.mark.parametrize("product", ["stock", "futopt"])
+@pytest.mark.parametrize("step", ["admission", "connect"])
+def test_forked_with_the_result_in_and_the_lock_held(server, debug_env, tmp_path, step, product, raises):  # noqa: F811
+    env = debug_env(f"ws_hold_outcome_{step}:{tmp_path}")
+    env["HOLD_DIR"] = str(tmp_path)
+    script = HELD.replace("RAISES", repr(raises))
+    with Child(script, server.url, product, key="good", env=env) as child:
+        lines = child.finish()
+    raised = "Raised False" if raises else "ConnectionError True"
+    assert lines == [
+        f"child {raised} False",
+        "child connected True",
+        "parent returned 0 True",
+        "latency True",
+    ]
