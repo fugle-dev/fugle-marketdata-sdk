@@ -14,10 +14,11 @@ mod pair;
 
 use marketdata_core::{
     error_code, ConnectionEvent, ConnectionState, DisconnectIntent, HealthCheckConfig,
-    ReconnectionConfig, StreamItem,
+    ReconnectionConfig, StreamItem, WebSocketRequest,
 };
 use pair::*;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::thread;
 use std::time::{Duration, Instant};
 use tungstenite::Message;
@@ -197,6 +198,57 @@ fn a_large_batch_is_one_frame_after_a_reconnect() {
             client.frames_sent(&mut second),
             [subscribe(json!({"channel": "trades", "symbols": symbols}))]
         );
+    });
+}
+
+/// More callers than the queue of frames to write has room for, so that some
+/// wait for it when the connection is lost.
+#[test]
+fn a_subscribe_waiting_for_room_is_sent_on_the_next_connection() {
+    const CALLERS: usize = 80;
+    both(|kind| {
+        let server = Server::start([]);
+        let client = kind.client(&server, quick());
+        client.connect().unwrap();
+        let mut first = server.accept();
+        client.read_until_message("authenticated");
+        // Nobody reads `first`: more than the sockets' buffers take, so that
+        // the client is stuck writing.
+        for _ in 0..4 {
+            client.send(WebSocketRequest::ping(Some("x".repeat(16 << 20)))).unwrap();
+        }
+
+        let symbols: BTreeSet<String> = (1000..1000 + CALLERS).map(|n| n.to_string()).collect();
+        thread::scope(|scope| {
+            let callers: Vec<_> = symbols
+                .iter()
+                .map(|symbol| scope.spawn(|| client.subscribe(symbol.as_str())))
+                .collect();
+            // A caller picks the connection to send on as it records its
+            // subscription: all of them have picked the first.
+            let deadline = Instant::now() + WAIT;
+            while client.subscription_keys().len() < CALLERS {
+                assert!(Instant::now() < deadline, "not all recorded");
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(callers.iter().any(|caller| !caller.is_finished()), "the queue took them all");
+
+            match kind {
+                // Stuck writing, it does not read a Close.
+                Kind::Sync => drop(first),
+                Kind::Async => first.close(Some(1001)),
+            }
+            // `subscribe` panics on an error.
+            callers.into_iter().for_each(|caller| caller.join().expect("subscribe"));
+        });
+
+        let mut second = server.accept();
+        client.read_until_message("authenticated");
+        let sent = client.frames_sent(&mut second);
+        let [Sent::Text(frame)] = sent.as_slice() else { panic!("{sent:#?}") };
+        let subscribed: BTreeSet<String> =
+            serde_json::from_value(frame["data"]["symbols"].clone()).expect("symbols");
+        assert_eq!((&frame["event"], subscribed), (&json!("subscribe"), symbols));
     });
 }
 
@@ -574,6 +626,30 @@ fn running_out_of_attempts_closes_the_client() {
             DisconnectIntent::Network,
         );
         assert_eq!(server.accepted(), 4);
+    });
+}
+
+#[test]
+fn credentials_rejected_on_a_reconnect_close_the_client() {
+    both(|kind| {
+        let server = Server::start([Auth::Accept, Auth::Reject]);
+        let client = kind.client(&server, quick());
+        client.connect().unwrap();
+        let mut first = server.accept();
+        client.read_until_message("authenticated");
+
+        first.close(Some(1001));
+
+        assert_eq!(
+            names(&client.read_to_end()),
+            [
+                "Disconnected", "Reconnecting 1", "Connecting", "Connected", "Unauthenticated",
+                "m:error", "ReconnectFailed 1",
+            ]
+        );
+        // The code is that of the connection that was lost.
+        assert_closed(&client, Some(1001), "Credentials rejected: test", DisconnectIntent::Server);
+        assert_eq!(server.accepted(), 2);
     });
 }
 
