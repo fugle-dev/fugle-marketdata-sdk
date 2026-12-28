@@ -7,7 +7,7 @@ use marketdata_core::aio::WebSocketClient;
 use marketdata_core::websocket::channels::StockSubscription;
 use marketdata_core::websocket::{ConnectionEvent, ConnectionState, DisconnectIntent, StreamItem};
 use marketdata_core::{AuthRequest, Channel, ConnectionConfig, MarketDataError, ReconnectionConfig};
-use std::net::{SocketAddr, TcpListener};
+use std::net::TcpListener;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
@@ -15,7 +15,7 @@ use tungstenite::Message;
 
 #[path = "common/socket.rs"]
 mod socket;
-use socket::socket_open;
+use socket::{socket_open, ClientSocket};
 
 /// Longest any step may take before the test fails.
 const WAIT: Duration = Duration::from_secs(20);
@@ -55,15 +55,16 @@ impl Close {
 }
 
 /// Authenticates its one connection, then never reads from it again and
-/// keeps it open. Sends the client's address.
+/// keeps it open. Sends the client's socket.
 ///
 /// With `hangs_up`, it ends its own half of the connection after that long.
-fn deaf_server(hangs_up: Option<Duration>) -> (String, mpsc::Receiver<SocketAddr>) {
+fn deaf_server(hangs_up: Option<Duration>) -> (String, mpsc::Receiver<ClientSocket>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("ws://{}", listener.local_addr().expect("addr"));
-    let (seen, address) = mpsc::channel();
+    let (seen, socket) = mpsc::channel();
     std::thread::spawn(move || {
-        let (tcp, client) = listener.accept().expect("accept");
+        let (tcp, _) = listener.accept().expect("accept");
+        let client = ClientSocket::of(&tcp);
         let mut ws = tungstenite::accept(tcp).expect("handshake");
         let _ = ws.read(); // auth
         let _ = seen.send(client);
@@ -74,7 +75,7 @@ fn deaf_server(hangs_up: Option<Duration>) -> (String, mpsc::Receiver<SocketAddr
         }
         std::mem::forget(ws);
     });
-    (url, address)
+    (url, socket)
 }
 
 fn trades(symbol: String) -> StockSubscription {
@@ -82,12 +83,12 @@ fn trades(symbol: String) -> StockSubscription {
 }
 
 /// A connected client, and its end of the connection.
-async fn connected() -> (Arc<WebSocketClient>, SocketAddr) {
-    let (url, address) = deaf_server(None);
+async fn connected() -> (Arc<WebSocketClient>, ClientSocket) {
+    let (url, socket) = deaf_server(None);
     let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
     let client = Arc::new(WebSocketClient::new(config));
     client.connect().await.expect("connect");
-    (client, address.recv_timeout(WAIT).expect("a connection"))
+    (client, socket.recv_timeout(WAIT).expect("a connection"))
 }
 
 type Call = JoinHandle<Result<(), MarketDataError>>;
@@ -293,7 +294,7 @@ async fn many_closes_end_with_the_first_limit() {
 /// A client connected on a runtime of its own, whose only thread is then
 /// kept busy for half a second: a task aborted there stays that long, and
 /// the client's socket with it.
-fn on_a_busy_runtime() -> (tokio::runtime::Runtime, Arc<WebSocketClient>, SocketAddr) {
+fn on_a_busy_runtime() -> (tokio::runtime::Runtime, Arc<WebSocketClient>, ClientSocket) {
     let busy = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -383,7 +384,7 @@ async fn reconnecting_during_a_close_does_not_cut_it_short() {
 /// reconnect: nothing is left to close gracefully.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disconnect_does_not_wait_for_the_writer_of_a_lost_connection() {
-    let (url, address) = deaf_server(Some(Duration::from_secs(1)));
+    let (url, socket) = deaf_server(Some(Duration::from_secs(1)));
     let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
     let minute = Duration::from_secs(60);
     let client = Arc::new(WebSocketClient::with_reconnection_config(
@@ -391,7 +392,7 @@ async fn a_disconnect_does_not_wait_for_the_writer_of_a_lost_connection() {
         ReconnectionConfig::new(5, minute, minute).expect("valid"),
     ));
     client.connect().await.expect("connect");
-    let socket = address.recv_timeout(WAIT).expect("a connection");
+    let socket = socket.recv_timeout(WAIT).expect("a connection");
     stall(&client, 0).await;
     let deadline = Instant::now() + WAIT;
     while !matches!(client.state(), ConnectionState::Reconnecting { .. }) {
