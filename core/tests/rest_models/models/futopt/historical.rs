@@ -7,31 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// FutOpt Historical Candles response from Fugle API (futopt/historical/candles/{product})
-///
-/// # Example
-///
-/// ```rust
-/// use marketdata_core::models::futopt::FutOptHistoricalCandlesResponse;
-///
-/// let json = r#"{
-///     "product": "TXF",
-///     "contractMonth": "202609",
-///     "exchange": "TAIFEX",
-///     "session": "REGULAR",
-///     "timeframe": "D",
-///     "sort": "asc",
-///     "data": [
-///         {"date": "2026-09-15", "contractMonth": "202609", "open": 17500.0, "high": 17580.0, "low": 17480.0, "close": 17550.0, "volume": 50000}
-///     ]
-/// }"#;
-///
-/// let response: FutOptHistoricalCandlesResponse = serde_json::from_str(json).unwrap();
-/// assert_eq!(response.product, "TXF");
-/// assert_eq!(response.candles.len(), 1);
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptHistoricalCandlesResponse {
     /// Product code, echoed from the request path (e.g., "TXF")
     pub product: String,
@@ -87,8 +63,6 @@ impl FutOptHistoricalCandlesResponse {
 /// Every price field is optional: the request's `fields` param chooses which
 /// ones the server returns.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptHistoricalCandle {
     /// Date (YYYY-MM-DD), or a timestamp for intraday timeframes
     pub date: String,
@@ -149,30 +123,7 @@ impl FutOptHistoricalCandle {
 ///
 /// One trading day, one row per listed contract of the product (or of one
 /// contract month, when the request gave `contractMonth`).
-///
-/// # Example
-///
-/// ```rust
-/// use marketdata_core::models::futopt::FutOptDailyResponse;
-///
-/// let json = r#"{
-///     "date": "2026-09-15",
-///     "product": "TXF",
-///     "exchange": "TAIFEX",
-///     "session": "REGULAR",
-///     "data": [
-///         {"contractMonth": "202609", "openPrice": 17500.0, "highPrice": 17580.0, "lowPrice": 17480.0, "closePrice": 17550.0,
-///          "change": 50.0, "changePercent": 0.29, "volume": 50000, "volumeSpread": 120, "openInterest": 90000, "settlementPrice": 17545.0}
-///     ]
-/// }"#;
-///
-/// let response: FutOptDailyResponse = serde_json::from_str(json).unwrap();
-/// assert_eq!(response.product, "TXF");
-/// assert_eq!(response.data[0].settlement_price, Some(17545.0));
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptDailyResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: Option<String>,
@@ -199,8 +150,6 @@ pub struct FutOptDailyResponse {
 
 /// One contract month's daily quote for FutOpt
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptDailyData {
     /// Contract month (e.g., "202609", or "202609/202610" for a spread)
     #[serde(rename = "contractMonth")]
@@ -477,5 +426,42 @@ mod tests {
         assert_eq!(response.data[0].contract_month, "202610");
         let round_trip = serde_json::to_value(&response).unwrap();
         assert_eq!(round_trip["contractMonth"], "202610");
+    }
+
+    #[test]
+    fn fut_opt_historical_candles_response_example() {
+        let json = r#"{
+            "product": "TXF",
+            "contractMonth": "202609",
+            "exchange": "TAIFEX",
+            "session": "REGULAR",
+            "timeframe": "D",
+            "sort": "asc",
+            "data": [
+                {"date": "2026-09-15", "contractMonth": "202609", "open": 17500.0, "high": 17580.0, "low": 17480.0, "close": 17550.0, "volume": 50000}
+            ]
+        }"#;
+
+        let response: FutOptHistoricalCandlesResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(response.product, "TXF");
+        assert_eq!(response.candles.len(), 1);
+    }
+
+    #[test]
+    fn fut_opt_daily_response_example() {
+        let json = r#"{
+            "date": "2026-09-15",
+            "product": "TXF",
+            "exchange": "TAIFEX",
+            "session": "REGULAR",
+            "data": [
+                {"contractMonth": "202609", "openPrice": 17500.0, "highPrice": 17580.0, "lowPrice": 17480.0, "closePrice": 17550.0,
+                 "change": 50.0, "changePercent": 0.29, "volume": 50000, "volumeSpread": 120, "openInterest": 90000, "settlementPrice": 17545.0}
+            ]
+        }"#;
+
+        let response: FutOptDailyResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(response.product, "TXF");
+        assert_eq!(response.data[0].settlement_price, Some(17545.0));
     }
 }

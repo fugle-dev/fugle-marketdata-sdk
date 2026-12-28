@@ -2,14 +2,24 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{PriceLevel, TotalStats, TradeInfo, TradingHalt};
+use marketdata_core::{PriceLevel, TotalStats, TradeInfo};
+
+/// Trading halt status
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TradingHalt {
+    /// Whether trading is halted (`false` once trading has resumed). `None`
+    /// when the server sends only the time.
+    #[serde(rename = "isHalted", default)]
+    pub is_halted: Option<bool>,
+
+    /// Halt timestamp
+    pub time: Option<i64>,
+}
 
 /// Real-time stock quote from Fugle API (intraday/quote/{symbol})
 ///
 /// This matches the official SDK's RestStockIntradayQuoteResponse
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct Quote {
     // === Response metadata ===
     /// Trading date (YYYY-MM-DD)
@@ -165,7 +175,7 @@ pub struct Quote {
     #[serde(
         rename = "isTrial",
         default,
-        deserialize_with = "crate::models::common::deserialize_bool_lenient"
+        deserialize_with = "crate::models::lenient::deserialize_bool_lenient"
     )]
     pub is_trial: bool,
 

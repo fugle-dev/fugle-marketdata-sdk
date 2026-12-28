@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 
 /// Volume at a specific price level
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct VolumeAtPrice {
     /// Price level
     pub price: f64,
@@ -47,8 +45,6 @@ impl VolumeAtPrice {
 ///
 /// This matches the official SDK's RestStockIntradayVolumesResponse
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct VolumesResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: String,

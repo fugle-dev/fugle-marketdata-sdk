@@ -17,6 +17,11 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion, BenchmarkId};
 use marketdata_core::{Auth, RestClient};
 
+// The response types are for tests only; see core/tests/rest_models.
+#[allow(dead_code, unused_imports)]
+#[path = "../tests/rest_models/models/mod.rs"]
+mod models;
+
 /// Benchmark RestClient construction overhead
 fn bench_client_construction(c: &mut Criterion) {
     let mut group = c.benchmark_group("rest_client_construction");
@@ -78,7 +83,7 @@ fn bench_client_chaining(c: &mut Criterion) {
 ///
 /// This measures JSON parsing performance for typical API responses.
 fn bench_response_deserialization(c: &mut Criterion) {
-    use marketdata_core::{Quote, Ticker};
+    use models::{Quote, Ticker};
 
     // Typical quote response JSON
     let quote_json = r#"{
@@ -192,9 +197,6 @@ fn bench_auth_header_generation(c: &mut Criterion) {
 
 /// Benchmark varying payload sizes for deserialization
 fn bench_payload_size_scaling(c: &mut Criterion) {
-    #[allow(unused_imports)]
-    use marketdata_core::Trade;
-
     let mut group = c.benchmark_group("payload_size_scaling");
 
     // Generate trade arrays of varying sizes

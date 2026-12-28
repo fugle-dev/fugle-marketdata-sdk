@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 ///
 /// This matches the official SDK's RestStockIntradayTickerResponse
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct Ticker {
     // === Response metadata ===
     /// Trading date (YYYY-MM-DD). Optional: the `intraday/tickers` list

@@ -1,10 +1,8 @@
 //! The typed models decode the sparse, index and warrant shapes of the REST
 //! intraday responses. All payloads are made up.
 
-use marketdata_core::models::futopt::{FutOptQuote, FutOptTicker};
-use marketdata_core::{
-    IntradayCandlesResponse, ProductsResponse, Quote, Ticker, TradesResponse, VolumesResponse,
-};
+use crate::models::futopt::{FutOptQuote, FutOptTicker, ProductsResponse};
+use crate::models::{IntradayCandlesResponse, Quote, Ticker, TradesResponse, VolumesResponse};
 
 /// Only basic data: no market data has arrived yet.
 #[test]
