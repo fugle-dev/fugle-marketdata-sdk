@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`fugle-marketdata-core`: `aio::admission::admit()` is replaced by
+  `aio::connect_slot`** (#568), along with `StoredConnection`, `ConnectGate`
+  and `ConnectClaim`. Only code that manages connections itself, as the
+  language bindings do, used them; the `fugle-marketdata` crate is unchanged
+  ([details](rust/PUBLIC-API.md)).
 - **Node.js**: `futopt.intraday.products()` and `tickers()` with positional
   arguments accept `'FUTURES'` and `'OPTIONS'` for `type`, in any case, as
   Python does. They are sent as `FUTURE` and `OPTION`. The object form still
@@ -52,6 +57,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `auth_timeout` ends the wait on time. An unrelated message from the server
     could nearly double it, and one arriving in small pieces could extend it
     further.
+- **Python: a `disconnect()` during `connect()` always ends it with
+  `ConnectionAborted` (2010)**, as in C# and Go
+  ([#568](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/568)). In
+  two cases `connect()` / `connect_async()` went on and opened a connection
+  that the `disconnect()` was meant to prevent:
+  - The `disconnect()` came after `connect()` was called and before its
+    connection could be aborted, for `connect_async()` also before its task
+    first ran. No connection is opened now, and `is_closed()` is `True`.
+    As none was opened, there is no `disconnect` callback either, and
+    `last_disconnect` stays as it was. A `connect()` made right after the
+    `disconnect()` is not affected by the one that ends.
+  - `connect()` was waiting for the automatic reconnect, the server closed
+    the connection for good, and the `disconnect()` came before `connect()`
+    had opened a new one.
+- **Python: `disconnect_async()` closes only what was there when it was
+  run**, not a `connect_async()` run right after it, as in
+  `asyncio.gather(ws.disconnect_async(), ws.connect_async())` (#568).
+- **C++: a `disconnect()` that comes just as `connect()` begins ends it**
+  with `ConnectionAborted` (2010), as in the other languages. It found
+  nothing to close and returned, and the connection was opened (#568).
+- **C#, Go and C++: a `connect()` right after a `disconnect()` is no longer
+  refused with `AlreadyConnected` (2011)** when that `disconnect()` ended
+  another `connect()` before its connection could be aborted. The one that
+  ended calls no `on_disconnected`, as it opened no connection (#568).
 - **Python:** on Linux before Python 3.14, a program could end with SIGABRT
   (`FATAL: exception not rethrown`) instead of its own exit code if a daemon
   thread started waiting for the next `messages()` item while the program was

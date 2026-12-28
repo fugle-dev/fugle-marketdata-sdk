@@ -234,37 +234,35 @@ crate and are kept as history.
 - `+` `impl Display for websocket::DisconnectIntent` — writes `as_str()`.
   Additive.
 
-### Unreleased — `aio::admission`: what a binding's `connect()` does (#271)
+### Unreleased — `aio::connect_slot`: a binding's connection (#271, #568)
 
-All additive; also visible as `websocket::aio::admission`. No binding uses
-it yet.
+For code that opens each connection on a new `aio::WebSocketClient`, as the
+Python and UniFFI bindings do. All additive over 0.9; not part of the facade.
+It replaces what the 3.0.0 release candidates had in `aio::admission`:
+`admit()`, `StoredConnection`, `ConnectGate` and `ConnectClaim` are gone from
+the public API, and `Admission` is now generic.
 
-- `+` `aio::admission::admit(&ConnectGate, impl FnMut() ->
-  Option<StoredConnection>) -> Result<Admission, MarketDataError>` (async)
-  — for code that opens each connection on a new `aio::WebSocketClient`:
-  open a new one under the gate, wait on the stored one's automatic
-  reconnect, or fail with `AlreadyConnected` (2011). A wait's
-  `ConnectionAborted` / `ReconnectFailed` / `AuthError` is returned as is;
-  `ClientClosed` / `ConnectionError` is not, the decision is made again
-  with that client treated as one to replace.
-- `+` `aio::admission::Admission` (`Open(ConnectClaim)`, `Joined`;
-  `Debug`; `#[must_use]`). Exhaustive on purpose — not `#[non_exhaustive]`
-  — so a caller's `match` covers every outcome: adding a variant is a
-  breaking change.
-- `+` `aio::admission::StoredConnection` (`#[non_exhaustive]`;
-  `new(Arc<aio::WebSocketClient>, Delivered)`; public fields `client`,
-  `delivered`; `Clone`, `Debug`) — what the reader closure returns. Built
-  with `new`, so a field can be added later.
+- `+` `aio::connect_slot::ConnectSlot<O: SlotOwner>` (`new`, `begin`,
+  `disconnect`, `with_stored`, `client`, `closed`, `if_closed`, `phase`,
+  `downgrade`;
+  `Clone`) and `WeakConnectSlot` (`upgrade`) — the stored connection and the
+  connect in progress, under one lock.
+- `+` `aio::connect_slot::{Attempt, Opening, Handshake, FailedConnect}` — the
+  steps of one connect. Each is made by the one before it, and dropping any
+  of them gives the connect up (an `Attempt` has nothing to give up yet). `Attempt::admit()` (async) opens a new
+  connection, waits on the stored one's automatic reconnect, or fails with
+  `AlreadyConnected` (2011); after a `disconnect()` it fails with
+  `ConnectionAborted` (2010).
+- `+` `aio::connect_slot::Settled` and `Phase`. Exhaustive on purpose — not
+  `#[non_exhaustive]` — so a caller's `match` covers every outcome: adding a
+  variant is a breaking change. The same goes for `GivenUp`.
+- `+` `aio::connect_slot::{SlotOwner, GivenUp, Stored, Found, Aborted}` — what
+  the binding keeps with a connection, and what it is handed back.
+- `+` `aio::admission::Admission<C>` (`Open(C)`, `Joined`; `Debug`;
+  `#[must_use]`), what `Attempt::admit()` returns. Exhaustive as well.
 - `+` `aio::admission::Delivered` (`observe(&ConnectionEvent)`,
   `connect_succeeded()`, `is_authenticated()`; `Clone`, `Default`, `Debug`)
   — whether the caller's callbacks were last handed the connection as up.
-- `+` `aio::admission::ConnectGate` (`try_claim() -> Option<ConnectClaim>`,
-  `is_busy()`; `Clone`, `Default`, `Debug`) and
-  `aio::admission::ConnectClaim` (`Drop` releases the gate; `Debug`;
-  `#[must_use]`) — the gate both
-  clients already used internally, now with an owned claim so it can be
-  held across the caller's own connect. `connect()` on either client is
-  unchanged.
 
 ### Unreleased — `stream_config` for the bindings (#252)
 
