@@ -1,4 +1,4 @@
-use fugle_marketdata::websocket::ConnectionConfig;
+use fugle_marketdata::websocket::{ConnectionConfig, ConnectionEvent};
 use fugle_marketdata::{
     AuthRequest, FutOptChannel, FutOptSubscription, StreamItem, WebSocketClient,
 };
@@ -12,8 +12,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Runs until you stop it (Ctrl+C) or the connection ends for good.
     while let Ok(item) = stream.receive() {
-        if let StreamItem::Message(message) = item {
-            println!("{}", message.raw);
+        match item {
+            StreamItem::Message(message) => println!("{}", message.raw),
+            StreamItem::Event(ConnectionEvent::Error(error)) => {
+                eprintln!("Error {}: {}", error.code, error.message)
+            }
+            _ => {}
         }
     }
     Ok(())

@@ -7,17 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Docs only: `docs/codesamples/codesamples.json` provides per-endpoint REST
-  samples for Python, Node.js, C#, Go and Rust (#547, #552).
-- **C# and Go: Linux musl (Alpine) x86_64 and aarch64** (#560). The NuGet
-  package gains `linux-musl-x64` and `linux-musl-arm64` libraries, which .NET
-  picks by itself; the package grows from about 16 MB to 22 MB. The Go module
-  gains musl static libraries, selected with `go build -tags musl`
-  ([Go on Alpine](docs/INSTALL.md#go-on-alpine)); its download grows by about
-  9 MB. Nothing changes for builds without the tag.
-
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
@@ -178,6 +167,20 @@ Changed since the last 0.9.0 release candidate:
   and a custom root CA without a PEM certificate is a configuration error
   (1004) instead of being ignored
   ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier)).
+
+## [3.0.0-rc.25] - 2026-12-28
+
+### Added
+
+- Docs only: `docs/codesamples/codesamples.json` provides per-endpoint REST
+  samples for Python, Node.js, C#, Go and Rust (#547, #552), and samples for
+  each WebSocket channel, keyed `WS {stock|futopt} <channel>` (#557).
+- **C# and Go: Linux musl (Alpine) x86_64 and aarch64** (#560). The NuGet
+  package gains `linux-musl-x64` and `linux-musl-arm64` libraries, which .NET
+  picks by itself; the package grows from about 16 MB to 22 MB. The Go module
+  gains musl static libraries, selected with `go build -tags musl`
+  ([Go on Alpine](docs/INSTALL.md#go-on-alpine)); its download grows by about
+  9 MB. Nothing changes for builds without the tag.
 
 ## [3.0.0-rc.24] - 2026-12-25
 
