@@ -789,7 +789,7 @@ for:
 
 - In a daemon thread, `*_async()` calls and `messages()` waits that are still
   pending, or that start from then on, never complete. The latter are not sent
-  either.
+  either. Nor does it issue the `ResourceWarning` for a client it lets go of.
 - A callback can still run one to completion with `asyncio.run()`. Do not hand
   it to an event loop on another thread and wait for the result there
   (`asyncio.run_coroutine_threadsafe(..., other_loop).result()`): it never
