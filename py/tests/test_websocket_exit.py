@@ -349,6 +349,12 @@ CALL_AFTER_THE_EXIT_HANDLER = STUCK_AT_EXIT + textwrap.dedent("""
             coroutine = ws.disconnect_async()
             del ws
             call = lambda: coroutine
+        elif CALL == "freed":
+            ws.on("message", Callback())
+            async def call():
+                nonlocal ws
+                del ws
+                stuck()
         else:
             await ws.connect_async()
             messages = ws.messages()
@@ -381,7 +387,7 @@ CALL_AFTER_THE_EXIT_HANDLER = STUCK_AT_EXIT + textwrap.dedent("""
 
 
 @pytest.mark.timeout(120, method="thread")
-@pytest.mark.parametrize("call", ["async for", "bound", "subscribe_async", "last reference", "unclosed"])
+@pytest.mark.parametrize("call", ["async for", "bound", "subscribe_async", "last reference", "freed", "unclosed"])
 def test_exit_ends_a_daemon_thread_whose_call_came_after_the_exit_handler(server, call):
     """See ``STUCK_AT_EXIT``: none of the SDK's frames may be on its stack (#563).
     ``subscribe_async`` never had one there; the others crashed on Python 3.12."""

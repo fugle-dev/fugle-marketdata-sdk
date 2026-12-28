@@ -724,4 +724,103 @@ mod tests {
         let _inside = gate.enter(&Origin::Other).unwrap();
         assert!(!gate.close(Duration::from_millis(20)));
     }
+
+    /// Tells when it is freed, which without the GIL would be put off until a
+    /// thread attaches the next time.
+    #[pyclass(frozen)]
+    struct Tracked(Arc<AtomicBool>);
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn tracked() -> (Held<Py<Tracked>>, Arc<AtomicBool>) {
+        let freed = Arc::new(AtomicBool::new(false));
+        let object = Python::attach(|py| Py::new(py, Tracked(Arc::clone(&freed))).unwrap());
+        (Held::new(object), freed)
+    }
+
+    #[test]
+    fn held_is_freed_at_once_on_a_thread_without_the_gil() {
+        let (held, freed) = tracked();
+        std::thread::spawn(move || {
+            drop(held);
+            assert!(freed.load(Ordering::SeqCst));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn held_is_freed_at_once_by_a_python_thread_that_released_the_gil() {
+        let (held, freed) = tracked();
+        Python::attach(|py| {
+            py.detach(|| {
+                drop(held);
+                assert!(freed.load(Ordering::SeqCst));
+            });
+        });
+    }
+
+    #[test]
+    fn held_is_freed_with_a_task_that_is_discarded() {
+        let (held, freed) = tracked();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let (started, wait) = std::sync::mpsc::channel();
+        runtime.spawn(async move {
+            let _held = held;
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        wait.recv().unwrap();
+        drop(runtime);
+        assert!(freed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_task_runs_until_done_cancelled_or_panicking() {
+        let run = |fut: Pin<Box<dyn Future<Output = PyResult<u8>>>>, cancel: Option<bool>| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let tx = match cancel {
+                Some(true) => {
+                    tx.send(()).unwrap();
+                    None
+                }
+                Some(false) => None, // dropped: not a cancellation
+                None => Some(tx),
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            let result = runtime.block_on(run_to_end(fut, rx));
+            drop(tx);
+            result
+        };
+        let yields = || {
+            Box::pin(async {
+                tokio::task::yield_now().await;
+                Ok(7)
+            })
+        };
+        assert_eq!(run(yields(), None).unwrap().unwrap(), 7);
+        assert_eq!(run(yields(), Some(false)).unwrap().unwrap(), 7);
+        assert!(run(Box::pin(std::future::pending()), Some(true)).unwrap().is_err());
+        // Done and cancelled at once: done.
+        assert_eq!(run(Box::pin(async { Ok(7) }), Some(true)).unwrap().unwrap(), 7);
+        let message = run(Box::pin(async { panic!("in {}", "the task") }), None).unwrap_err();
+        assert_eq!(message, "in the task");
+
+        struct PanicsOnDrop;
+        impl Drop for PanicsOnDrop {
+            fn drop(&mut self) {
+                panic!("on drop");
+            }
+        }
+        let guard = PanicsOnDrop;
+        let pending = Box::pin(async move {
+            let _guard = guard;
+            std::future::pending().await
+        });
+        assert_eq!(run(pending, Some(true)).unwrap_err(), "on drop");
+    }
 }
