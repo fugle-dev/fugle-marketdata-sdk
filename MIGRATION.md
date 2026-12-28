@@ -110,15 +110,44 @@ The async client and the other languages do not change.
 
 | | Before | Now |
 |---|---|---|
-| The connection is reset, a `wss` one is cut off without the TLS `close_notify`, or the credentials cannot be sent | `ConnectionError` (2001), `Network`, retryable | `WebSocketError` (3002), `Network`, retryable |
-| The server ends the connection without a Close frame, otherwise | `ConnectionError` (2001), `Network`, retryable | `WebSocketError` (3002), `Protocol`, not retryable |
+| The connection is lost: reset, or ended without a Close frame, or the credentials cannot be sent | `ConnectionError` (2001), `Network`, retryable | `WebSocketError` (3002), `Network`, retryable |
 | The server sends an invalid or oversized WebSocket frame | `ConnectionError` (2001), `Network`, retryable | `WebSocketError` (3002), `Protocol`, not retryable |
 | The server sends a Close frame | 2001, or 2012 at the connection limit | the same |
 
 - Code that compares the code with 2001, or matches `ConnectionError`, to catch
   a lost connection needs 3002 / `WebSocketError` as well.
 - If your own retry around `connect()` relies on `is_retryable()`, it stops at
-  the second and third rows. Automatic reconnect does not use it and retries as before.
+  the second row. Automatic reconnect does not use it and retries as before.
+
+## WebSocket `source_kind`, from 3.0.0-rc.25 or earlier: a connection that ends without a Close frame
+
+When the server ends a WebSocket connection without a Close frame, the error is
+now classified as a network failure
+([#580](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/580)). A
+connection that is reset, or a `wss` one cut off without the TLS `close_notify`,
+already was. It applies to all languages: to the `error` event, and to
+`connect()` when it fails while it waits to be authenticated.
+
+| | Before | Now |
+|---|---|---|
+| Code | 3002 | 3002 |
+| `source_kind` (`sourceKind`, `SourceKind`) | `protocol` | `network` |
+| Rust: `WebSocketErrorKind` | `Protocol` | `Io` |
+| Rust: `is_retryable()` | `false` | `true` |
+
+- Code that stops on `protocol`, or when `is_retryable()` is `false`, now retries
+  here. Limit the attempts and wait between them, as for other network errors.
+- Code that treated `protocol` as a lost connection needs `network`. Still
+  `protocol`: an invalid or oversized frame, and a connection the server ends,
+  without a reset, before it has answered the WebSocket upgrade.
+- Code that matches the message: while the client waits to be authenticated it
+  now has `(Io)` and `transport error` where it had `(Protocol)` and
+  `protocol violation`. `Connection reset without closing handshake` stays.
+- Automatic reconnect does not use this value and does not change.
+- On the sync Rust client, a connection lost while authenticating, in `connect()`
+  or in a reconnect attempt, was already `Network` and retryable; only its
+  [code](#rust-sync-websocketclient-from-300-rc25-or-earlier-a-connection-lost-while-authenticating)
+  changes.
 
 ## WebSocket `ping()`, from 3.0.0-rc.25 or earlier: an error while reconnecting
 

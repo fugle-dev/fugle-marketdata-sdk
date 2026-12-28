@@ -11,12 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Rust** (sync `WebSocketClient`): a connection that fails while `connect()`
   or an automatic reconnect waits to be authenticated is now a `WebSocketError`
-  (code 3002), as on the async client. It was a `ConnectionError` (2001). If the
-  server ends the connection without a Close frame, `source_kind()` is now
-  `Protocol` instead of `Network`, and `is_retryable()` is `false` instead of
-  `true`; they are unchanged for a connection that is reset, or a `wss` one cut
-  off without the TLS `close_notify`. Automatic reconnect retries as before. A
-  Close frame from the server is still 2001, or 2012 at the connection limit
+  (code 3002), as on the async client. It was a `ConnectionError` (2001). For a
+  lost connection `source_kind()` is still `Network` and `is_retryable()` still
+  `true`; for an invalid or oversized frame from the server they are now
+  `Protocol` and `false`. Automatic reconnect retries as before. A Close frame
+  from the server is still 2001, or 2012 at the connection limit
   ([what to change](MIGRATION.md#rust-sync-websocketclient-from-300-rc25-or-earlier-a-connection-lost-while-authenticating))
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)).
 - **Python, C#, Go, Java, C++, Rust** (async `WebSocketClient`): `ping()`, the
@@ -26,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on the next connection. Node.js still does not report it
   ([what to change](MIGRATION.md#websocket-ping-from-300-rc25-or-earlier-an-error-while-reconnecting))
   ([#573](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/573)).
+- **All languages**: when the server ends a WebSocket connection without a
+  Close frame, `source_kind` is now `network` instead of `protocol`, as it
+  already was for a connection that is reset, or a `wss` one cut off without the
+  TLS `close_notify`. In Rust, `WebSocketErrorKind` is `Io` instead of
+  `Protocol` and `is_retryable()` is `true` instead of `false`. It applies while
+  the client waits to be authenticated, where the message of the error also
+  starts differently, and after that. The code does not change, and automatic
+  reconnect does not either. Invalid frames, and a connection that ends in the
+  middle of the WebSocket upgrade, are still `protocol`
+  ([what to change](MIGRATION.md#websocket-source_kind-from-300-rc25-or-earlier-a-connection-that-ends-without-a-close-frame))
+  ([#580](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/580)).
 
 ### Changed
 

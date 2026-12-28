@@ -26,7 +26,8 @@ use thiserror::Error;
 pub enum WebSocketErrorKind {
     /// Protocol-level violation: malformed frame, illegal state transition,
     /// reserved bits set. Never retryable — indicates an SDK / version
-    /// mismatch or a server-side bug.
+    /// mismatch or a server-side bug. A connection that ends without a Close
+    /// frame, once upgraded, is [`Io`](Self::Io) instead (#580).
     Protocol,
     /// Frame exceeded the configured `max_message_size` / `max_frame_size`.
     /// Never retryable; the producer is misbehaving.
@@ -46,7 +47,8 @@ pub enum WebSocketErrorKind {
     /// action, but automatic reconnect goes on after it: the certificate may
     /// be replaced meanwhile.
     TlsCertificate,
-    /// Transport IO failure: connection reset, EOF, write error, etc.
+    /// Transport IO failure: connection reset, write error, the end of an
+    /// upgraded connection with or without a Close frame, etc.
     /// Retryable with backoff.
     Io,
     /// HTTP error during the WebSocket upgrade. `u16` is the status code.
@@ -89,9 +91,9 @@ pub enum WebSocketErrorKind {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
-    /// Transport-level transient failure: connection reset, timeout,
-    /// heartbeat gap, server outage (5xx). Generally safe to retry with
-    /// backoff.
+    /// Transport-level transient failure: connection reset or ended without a
+    /// Close frame, timeout, heartbeat gap, server outage (5xx). Generally
+    /// safe to retry with backoff.
     Network,
     /// Protocol-level violation or unclassified WebSocket failure. Indicates
     /// an SDK / version mismatch or a server-side bug; retry is unlikely
@@ -528,7 +530,11 @@ impl MarketDataError {
     ///
     /// rustls reports a certificate it rejects through the socket, so it
     /// arrives as an `Io` error (#456).
+    ///
+    /// `tungstenite` counts a connection that ends without a Close frame as a
+    /// protocol error. Here it is a lost connection, like a reset (#580).
     pub(crate) fn from_tungstenite(err: tungstenite::Error) -> Self {
+        use tungstenite::error::ProtocolError;
         use tungstenite::Error as WsError;
 
         // Map each upstream variant to the right `WebSocketErrorKind`.
@@ -542,7 +548,10 @@ impl MarketDataError {
                 WebSocketErrorKind::TlsCertificate,
                 format!("TLS certificate error: {}", err),
             ),
-            WsError::ConnectionClosed | WsError::AlreadyClosed | WsError::Io(_) => (
+            WsError::ConnectionClosed
+            | WsError::AlreadyClosed
+            | WsError::Io(_)
+            | WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => (
                 WebSocketErrorKind::Io,
                 format!("WebSocket transport error: {}", err),
             ),

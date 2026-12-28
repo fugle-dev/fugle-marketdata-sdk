@@ -273,12 +273,24 @@ impl When {
 
 /// The connection failed at `when`: `connect()` did, or it was reported as an
 /// `Error` event.
-fn assert_failed_at(when: When, what: &str, outcomes: [Outcome; 2], kind: ErrorKind) {
-    if let When::Authenticating = when {
-        println!("{when:?}, {what}");
-        return assert_failed_alike(outcomes, kind, kind == ErrorKind::Network);
-    }
-    for Outcome { client, result, stream, _keep, .. } in outcomes {
+///
+/// Returns the two messages.
+fn assert_failed_at(
+    when: When,
+    what: &str,
+    outcomes: [Outcome; 2],
+    kind: ErrorKind,
+) -> [String; 2] {
+    outcomes.map(|Outcome { client, result, stream, _keep, .. }| {
+        if let When::Authenticating = when {
+            let err = result.expect_err(client);
+            assert_eq!(
+                (err.info().code, err.source_kind(), err.is_retryable()),
+                (error_code::WEBSOCKET, kind, kind == ErrorKind::Network),
+                "{client}, {what}: {err:?}"
+            );
+            return err.to_string();
+        }
         assert!(result.is_ok(), "{client}, {what}: {result:?}");
         let deadline = Instant::now() + WAIT;
         let error = loop {
@@ -294,7 +306,14 @@ fn assert_failed_at(when: When, what: &str, outcomes: [Outcome; 2], kind: ErrorK
             (error_code::WEBSOCKET, kind),
             "{client}, {what}: {error:?}"
         );
-    }
+        error.message
+    })
+}
+
+/// Whether the client saw the connection end, not a reset or a TLS error:
+/// those are `Network` too.
+fn is_plain_end(message: &str) -> bool {
+    message.contains("without closing handshake")
 }
 
 /// The server ends the connection without a Close frame, between two frames
@@ -314,7 +333,8 @@ fn a_connection_that_ends_without_a_close_is_a_network_failure() {
                     ws.get_mut().write_all(sent).unwrap();
                 })
             });
-            assert_failed_at(when, what, outcomes, ErrorKind::Network);
+            let messages = assert_failed_at(when, what, outcomes, ErrorKind::Network);
+            assert!(messages.iter().all(|m| is_plain_end(m)), "{when:?}, {what}: {messages:?}");
         }
     }
 }
@@ -323,21 +343,22 @@ fn a_connection_that_ends_without_a_close_is_a_network_failure() {
 /// first (`close_notify`) or the connection is cut off (#580).
 #[test]
 fn a_tls_connection_that_ends_without_a_close_is_a_network_failure() {
-    fn cut_off(when: When, mut ws: TlsSocket) {
-        when.wait(&mut ws);
-    }
-    fn end_tls(when: When, mut ws: TlsSocket) {
-        when.wait(&mut ws);
-        let tls = ws.get_mut();
-        tls.conn.send_close_notify();
-        tls.flush().unwrap();
-    }
-    let ends: [(&str, fn(When, TlsSocket)); 2] = [("cut off", cut_off), ("close_notify", end_tls)];
     for when in When::ALL {
-        for (what, end) in ends {
-            let outcomes =
-                both_with_tls("127.0.0.1", &["127.0.0.1"], move |ws| end(when, ws));
-            assert_failed_at(when, what, outcomes, ErrorKind::Network);
+        for close_notify in [false, true] {
+            let outcomes = both_with_tls("127.0.0.1", &["127.0.0.1"], move |mut ws| {
+                when.wait(&mut ws);
+                if close_notify {
+                    let tls = ws.get_mut();
+                    tls.conn.send_close_notify();
+                    tls.flush().unwrap();
+                }
+            });
+            let what = if close_notify { "close_notify" } else { "cut off" };
+            let messages = assert_failed_at(when, what, outcomes, ErrorKind::Network);
+            assert!(
+                messages.iter().all(|m| is_plain_end(m) == close_notify),
+                "{when:?}, {what}: {messages:?}"
+            );
         }
     }
 }
