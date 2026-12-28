@@ -8,12 +8,16 @@ stub is parsed with ``ast`` and compared to ``inspect.signature`` of the
 built module.
 
 No method of ``MessageIterator`` is a coroutine function (``__anext__``
-returns an awaitable built by the extension), so the stub may not spell any
+returns an awaitable, not a coroutine), so the stub may not spell any
 of them ``async def``.
 """
 import ast
 import inspect
 import pathlib
+import subprocess
+import sys
+import textwrap
+from collections.abc import AsyncIterator
 
 import pytest
 
@@ -108,3 +112,31 @@ def test_messages_matches_every_stub_overload(cls):
     for fn in overloads:
         assert not isinstance(fn, ast.AsyncFunctionDef)
         assert _stub_params(fn) == runtime
+
+
+def test_anext_reads_as_a_method_of_the_class():
+    """It is added to the class when the extension is loaded (#563)."""
+    anext = MessageIterator.__anext__
+    assert (anext.__name__, anext.__qualname__) == ("__anext__", "MessageIterator.__anext__")
+    assert anext.__module__ == "fugle_marketdata"
+    assert str(inspect.signature(anext)) == "(self, /)"
+    assert inspect.getdoc(anext).startswith("Get next message from stream (async)")
+    assert issubclass(MessageIterator, AsyncIterator)
+    ws = WebSocketClient(api_key="test-key", base_url="ws://127.0.0.1:9")
+    assert not hasattr(type(ws.stock), "__anext__")
+
+
+def test_the_extension_alone_has_anext():
+    """Loaded by its path, without the package's ``__init__.py``. In a child: it
+    loads only once per process."""
+    script = textwrap.dedent("""
+        import importlib.util, sys
+        spec = importlib.util.spec_from_file_location("fugle_marketdata", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        assert not hasattr(module, "__path__")
+        print(module.MessageIterator.__anext__.__qualname__)
+    """)
+    path = sys.modules["fugle_marketdata.fugle_marketdata"].__file__
+    out = subprocess.run([sys.executable, "-I", "-c", script, path], capture_output=True, text=True, timeout=30)
+    assert (out.stdout, out.stderr) == ("MessageIterator.__anext__\n", "")

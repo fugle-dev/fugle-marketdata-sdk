@@ -117,13 +117,6 @@ libc.workspace = true
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
-[lints.rust]
-# `python` and `js` are feature flags declared on the FFI binding crates
-# (py/, js/) that re-export this crate's `cfg_attr(feature = "python", ...)`
-# annotations. They're not features of the core crate itself, so declare
-# them here so `check-cfg` does not flag every annotation site.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("python", "js"))'] }
-
 [[bench]]
 name = "rest_latency"
 harness = false

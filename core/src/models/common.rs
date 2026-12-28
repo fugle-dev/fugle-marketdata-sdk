@@ -1,79 +1,11 @@
 //! Common types shared across market data models
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
-/// Deserialize a boolean flag that the server may omit *or* send as `null`,
-/// treating both as `false`.
-///
-/// `#[serde(default)]` alone only covers the missing-key case; an explicit
-/// `null` still fails with "invalid type: null, expected a boolean". The
-/// marketdata API is inconsistent about which of the two it uses for absent
-/// optional flags, and a frame must not fail to decode over that distinction.
-pub(crate) fn deserialize_bool_lenient<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(false))
-}
-
-/// Deserialize an exchange sequence number that the server types
-/// inconsistently, normalising to `String`.
-///
-/// Verified against live payloads: on `stock/intraday/quote`,
-/// `lastTrade.serial` is a JSON number (`17738549`); on
-/// `futopt/intraday/quote` the same field is a zero-padded JSON string
-/// (`"00379320"`). The official TypeScript interface declares `serial: number`
-/// for both, which is wrong for futopt.
-///
-/// This matters beyond the two REST endpoints: futopt's streaming
-/// `aggregates` frame carries the same object as the futopt REST quote, so a
-/// numeric-only type would fail to decode it.
-///
-/// `String` is the honest target type — a serial is an opaque identifier, never
-/// an operand, and futopt's zero padding is fixed-width and significant.
-pub(crate) fn deserialize_serial<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Serial {
-        Str(String),
-        Int(i64),
-    }
-
-    Ok(Option::<Serial>::deserialize(deserializer)?.map(|s| match s {
-        Serial::Str(s) => s,
-        Serial::Int(i) => i.to_string(),
-    }))
-}
-
-/// Common response metadata for all API responses
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
-pub struct ResponseMeta {
-    /// Trading date (YYYY-MM-DD)
-    pub date: String,
-
-    /// Security type (e.g., "EQUITY", "ODDLOT")
-    #[serde(rename = "type")]
-    pub data_type: Option<String>,
-
-    /// Exchange code (e.g., "TWSE", "TPEx")
-    pub exchange: Option<String>,
-
-    /// Market (e.g., "TSE", "OTC")
-    pub market: Option<String>,
-
-    /// Stock symbol
-    pub symbol: String,
-}
+pub(crate) use super::lenient::{deserialize_bool_lenient, deserialize_serial};
 
 /// Price level for order book (bid/ask)
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct PriceLevel {
     /// Price at this level
     pub price: f64,
@@ -84,8 +16,6 @@ pub struct PriceLevel {
 
 /// Trade execution info (used in quote.lastTrade, quote.lastTrial)
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct TradeInfo {
     /// Best bid price at trade time
     pub bid: Option<f64>,
@@ -112,8 +42,6 @@ pub struct TradeInfo {
 
 /// Total trading statistics
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct TotalStats {
     /// Total trade value. Absent on FutOpt aggregates — server sends
     /// `{time, totalBidMatch, totalAskMatch, tradeVolume}` with no
@@ -164,20 +92,6 @@ pub struct TotalStats {
     pub total_ask_match: Option<i64>,
 }
 
-/// Trading halt status
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
-pub struct TradingHalt {
-    /// Whether trading is halted (`false` once trading has resumed). `None`
-    /// when the server sends only the time.
-    #[serde(rename = "isHalted", default)]
-    pub is_halted: Option<bool>,
-
-    /// Halt timestamp
-    pub time: Option<i64>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,20 +130,5 @@ mod tests {
         let json = r#"{"price": 45777.0, "size": 1, "time": 1785901265049000, "serial": "00379320"}"#;
         let info: TradeInfo = serde_json::from_str(json).unwrap();
         assert_eq!(info.serial.as_deref(), Some("00379320"));
-    }
-
-    #[test]
-    fn test_response_meta_deserialization() {
-        let json = r#"{
-            "date": "2024-01-15",
-            "type": "EQUITY",
-            "exchange": "TWSE",
-            "market": "TSE",
-            "symbol": "2330"
-        }"#;
-        let meta: ResponseMeta = serde_json::from_str(json).unwrap();
-        assert_eq!(meta.date, "2024-01-15");
-        assert_eq!(meta.symbol, "2330");
-        assert_eq!(meta.data_type.as_deref(), Some("EQUITY"));
     }
 }

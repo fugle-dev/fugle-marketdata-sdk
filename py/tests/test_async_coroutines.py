@@ -10,6 +10,7 @@ import contextlib
 import gc
 import inspect
 import pathlib
+import sys
 import threading
 import time
 import warnings
@@ -355,6 +356,26 @@ def test_failed_call_does_not_keep_its_caller_alive():
         assert [ref() for ref in refs] == [None] * 3
     finally:
         gc.enable()
+
+
+@pytest.mark.parametrize("end", ["fails", "completes", "closed"])
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_call_lets_go_of_its_client(product, end):
+    """Only one refused while the program exits keeps what it holds (#563)."""
+    ws = product_ws("ws://127.0.0.1:1", product)
+    before = sys.getrefcount(ws)
+    calls = [ws.disconnect_async() for _ in range(20)]
+    assert sys.getrefcount(ws) == before + 20
+    for call in calls:
+        if end == "fails":
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                call.send(None)
+        elif end == "completes":
+            asyncio.run(call)
+        else:
+            call.close()
+    del call, calls
+    assert sys.getrefcount(ws) == before
 
 
 @pytest.mark.filterwarnings("ignore::ResourceWarning")

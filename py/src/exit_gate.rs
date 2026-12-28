@@ -24,7 +24,9 @@
 //! as it asks for the GIL, by unwinding its stack: our frames then release
 //! Python objects without the GIL, in an interpreter half torn down. So code
 //! that Python calls, and that calls Python functions in turn, does so through
-//! [`while_inside`], which the coroutines do on their own.
+//! [`while_inside`], which the coroutines do on their own. Refused there, it
+//! runs no Python code either, but returns to Python, which does what is left
+//! to do with none of our frames on the stack (#563).
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
@@ -277,7 +279,8 @@ pub(crate) fn pass_or_park() -> impl Send {
 
 /// Run `f`, which calls Python code, on a thread that Python called us on, and
 /// have the exit wait for it. `None`, without running it, if the program is
-/// exiting and would not wait: a daemon thread.
+/// exiting and would not wait: a daemon thread. The caller then is to run no
+/// Python code, nor to drop what `f` holds if that may run some.
 pub(crate) fn while_inside<R>(f: impl FnOnce() -> R) -> Option<R> {
     if WHILE_INSIDE.try_with(Cell::get).unwrap_or(false) {
         // The exit waits for us already.
@@ -304,13 +307,6 @@ impl Drop for MarkedInside {
     fn drop(&mut self) {
         let _ = WHILE_INSIDE.try_with(|inside| inside.set(false));
     }
-}
-
-/// A future that nothing resolves: what a daemon thread gets to await once the
-/// program is exiting.
-pub(crate) fn pending(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    static PENDING: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
-    PENDING.import(py, "fugle_marketdata._coroutine", "pending")?.call0()
 }
 
 /// The event loop as pyo3-async-runtimes gets to see it: what it has the loop
@@ -396,7 +392,12 @@ impl Start {
         // Taken out, so what it holds is let go of once started.
         let start = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
         let start = start.ok_or_else(|| PyRuntimeError::new_err("already started"))?;
-        while_inside(|| start(py)).transpose()
+        let mut start = Some(start);
+        let started = while_inside(|| start.take().map(|start| start(py)));
+        // Still there only if refused, with the program exiting: dropping it may
+        // free a client, and with it a callback that has a `__del__`.
+        std::mem::forget(start);
+        started.flatten().transpose()
     }
 }
 
@@ -519,13 +520,15 @@ fn _close_exit_gate(py: Python<'_>) {
     let _ = py.detach(|| GATE.close(EXIT_WAIT));
 }
 
-/// Register the `atexit` and fork handlers, when the module is imported.
+/// Register the `atexit` and fork handlers, and `MessageIterator.__anext__`,
+/// when the module is imported.
 ///
 /// `atexit` runs after `threading._shutdown()` has joined the non-daemon
 /// threads, so a blocking `connect()` that keeps the program running (#383)
 /// gets its callbacks until its connection ends. Handlers run last registered
 /// first: those registered after the import still find the gate open.
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    crate::iterator::install_anext(m.py())?;
     let handler = wrap_pyfunction!(_close_exit_gate, m)?;
     m.py().import("atexit")?.call_method1("register", (handler,))?;
     let os = m.py().import("os")?;

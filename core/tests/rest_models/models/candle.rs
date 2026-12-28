@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 
 /// A single intraday candlestick bar
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct IntradayCandle {
     /// Open price. The four prices are absent while an index has no price yet.
     #[serde(default)]
@@ -69,8 +67,6 @@ impl IntradayCandle {
 ///
 /// This matches the official SDK's RestStockIntradayCandlesResponse
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct IntradayCandlesResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: String,
@@ -98,8 +94,6 @@ pub struct IntradayCandlesResponse {
 
 /// A single historical candlestick bar
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct HistoricalCandle {
     /// Date (YYYY-MM-DD)
     pub date: String,
@@ -160,8 +154,6 @@ impl HistoricalCandle {
 ///
 /// This matches the official SDK's RestStockHistoricalCandlesResponse
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct HistoricalCandlesResponse {
     /// Stock symbol
     pub symbol: String,

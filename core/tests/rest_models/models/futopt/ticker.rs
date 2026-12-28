@@ -7,28 +7,6 @@ use serde::{Deserialize, Serialize};
 /// This matches the official SDK's RestFutOptIntradayTickerResponse.
 /// Contains contract metadata including expiration dates which are critical
 /// for futures and options trading.
-///
-/// # Example
-///
-/// ```rust
-/// use marketdata_core::models::futopt::FutOptTicker;
-///
-/// let json = r#"{
-///     "date": "2024-01-15",
-///     "type": "FUTURE",
-///     "exchange": "TAIFEX",
-///     "symbol": "TXFC4",
-///     "name": "臺股期貨 03",
-///     "referencePrice": 17500.0,
-///     "startDate": "2023-12-20",
-///     "endDate": "2024-03-20",
-///     "settlementDate": "2024-03-20"
-/// }"#;
-///
-/// let ticker: FutOptTicker = serde_json::from_str(json).unwrap();
-/// assert_eq!(ticker.symbol, "TXFC4");
-/// assert_eq!(ticker.end_date.as_deref(), Some("2024-03-20"));
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FutOptTicker {
     // === Response metadata ===
@@ -310,5 +288,24 @@ mod tests {
         assert_eq!(ticker.symbol, "TXO18000C4");
         assert!(ticker.is_option());
         assert!(!ticker.is_future());
+    }
+
+    #[test]
+    fn fut_opt_ticker_example() {
+        let json = r#"{
+            "date": "2024-01-15",
+            "type": "FUTURE",
+            "exchange": "TAIFEX",
+            "symbol": "TXFC4",
+            "name": "臺股期貨 03",
+            "referencePrice": 17500.0,
+            "startDate": "2023-12-20",
+            "endDate": "2024-03-20",
+            "settlementDate": "2024-03-20"
+        }"#;
+
+        let ticker: FutOptTicker = serde_json::from_str(json).unwrap();
+        assert_eq!(ticker.symbol, "TXFC4");
+        assert_eq!(ticker.end_date.as_deref(), Some("2024-03-20"));
     }
 }

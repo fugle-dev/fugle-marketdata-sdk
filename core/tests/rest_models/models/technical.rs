@@ -15,8 +15,6 @@ use serde::{Deserialize, Serialize};
 
 /// Response for SMA (Simple Moving Average) endpoint
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct SmaResponse {
     /// Stock symbol
     pub symbol: String,
@@ -41,8 +39,6 @@ pub struct SmaResponse {
 
 /// Single data point for SMA response
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct SmaDataPoint {
     /// Date of the data point (YYYY-MM-DD)
     pub date: String,
@@ -56,8 +52,6 @@ pub struct SmaDataPoint {
 
 /// Response for RSI (Relative Strength Index) endpoint
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct RsiResponse {
     /// Stock symbol
     pub symbol: String,
@@ -82,8 +76,6 @@ pub struct RsiResponse {
 
 /// Single data point for RSI response
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct RsiDataPoint {
     /// Date of the data point (YYYY-MM-DD)
     pub date: String,
@@ -97,8 +89,6 @@ pub struct RsiDataPoint {
 
 /// Response for KDJ (Stochastic Oscillator) endpoint
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct KdjResponse {
     /// Stock symbol
     pub symbol: String,
@@ -130,8 +120,6 @@ pub struct KdjResponse {
 
 /// Single data point for KDJ response
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct KdjDataPoint {
     /// Date of the data point (YYYY-MM-DD)
     pub date: String,
@@ -149,8 +137,6 @@ pub struct KdjDataPoint {
 
 /// Response for MACD (Moving Average Convergence Divergence) endpoint
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct MacdResponse {
     /// Stock symbol
     pub symbol: String,
@@ -179,8 +165,6 @@ pub struct MacdResponse {
 
 /// Single data point for MACD response
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct MacdDataPoint {
     /// Date of the data point (YYYY-MM-DD)
     pub date: String,
@@ -201,8 +185,6 @@ pub struct MacdDataPoint {
 
 /// Response for BB (Bollinger Bands) endpoint
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct BbResponse {
     /// Stock symbol
     pub symbol: String,
@@ -231,8 +213,6 @@ pub struct BbResponse {
 
 /// Single data point for Bollinger Bands response
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct BbDataPoint {
     /// Date of the data point (YYYY-MM-DD)
     pub date: String,
