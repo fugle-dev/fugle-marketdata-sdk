@@ -7,6 +7,9 @@
 //! [`connect()`](WebSocketClient::connect) cannot decide this: it does not
 //! see the client before it.
 //!
+//! [`ConnectSlot`](crate::websocket::aio::connect_slot::ConnectSlot) builds
+//! on this: it also keeps the connection and settles how a connect ends.
+//!
 //! # Use
 //!
 //! The caller keeps one [`ConnectGate`] for all its connections, and with
@@ -124,10 +127,10 @@ impl fmt::Debug for StoredConnection {
 /// variant would be a breaking change.
 #[derive(Debug)]
 #[must_use = "`Open` carries the claim on the gate: dropping it lets another connect open a connection beside this one"]
-pub enum Admission {
+pub enum Admission<C = ConnectClaim> {
     /// Open a new connection. Hold the claim until it is stored, or has
     /// failed.
-    Open(ConnectClaim),
+    Open(C),
     /// The stored connection's automatic reconnect is up; it is kept as is.
     Joined,
 }
@@ -212,13 +215,31 @@ pub async fn admit(
     admit_with(gate, current, |client| async move { client.wait_connected().await }).await
 }
 
+/// What lets in one connect that opens a connection at a time.
+pub(crate) trait Gate {
+    /// Keeps others out until dropped.
+    type Claim;
+
+    /// Claim the gate, or the error the connect ends in.
+    fn claim(&self) -> Result<Self::Claim, MarketDataError>;
+}
+
+impl Gate for ConnectGate {
+    type Claim = ConnectClaim;
+
+    fn claim(&self) -> Result<ConnectClaim, MarketDataError> {
+        self.try_claim().ok_or(MarketDataError::AlreadyConnected)
+    }
+}
+
 /// [`admit`], waiting on a reconnect through `wait`.
-pub(crate) async fn admit_with<W, F>(
-    gate: &ConnectGate,
+pub(crate) async fn admit_with<G, W, F>(
+    gate: &G,
     mut current: impl FnMut() -> Option<StoredConnection>,
     mut wait: W,
-) -> Result<Admission, MarketDataError>
+) -> Result<Admission<G::Claim>, MarketDataError>
 where
+    G: Gate,
     W: FnMut(Arc<WebSocketClient>) -> F,
     F: Future<Output = Result<(), MarketDataError>>,
 {
@@ -227,7 +248,7 @@ where
         let mut stored = classify(current(), gave_up.as_ref());
         let mut claim = None;
         if matches!(stored, Stored::Replace) {
-            claim = Some(gate.try_claim().ok_or(MarketDataError::AlreadyConnected)?);
+            claim = Some(gate.claim()?);
             // Again under the claim: a connect that finished since the first
             // look has stored its connection.
             stored = classify(current(), gave_up.as_ref());
@@ -258,6 +279,8 @@ mod tests {
     use crate::AuthRequest;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
+
+    type Admission = super::Admission<ConnectClaim>;
 
     fn client() -> Arc<WebSocketClient> {
         let config = ConnectionConfig::fugle_stock(AuthRequest::with_api_key("test-key"));
