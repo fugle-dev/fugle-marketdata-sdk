@@ -19,10 +19,10 @@
 //! Sync variants are provided for simple use cases.
 
 use std::sync::Arc;
-use marketdata_core::rest::params::EndpointSpec;
+use marketdata_core::rest::request::{Request as CoreRequest, Value};
 use marketdata_core::{Auth, RestClient as CoreRestClient};
 use crate::errors::MarketDataError;
-use crate::params::{fields_of, to_query, Field, QueryParams, Value};
+use crate::params::{fields_of, QueryParams};
 
 /// Serialise a decoded response body back to a JSON string for the FFI boundary.
 fn to_json(value: &serde_json::Value) -> Result<String, MarketDataError> {
@@ -30,47 +30,32 @@ fn to_json(value: &serde_json::Value) -> Result<String, MarketDataError> {
         .map_err(|e| crate::errors::other_error(format!("Failed to serialize response: {}", e)))
 }
 
-/// One request: the endpoint's path, its path parameter and the fields to
-/// send (the positional ones first, then the record's).
-struct Request {
-    path: &'static [&'static str],
-    path_param: Option<String>,
-    fields: Vec<Field>,
-}
+/// Core's request, for a method that returns the body as a JSON string: the
+/// positional fields first, then the record's.
+struct Request(CoreRequest);
 
 impl Request {
-    fn new(path: &'static [&'static str], path_param: Option<String>) -> Self {
-        Self { path, path_param, fields: Vec::new() }
+    fn new(path: &'static [&'static str]) -> Self {
+        Self(CoreRequest::for_path(path))
     }
 
     fn with_path_param(path: &'static [&'static str], path_param: String) -> Self {
-        Self::new(path, Some(path_param))
+        Self(CoreRequest::for_path(path).path_param(path_param))
     }
 
-    /// A required parameter, sent verbatim.
-    fn positional(mut self, canonical: &'static str, value: impl ToString) -> Self {
-        self.fields.push((canonical, Value::Str(value.to_string())));
-        self
+    /// A required parameter.
+    fn positional(self, canonical: &'static str, value: impl Into<Value>) -> Self {
+        Self(self.0.field(canonical, Some(value)))
     }
 
     /// The optional record; `None` sends nothing.
-    fn params<P: QueryParams>(mut self, params: Option<P>) -> Self {
-        self.fields.extend(fields_of(params));
-        self
+    fn params<P: QueryParams>(self, params: Option<P>) -> Self {
+        Self(self.0.fields(fields_of(params)))
     }
 
-    /// Resolve the query against the table and send. An unknown field is
-    /// 1005 `INVALID_PARAMETER`, before any I/O.
+    /// An unknown field is 1005 `INVALID_PARAMETER`, before any I/O.
     fn send(self, client: &CoreRestClient) -> Result<String, MarketDataError> {
-        let spec = EndpointSpec::for_path(self.path)
-            .unwrap_or_else(|| panic!("{} has no entry in core::rest::params", self.path.join("/")));
-        let query = to_query(spec, self.fields)?;
-        let mut segments: Vec<&str> = self.path.to_vec();
-        if let Some(param) = self.path_param.as_deref() {
-            segments.push(param);
-        }
-        let body = client.get_json(&segments, &query)?;
-        to_json(&body)
+        to_json(&self.0.send(client)?)
     }
 
     /// `send` off the async runtime.
@@ -250,7 +235,7 @@ impl StockIntradayClient {
     }
 
     fn tickers(typ: String, params: Option<crate::params::StockTickersParams>) -> Request {
-        Request::new(&["stock", "intraday", "tickers"], None)
+        Request::new(&["stock", "intraday", "tickers"])
             .positional("type", typ)
             .params(params)
     }
@@ -804,15 +789,15 @@ impl StockCorporateActionsClient {
     }
 
     fn capital_changes(params: Option<crate::params::CorporateActionsParams>) -> Request {
-        Request::new(&["stock", "corporate-actions", "capital-changes"], None).params(params)
+        Request::new(&["stock", "corporate-actions", "capital-changes"]).params(params)
     }
 
     fn dividends(params: Option<crate::params::CorporateActionsParams>) -> Request {
-        Request::new(&["stock", "corporate-actions", "dividends"], None).params(params)
+        Request::new(&["stock", "corporate-actions", "dividends"]).params(params)
     }
 
     fn listing_applicants(params: Option<crate::params::CorporateActionsParams>) -> Request {
-        Request::new(&["stock", "corporate-actions", "listing-applicants"], None).params(params)
+        Request::new(&["stock", "corporate-actions", "listing-applicants"]).params(params)
     }
 }
 
@@ -1042,15 +1027,15 @@ impl FutOptIntradayClient {
 
     fn products(typ: &str, params: Option<crate::params::FutOptProductsParams>) -> Result<Request, MarketDataError> {
         let typ = parse_futopt_type(typ)?;
-        Ok(Request::new(&["futopt", "intraday", "products"], None)
-            .positional("type", typ)
+        Ok(Request::new(&["futopt", "intraday", "products"])
+            .positional("type", typ.as_str())
             .params(params))
     }
 
     fn tickers(typ: &str, params: Option<crate::params::FutOptTickersParams>) -> Result<Request, MarketDataError> {
         let typ = parse_futopt_type(typ)?;
-        Ok(Request::new(&["futopt", "intraday", "tickers"], None)
-            .positional("type", typ)
+        Ok(Request::new(&["futopt", "intraday", "tickers"])
+            .positional("type", typ.as_str())
             .params(params))
     }
 
@@ -1307,18 +1292,19 @@ impl FutOptHistoricalClient {
 // Helper Functions
 // ============================================================================
 
-/// Parse FutOpt type from string
-/// "F" or "futures" -> FutOptType::Future
-/// "O" or "options" -> FutOptType::Option
+/// Parse FutOpt type from string: what core accepts, and the abbreviations
+/// "F" and "O", which only this binding takes.
 fn parse_futopt_type(typ: &str) -> Result<marketdata_core::FutOptType, MarketDataError> {
     use marketdata_core::FutOptType;
     match typ.to_uppercase().as_str() {
-        "F" | "FUTURE" | "FUTURES" => Ok(FutOptType::Future),
-        "O" | "OPTION" | "OPTIONS" => Ok(FutOptType::Option),
-        _ => Err(crate::errors::config_error(format!(
-            "Invalid FutOpt type: '{}'. Use 'F' for futures or 'O' for options.",
-            typ
-        ))),
+        "F" => Ok(FutOptType::Future),
+        "O" => Ok(FutOptType::Option),
+        upper => marketdata_core::rest::request::parse_futopt_type(upper).ok_or_else(|| {
+            crate::errors::config_error(format!(
+                "Invalid FutOpt type: '{}'. Use 'F' for futures or 'O' for options.",
+                typ
+            ))
+        }),
     }
 }
 
@@ -1417,17 +1403,15 @@ mod tests {
         ];
         assert_eq!(requests.len(), marketdata_core::rest::params::ENDPOINTS.len());
         for request in requests {
-            let spec = EndpointSpec::for_path(request.path)
-                .unwrap_or_else(|| panic!("{} is not in the table", request.path.join("/")));
             // The positional fields resolve, so a required key is never sent
-            // under a name the table does not know.
-            to_query(spec, request.fields).expect("positional fields resolve");
+            // under a name the table does not know. (The path did when the
+            // request was made.)
+            request.0.query().expect("positional fields resolve");
         }
     }
 
     fn query(request: Request) -> Vec<(&'static str, String)> {
-        let spec = EndpointSpec::for_path(request.path).expect("in the table");
-        to_query(spec, request.fields).expect("valid")
+        request.0.query().expect("valid")
     }
 
     #[test]
@@ -1439,7 +1423,7 @@ mod tests {
             3,
             Some(TechnicalParams { timeframe: Some("D".into()), ..Default::default() }),
         );
-        assert_eq!(request.path_param.as_deref(), Some("2330"));
+        assert_eq!(request.0.path_param.as_deref(), Some("2330"));
         assert_eq!(
             query(request),
             vec![

@@ -13,7 +13,8 @@
 //! (`type=oddlot` is case-sensitive, `session` is `afterhours` on the
 //! single-contract endpoints and `AFTERHOURS` on the lists; see each endpoint
 //! on developer.fugle.tw), so copying them here would only drift. A bad value
-//! gets the server's own error.
+//! gets the server's own error. (What the bindings check of the futopt `type`
+//! and `contractType` is in [`request`](super::request).)
 //!
 //! Hidden from the docs and the public-API baseline like
 //! [`RestClient::get_json`](crate::rest::RestClient::get_json): it serves the
@@ -586,6 +587,7 @@ pub static ENDPOINTS: &[EndpointSpec] = &[
 mod tests {
     use super::*;
     use crate::models::futopt::{ContractType, FutOptType};
+    use crate::rest::request::Request;
     use crate::rest::{Auth, RestClient};
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::{Read, Write};
@@ -1188,6 +1190,147 @@ mod tests {
                     .send()
             }),
         ]
+    }
+
+    /// The calls of [`full_calls`] as the bindings make them (#565).
+    fn full_requests() -> Vec<Request> {
+        fn request(name: &str, path_param: Option<&str>) -> Request {
+            let request = Request::new(EndpointSpec::for_name(name).unwrap());
+            match path_param {
+                Some(value) => request.path_param(value.to_string()),
+                None => request,
+            }
+        }
+        let odd_lot = |name| request(name, Some("2330")).field("odd_lot", Some(true));
+        let after_hours = |name| request(name, Some("TXFD6")).field("after_hours", Some(true));
+        let range = |request: Request| {
+            request
+                .field("from", Some("2026-01-01"))
+                .field("to", Some("2026-02-01"))
+        };
+        let technical = |name| range(request(name, Some("2330"))).field("timeframe", Some("D"));
+        let corporate = |name| {
+            request(name, None)
+                .field("start_date", Some("2026-01-01"))
+                .field("end_date", Some("2026-02-01"))
+        };
+        let ownership = |name| range(request(name, Some("2330"))).field("sort", Some("asc"));
+        let list = |name| {
+            request(name, None)
+                .field("type", Some("FUTURE"))
+                .field("exchange", Some("TAIFEX"))
+                .field("after_hours", Some(true))
+        };
+        vec![
+            request("stock.intraday.tickers", None)
+                .field("type", Some("EQUITY"))
+                .field("exchange", Some("TWSE"))
+                .field("market", Some("TSE"))
+                .field("industry", Some("24"))
+                .field("is_normal", Some(true))
+                .field("is_attention", Some(true))
+                .field("is_disposition", Some(false))
+                .field("is_halted", Some(false)),
+            odd_lot("stock.intraday.ticker"),
+            odd_lot("stock.intraday.quote"),
+            request("stock.intraday.candles", Some("2330"))
+                .field("timeframe", Some("5"))
+                .field("odd_lot", Some(true))
+                .field("sort", Some("asc")),
+            odd_lot("stock.intraday.trades")
+                .field("offset", Some(10))
+                .field("limit", Some(5))
+                .field("sort", Some("asc"))
+                .field("is_trial", Some(true)),
+            odd_lot("stock.intraday.volumes"),
+            technical("stock.historical.candles")
+                .field("fields", Some("open,close"))
+                .field("sort", Some("asc"))
+                .field("adjusted", Some(true)),
+            request("stock.historical.stats", Some("2330")),
+            request("stock.snapshot.quotes", Some("TSE")).field("type", Some("COMMONSTOCK")),
+            request("stock.snapshot.movers", Some("TSE"))
+                .field("direction", Some("up"))
+                .field("change", Some("percent"))
+                .field("type", Some("COMMONSTOCK"))
+                .field("gt", Some(1.0))
+                .field("gte", Some(2.0))
+                .field("lt", Some(9.0))
+                .field("lte", Some(10.0))
+                .field("eq", Some(5.0)),
+            request("stock.snapshot.actives", Some("TSE"))
+                .field("trade", Some("volume"))
+                .field("type", Some("COMMONSTOCK")),
+            technical("stock.technical.sma").field("period", Some(20)),
+            technical("stock.technical.rsi").field("period", Some(14)),
+            technical("stock.technical.kdj")
+                .field("r_period", Some(9))
+                .field("k_period", Some(3))
+                .field("d_period", Some(3)),
+            technical("stock.technical.macd")
+                .field("fast", Some(12))
+                .field("slow", Some(26))
+                .field("signal", Some(9)),
+            technical("stock.technical.bb").field("period", Some(20)),
+            corporate("stock.corporate_actions.dividends")
+                .field("exchange", Some("TWSE"))
+                .field("sort", Some("asc")),
+            corporate("stock.corporate_actions.listing_applicants")
+                .field("exchange", Some("TWSE"))
+                .field("sort", Some("asc")),
+            corporate("stock.corporate_actions.capital_changes").field("sort", Some("asc")),
+            ownership("stock.ownership.etf_holdings"),
+            ownership("stock.ownership.institutional_trades"),
+            request("stock.ownership.director_holdings", Some("2330"))
+                .field("from", Some("2026-01"))
+                .field("to", Some("2026-02"))
+                .field("sort", Some("asc")),
+            ownership("stock.ownership.tdcc_distribution"),
+            list("futopt.intraday.products")
+                .field("contract_type", Some("I"))
+                .field("status", Some("N")),
+            list("futopt.intraday.tickers")
+                .field("product", Some("TXF"))
+                .field("contract_type", Some("I"))
+                .field("is_spread", Some(false)),
+            after_hours("futopt.intraday.ticker"),
+            after_hours("futopt.intraday.quote"),
+            request("futopt.intraday.candles", Some("TXFD6"))
+                .field("timeframe", Some("5"))
+                .field("after_hours", Some(true)),
+            request("futopt.intraday.trades", Some("TXFD6"))
+                .field("offset", Some(10))
+                .field("limit", Some(5))
+                .field("after_hours", Some(true))
+                .field("is_trial", Some(true)),
+            after_hours("futopt.intraday.volumes"),
+            range(request("futopt.historical.candles", Some("TXO")))
+                .field("contract_month", Some("1!"))
+                .field("fields", Some("open,close"))
+                .field("timeframe", Some("D"))
+                .field("sort", Some("asc"))
+                .field("strike_price", Some(23000.0))
+                .field("call_put", Some("CALL"))
+                .field("after_hours", Some(true)),
+            request("futopt.historical.daily", Some("TXF"))
+                .field("date", Some("2026-01-15"))
+                .field("contract_month", Some("1!"))
+                .field("after_hours", Some(true)),
+        ]
+    }
+
+    #[test]
+    fn a_binding_request_is_byte_for_byte_the_builders() {
+        let (base, lines) = loopback();
+        let client = RestClient::new(Auth::ApiKey("test".to_string())).base_url(&base);
+        let requests = full_requests();
+        assert_eq!(requests.len(), ENDPOINTS.len(), "a request per endpoint");
+        for ((path, send), request) in full_calls().into_iter().zip(requests) {
+            send(&client).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            let builder = lines.lock().unwrap().pop().unwrap();
+            request.send(&client).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            assert_eq!(lines.lock().unwrap().pop().unwrap(), builder);
+        }
     }
 
     #[test]

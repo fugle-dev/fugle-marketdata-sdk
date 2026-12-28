@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `ConnectClaim`. Only code that manages connections itself, as the
   language bindings do, used them; the `fugle-marketdata` crate is unchanged
   ([details](rust/PUBLIC-API.md)).
+- **Node.js**: `futopt.intraday.products()` and `tickers()` with positional
+  arguments accept `'FUTURES'` and `'OPTIONS'` for `type`, in any case, as
+  Python does. They are sent as `FUTURE` and `OPTION`. The object form still
+  sends `type` as given, and the TypeScript type is unchanged (#565).
 
 ### Fixed
 
@@ -64,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused with `AlreadyConnected` (2011)** when that `disconnect()` ended
   another `connect()` before its connection could be aborted. The one that
   ended calls no `on_disconnected`, as it opened no connection (#568).
+
+### Internal
+
+- **Node.js:** `ws.stock` and `ws.futopt` share one WebSocket worker
+  implementation instead of a copy each (#567). No behavior change.
 
 ## [3.0.0] - Unreleased
 

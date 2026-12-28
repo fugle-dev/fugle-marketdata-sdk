@@ -2,14 +2,86 @@
 //!
 //! Provides Python-friendly interface to marketdata-core RestClient.
 //! Mirrors the official SDK's API: `client.stock.intraday.quote()` pattern.
+//!
+//! A method and its `_async` sibling share one function that turns the
+//! arguments into a [`Request`] through core's parameter table; they differ
+//! only in how it is sent, [`call`] or [`call_async`] (#565). The fields are
+//! given in the order the typed builders of core send them.
 
 use crate::exit_gate::{attach_or_err, coroutine};
-use crate::interruptible::{request, send_blocking};
-use crate::kwargs::{BoolParam, DateParam};
+use crate::interruptible::send_blocking;
+use crate::kwargs::{BoolParam, DateParam, Kwargs};
+use marketdata_core::rest::request::{parse_contract_type, parse_futopt_type, Request};
 use pyo3::prelude::*;
 
 use crate::errors;
 use crate::types;
+
+/// The `**_extra` of a REST method.
+type Extra<'py> = Option<Bound<'py, pyo3::types::PyDict>>;
+
+/// Turns the response into what the method returns: `types::value_to_dict`,
+/// which refuses JSON that is not an object, or `types::json_value_to_py`.
+type Convert<T> = fn(Python<'_>, &serde_json::Value) -> PyResult<T>;
+
+/// Send `request`, blocking.
+fn call<T>(
+    py: Python<'_>,
+    client: &marketdata_core::RestClient,
+    request: Request,
+    convert: Convert<T>,
+) -> PyResult<T> {
+    let client = client.clone();
+    let response = send_blocking(py, move || request.send(&client))?;
+    convert(py, &response)
+}
+
+/// The coroutine that sends `request`; it raises what `request` is an error
+/// of when awaited. `name` is the coroutine's.
+fn call_async<'py, T>(
+    py: Python<'py>,
+    name: &'static str,
+    client: &marketdata_core::RestClient,
+    request: PyResult<Request>,
+    convert: Convert<T>,
+) -> PyResult<Bound<'py, PyAny>>
+where
+    T: for<'a> IntoPyObject<'a> + Send + 'static,
+{
+    let client = client.clone();
+    coroutine(py, name, async move {
+        let request = request?;
+        let response = tokio::task::spawn_blocking(move || request.send(&client))
+            .await
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?
+            .map_err(errors::to_py_err)?;
+        attach_or_err(|py| convert(py, &response))
+    })
+}
+
+/// A symbol and `odd_lot`: `stock.intraday.quote`, `ticker` and `volumes`.
+fn odd_lot_request(
+    method: &'static str,
+    symbol: String,
+    odd_lot: Option<BoolParam>,
+    extra: &Extra<'_>,
+) -> PyResult<Request> {
+    let mut kw = Kwargs::parse(method, extra)?;
+    let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
+    Ok(kw.finish()?.path_param(symbol).field("odd_lot", odd_lot))
+}
+
+/// A symbol and `after_hours`: `futopt.intraday.quote`, `ticker` and `volumes`.
+fn after_hours_request(
+    method: &'static str,
+    symbol: String,
+    after_hours: Option<BoolParam>,
+    extra: &Extra<'_>,
+) -> PyResult<Request> {
+    let mut kw = Kwargs::parse(method, extra)?;
+    let after_hours = kw.take_flag("after_hours", after_hours)?;
+    Ok(kw.finish()?.path_param(symbol).field("after_hours", after_hours))
+}
 
 /// Python REST client for Fugle market data API
 ///
@@ -337,8 +409,8 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let query = OwnershipQuery::resolve("stock.ownership.etf_holdings", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, "StockOwnershipClient.etf_holdings_async", self.inner.clone(), query, send_etf_holdings)
+        let request = ownership_request("stock.ownership.etf_holdings", symbol, from_date, to_date, sort, &_extra)?;
+        call_async(py, "StockOwnershipClient.etf_holdings_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `etf_holdings_async()`, matching the legacy fugle-marketdata call shape.
@@ -352,8 +424,8 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let query = OwnershipQuery::resolve("stock.ownership.etf_holdings", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_sync(py, &self.inner, query, send_etf_holdings)
+        let request = ownership_request("stock.ownership.etf_holdings", symbol, from_date, to_date, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get daily trading by the three major institutional investors (foreign, investment trust, dealer)
@@ -382,8 +454,8 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let query = OwnershipQuery::resolve("stock.ownership.institutional_trades", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, "StockOwnershipClient.institutional_trades_async", self.inner.clone(), query, send_institutional_trades)
+        let request = ownership_request("stock.ownership.institutional_trades", symbol, from_date, to_date, sort, &_extra)?;
+        call_async(py, "StockOwnershipClient.institutional_trades_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `institutional_trades_async()`, matching the legacy fugle-marketdata call shape.
@@ -397,8 +469,8 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let query = OwnershipQuery::resolve("stock.ownership.institutional_trades", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_sync(py, &self.inner, query, send_institutional_trades)
+        let request = ownership_request("stock.ownership.institutional_trades", symbol, from_date, to_date, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get monthly holdings and pledges disclosed by directors and supervisors
@@ -427,8 +499,8 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let query = OwnershipQuery::resolve("stock.ownership.director_holdings", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, "StockOwnershipClient.director_holdings_async", self.inner.clone(), query, send_director_holdings)
+        let request = ownership_request("stock.ownership.director_holdings", symbol, from_date, to_date, sort, &_extra)?;
+        call_async(py, "StockOwnershipClient.director_holdings_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `director_holdings_async()`, matching the legacy fugle-marketdata call shape.
@@ -442,8 +514,8 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let query = OwnershipQuery::resolve("stock.ownership.director_holdings", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_sync(py, &self.inner, query, send_director_holdings)
+        let request = ownership_request("stock.ownership.director_holdings", symbol, from_date, to_date, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get the weekly TDCC shareholder distribution by holding-size bracket
@@ -472,8 +544,8 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let query = OwnershipQuery::resolve("stock.ownership.tdcc_distribution", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_async(py, "StockOwnershipClient.tdcc_distribution_async", self.inner.clone(), query, send_tdcc_distribution)
+        let request = ownership_request("stock.ownership.tdcc_distribution", symbol, from_date, to_date, sort, &_extra)?;
+        call_async(py, "StockOwnershipClient.tdcc_distribution_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `tdcc_distribution_async()`, matching the legacy fugle-marketdata call shape.
@@ -487,102 +559,30 @@ impl StockOwnershipClient {
         sort: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let query = OwnershipQuery::resolve("stock.ownership.tdcc_distribution", symbol, from_date, to_date, sort, &_extra)?;
-        ownership_sync(py, &self.inner, query, send_tdcc_distribution)
+        let request = ownership_request("stock.ownership.tdcc_distribution", symbol, from_date, to_date, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 }
 
-/// Parsed arguments shared by every `stock.ownership.*` method.
-struct OwnershipQuery {
+/// `stock.ownership.*`.
+fn ownership_request(
+    method: &'static str,
     symbol: String,
-    from: Option<String>,
-    to: Option<String>,
+    from_date: Option<DateParam>,
+    to_date: Option<DateParam>,
     sort: Option<String>,
-}
-
-impl OwnershipQuery {
-    /// Normalise kwargs into a query.
-    ///
-    /// The official fugle-marketdata forwards `**params` verbatim as query
-    /// parameters, so callers write `from_=` (2.6.0+ alias for the reserved
-    /// word), `**{"from": ...}` or `to=`. Those spellings land in `**_extra`
-    /// and are merged through the same table as every other REST method.
-    fn resolve(
-        method: &'static str,
-        symbol: String,
-        from_date: Option<DateParam>,
-        to_date: Option<DateParam>,
-        sort: Option<String>,
-        extra: &Option<Bound<'_, pyo3::types::PyDict>>,
-    ) -> PyResult<Self> {
-        let mut kw = crate::kwargs::Kwargs::parse(method, extra)?;
-        let from = kw.take_date("from", from_date)?;
-        let to = kw.take_date("to", to_date)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        Ok(Self { symbol, from, to, sort })
-    }
-}
-
-macro_rules! ownership_sender {
-    ($fn_name:ident, $method:ident) => {
-        fn $fn_name(
-            client: &marketdata_core::RestClient,
-            q: OwnershipQuery,
-        ) -> Result<serde_json::Value, marketdata_core::MarketDataError> {
-            let stock = client.stock();
-            let ownership = stock.ownership();
-            let mut builder = ownership.$method().symbol(&q.symbol);
-            if let Some(f) = q.from.as_deref() {
-                builder = builder.from(f);
-            }
-            if let Some(t) = q.to.as_deref() {
-                builder = builder.to(t);
-            }
-            if let Some(s) = q.sort.as_deref() {
-                builder = builder.sort(s);
-            }
-            builder.send()
-        }
-    };
-}
-
-ownership_sender!(send_etf_holdings, etf_holdings);
-ownership_sender!(send_institutional_trades, institutional_trades);
-ownership_sender!(send_director_holdings, director_holdings);
-ownership_sender!(send_tdcc_distribution, tdcc_distribution);
-
-type OwnershipSend = fn(
-    &marketdata_core::RestClient,
-    OwnershipQuery,
-) -> Result<serde_json::Value, marketdata_core::MarketDataError>;
-
-fn ownership_async<'py>(
-    py: Python<'py>,
-    name: &'static str,
-    client: marketdata_core::RestClient,
-    query: OwnershipQuery,
-    send: OwnershipSend,
-) -> PyResult<Bound<'py, PyAny>> {
-    coroutine(py, name, async move {
-        let result = tokio::task::spawn_blocking(move || send(&client, query))
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-        match result {
-            Ok(data) => attach_or_err(|py| types::value_to_dict(py, &data)),
-            Err(e) => Err(errors::to_py_err(e)),
-        }
-    })
-}
-
-fn ownership_sync(
-    py: Python<'_>,
-    client: &marketdata_core::RestClient,
-    query: OwnershipQuery,
-    send: OwnershipSend,
-) -> PyResult<Py<pyo3::types::PyDict>> {
-    let client = client.clone();
-    request(py, move || send(&client, query))
+    extra: &Extra<'_>,
+) -> PyResult<Request> {
+    let mut kw = Kwargs::parse(method, extra)?;
+    let from = kw.take_date("from", from_date)?;
+    let to = kw.take_date("to", to_date)?;
+    let sort = kw.take_string("sort", sort)?;
+    Ok(kw
+        .finish()?
+        .path_param(symbol)
+        .field("from", from)
+        .field("to", to)
+        .field("sort", sort))
 }
 
 /// Stock intraday (real-time) endpoints client
@@ -591,6 +591,82 @@ fn ownership_sync(
 #[pyclass]
 pub struct StockIntradayClient {
     inner: marketdata_core::RestClient,
+}
+
+impl StockIntradayClient {
+    fn candles_request(
+        symbol: String,
+        timeframe: Option<String>,
+        odd_lot: Option<BoolParam>,
+        sort: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.intraday.candles", extra)?;
+        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
+        let sort = kw.take_string("sort", sort)?;
+        Ok(kw
+            .finish()?
+            .path_param(symbol)
+            .field("timeframe", timeframe)
+            .field("odd_lot", odd_lot)
+            .field("sort", sort))
+    }
+
+    fn trades_request(
+        symbol: String,
+        odd_lot: Option<BoolParam>,
+        offset: Option<u32>,
+        limit: Option<u32>,
+        sort: Option<String>,
+        is_trial: Option<BoolParam>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.intraday.trades", extra)?;
+        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
+        let offset = kw.take("offset", offset)?;
+        let limit = kw.take("limit", limit)?;
+        let sort = kw.take_string("sort", sort)?;
+        let is_trial = kw.take_bool("is_trial", is_trial)?;
+        Ok(kw
+            .finish()?
+            .path_param(symbol)
+            .field("odd_lot", odd_lot)
+            .field("offset", offset)
+            .field("limit", limit)
+            .field("sort", sort)
+            .field("is_trial", is_trial))
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
+    fn tickers_request(
+        r#type: String,
+        exchange: Option<String>,
+        market: Option<String>,
+        industry: Option<String>,
+        is_normal: Option<BoolParam>,
+        is_attention: Option<BoolParam>,
+        is_disposition: Option<BoolParam>,
+        is_halted: Option<BoolParam>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.intraday.tickers", extra)?;
+        let exchange = kw.take_string("exchange", exchange)?;
+        let industry = kw.take_string("industry", industry)?;
+        let is_normal = kw.take_bool("is_normal", is_normal)?;
+        let is_attention = kw.take_bool("is_attention", is_attention)?;
+        let is_disposition = kw.take_bool("is_disposition", is_disposition)?;
+        let is_halted = kw.take_bool("is_halted", is_halted)?;
+        Ok(kw
+            .finish()?
+            .field("type", Some(r#type))
+            .field("exchange", exchange)
+            .field("market", market)
+            .field("industry", industry)
+            .field("is_normal", is_normal)
+            .field("is_attention", is_attention)
+            .field("is_disposition", is_disposition)
+            .field("is_halted", is_halted))
+    }
 }
 
 #[pymethods]
@@ -615,27 +691,8 @@ impl StockIntradayClient {
     ///     ```
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
     pub fn quote_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.quote", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockIntradayClient.quote_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.quote().symbol(&symbol);
-                if odd_lot == Some(true) {
-                    builder = builder.odd_lot(true);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(quote) => attach_or_err(|py| types::value_to_dict(py, &quote)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = odd_lot_request("stock.intraday.quote", symbol, odd_lot, &_extra)?;
+        call_async(py, "StockIntradayClient.quote_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get intraday quote for a stock symbol (synchronous, blocking).
@@ -644,19 +701,8 @@ impl StockIntradayClient {
     /// fugle-marketdata Python SDK. Releases the GIL during the network call.
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
     pub fn quote(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.quote", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.quote().symbol(&symbol);
-            if odd_lot == Some(true) {
-                builder = builder.odd_lot(true);
-            }
-            builder.send()
-        })
+        let request = odd_lot_request("stock.intraday.quote", symbol, odd_lot, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get ticker information for a stock symbol
@@ -677,46 +723,16 @@ impl StockIntradayClient {
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
     pub fn ticker_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.ticker", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockIntradayClient.ticker_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.ticker().symbol(&symbol);
-                if odd_lot == Some(true) {
-                    builder = builder.odd_lot(true);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(ticker) => attach_or_err(|py| types::value_to_dict(py, &ticker)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = odd_lot_request("stock.intraday.ticker", symbol, odd_lot, &_extra)?;
+        call_async(py, "StockIntradayClient.ticker_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `ticker()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
     pub fn ticker(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.ticker", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.ticker().symbol(&symbol);
-            if odd_lot == Some(true) {
-                builder = builder.odd_lot(true);
-            }
-            builder.send()
-        })
+        let request = odd_lot_request("stock.intraday.ticker", symbol, odd_lot, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get candlestick chart data
@@ -738,60 +754,16 @@ impl StockIntradayClient {
     #[pyo3(signature = (symbol, *, timeframe=None, odd_lot=None, sort=None, **_extra))]
     pub fn candles_async<'py>(&self, py: Python<'py>, symbol: String, timeframe: Option<String>, odd_lot: Option<BoolParam>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.candles", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockIntradayClient.candles_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.candles().symbol(&symbol);
-                if let Some(tf) = &timeframe {
-                    builder = builder.timeframe(tf);
-                }
-                if odd_lot == Some(true) {
-                    builder = builder.odd_lot(true);
-                }
-                if let Some(v) = &sort {
-                    builder = builder.sort(v);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::candles_request(symbol, timeframe, odd_lot, sort, &_extra)?;
+        call_async(py, "StockIntradayClient.candles_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `candles()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, timeframe=None, odd_lot=None, sort=None, **_extra))]
     pub fn candles(&self, py: Python<'_>, symbol: String, timeframe: Option<String>, odd_lot: Option<BoolParam>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.candles", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.candles().symbol(&symbol);
-            if let Some(tf) = &timeframe {
-                builder = builder.timeframe(tf);
-            }
-            if odd_lot == Some(true) {
-                builder = builder.odd_lot(true);
-            }
-            if let Some(v) = &sort {
-                builder = builder.sort(v);
-            }
-            builder.send()
-        })
+        let request = Self::candles_request(symbol, timeframe, odd_lot, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get trade ticks data
@@ -813,43 +785,8 @@ impl StockIntradayClient {
     #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
     pub fn trades_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, offset: Option<u32>, limit: Option<u32>, sort: Option<String>, is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.trades", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        let offset = kw.take("offset", offset)?;
-        let limit = kw.take("limit", limit)?;
-        let sort = kw.take_string("sort", sort)?;
-        let is_trial = kw.take_bool("is_trial", is_trial)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockIntradayClient.trades_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.trades().symbol(&symbol);
-                if odd_lot == Some(true) {
-                    builder = builder.odd_lot(true);
-                }
-                if let Some(v) = offset {
-                    builder = builder.offset(v);
-                }
-                if let Some(v) = limit {
-                    builder = builder.limit(v);
-                }
-                if let Some(v) = sort.as_deref() {
-                    builder = builder.sort(v);
-                }
-                if let Some(v) = is_trial {
-                    builder = builder.is_trial(v);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(trades) => attach_or_err(|py| types::value_to_dict(py, &trades)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::trades_request(symbol, odd_lot, offset, limit, sort, is_trial, &_extra)?;
+        call_async(py, "StockIntradayClient.trades_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `trades()` for legacy fugle-marketdata callers.
@@ -857,35 +794,8 @@ impl StockIntradayClient {
     #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
     pub fn trades(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, offset: Option<u32>, limit: Option<u32>, sort: Option<String>, is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.trades", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        let offset = kw.take("offset", offset)?;
-        let limit = kw.take("limit", limit)?;
-        let sort = kw.take_string("sort", sort)?;
-        let is_trial = kw.take_bool("is_trial", is_trial)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.trades().symbol(&symbol);
-            if odd_lot == Some(true) {
-                builder = builder.odd_lot(true);
-            }
-            if let Some(v) = offset {
-                builder = builder.offset(v);
-            }
-            if let Some(v) = limit {
-                builder = builder.limit(v);
-            }
-            if let Some(v) = sort.as_deref() {
-                builder = builder.sort(v);
-            }
-            if let Some(v) = is_trial {
-                builder = builder.is_trial(v);
-            }
-            builder.send()
-        })
+        let request = Self::trades_request(symbol, odd_lot, offset, limit, sort, is_trial, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get volume data
@@ -906,46 +816,16 @@ impl StockIntradayClient {
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
     pub fn volumes_async<'py>(&self, py: Python<'py>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.volumes", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockIntradayClient.volumes_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.volumes().symbol(&symbol);
-                if odd_lot == Some(true) {
-                    builder = builder.odd_lot(true);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(volumes) => attach_or_err(|py| types::value_to_dict(py, &volumes)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = odd_lot_request("stock.intraday.volumes", symbol, odd_lot, &_extra)?;
+        call_async(py, "StockIntradayClient.volumes_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `volumes()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, odd_lot=None, **_extra))]
     pub fn volumes(&self, py: Python<'_>, symbol: String, odd_lot: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.volumes", &_extra)?;
-        let odd_lot = kw.take_flag("odd_lot", odd_lot)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.volumes().symbol(&symbol);
-            if odd_lot == Some(true) {
-                builder = builder.odd_lot(true);
-            }
-            builder.send()
-        })
+        let request = odd_lot_request("stock.intraday.volumes", symbol, odd_lot, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get batch ticker list for a security type
@@ -975,54 +855,8 @@ impl StockIntradayClient {
         industry: Option<String>,
         is_normal: Option<BoolParam>,is_attention: Option<BoolParam>, is_disposition: Option<BoolParam>, is_halted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.tickers", &_extra)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let industry = kw.take_string("industry", industry)?;
-        let is_normal = kw.take_bool("is_normal", is_normal)?;
-        let is_attention = kw.take_bool("is_attention", is_attention)?;
-        let is_disposition = kw.take_bool("is_disposition", is_disposition)?;
-        let is_halted = kw.take_bool("is_halted", is_halted)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockIntradayClient.tickers_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let intraday = stock.intraday();
-                let mut builder = intraday.tickers().typ(&r#type);
-                if let Some(e) = &exchange {
-                    builder = builder.exchange(e);
-                }
-                if let Some(m) = &market {
-                    builder = builder.market(m);
-                }
-                if let Some(i) = &industry {
-                    builder = builder.industry(i);
-                }
-                if let Some(n) = is_normal {
-                    builder = builder.is_normal(n);
-                }
-                if let Some(v) = is_attention {
-                    builder = builder.is_attention(v);
-                }
-                if let Some(v) = is_disposition {
-                    builder = builder.is_disposition(v);
-                }
-                if let Some(v) = is_halted {
-                    builder = builder.is_halted(v);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(tickers) => attach_or_err(|py| {
-                    let json_val = serde_json::to_value(&tickers)
-                        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-                    types::json_value_to_py(py, &json_val)
-                }),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::tickers_request(r#type, exchange, market, industry, is_normal, is_attention, is_disposition, is_halted, &_extra)?;
+        call_async(py, "StockIntradayClient.tickers_async", &self.inner, Ok(request), types::json_value_to_py)
     }
 
     /// Sync sibling of `tickers()` for legacy fugle-marketdata callers.
@@ -1037,45 +871,8 @@ impl StockIntradayClient {
         industry: Option<String>,
         is_normal: Option<BoolParam>,is_attention: Option<BoolParam>, is_disposition: Option<BoolParam>, is_halted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.intraday.tickers", &_extra)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let industry = kw.take_string("industry", industry)?;
-        let is_normal = kw.take_bool("is_normal", is_normal)?;
-        let is_attention = kw.take_bool("is_attention", is_attention)?;
-        let is_disposition = kw.take_bool("is_disposition", is_disposition)?;
-        let is_halted = kw.take_bool("is_halted", is_halted)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        let tickers = send_blocking(py, move || {
-            let stock = inner.stock();
-            let intraday = stock.intraday();
-            let mut builder = intraday.tickers().typ(&r#type);
-            if let Some(e) = &exchange {
-                builder = builder.exchange(e);
-            }
-            if let Some(m) = &market {
-                builder = builder.market(m);
-            }
-            if let Some(i) = &industry {
-                builder = builder.industry(i);
-            }
-            if let Some(n) = is_normal {
-                builder = builder.is_normal(n);
-            }
-            if let Some(v) = is_attention {
-                builder = builder.is_attention(v);
-            }
-            if let Some(v) = is_disposition {
-                builder = builder.is_disposition(v);
-            }
-            if let Some(v) = is_halted {
-                builder = builder.is_halted(v);
-            }
-            builder.send()
-        })?;
-        let json_val = serde_json::to_value(&tickers)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-        types::json_value_to_py(py, &json_val)
+        let request = Self::tickers_request(r#type, exchange, market, industry, is_normal, is_attention, is_disposition, is_halted, &_extra)?;
+        call(py, &self.inner, request, types::json_value_to_py)
     }
 }
 
@@ -1085,6 +882,37 @@ impl StockIntradayClient {
 #[pyclass]
 pub struct StockHistoricalClient {
     inner: marketdata_core::RestClient,
+}
+
+impl StockHistoricalClient {
+    #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
+    fn candles_request(
+        symbol: String,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
+        timeframe: Option<String>,
+        fields: Option<String>,
+        sort: Option<String>,
+        adjusted: Option<BoolParam>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.historical.candles", extra)?;
+        let from = kw.take_date("from", from_date)?;
+        let to = kw.take_date("to", to_date)?;
+        let timeframe = kw.take_string("timeframe", timeframe)?;
+        let fields = kw.take_string("fields", fields)?;
+        let sort = kw.take_string("sort", sort)?;
+        let adjusted = kw.take_bool("adjusted", adjusted)?;
+        Ok(kw
+            .finish()?
+            .path_param(symbol)
+            .field("from", from)
+            .field("to", to)
+            .field("timeframe", timeframe)
+            .field("fields", fields)
+            .field("sort", sort)
+            .field("adjusted", adjusted))
+    }
 }
 
 #[pymethods]
@@ -1124,48 +952,8 @@ impl StockHistoricalClient {
         sort: Option<String>,
         adjusted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.historical.candles", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let fields = kw.take_string("fields", fields)?;
-        let sort = kw.take_string("sort", sort)?;
-        let adjusted = kw.take_bool("adjusted", adjusted)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockHistoricalClient.candles_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let historical = stock.historical();
-                let mut builder = historical.candles().symbol(&symbol);
-                if let Some(f) = from_date {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to_date {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(fld) = fields {
-                    builder = builder.fields(&fld);
-                }
-                if let Some(s) = sort {
-                    builder = builder.sort(&s);
-                }
-                if let Some(adj) = adjusted {
-                    builder = builder.adjusted(adj);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::candles_request(symbol, from_date, to_date, timeframe, fields, sort, adjusted, &_extra)?;
+        call_async(py, "StockHistoricalClient.candles_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `candles()` for legacy fugle-marketdata callers.
@@ -1181,39 +969,8 @@ impl StockHistoricalClient {
         sort: Option<String>,
         adjusted: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.historical.candles", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let fields = kw.take_string("fields", fields)?;
-        let sort = kw.take_string("sort", sort)?;
-        let adjusted = kw.take_bool("adjusted", adjusted)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let historical = stock.historical();
-            let mut builder = historical.candles().symbol(&symbol);
-            if let Some(f) = from_date {
-                builder = builder.from(&f);
-            }
-            if let Some(t) = to_date {
-                builder = builder.to(&t);
-            }
-            if let Some(tf) = timeframe {
-                builder = builder.timeframe(&tf);
-            }
-            if let Some(fld) = fields {
-                builder = builder.fields(&fld);
-            }
-            if let Some(s) = sort {
-                builder = builder.sort(&s);
-            }
-            if let Some(adj) = adjusted {
-                builder = builder.adjusted(adj);
-            }
-            builder.send()
-        })
+        let request = Self::candles_request(symbol, from_date, to_date, timeframe, fields, sort, adjusted, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get historical stats for a stock symbol
@@ -1232,37 +989,16 @@ impl StockHistoricalClient {
     #[pyo3(signature = (symbol, **_extra))]
     pub fn stats_async<'py>(&self, py: Python<'py>, symbol: String, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let kw = crate::kwargs::Kwargs::parse("stock.historical.stats", &_extra)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockHistoricalClient.stats_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let historical = stock.historical();
-                historical.stats().symbol(&symbol).send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(stats) => attach_or_err(|py| types::value_to_dict(py, &stats)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Kwargs::parse("stock.historical.stats", &_extra)?.finish()?.path_param(symbol);
+        call_async(py, "StockHistoricalClient.stats_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `stats()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, **_extra))]
     pub fn stats(&self, py: Python<'_>, symbol: String, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let kw = crate::kwargs::Kwargs::parse("stock.historical.stats", &_extra)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let historical = stock.historical();
-            historical.stats().symbol(&symbol).send()
-        })
+        let request = Kwargs::parse("stock.historical.stats", &_extra)?.finish()?.path_param(symbol);
+        call(py, &self.inner, request, types::value_to_dict)
     }
 }
 
@@ -1272,6 +1008,65 @@ impl StockHistoricalClient {
 #[pyclass]
 pub struct StockSnapshotClient {
     inner: marketdata_core::RestClient,
+}
+
+impl StockSnapshotClient {
+    fn quotes_request(market: String, type_filter: Option<String>, extra: &Extra<'_>) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.snapshot.quotes", extra)?;
+        let type_filter = kw.take_string("type", type_filter)?;
+        Ok(kw.finish()?.path_param(market).field("type", type_filter))
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
+    fn movers_request(
+        market: String,
+        direction: Option<String>,
+        change: Option<String>,
+        type_filter: Option<String>,
+        gt: Option<f64>,
+        gte: Option<f64>,
+        lt: Option<f64>,
+        lte: Option<f64>,
+        eq: Option<f64>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.snapshot.movers", extra)?;
+        let direction = kw.take_string("direction", direction)?;
+        let change = kw.take_string("change", change)?;
+        let type_filter = kw.take_string("type", type_filter)?;
+        let gt = kw.take("gt", gt)?;
+        let gte = kw.take("gte", gte)?;
+        let lt = kw.take("lt", lt)?;
+        let lte = kw.take("lte", lte)?;
+        let eq = kw.take("eq", eq)?;
+        Ok(kw
+            .finish()?
+            .path_param(market)
+            .field("direction", direction)
+            .field("change", change)
+            .field("type", type_filter)
+            .field("gt", gt)
+            .field("gte", gte)
+            .field("lt", lt)
+            .field("lte", lte)
+            .field("eq", eq))
+    }
+
+    fn actives_request(
+        market: String,
+        trade: Option<String>,
+        type_filter: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.snapshot.actives", extra)?;
+        let trade = kw.take_string("trade", trade)?;
+        let type_filter = kw.take_string("type", type_filter)?;
+        Ok(kw
+            .finish()?
+            .path_param(market)
+            .field("trade", trade)
+            .field("type", type_filter))
+    }
 }
 
 #[pymethods]
@@ -1296,28 +1091,8 @@ impl StockSnapshotClient {
         market: String,
         type_filter: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.snapshot.quotes", &_extra)?;
-        let type_filter = kw.take_string("type", type_filter)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockSnapshotClient.quotes_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let snapshot = stock.snapshot();
-                let mut builder = snapshot.quotes().market(&market);
-                if let Some(tf) = type_filter {
-                    builder = builder.type_filter(&tf);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(quotes) => attach_or_err(|py| types::value_to_dict(py, &quotes)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::quotes_request(market, type_filter, &_extra)?;
+        call_async(py, "StockSnapshotClient.quotes_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get top movers for a market
@@ -1343,56 +1118,8 @@ impl StockSnapshotClient {
         direction: Option<String>,
         change: Option<String>,type_filter: Option<String>, gt: Option<f64>, gte: Option<f64>, lt: Option<f64>, lte: Option<f64>, eq: Option<f64>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.snapshot.movers", &_extra)?;
-        let direction = kw.take_string("direction", direction)?;
-        let change = kw.take_string("change", change)?;
-        let type_filter = kw.take_string("type", type_filter)?;
-        let gt = kw.take("gt", gt)?;
-        let gte = kw.take("gte", gte)?;
-        let lt = kw.take("lt", lt)?;
-        let lte = kw.take("lte", lte)?;
-        let eq = kw.take("eq", eq)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockSnapshotClient.movers_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let snapshot = stock.snapshot();
-                let mut builder = snapshot.movers().market(&market);
-                if let Some(d) = direction {
-                    builder = builder.direction(&d);
-                }
-                if let Some(c) = change {
-                    builder = builder.change(&c);
-                }
-                if let Some(v) = &type_filter {
-                    builder = builder.type_filter(v);
-                }
-                if let Some(v) = gt {
-                    builder = builder.gt(v);
-                }
-                if let Some(v) = gte {
-                    builder = builder.gte(v);
-                }
-                if let Some(v) = lt {
-                    builder = builder.lt(v);
-                }
-                if let Some(v) = lte {
-                    builder = builder.lte(v);
-                }
-                if let Some(v) = eq {
-                    builder = builder.eq(v);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(movers) => attach_or_err(|py| types::value_to_dict(py, &movers)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::movers_request(market, direction, change, type_filter, gt, gte, lt, lte, eq, &_extra)?;
+        call_async(py, "StockSnapshotClient.movers_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get most active stocks for a market
@@ -1421,32 +1148,8 @@ impl StockSnapshotClient {
         market: String,
         trade: Option<String>,type_filter: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.snapshot.actives", &_extra)?;
-        let trade = kw.take_string("trade", trade)?;
-        let type_filter = kw.take_string("type", type_filter)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockSnapshotClient.actives_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let snapshot = stock.snapshot();
-                let mut builder = snapshot.actives().market(&market);
-                if let Some(t) = trade {
-                    builder = builder.trade(&t);
-                }
-                if let Some(v) = &type_filter {
-                    builder = builder.type_filter(v);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(actives) => attach_or_err(|py| types::value_to_dict(py, &actives)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::actives_request(market, trade, type_filter, &_extra)?;
+        call_async(py, "StockSnapshotClient.actives_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `quotes()` for legacy fugle-marketdata callers.
@@ -1457,19 +1160,8 @@ impl StockSnapshotClient {
         market: String,
         type_filter: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.snapshot.quotes", &_extra)?;
-        let type_filter = kw.take_string("type", type_filter)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let snapshot = stock.snapshot();
-            let mut builder = snapshot.quotes().market(&market);
-            if let Some(tf) = type_filter {
-                builder = builder.type_filter(&tf);
-            }
-            builder.send()
-        })
+        let request = Self::quotes_request(market, type_filter, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `movers()` for legacy fugle-marketdata callers.
@@ -1482,47 +1174,8 @@ impl StockSnapshotClient {
         direction: Option<String>,
         change: Option<String>,type_filter: Option<String>, gt: Option<f64>, gte: Option<f64>, lt: Option<f64>, lte: Option<f64>, eq: Option<f64>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.snapshot.movers", &_extra)?;
-        let direction = kw.take_string("direction", direction)?;
-        let change = kw.take_string("change", change)?;
-        let type_filter = kw.take_string("type", type_filter)?;
-        let gt = kw.take("gt", gt)?;
-        let gte = kw.take("gte", gte)?;
-        let lt = kw.take("lt", lt)?;
-        let lte = kw.take("lte", lte)?;
-        let eq = kw.take("eq", eq)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let snapshot = stock.snapshot();
-            let mut builder = snapshot.movers().market(&market);
-            if let Some(d) = direction {
-                builder = builder.direction(&d);
-            }
-            if let Some(c) = change {
-                builder = builder.change(&c);
-            }
-            if let Some(v) = &type_filter {
-                builder = builder.type_filter(v);
-            }
-            if let Some(v) = gt {
-                builder = builder.gt(v);
-            }
-            if let Some(v) = gte {
-                builder = builder.gte(v);
-            }
-            if let Some(v) = lt {
-                builder = builder.lt(v);
-            }
-            if let Some(v) = lte {
-                builder = builder.lte(v);
-            }
-            if let Some(v) = eq {
-                builder = builder.eq(v);
-            }
-            builder.send()
-        })
+        let request = Self::movers_request(market, direction, change, type_filter, gt, gte, lt, lte, eq, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `actives()` for legacy fugle-marketdata callers.
@@ -1533,23 +1186,8 @@ impl StockSnapshotClient {
         market: String,
         trade: Option<String>,type_filter: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.snapshot.actives", &_extra)?;
-        let trade = kw.take_string("trade", trade)?;
-        let type_filter = kw.take_string("type", type_filter)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let snapshot = stock.snapshot();
-            let mut builder = snapshot.actives().market(&market);
-            if let Some(t) = trade {
-                builder = builder.trade(&t);
-            }
-            if let Some(v) = &type_filter {
-                builder = builder.type_filter(v);
-            }
-            builder.send()
-        })
+        let request = Self::actives_request(market, trade, type_filter, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 }
 
@@ -1559,6 +1197,33 @@ impl StockSnapshotClient {
 #[pyclass]
 pub struct StockTechnicalClient {
     inner: marketdata_core::RestClient,
+}
+
+/// `stock.technical.*`: a date range and the indicator's own periods.
+fn indicator_request<const N: usize>(
+    method: &'static str,
+    symbol: String,
+    from_date: Option<DateParam>,
+    to_date: Option<DateParam>,
+    timeframe: Option<String>,
+    periods: [(&'static str, Option<u32>); N],
+    extra: &Extra<'_>,
+) -> PyResult<Request> {
+    let mut kw = Kwargs::parse(method, extra)?;
+    let from = kw.take_date("from", from_date)?;
+    let to = kw.take_date("to", to_date)?;
+    let timeframe = kw.take_string("timeframe", timeframe)?;
+    let mut fields = Vec::with_capacity(N);
+    for (name, value) in periods {
+        fields.extend(kw.take(name, value)?.map(|v| (name, v.into())));
+    }
+    Ok(kw
+        .finish()?
+        .path_param(symbol)
+        .field("from", from)
+        .field("to", to)
+        .field("timeframe", timeframe)
+        .fields(fields))
 }
 
 #[pymethods]
@@ -1585,40 +1250,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.sma", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let period = kw.take("period", period)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockTechnicalClient.sma_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let technical = stock.technical();
-                let mut builder = technical.sma().symbol(&symbol);
-                if let Some(f) = from_date {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to_date {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = period {
-                    builder = builder.period(p);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(sma) => attach_or_err(|py| types::value_to_dict(py, &sma)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = indicator_request("stock.technical.sma", symbol, from_date, to_date, timeframe, [("period", period)], &_extra)?;
+        call_async(py, "StockTechnicalClient.sma_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get Relative Strength Index (RSI) data
@@ -1643,40 +1276,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.rsi", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let period = kw.take("period", period)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockTechnicalClient.rsi_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let technical = stock.technical();
-                let mut builder = technical.rsi().symbol(&symbol);
-                if let Some(f) = from_date {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to_date {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = period {
-                    builder = builder.period(p);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(rsi) => attach_or_err(|py| types::value_to_dict(py, &rsi)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = indicator_request("stock.technical.rsi", symbol, from_date, to_date, timeframe, [("period", period)], &_extra)?;
+        call_async(py, "StockTechnicalClient.rsi_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get KDJ (Stochastic Oscillator) data
@@ -1705,48 +1306,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.kdj", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let r_period = kw.take("r_period", r_period)?;
-        let k_period = kw.take("k_period", k_period)?;
-        let d_period = kw.take("d_period", d_period)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockTechnicalClient.kdj_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let technical = stock.technical();
-                let mut builder = technical.kdj().symbol(&symbol);
-                if let Some(f) = from_date {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to_date {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = r_period {
-                    builder = builder.r_period(p);
-                }
-                if let Some(p) = k_period {
-                    builder = builder.k_period(p);
-                }
-                if let Some(p) = d_period {
-                    builder = builder.d_period(p);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(kdj) => attach_or_err(|py| types::value_to_dict(py, &kdj)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = indicator_request("stock.technical.kdj", symbol, from_date, to_date, timeframe, [("r_period", r_period), ("k_period", k_period), ("d_period", d_period)], &_extra)?;
+        call_async(py, "StockTechnicalClient.kdj_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get MACD (Moving Average Convergence Divergence) data
@@ -1775,48 +1336,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.macd", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let fast = kw.take("fast", fast)?;
-        let slow = kw.take("slow", slow)?;
-        let signal = kw.take("signal", signal)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockTechnicalClient.macd_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let technical = stock.technical();
-                let mut builder = technical.macd().symbol(&symbol);
-                if let Some(f) = from_date {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to_date {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(fst) = fast {
-                    builder = builder.fast(fst);
-                }
-                if let Some(slw) = slow {
-                    builder = builder.slow(slw);
-                }
-                if let Some(sig) = signal {
-                    builder = builder.signal(sig);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(macd) => attach_or_err(|py| types::value_to_dict(py, &macd)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = indicator_request("stock.technical.macd", symbol, from_date, to_date, timeframe, [("fast", fast), ("slow", slow), ("signal", signal)], &_extra)?;
+        call_async(py, "StockTechnicalClient.macd_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get Bollinger Bands (BB) data
@@ -1841,40 +1362,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.bb", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let period = kw.take("period", period)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockTechnicalClient.bb_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let technical = stock.technical();
-                let mut builder = technical.bb().symbol(&symbol);
-                if let Some(f) = from_date {
-                    builder = builder.from(&f);
-                }
-                if let Some(t) = to_date {
-                    builder = builder.to(&t);
-                }
-                if let Some(tf) = timeframe {
-                    builder = builder.timeframe(&tf);
-                }
-                if let Some(p) = period {
-                    builder = builder.period(p);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(bb) => attach_or_err(|py| types::value_to_dict(py, &bb)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = indicator_request("stock.technical.bb", symbol, from_date, to_date, timeframe, [("period", period)], &_extra)?;
+        call_async(py, "StockTechnicalClient.bb_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `sma()` for legacy fugle-marketdata callers.
@@ -1889,23 +1378,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.sma", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let period = kw.take("period", period)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let technical = stock.technical();
-            let mut builder = technical.sma().symbol(&symbol);
-            if let Some(f) = from_date { builder = builder.from(&f); }
-            if let Some(t) = to_date { builder = builder.to(&t); }
-            if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
-            if let Some(p) = period { builder = builder.period(p); }
-            builder.send()
-        })
+        let request = indicator_request("stock.technical.sma", symbol, from_date, to_date, timeframe, [("period", period)], &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `rsi()` for legacy fugle-marketdata callers.
@@ -1920,23 +1394,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.rsi", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let period = kw.take("period", period)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let technical = stock.technical();
-            let mut builder = technical.rsi().symbol(&symbol);
-            if let Some(f) = from_date { builder = builder.from(&f); }
-            if let Some(t) = to_date { builder = builder.to(&t); }
-            if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
-            if let Some(p) = period { builder = builder.period(p); }
-            builder.send()
-        })
+        let request = indicator_request("stock.technical.rsi", symbol, from_date, to_date, timeframe, [("period", period)], &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `kdj()` for legacy fugle-marketdata callers.
@@ -1953,27 +1412,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.kdj", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let r_period = kw.take("r_period", r_period)?;
-        let k_period = kw.take("k_period", k_period)?;
-        let d_period = kw.take("d_period", d_period)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let technical = stock.technical();
-            let mut builder = technical.kdj().symbol(&symbol);
-            if let Some(f) = from_date { builder = builder.from(&f); }
-            if let Some(t) = to_date { builder = builder.to(&t); }
-            if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
-            if let Some(p) = r_period { builder = builder.r_period(p); }
-            if let Some(p) = k_period { builder = builder.k_period(p); }
-            if let Some(p) = d_period { builder = builder.d_period(p); }
-            builder.send()
-        })
+        let request = indicator_request("stock.technical.kdj", symbol, from_date, to_date, timeframe, [("r_period", r_period), ("k_period", k_period), ("d_period", d_period)], &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `macd()` for legacy fugle-marketdata callers.
@@ -1990,27 +1430,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.macd", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let fast = kw.take("fast", fast)?;
-        let slow = kw.take("slow", slow)?;
-        let signal = kw.take("signal", signal)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let technical = stock.technical();
-            let mut builder = technical.macd().symbol(&symbol);
-            if let Some(f) = from_date { builder = builder.from(&f); }
-            if let Some(t) = to_date { builder = builder.to(&t); }
-            if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
-            if let Some(fst) = fast { builder = builder.fast(fst); }
-            if let Some(slw) = slow { builder = builder.slow(slw); }
-            if let Some(sig) = signal { builder = builder.signal(sig); }
-            builder.send()
-        })
+        let request = indicator_request("stock.technical.macd", symbol, from_date, to_date, timeframe, [("fast", fast), ("slow", slow), ("signal", signal)], &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `bb()` for legacy fugle-marketdata callers.
@@ -2025,23 +1446,8 @@ impl StockTechnicalClient {
         timeframe: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.technical.bb", &_extra)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let period = kw.take("period", period)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let technical = stock.technical();
-            let mut builder = technical.bb().symbol(&symbol);
-            if let Some(f) = from_date { builder = builder.from(&f); }
-            if let Some(t) = to_date { builder = builder.to(&t); }
-            if let Some(tf) = timeframe { builder = builder.timeframe(&tf); }
-            if let Some(p) = period { builder = builder.period(p); }
-            builder.send()
-        })
+        let request = indicator_request("stock.technical.bb", symbol, from_date, to_date, timeframe, [("period", period)], &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 }
 
@@ -2051,6 +1457,47 @@ impl StockTechnicalClient {
 #[pyclass]
 pub struct StockCorporateActionsClient {
     inner: marketdata_core::RestClient,
+}
+
+impl StockCorporateActionsClient {
+    fn capital_changes_request(
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,
+        sort: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("stock.corporate_actions.capital_changes", extra)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
+        let sort = kw.take_string("sort", sort)?;
+        Ok(kw
+            .finish()?
+            .field("start_date", start_date)
+            .field("end_date", end_date)
+            .field("sort", sort))
+    }
+
+    /// `dividends` and `listing_applicants`, which also take `exchange`.
+    fn exchange_request(
+        method: &'static str,
+        start_date: Option<DateParam>,
+        end_date: Option<DateParam>,
+        exchange: Option<String>,
+        sort: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse(method, extra)?;
+        let start_date = kw.take_date("start_date", start_date)?;
+        let end_date = kw.take_date("end_date", end_date)?;
+        let exchange = kw.take_string("exchange", exchange)?;
+        let sort = kw.take_string("sort", sort)?;
+        Ok(kw
+            .finish()?
+            .field("start_date", start_date)
+            .field("end_date", end_date)
+            .field("exchange", exchange)
+            .field("sort", sort))
+    }
 }
 
 #[pymethods]
@@ -2078,36 +1525,8 @@ impl StockCorporateActionsClient {
         start_date: Option<DateParam>,
         end_date: Option<DateParam>,sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.capital_changes", &_extra)?;
-        let start_date = kw.take_date("start_date", start_date)?;
-        let end_date = kw.take_date("end_date", end_date)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockCorporateActionsClient.capital_changes_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let corp = stock.corporate_actions();
-                let mut builder = corp.capital_changes();
-                if let Some(sd) = start_date {
-                    builder = builder.start_date(&sd);
-                }
-                if let Some(ed) = end_date {
-                    builder = builder.end_date(&ed);
-                }
-                if let Some(v) = &sort {
-                    builder = builder.sort(v);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(changes) => attach_or_err(|py| types::value_to_dict(py, &changes)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::capital_changes_request(start_date, end_date, sort, &_extra)?;
+        call_async(py, "StockCorporateActionsClient.capital_changes_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get dividend announcements
@@ -2135,40 +1554,8 @@ impl StockCorporateActionsClient {
         start_date: Option<DateParam>,
         end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.dividends", &_extra)?;
-        let start_date = kw.take_date("start_date", start_date)?;
-        let end_date = kw.take_date("end_date", end_date)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockCorporateActionsClient.dividends_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let corp = stock.corporate_actions();
-                let mut builder = corp.dividends();
-                if let Some(sd) = start_date {
-                    builder = builder.start_date(&sd);
-                }
-                if let Some(ed) = end_date {
-                    builder = builder.end_date(&ed);
-                }
-                if let Some(v) = &exchange {
-                    builder = builder.exchange(v);
-                }
-                if let Some(v) = &sort {
-                    builder = builder.sort(v);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(dividends) => attach_or_err(|py| types::value_to_dict(py, &dividends)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::exchange_request("stock.corporate_actions.dividends", start_date, end_date, exchange, sort, &_extra)?;
+        call_async(py, "StockCorporateActionsClient.dividends_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get IPO listing applicants
@@ -2194,40 +1581,8 @@ impl StockCorporateActionsClient {
         start_date: Option<DateParam>,
         end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.listing_applicants", &_extra)?;
-        let start_date = kw.take_date("start_date", start_date)?;
-        let end_date = kw.take_date("end_date", end_date)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "StockCorporateActionsClient.listing_applicants_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let stock = client.stock();
-                let corp = stock.corporate_actions();
-                let mut builder = corp.listing_applicants();
-                if let Some(sd) = start_date {
-                    builder = builder.start_date(&sd);
-                }
-                if let Some(ed) = end_date {
-                    builder = builder.end_date(&ed);
-                }
-                if let Some(v) = &exchange {
-                    builder = builder.exchange(v);
-                }
-                if let Some(v) = &sort {
-                    builder = builder.sort(v);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(applicants) => attach_or_err(|py| types::value_to_dict(py, &applicants)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::exchange_request("stock.corporate_actions.listing_applicants", start_date, end_date, exchange, sort, &_extra)?;
+        call_async(py, "StockCorporateActionsClient.listing_applicants_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `capital_changes()` for legacy fugle-marketdata callers.
@@ -2238,23 +1593,8 @@ impl StockCorporateActionsClient {
         start_date: Option<DateParam>,
         end_date: Option<DateParam>,sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.capital_changes", &_extra)?;
-        let start_date = kw.take_date("start_date", start_date)?;
-        let end_date = kw.take_date("end_date", end_date)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let corp = stock.corporate_actions();
-            let mut builder = corp.capital_changes();
-            if let Some(sd) = start_date { builder = builder.start_date(&sd); }
-            if let Some(ed) = end_date { builder = builder.end_date(&ed); }
-            if let Some(v) = &sort {
-                builder = builder.sort(v);
-            }
-            builder.send()
-        })
+        let request = Self::capital_changes_request(start_date, end_date, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `dividends()` for legacy fugle-marketdata callers.
@@ -2266,27 +1606,8 @@ impl StockCorporateActionsClient {
         start_date: Option<DateParam>,
         end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.dividends", &_extra)?;
-        let start_date = kw.take_date("start_date", start_date)?;
-        let end_date = kw.take_date("end_date", end_date)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let corp = stock.corporate_actions();
-            let mut builder = corp.dividends();
-            if let Some(sd) = start_date { builder = builder.start_date(&sd); }
-            if let Some(ed) = end_date { builder = builder.end_date(&ed); }
-            if let Some(v) = &exchange {
-                builder = builder.exchange(v);
-            }
-            if let Some(v) = &sort {
-                builder = builder.sort(v);
-            }
-            builder.send()
-        })
+        let request = Self::exchange_request("stock.corporate_actions.dividends", start_date, end_date, exchange, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `listing_applicants()` for legacy fugle-marketdata callers.
@@ -2298,27 +1619,8 @@ impl StockCorporateActionsClient {
         start_date: Option<DateParam>,
         end_date: Option<DateParam>,exchange: Option<String>, sort: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("stock.corporate_actions.listing_applicants", &_extra)?;
-        let start_date = kw.take_date("start_date", start_date)?;
-        let end_date = kw.take_date("end_date", end_date)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let sort = kw.take_string("sort", sort)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let stock = inner.stock();
-            let corp = stock.corporate_actions();
-            let mut builder = corp.listing_applicants();
-            if let Some(sd) = start_date { builder = builder.start_date(&sd); }
-            if let Some(ed) = end_date { builder = builder.end_date(&ed); }
-            if let Some(v) = &exchange {
-                builder = builder.exchange(v);
-            }
-            if let Some(v) = &sort {
-                builder = builder.sort(v);
-            }
-            builder.send()
-        })
+        let request = Self::exchange_request("stock.corporate_actions.listing_applicants", start_date, end_date, exchange, sort, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 }
 
@@ -2371,6 +1673,99 @@ pub struct FutOptIntradayClient {
     inner: marketdata_core::RestClient,
 }
 
+impl FutOptIntradayClient {
+    fn candles_request(
+        symbol: String,
+        timeframe: Option<String>,
+        after_hours: Option<BoolParam>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("futopt.intraday.candles", extra)?;
+        let after_hours = kw.take_flag("after_hours", after_hours)?;
+        Ok(kw
+            .finish()?
+            .path_param(symbol)
+            .field("timeframe", timeframe)
+            .field("after_hours", after_hours))
+    }
+
+    fn trades_request(
+        symbol: String,
+        after_hours: Option<BoolParam>,
+        offset: Option<u32>,
+        limit: Option<u32>,
+        is_trial: Option<BoolParam>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("futopt.intraday.trades", extra)?;
+        let after_hours = kw.take_flag("after_hours", after_hours)?;
+        let offset = kw.take("offset", offset)?;
+        let limit = kw.take("limit", limit)?;
+        let is_trial = kw.take_bool("is_trial", is_trial)?;
+        Ok(kw
+            .finish()?
+            .path_param(symbol)
+            .field("offset", offset)
+            .field("limit", limit)
+            .field("after_hours", after_hours)
+            .field("is_trial", is_trial))
+    }
+
+    /// The inner error is about the value of `type` or `contract_type`; an
+    /// `_async` method raises it when awaited, not when called.
+    fn tickers_request(
+        r#type: String,
+        exchange: Option<String>,
+        after_hours: Option<BoolParam>,
+        contract_type: Option<String>,
+        is_spread: Option<BoolParam>,
+        product: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<PyResult<Request>> {
+        let mut kw = Kwargs::parse("futopt.intraday.tickers", extra)?;
+        let exchange = kw.take_string("exchange", exchange)?;
+        let after_hours = kw.take_flag("after_hours", after_hours)?;
+        let contract_type = kw.take_string("contract_type", contract_type)?;
+        let is_spread = kw.take_bool("is_spread", is_spread)?;
+        let product = kw.take_string("product", product)?;
+        let request = kw.finish()?;
+        Ok(futopt_list_values(&r#type, contract_type).map(|(typ, contract_type)| {
+            request
+                .field("type", Some(typ))
+                .field("exchange", exchange)
+                .field("after_hours", after_hours)
+                .field("product", product)
+                .field("contract_type", contract_type)
+                .field("is_spread", is_spread)
+        }))
+    }
+
+    /// The inner error as for [`Self::tickers_request`].
+    fn products_request(
+        r#type: String,
+        contract_type: Option<String>,
+        exchange: Option<String>,
+        after_hours: Option<BoolParam>,
+        status: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<PyResult<Request>> {
+        let mut kw = Kwargs::parse("futopt.intraday.products", extra)?;
+        let contract_type = kw.take_string("contract_type", contract_type)?;
+        let exchange = kw.take_string("exchange", exchange)?;
+        let after_hours = kw.take_flag("after_hours", after_hours)?;
+        let status = kw.take_string("status", status)?;
+        let request = kw.finish()?;
+        Ok(futopt_list_values(&r#type, contract_type).map(|(typ, contract_type)| {
+            request
+                .field("type", Some(typ))
+                .field("exchange", exchange)
+                .field("after_hours", after_hours)
+                .field("contract_type", contract_type)
+                .field("status", status)
+        }))
+    }
+}
+
 #[pymethods]
 impl FutOptIntradayClient {
     /// Get intraday quote for a futures/options contract
@@ -2398,27 +1793,8 @@ impl FutOptIntradayClient {
     #[pyo3(signature = (symbol, *, after_hours=None, **_extra))]
     pub fn quote_async<'py>(&self, py: Python<'py>, symbol: String, after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.quote", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptIntradayClient.quote_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let futopt = client.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.quote().symbol(&symbol);
-                if after_hours == Some(true) {
-                    builder = builder.after_hours(true);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(quote) => attach_or_err(|py| types::value_to_dict(py, &quote)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = after_hours_request("futopt.intraday.quote", symbol, after_hours, &_extra)?;
+        call_async(py, "FutOptIntradayClient.quote_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Get batch ticker list for a FutOpt contract type
@@ -2446,52 +1822,8 @@ impl FutOptIntradayClient {
         contract_type: Option<String>,
         is_spread: Option<BoolParam>,product: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.tickers", &_extra)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let contract_type = kw.take_string("contract_type", contract_type)?;
-        let is_spread = kw.take_bool("is_spread", is_spread)?;
-        let product = kw.take_string("product", product)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptIntradayClient.tickers_async", async move {
-            let typ = parse_futopt_type(&r#type)?;
-            let ct = match contract_type.as_deref() {
-                Some(s) => Some(parse_contract_type(s)?),
-                None => None,
-            };
-            let result = tokio::task::spawn_blocking(move || {
-                let futopt = client.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.tickers().typ(typ);
-                if let Some(e) = &exchange {
-                    builder = builder.exchange(e);
-                }
-                if after_hours == Some(true) {
-                    builder = builder.after_hours(true);
-                }
-                if let Some(c) = ct {
-                    builder = builder.contract_type(c);
-                }
-                if let Some(sp) = is_spread {
-                    builder = builder.is_spread(sp);
-                }
-                if let Some(v) = &product {
-                    builder = builder.product(v);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(tickers) => attach_or_err(|py| {
-                    let json_val = serde_json::to_value(&tickers)
-                        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-                    types::json_value_to_py(py, &json_val)
-                }),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::tickers_request(r#type, exchange, after_hours, contract_type, is_spread, product, &_extra)?;
+        call_async(py, "FutOptIntradayClient.tickers_async", &self.inner, request, types::json_value_to_py)
     }
 
     /// Get available FutOpt products list
@@ -2516,67 +1848,16 @@ impl FutOptIntradayClient {
         r#type: String,
         contract_type: Option<String>,exchange: Option<String>, after_hours: Option<BoolParam>, status: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.products", &_extra)?;
-        let contract_type = kw.take_string("contract_type", contract_type)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let status = kw.take_string("status", status)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptIntradayClient.products_async", async move {
-            let typ = parse_futopt_type(&r#type)?;
-            let ct = match contract_type.as_deref() {
-                Some(s) => Some(parse_contract_type(s)?),
-                None => None,
-            };
-            let result = tokio::task::spawn_blocking(move || {
-                let futopt = client.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.products().typ(typ);
-                if let Some(c) = ct {
-                    builder = builder.contract_type(c);
-                }
-                if let Some(v) = &exchange {
-                    builder = builder.exchange(v);
-                }
-                if after_hours == Some(true) {
-                    builder = builder.after_hours(true);
-                }
-                if let Some(v) = &status {
-                    builder = builder.status(v);
-                }
-                builder.send()
-            }).await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(products) => attach_or_err(|py| {
-                    let json_val = serde_json::to_value(&products)
-                        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-                    types::json_value_to_py(py, &json_val)
-                }),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::products_request(r#type, contract_type, exchange, after_hours, status, &_extra)?;
+        call_async(py, "FutOptIntradayClient.products_async", &self.inner, request, types::json_value_to_py)
     }
 
     /// Sync sibling of `quote()` for legacy fugle-marketdata callers.
     #[pyo3(signature = (symbol, *, after_hours=None, **_extra))]
     pub fn quote(&self, py: Python<'_>, symbol: String, after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.quote", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.quote().symbol(&symbol);
-            if after_hours == Some(true) {
-                builder = builder.after_hours(true);
-            }
-            builder.send()
-        })
+        let request = after_hours_request("futopt.intraday.quote", symbol, after_hours, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Sync sibling of `tickers()` for legacy fugle-marketdata callers.
@@ -2590,43 +1871,8 @@ impl FutOptIntradayClient {
         contract_type: Option<String>,
         is_spread: Option<BoolParam>,product: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.tickers", &_extra)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let contract_type = kw.take_string("contract_type", contract_type)?;
-        let is_spread = kw.take_bool("is_spread", is_spread)?;
-        let product = kw.take_string("product", product)?;
-        kw.finish()?;
-        let typ = parse_futopt_type(&r#type)?;
-        let ct = match contract_type.as_deref() {
-            Some(s) => Some(parse_contract_type(s)?),
-            None => None,
-        };
-        let inner = self.inner.clone();
-        let tickers = send_blocking(py, move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.tickers().typ(typ);
-            if let Some(e) = &exchange {
-                builder = builder.exchange(e);
-            }
-            if after_hours == Some(true) {
-                builder = builder.after_hours(true);
-            }
-            if let Some(c) = ct {
-                builder = builder.contract_type(c);
-            }
-            if let Some(sp) = is_spread {
-                builder = builder.is_spread(sp);
-            }
-            if let Some(v) = &product {
-                builder = builder.product(v);
-            }
-            builder.send()
-        })?;
-        let json_val = serde_json::to_value(&tickers)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-        types::json_value_to_py(py, &json_val)
+        let request = Self::tickers_request(r#type, exchange, after_hours, contract_type, is_spread, product, &_extra)??;
+        call(py, &self.inner, request, types::json_value_to_py)
     }
 
     /// Sync sibling of `products()` for legacy fugle-marketdata callers.
@@ -2638,39 +1884,8 @@ impl FutOptIntradayClient {
         r#type: String,
         contract_type: Option<String>,exchange: Option<String>, after_hours: Option<BoolParam>, status: Option<String>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.products", &_extra)?;
-        let contract_type = kw.take_string("contract_type", contract_type)?;
-        let exchange = kw.take_string("exchange", exchange)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let status = kw.take_string("status", status)?;
-        kw.finish()?;
-        let typ = parse_futopt_type(&r#type)?;
-        let ct = match contract_type.as_deref() {
-            Some(s) => Some(parse_contract_type(s)?),
-            None => None,
-        };
-        let inner = self.inner.clone();
-        let products = send_blocking(py, move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.products().typ(typ);
-            if let Some(c) = ct {
-                builder = builder.contract_type(c);
-            }
-            if let Some(v) = &exchange {
-                builder = builder.exchange(v);
-            }
-            if after_hours == Some(true) {
-                builder = builder.after_hours(true);
-            }
-            if let Some(v) = &status {
-                builder = builder.status(v);
-            }
-            builder.send()
-        })?;
-        let json_val = serde_json::to_value(&products)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e)))?;
-        types::json_value_to_py(py, &json_val)
+        let request = Self::products_request(r#type, contract_type, exchange, after_hours, status, &_extra)??;
+        call(py, &self.inner, request, types::json_value_to_py)
     }
 
     // ============================================================
@@ -2689,33 +1904,8 @@ impl FutOptIntradayClient {
         symbol: String,
         after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.ticker", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptIntradayClient.ticker_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let futopt = client.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.ticker().symbol(&symbol);
-                if after_hours == Some(true) {
-                    builder = builder.after_hours(true);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(ticker) => attach_or_err(|py| {
-                    let json_val = serde_json::to_value(&ticker).map_err(|e| {
-                        pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e))
-                    })?;
-                    types::json_value_to_py(py, &json_val)
-                }),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = after_hours_request("futopt.intraday.ticker", symbol, after_hours, &_extra)?;
+        call_async(py, "FutOptIntradayClient.ticker_async", &self.inner, Ok(request), types::json_value_to_py)
     }
 
     /// Sync sibling of `ticker()` for legacy fugle-marketdata callers.
@@ -2726,23 +1916,8 @@ impl FutOptIntradayClient {
         symbol: String,
         after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.ticker", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        let ticker = send_blocking(py, move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.ticker().symbol(&symbol);
-            if after_hours == Some(true) {
-                builder = builder.after_hours(true);
-            }
-            builder.send()
-        })?;
-        let json_val = serde_json::to_value(&ticker).map_err(|e| {
-            pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {}", e))
-        })?;
-        types::json_value_to_py(py, &json_val)
+        let request = after_hours_request("futopt.intraday.ticker", symbol, after_hours, &_extra)?;
+        call(py, &self.inner, request, types::json_value_to_py)
     }
 
     /// Get intraday candles for a FutOpt contract
@@ -2754,31 +1929,8 @@ impl FutOptIntradayClient {
         timeframe: Option<String>,
         after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.candles", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptIntradayClient.candles_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let futopt = client.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.candles().symbol(&symbol);
-                if let Some(tf) = &timeframe {
-                    builder = builder.timeframe(tf);
-                }
-                if after_hours == Some(true) {
-                    builder = builder.after_hours(true);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::candles_request(symbol, timeframe, after_hours, &_extra)?;
+        call_async(py, "FutOptIntradayClient.candles_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `candles()` for legacy fugle-marketdata callers.
@@ -2790,22 +1942,8 @@ impl FutOptIntradayClient {
         timeframe: Option<String>,
         after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.candles", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.candles().symbol(&symbol);
-            if let Some(tf) = &timeframe {
-                builder = builder.timeframe(tf);
-            }
-            if after_hours == Some(true) {
-                builder = builder.after_hours(true);
-            }
-            builder.send()
-        })
+        let request = Self::candles_request(symbol, timeframe, after_hours, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get intraday trades for a FutOpt contract
@@ -2819,40 +1957,8 @@ impl FutOptIntradayClient {
         limit: Option<u32>,
         is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.trades", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let offset = kw.take("offset", offset)?;
-        let limit = kw.take("limit", limit)?;
-        let is_trial = kw.take_bool("is_trial", is_trial)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptIntradayClient.trades_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let futopt = client.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.trades().symbol(&symbol);
-                if after_hours == Some(true) {
-                    builder = builder.after_hours(true);
-                }
-                if let Some(o) = offset {
-                    builder = builder.offset(o);
-                }
-                if let Some(l) = limit {
-                    builder = builder.limit(l);
-                }
-                if let Some(t) = is_trial {
-                    builder = builder.is_trial(t);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(trades) => attach_or_err(|py| types::value_to_dict(py, &trades)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::trades_request(symbol, after_hours, offset, limit, is_trial, &_extra)?;
+        call_async(py, "FutOptIntradayClient.trades_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `trades()` for legacy fugle-marketdata callers.
@@ -2866,31 +1972,8 @@ impl FutOptIntradayClient {
         limit: Option<u32>,
         is_trial: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.trades", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let offset = kw.take("offset", offset)?;
-        let limit = kw.take("limit", limit)?;
-        let is_trial = kw.take_bool("is_trial", is_trial)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.trades().symbol(&symbol);
-            if after_hours == Some(true) {
-                builder = builder.after_hours(true);
-            }
-            if let Some(o) = offset {
-                builder = builder.offset(o);
-            }
-            if let Some(l) = limit {
-                builder = builder.limit(l);
-            }
-            if let Some(t) = is_trial {
-                builder = builder.is_trial(t);
-            }
-            builder.send()
-        })
+        let request = Self::trades_request(symbol, after_hours, offset, limit, is_trial, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get intraday volumes for a FutOpt contract
@@ -2901,28 +1984,8 @@ impl FutOptIntradayClient {
         symbol: String,
         after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.volumes", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptIntradayClient.volumes_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let futopt = client.futopt();
-                let intraday = futopt.intraday();
-                let mut builder = intraday.volumes().symbol(&symbol);
-                if after_hours == Some(true) {
-                    builder = builder.after_hours(true);
-                }
-                builder.send()
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(volumes) => attach_or_err(|py| types::value_to_dict(py, &volumes)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = after_hours_request("futopt.intraday.volumes", symbol, after_hours, &_extra)?;
+        call_async(py, "FutOptIntradayClient.volumes_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `volumes()` for legacy fugle-marketdata callers.
@@ -2933,49 +1996,32 @@ impl FutOptIntradayClient {
         symbol: String,
         after_hours: Option<BoolParam>, _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.intraday.volumes", &_extra)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || {
-            let futopt = inner.futopt();
-            let intraday = futopt.intraday();
-            let mut builder = intraday.volumes().symbol(&symbol);
-            if after_hours == Some(true) {
-                builder = builder.after_hours(true);
-            }
-            builder.send()
+        let request = after_hours_request("futopt.intraday.volumes", symbol, after_hours, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
+    }
+}
+
+/// Check `type` and `contract_type` of the futopt lists, and give them as the
+/// API spells them.
+fn futopt_list_values(
+    typ: &str,
+    contract_type: Option<String>,
+) -> PyResult<(&'static str, Option<&'static str>)> {
+    let typ = typ.to_ascii_uppercase();
+    let typ = parse_futopt_type(&typ).ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err(format!("type must be 'FUTURE' or 'OPTION', got '{typ}'"))
+    })?;
+    let contract_type = contract_type
+        .map(|value| {
+            let value = value.to_ascii_uppercase();
+            parse_contract_type(&value).ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "contract_type must be one of I/R/B/C/S/E, got '{value}'"
+                ))
+            })
         })
-    }
-}
-
-
-fn parse_futopt_type(s: &str) -> PyResult<marketdata_core::models::futopt::FutOptType> {
-    use marketdata_core::models::futopt::FutOptType;
-    match s.to_ascii_uppercase().as_str() {
-        "FUTURE" | "FUTURES" => Ok(FutOptType::Future),
-        "OPTION" | "OPTIONS" => Ok(FutOptType::Option),
-        other => Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "type must be 'FUTURE' or 'OPTION', got '{}'",
-            other
-        ))),
-    }
-}
-
-fn parse_contract_type(s: &str) -> PyResult<marketdata_core::models::futopt::ContractType> {
-    use marketdata_core::models::futopt::ContractType;
-    match s.to_ascii_uppercase().as_str() {
-        "I" | "INDEX" => Ok(ContractType::Index),
-        "R" | "RATE" => Ok(ContractType::Rate),
-        "B" | "BOND" => Ok(ContractType::Bond),
-        "C" | "CURRENCY" => Ok(ContractType::Currency),
-        "S" | "STOCK" => Ok(ContractType::Stock),
-        "E" | "ETF" => Ok(ContractType::Etf),
-        other => Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "contract_type must be one of I/R/B/C/S/E, got '{}'",
-            other
-        ))),
-    }
+        .transpose()?;
+    Ok((typ.as_str(), contract_type.map(|c| c.as_code())))
 }
 
 /// FutOpt historical data endpoints client
@@ -2984,6 +2030,68 @@ fn parse_contract_type(s: &str) -> PyResult<marketdata_core::models::futopt::Con
 #[pyclass]
 pub struct FutOptHistoricalClient {
     inner: marketdata_core::RestClient,
+}
+
+impl FutOptHistoricalClient {
+    #[allow(clippy::too_many_arguments, reason = "mirrors the Python keyword signature")]
+    fn candles_request(
+        symbol: Option<String>,
+        from_date: Option<DateParam>,
+        to_date: Option<DateParam>,
+        timeframe: Option<String>,
+        after_hours: Option<BoolParam>,
+        contract_month: Option<String>,
+        fields: Option<String>,
+        sort: Option<String>,
+        strike_price: Option<f64>,
+        call_put: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        let mut kw = Kwargs::parse("futopt.historical.candles", extra)?;
+        let symbol = kw.take_path(symbol)?;
+        let from = kw.take_date("from", from_date)?;
+        let to = kw.take_date("to", to_date)?;
+        let timeframe = kw.take_string("timeframe", timeframe)?;
+        let after_hours = kw.take_flag("after_hours", after_hours)?;
+        let contract_month = kw.take_string("contract_month", contract_month)?;
+        let fields = kw.take_string("fields", fields)?;
+        let sort = kw.take_string("sort", sort)?;
+        let strike_price = kw.take("strike_price", strike_price)?;
+        let call_put = kw.take_string("call_put", call_put)?;
+        Ok(kw
+            .finish()?
+            .path_param(symbol)
+            .field("from", from)
+            .field("to", to)
+            .field("contract_month", contract_month)
+            .field("fields", fields)
+            .field("timeframe", timeframe)
+            .field("sort", sort)
+            .field("strike_price", strike_price)
+            .field("call_put", call_put)
+            .field("after_hours", after_hours))
+    }
+
+    fn daily_request(
+        product: Option<String>,
+        date: Option<DateParam>,
+        after_hours: Option<BoolParam>,
+        contract_month: Option<String>,
+        extra: &Extra<'_>,
+    ) -> PyResult<Request> {
+        reject_daily_range_kwargs(extra)?;
+        let mut kw = Kwargs::parse("futopt.historical.daily", extra)?;
+        let product = kw.take_path(product)?;
+        let date = kw.take_date("date", date)?;
+        let after_hours = kw.take_flag("after_hours", after_hours)?;
+        let contract_month = kw.take_string("contract_month", contract_month)?;
+        Ok(kw
+            .finish()?
+            .path_param(product)
+            .field("date", date)
+            .field("contract_month", contract_month)
+            .field("after_hours", after_hours))
+    }
 }
 
 #[pymethods]
@@ -3031,32 +2139,8 @@ impl FutOptHistoricalClient {
         call_put: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.candles", &_extra)?;
-        let symbol = kw.take_path(symbol)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let contract_month = kw.take_string("contract_month", contract_month)?;
-        let fields = kw.take_string("fields", fields)?;
-        let sort = kw.take_string("sort", sort)?;
-        let strike_price = kw.take("strike_price", strike_price)?;
-        let call_put = kw.take_string("call_put", call_put)?;
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptHistoricalClient.candles_async", async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let query = FutOptCandlesQuery { symbol, from_date, to_date, timeframe, after_hours, contract_month, fields, sort, strike_price, call_put };
-                query.send(&client)
-            })
-            .await
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(candles) => attach_or_err(|py| types::value_to_dict(py, &candles)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::candles_request(symbol, from_date, to_date, timeframe, after_hours, contract_month, fields, sort, strike_price, call_put, &_extra)?;
+        call_async(py, "FutOptHistoricalClient.candles_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `candles()` for legacy fugle-marketdata callers.
@@ -3077,21 +2161,8 @@ impl FutOptHistoricalClient {
         call_put: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.candles", &_extra)?;
-        let symbol = kw.take_path(symbol)?;
-        let from_date = kw.take_date("from", from_date)?;
-        let to_date = kw.take_date("to", to_date)?;
-        let timeframe = kw.take_string("timeframe", timeframe)?;
-        let after_hours = kw.take_flag("after_hours", after_hours)?;
-        let contract_month = kw.take_string("contract_month", contract_month)?;
-        let fields = kw.take_string("fields", fields)?;
-        let sort = kw.take_string("sort", sort)?;
-        let strike_price = kw.take("strike_price", strike_price)?;
-        let call_put = kw.take_string("call_put", call_put)?;
-        kw.finish()?;
-        let inner = self.inner.clone();
-        let query = FutOptCandlesQuery { symbol, from_date, to_date, timeframe, after_hours, contract_month, fields, sort, strike_price, call_put };
-        request(py, move || query.send(&inner))
+        let request = Self::candles_request(symbol, from_date, to_date, timeframe, after_hours, contract_month, fields, sort, strike_price, call_put, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 
     /// Get one trading day's daily quotes for every contract of a FutOpt product
@@ -3125,26 +2196,8 @@ impl FutOptHistoricalClient {
         contract_month: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Bound<'py, PyAny>> {
-        reject_daily_range_kwargs(&_extra)?;
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.daily", &_extra)?;
-        let query = FutOptDailyQuery {
-            product: kw.take_path(product)?,
-            date: kw.take_date("date", date)?,
-            after_hours: kw.take_flag("after_hours", after_hours)?,
-            contract_month: kw.take_string("contract_month", contract_month)?,
-        };
-        kw.finish()?;
-        let client = self.inner.clone();
-        coroutine(py, "FutOptHistoricalClient.daily_async", async move {
-            let result = tokio::task::spawn_blocking(move || query.send(&client))
-                .await
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Task join error: {}", e)))?;
-
-            match result {
-                Ok(daily) => attach_or_err(|py| types::value_to_dict(py, &daily)),
-                Err(e) => Err(errors::to_py_err(e)),
-            }
-        })
+        let request = Self::daily_request(product, date, after_hours, contract_month, &_extra)?;
+        call_async(py, "FutOptHistoricalClient.daily_async", &self.inner, Ok(request), types::value_to_dict)
     }
 
     /// Sync sibling of `daily()` for legacy fugle-marketdata callers.
@@ -3158,69 +2211,8 @@ impl FutOptHistoricalClient {
         contract_month: Option<String>,
         _extra: Option<Bound<'_, pyo3::types::PyDict>>
     ) -> PyResult<Py<pyo3::types::PyDict>> {
-        reject_daily_range_kwargs(&_extra)?;
-        let mut kw = crate::kwargs::Kwargs::parse("futopt.historical.daily", &_extra)?;
-        let query = FutOptDailyQuery {
-            product: kw.take_path(product)?,
-            date: kw.take_date("date", date)?,
-            after_hours: kw.take_flag("after_hours", after_hours)?,
-            contract_month: kw.take_string("contract_month", contract_month)?,
-        };
-        kw.finish()?;
-        let inner = self.inner.clone();
-        request(py, move || query.send(&inner))
-    }
-}
-
-/// Arguments shared by `futopt.historical.candles` and its `_async` sibling.
-struct FutOptCandlesQuery {
-    symbol: String,
-    from_date: Option<String>,
-    to_date: Option<String>,
-    timeframe: Option<String>,
-    after_hours: Option<bool>,
-    contract_month: Option<String>,
-    fields: Option<String>,
-    sort: Option<String>,
-    strike_price: Option<f64>,
-    call_put: Option<String>,
-}
-
-impl FutOptCandlesQuery {
-    fn send(self, client: &marketdata_core::RestClient) -> Result<serde_json::Value, marketdata_core::MarketDataError> {
-        let futopt = client.futopt();
-        let historical = futopt.historical();
-        let mut builder = historical.candles().symbol(&self.symbol);
-        if let Some(f) = &self.from_date { builder = builder.from(f); }
-        if let Some(t) = &self.to_date { builder = builder.to(t); }
-        if let Some(tf) = &self.timeframe { builder = builder.timeframe(tf); }
-        if self.after_hours == Some(true) { builder = builder.after_hours(true); }
-        if let Some(cm) = &self.contract_month { builder = builder.contract_month(cm); }
-        if let Some(f) = &self.fields { builder = builder.fields(f); }
-        if let Some(s) = &self.sort { builder = builder.sort(s); }
-        if let Some(sp) = self.strike_price { builder = builder.strike_price(sp); }
-        if let Some(cp) = &self.call_put { builder = builder.call_put(cp); }
-        builder.send()
-    }
-}
-
-/// Arguments shared by `futopt.historical.daily` and its `_async` sibling.
-struct FutOptDailyQuery {
-    product: String,
-    date: Option<String>,
-    after_hours: Option<bool>,
-    contract_month: Option<String>,
-}
-
-impl FutOptDailyQuery {
-    fn send(self, client: &marketdata_core::RestClient) -> Result<serde_json::Value, marketdata_core::MarketDataError> {
-        let futopt = client.futopt();
-        let historical = futopt.historical();
-        let mut builder = historical.daily().product(&self.product);
-        if let Some(d) = &self.date { builder = builder.date(d); }
-        if self.after_hours == Some(true) { builder = builder.after_hours(true); }
-        if let Some(cm) = &self.contract_month { builder = builder.contract_month(cm); }
-        builder.send()
+        let request = Self::daily_request(product, date, after_hours, contract_month, &_extra)?;
+        call(py, &self.inner, request, types::value_to_dict)
     }
 }
 

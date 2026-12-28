@@ -2138,6 +2138,355 @@ fn remove_all_listeners(listeners: &Listeners, event: Option<&str>) {
     }
 }
 
+/// What sets one product's client apart from the other's.
+struct ProductSpec {
+    stream: WsProduct,
+    /// Name of the thread that owns the connection.
+    worker_name: &'static str,
+    /// The production endpoint, for a client built with a bad `baseUrl`.
+    fallback_config: fn(marketdata_core::AuthRequest) -> marketdata_core::ConnectionConfig,
+}
+
+static STOCK: ProductSpec = ProductSpec {
+    stream: WsProduct::Stock,
+    worker_name: "stock_ws_worker",
+    fallback_config: marketdata_core::ConnectionConfig::fugle_stock,
+};
+
+static FUTOPT: ProductSpec = ProductSpec {
+    stream: WsProduct::FutOpt,
+    worker_name: "futopt_ws_worker",
+    fallback_config: marketdata_core::ConnectionConfig::fugle_futopt,
+};
+
+/// The constructor's options, validated; the same for both products.
+struct ClientConfig {
+    auth: marketdata_core::AuthRequest,
+    base_url: Option<String>,
+    stock_version: marketdata_core::websocket::StockVersion,
+    futopt_version: marketdata_core::websocket::FutOptVersion,
+    reconnect_config: marketdata_core::ReconnectionConfig,
+    health_check_config: marketdata_core::HealthCheckConfig,
+    tls_config: marketdata_core::TlsConfig,
+    message_queue: MessageQueueSettings,
+    /// `authTimeoutMs`, validated in the constructor (#199).
+    auth_timeout: Duration,
+}
+
+/// What `StockWebSocketClient` and `FutOptWebSocketClient` share: the
+/// connection state and the worker (#567). The two napi classes keep only the
+/// JS signatures, their documentation and each product's subscription types.
+///
+/// All mutable state lives behind `Arc`, so the JS wrappers each `ws.stock` /
+/// `ws.futopt` access returns share the same callbacks, connection state and
+/// command channel.
+#[derive(Clone)]
+struct ProductClient {
+    product: &'static ProductSpec,
+    config: Arc<ClientConfig>,
+    callbacks: Arc<Listeners>,
+    worker: WorkerSlot,
+    connection: ConnectionSlot,
+}
+
+impl ProductClient {
+    fn new(
+        product: &'static ProductSpec,
+        config: Arc<ClientConfig>,
+        credentials: marketdata_core::CredentialsHandle,
+    ) -> Self {
+        Self {
+            product,
+            config,
+            callbacks: Arc::new(Listeners::new(credentials)),
+            worker: Arc::new(Mutex::new(None)),
+            connection: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Makes new wrappers sharing this one's state, for the listeners'
+    /// `this` once the wrapper they were registered on has been collected
+    /// (see `listener_this`). Holds no `Listeners`, so no cycle: they are
+    /// passed in. `wrap` makes the product's napi class.
+    fn root_factory<C: ToNapiValue + 'static>(&self, wrap: fn(ProductClient) -> C) -> RootFactory {
+        let product = self.product;
+        let config = Arc::clone(&self.config);
+        let worker = Arc::clone(&self.worker);
+        let connection = Arc::clone(&self.connection);
+        Box::new(move |env, callbacks| {
+            let client = wrap(ProductClient {
+                product,
+                config: Arc::clone(&config),
+                callbacks,
+                worker: Arc::clone(&worker),
+                connection: Arc::clone(&connection),
+            });
+            unsafe { C::to_napi_value(env.raw(), client) }
+        })
+    }
+
+    fn set_credentials(&self, env: &Env, credentials: Credentials) -> napi::Result<()> {
+        let auth = credentials.into_auth().map_err(|e| crate::errors::to_napi_error(env, e))?;
+        self.callbacks.credentials.set(auth).map_err(|e| crate::errors::to_napi_error(env, e))
+    }
+
+    fn url(&self, env: &Env) -> napi::Result<String> {
+        // `baseUrl` and `version` were validated in the constructor, so
+        // this cannot fail for a client built through it; no fallback to
+        // the production endpoint (#245).
+        build_stream_config(
+            &self.config.auth,
+            self.config.base_url.as_deref(),
+            self.product.stream,
+            self.config.stock_version,
+            self.config.futopt_version,
+        )
+        .map(|config| config.url)
+        .map_err(|e| crate::errors::to_napi_error(env, e))
+    }
+
+    /// Spawn the worker thread, or join the current one's reconnect (#230);
+    /// the receiver fires once it has authenticated.
+    fn start_worker(&self, env: &Env) -> napi::Result<PendingConnect> {
+        // Held until the new worker is stored, so concurrent connect() calls
+        // cannot both claim the slot (#44).
+        let mut slot = self.worker.lock().map_err(|e| {
+            runtime_error(env, format!("Lock error: {}", e))
+        })?;
+        let previous = match claim_worker_slot(&mut slot)
+            .map_err(|info| crate::errors::js_error(env, &info))?
+        {
+            Claim::Join(pending) => return Ok(pending),
+            Claim::Fresh(previous) => previous,
+        };
+        let sink = EventSink::new(
+            env,
+            Arc::clone(&self.callbacks),
+            self.config.message_queue.in_flight_limit(),
+        )?;
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WsCommand>();
+        let (close_tx, mut close) = close_request(sink.env_ended.clone());
+        let ending = Arc::new(AtomicBool::new(false));
+        let decision: AuthDecision = Arc::new(AtomicU8::new(AUTH_PENDING));
+        let panic_reported = Arc::new(AtomicBool::new(false));
+        let delay_after_connect = test_delay_after_connect();
+
+        let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<AuthOutcome>();
+        let auth: AuthSlot = Arc::new(Mutex::new(AuthWaiters { waiting: vec![auth_tx], ..AuthWaiters::default() }));
+        let client_slot: ClientSlot = Arc::default();
+        let worker_auth = Arc::clone(&auth);
+        let worker_decision = Arc::clone(&decision);
+        let worker_client = Arc::clone(&client_slot);
+        let auth_delivered = Arc::clone(&sink.auth_delivered);
+
+        // Clone data for the worker thread
+        let product = self.product;
+        let client_config = Arc::clone(&self.config);
+        let connection = Arc::clone(&self.connection);
+        let ending_for_worker = Arc::clone(&ending);
+        let test_panic = test_panic_site();
+
+        // Spawn worker thread that owns WebSocketClient
+        let handle = thread::Builder::new()
+            .name(product.worker_name.to_string())
+            .spawn(move || {
+                use marketdata_core::aio::WebSocketClient as CoreClient;
+
+                let ending = ending_for_worker;
+                // A connection being reused: let the previous worker finish
+                // its teardown before this connection replaces it. Only the
+                // worker is joined, not its stream reader, so the old
+                // connection's `disconnect` callback may still arrive after
+                // this connection's `connect`.
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+
+                // Create tokio runtime
+                // Multi-thread runtime so core's dispatch/writer/health-check
+                // tasks keep running while the worker loop blocks on std::mpsc
+                // receive_timeout. With a current_thread runtime those tasks
+                // starve the moment the worker stops driving the executor,
+                // causing incoming frames (subscribed, snapshot, heartbeat...)
+                // to stall in tokio-tungstenite's buffer.
+                let rt = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        // No core client yet, so no event to forward: only
+                        // the Promise reports it.
+                        ending.store(true, Ordering::SeqCst);
+                        settle(&auth, AuthOutcome::Failed(Failure::Plain(format!("Failed to create runtime: {}", e))));
+                        return;
+                    }
+                };
+
+                // `baseUrl` was validated in the constructor, so the only way
+                // this can fail is a client built by other means — fall back to
+                // production rather than kill the worker thread.
+                let mut config = build_stream_config(
+                    &client_config.auth,
+                    client_config.base_url.as_deref(),
+                    product.stream,
+                    client_config.stock_version,
+                    client_config.futopt_version,
+                )
+                .unwrap_or_else(|_| {
+                    (product.fallback_config)(client_config.auth.clone())
+                });
+                config.tls = client_config.tls_config.clone();
+                client_config.message_queue.apply(&mut config);
+                config.auth_timeout = client_config.auth_timeout;
+                let client = Arc::new(CoreClient::with_full_config(
+                    config,
+                    client_config.reconnect_config.clone(),
+                    client_config.health_check_config.clone(),
+                ));
+                // Before connect(): it warns about the previous connection's close.
+                client.use_reconnect_conflict_handle(&sink.listeners.reconnect_conflict);
+                client.use_credentials_handle(&sink.listeners.credentials);
+                let _ = client_slot.set(Arc::downgrade(&client));
+                // isConnected / isClosed read this connection's core state
+                // from here on (#67).
+                let state = client.state_handle();
+                *lock_connection(&connection) = Some(ConnectionHandles {
+                    state: state.clone(),
+                    messages_dropped: client.messages_dropped_handle(),
+                });
+
+                // Supervised: a panic anywhere in here is reported instead of
+                // leaving the connection silently dead (#25).
+                let run = || {
+
+                    // Forward core's stream from before connect(): `Connected` is
+                    // emitted when the socket opens, ahead of authentication, and
+                    // the authentication outcome settles the Promise (#23).
+                    // Messages come through the same reader, in order (#68).
+                    let dispatch_ended = Arc::new(AtomicBool::new(false));
+                    let not_started = Arc::new(std::sync::OnceLock::new());
+                    spawn_stream_reader(
+                        client.stream_receiver(),
+                        sink.clone(),
+                        Arc::clone(&auth),
+                        state.clone(),
+                        Arc::clone(&ending),
+                        Arc::clone(&dispatch_ended),
+                        test_panic.clone(),
+                        Arc::clone(&decision),
+                        Arc::clone(&panic_reported),
+                        Arc::clone(&not_started),
+                    );
+
+                    // Core's connect().await returns once authenticated. A
+                    // failure was already emitted as `Unauthenticated` or
+                    // `Error`, or as `Disconnected` when disconnect() aborted
+                    // it, which the forwarder turns into the rejection, unless
+                    // the settings stopped it before it started (#459): the
+                    // forwarder then takes it from `not_started`.
+                    if let Err(error) = connect_or_abort(&rt, &client, &mut close) {
+                        if matches!(error, marketdata_core::MarketDataError::ConfigError(_)) {
+                            let _ = not_started.set(error.info());
+                        }
+                        ending.store(true, Ordering::SeqCst);
+                        return;
+                    }
+
+                    if let Some(delay) = delay_after_connect {
+                        thread::sleep(delay);
+                    }
+
+                    // disconnect() arrived while authenticating, and connect() may
+                    // already have started a newer worker that is joining this
+                    // one: abandon the connection instead of reporting success
+                    // (#44) — unless the forwarder already reported it, in which
+                    // case the queued Disconnect ends it like any other.
+                    if ending.load(Ordering::SeqCst) && decide(&decision, AUTH_ABORTED) {
+                        rt.block_on(close_or_cut(&client, close.env_ended.clone(), client.disconnect()));
+                        settle(&auth, AuthOutcome::Failed(connect_aborted()));
+                        return;
+                    }
+
+                    // Main event loop
+                    loop {
+                        // Once connect() is reported resolved, not merely once
+                        // core is connected, so the panic follows `authenticated`.
+                        if decision.load(Ordering::SeqCst) == AUTH_REPORTED {
+                            inject_test_panic(test_panic.as_deref(), "ws_worker");
+                        }
+                        if dispatch_ended.load(Ordering::SeqCst) {
+                            // Core records its close before reporting it (#86),
+                            // so only an event thread panic (#25) leaves the
+                            // connection up. Closing it otherwise would overwrite
+                            // the server's close in core's state with a client
+                            // force close. This worker has not panicked, so
+                            // `panic_reported` means the event thread did.
+                            if panic_reported.load(Ordering::SeqCst) {
+                                let _ = rt.block_on(client.force_close());
+                            }
+                            break;
+                        }
+
+                        // Nothing else ends the connection: the client's
+                        // `tx` outlives the environment (#519).
+                        if close.env_ended.now() {
+                            close_connection(&rt, &client, &mut close);
+                            break;
+                        }
+
+                        // Wait briefly for a command, then re-check the flags.
+                        match cmd_rx.recv_timeout(Duration::from_millis(50)) {
+                            Ok(command) => {
+                                if !run_command(&rt, &client, &mut close, command) {
+                                    break;
+                                }
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                            // The client is gone.
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                close_connection(&rt, &client, &mut close);
+                                break;
+                            }
+                        }
+                    }
+                    ending.store(true, Ordering::SeqCst);
+                };
+                if let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(run)) {
+                    report_panic(
+                        &PanicContext {
+                            sink: &sink,
+                            auth: &auth,
+                            state: &state,
+                            ending: &ending,
+                            reported: &panic_reported,
+                            decision: &decision,
+                        },
+                        "worker",
+                        &*payload,
+                    );
+                    // The panic left core's connection up: close it. The event
+                    // thread does not report its `Disconnected` again.
+                    let _ = rt.block_on(client.force_close());
+                }
+            })
+            .map_err(|e| runtime_error(env, format!("Failed to spawn worker thread: {}", e)))?;
+
+        *slot = Some(Worker {
+            tx: cmd_tx,
+            close: close_tx,
+            handle,
+            ending,
+            decision: worker_decision,
+            auth: worker_auth,
+            auth_delivered,
+            client: worker_client,
+        });
+        Ok(PendingConnect { rx: auth_rx, reconnect: None })
+    }
+}
+
 /// WebSocket client for real-time market data (JavaScript wrapper)
 ///
 /// # JavaScript Usage
@@ -2162,24 +2511,10 @@ fn remove_all_listeners(listeners: &Listeners, event: Option<&str>) {
 /// ```
 #[napi]
 pub struct WebSocketClient {
-    auth: marketdata_core::AuthRequest,
-    base_url: Option<String>,
-    stock_version: marketdata_core::websocket::StockVersion,
-    futopt_version: marketdata_core::websocket::FutOptVersion,
-    reconnect_config: marketdata_core::ReconnectionConfig,
-    health_check_config: marketdata_core::HealthCheckConfig,
-    tls_config: marketdata_core::TlsConfig,
-    message_queue: MessageQueueSettings,
-    /// `authTimeoutMs`, validated in the constructor (#199).
-    auth_timeout: Duration,
-    // Shared state for child clients — created once in constructor so that
-    // every `ws.stock` / `ws.futopt` getter access shares the same Arcs.
-    stock_callbacks: Arc<Listeners>,
-    stock_worker: WorkerSlot,
-    stock_connection: ConnectionSlot,
-    futopt_callbacks: Arc<Listeners>,
-    futopt_worker: WorkerSlot,
-    futopt_connection: ConnectionSlot,
+    // Created once in the constructor, so that every `ws.stock` / `ws.futopt`
+    // getter access shares the same state.
+    stock: ProductClient,
+    futopt: ProductClient,
 }
 
 #[napi]
@@ -2321,7 +2656,7 @@ impl WebSocketClient {
         };
         let (stock_credentials, futopt_credentials) = (credentials()?, credentials()?);
 
-        Ok(Self {
+        let config = Arc::new(ClientConfig {
             auth,
             base_url: options.base_url,
             stock_version,
@@ -2331,12 +2666,10 @@ impl WebSocketClient {
             tls_config,
             message_queue,
             auth_timeout,
-            stock_callbacks: Arc::new(Listeners::new(stock_credentials)),
-            stock_worker: Arc::new(Mutex::new(None)),
-            stock_connection: Arc::new(Mutex::new(None)),
-            futopt_callbacks: Arc::new(Listeners::new(futopt_credentials)),
-            futopt_worker: Arc::new(Mutex::new(None)),
-            futopt_connection: Arc::new(Mutex::new(None)),
+        });
+        Ok(Self {
+            stock: ProductClient::new(&STOCK, Arc::clone(&config), stock_credentials),
+            futopt: ProductClient::new(&FUTOPT, config, futopt_credentials),
         })
     }
 
@@ -2362,8 +2695,8 @@ impl WebSocketClient {
     #[napi(ts_args_type = "credentials: Credentials")]
     pub fn set_credentials(&self, env: Env, credentials: crate::options::Checked<Credentials>) -> napi::Result<()> {
         let auth = credentials.0.into_auth().map_err(|e| crate::errors::to_napi_error(&env, e))?;
-        for listeners in [&self.stock_callbacks, &self.futopt_callbacks] {
-            listeners.credentials.set(auth.clone()).map_err(|e| crate::errors::to_napi_error(&env, e))?;
+        for client in [&self.stock, &self.futopt] {
+            client.callbacks.credentials.set(auth.clone()).map_err(|e| crate::errors::to_napi_error(&env, e))?;
         }
         Ok(())
     }
@@ -2375,20 +2708,7 @@ impl WebSocketClient {
     /// legacy `ws.stock.on(...); ws.stock.connect()` pattern works correctly.
     #[napi(getter)]
     pub fn stock(&self) -> StockWebSocketClient {
-        StockWebSocketClient::from_shared(
-            self.auth.clone(),
-            self.base_url.clone(),
-            self.stock_version,
-            self.futopt_version,
-            self.reconnect_config.clone(),
-            self.health_check_config.clone(),
-            self.tls_config.clone(),
-            self.message_queue,
-            self.auth_timeout,
-            Arc::clone(&self.stock_callbacks),
-            Arc::clone(&self.stock_worker),
-            Arc::clone(&self.stock_connection),
-        )
+        StockWebSocketClient { inner: self.stock.clone() }
     }
 
     /// Get the FutOpt WebSocket client for real-time futures/options data.
@@ -2396,20 +2716,7 @@ impl WebSocketClient {
     /// Same shared-state semantics as `stock` — see its doc comment.
     #[napi(getter)]
     pub fn futopt(&self) -> FutOptWebSocketClient {
-        FutOptWebSocketClient::from_shared(
-            self.auth.clone(),
-            self.base_url.clone(),
-            self.stock_version,
-            self.futopt_version,
-            self.reconnect_config.clone(),
-            self.health_check_config.clone(),
-            self.tls_config.clone(),
-            self.message_queue,
-            self.auth_timeout,
-            Arc::clone(&self.futopt_callbacks),
-            Arc::clone(&self.futopt_worker),
-            Arc::clone(&self.futopt_connection),
-        )
+        FutOptWebSocketClient { inner: self.futopt.clone() }
     }
 }
 
@@ -2441,56 +2748,11 @@ impl WebSocketClient {
 /// ```
 #[napi]
 pub struct StockWebSocketClient {
-    auth: marketdata_core::AuthRequest,
-    base_url: Option<String>,
-    stock_version: marketdata_core::websocket::StockVersion,
-    futopt_version: marketdata_core::websocket::FutOptVersion,
-    reconnect_config: marketdata_core::ReconnectionConfig,
-    health_check_config: marketdata_core::HealthCheckConfig,
-    tls_config: marketdata_core::TlsConfig,
-    message_queue: MessageQueueSettings,
-    auth_timeout: Duration,
-    callbacks: Arc<Listeners>,
-    worker: WorkerSlot,
-    connection: ConnectionSlot,
+    inner: ProductClient,
 }
 
 #[napi]
 impl StockWebSocketClient {
-    /// Create from pre-existing shared state (called by WebSocketClient getter).
-    /// All mutable state lives behind Arc so multiple JS wrappers returned by
-    /// the `ws.stock` getter share the same underlying callbacks, connection
-    /// state, and command channel.
-    fn from_shared(
-        auth: marketdata_core::AuthRequest,
-        base_url: Option<String>,
-        stock_version: marketdata_core::websocket::StockVersion,
-        futopt_version: marketdata_core::websocket::FutOptVersion,
-        reconnect_config: marketdata_core::ReconnectionConfig,
-        health_check_config: marketdata_core::HealthCheckConfig,
-        tls_config: marketdata_core::TlsConfig,
-        message_queue: MessageQueueSettings,
-        auth_timeout: Duration,
-        callbacks: Arc<Listeners>,
-        worker: WorkerSlot,
-        connection: ConnectionSlot,
-    ) -> Self {
-        Self {
-            auth,
-            base_url,
-            stock_version,
-            futopt_version,
-            reconnect_config,
-            health_check_config,
-            tls_config,
-            message_queue,
-            auth_timeout,
-            callbacks,
-            worker,
-            connection,
-        }
-    }
-
     /// Replace the credential this client authenticates with from its next
     /// connection attempt on: the next `connect()` or automatic reconnect.
     /// Any of the three kinds may replace any other. A connection already
@@ -2507,43 +2769,7 @@ impl StockWebSocketClient {
     ///   given; the current credential is then kept
     #[napi(ts_args_type = "credentials: Credentials")]
     pub fn set_credentials(&self, env: Env, credentials: crate::options::Checked<Credentials>) -> napi::Result<()> {
-        let auth = credentials.0.into_auth().map_err(|e| crate::errors::to_napi_error(&env, e))?;
-        self.callbacks.credentials.set(auth).map_err(|e| crate::errors::to_napi_error(&env, e))
-    }
-
-    /// Makes new wrappers sharing this one's state, for the listeners'
-    /// `this` once the wrapper they were registered on has been collected
-    /// (see `listener_this`). Holds no `Listeners`, so no cycle: they are
-    /// passed in.
-    fn root_factory(&self) -> RootFactory {
-        let auth = self.auth.clone();
-        let base_url = self.base_url.clone();
-        let stock_version = self.stock_version;
-        let futopt_version = self.futopt_version;
-        let reconnect_config = self.reconnect_config.clone();
-        let health_check_config = self.health_check_config.clone();
-        let tls_config = self.tls_config.clone();
-        let message_queue = self.message_queue;
-        let auth_timeout = self.auth_timeout;
-        let worker = Arc::clone(&self.worker);
-        let connection = Arc::clone(&self.connection);
-        Box::new(move |env, callbacks| {
-            let client = Self::from_shared(
-                auth.clone(),
-                base_url.clone(),
-                stock_version,
-                futopt_version,
-                reconnect_config.clone(),
-                health_check_config.clone(),
-                tls_config.clone(),
-                message_queue,
-                auth_timeout,
-                callbacks,
-                Arc::clone(&worker),
-                Arc::clone(&connection),
-            );
-            unsafe { Self::to_napi_value(env.raw(), client) }
-        })
+        self.inner.set_credentials(&env, credentials.0)
     }
 
     /// Register an event handler
@@ -2593,7 +2819,7 @@ impl StockWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        add_listener(&self.callbacks, env, &this.object, &event, callback, false, || self.root_factory())?;
+        add_listener(&self.inner.callbacks, env, &this.object, &event, callback, false, || self.inner.root_factory(|inner| Self { inner }))?;
         Ok(this.object)
     }
 
@@ -2610,7 +2836,7 @@ impl StockWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        add_listener(&self.callbacks, env, &this.object, &event, callback, false, || self.root_factory())?;
+        add_listener(&self.inner.callbacks, env, &this.object, &event, callback, false, || self.inner.root_factory(|inner| Self { inner }))?;
         Ok(this.object)
     }
 
@@ -2628,7 +2854,7 @@ impl StockWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        add_listener(&self.callbacks, env, &this.object, &event, callback, true, || self.root_factory())?;
+        add_listener(&self.inner.callbacks, env, &this.object, &event, callback, true, || self.inner.root_factory(|inner| Self { inner }))?;
         Ok(this.object)
     }
 
@@ -2647,7 +2873,7 @@ impl StockWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        remove_listener(&self.callbacks, env, &event, callback)?;
+        remove_listener(&self.inner.callbacks, env, &event, callback)?;
         Ok(this.object)
     }
 
@@ -2664,7 +2890,7 @@ impl StockWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        remove_listener(&self.callbacks, env, &event, callback)?;
+        remove_listener(&self.inner.callbacks, env, &event, callback)?;
         Ok(this.object)
     }
 
@@ -2672,14 +2898,14 @@ impl StockWebSocketClient {
     /// omitted (#307).
     #[napi(ts_args_type = "event?: WebSocketEvent", ts_return_type = "this")]
     pub fn remove_all_listeners<'env>(&self, this: This<'env>, event: Option<String>) -> Object<'env> {
-        remove_all_listeners(&self.callbacks, event.as_deref());
+        remove_all_listeners(&self.inner.callbacks, event.as_deref());
         this.object
     }
 
     /// How many listeners `event` has (#307).
     #[napi(ts_args_type = "event: WebSocketEvent")]
     pub fn listener_count(&self, event: String) -> u32 {
-        self.callbacks.count(&event) as u32
+        self.inner.callbacks.count(&event) as u32
     }
 
     /// Connect to the stock WebSocket server.
@@ -2726,252 +2952,7 @@ impl StockWebSocketClient {
     /// credentials are rejected.
     #[napi(ts_return_type = "Promise<WebSocketAuthData | undefined>")]
     pub fn connect<'env>(&self, env: &'env Env) -> napi::Result<PromiseRaw<'env, Unknown<'env>>> {
-        auth_promise(env, self.start_worker(env))
-    }
-
-    /// Spawn the worker thread, or join the current one's reconnect (#230);
-    /// the receiver fires once it has authenticated.
-    fn start_worker(&self, env: &Env) -> napi::Result<PendingConnect> {
-        // Held until the new worker is stored, so concurrent connect() calls
-        // cannot both claim the slot (#44).
-        let mut slot = self.worker.lock().map_err(|e| {
-            runtime_error(env, format!("Lock error: {}", e))
-        })?;
-        let previous = match claim_worker_slot(&mut slot)
-            .map_err(|info| crate::errors::js_error(env, &info))?
-        {
-            Claim::Join(pending) => return Ok(pending),
-            Claim::Fresh(previous) => previous,
-        };
-        let sink = EventSink::new(
-            env,
-            Arc::clone(&self.callbacks),
-            self.message_queue.in_flight_limit(),
-        )?;
-        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WsCommand>();
-        let (close_tx, mut close) = close_request(sink.env_ended.clone());
-        let ending = Arc::new(AtomicBool::new(false));
-        let decision: AuthDecision = Arc::new(AtomicU8::new(AUTH_PENDING));
-        let panic_reported = Arc::new(AtomicBool::new(false));
-        let delay_after_connect = test_delay_after_connect();
-
-        let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<AuthOutcome>();
-        let auth: AuthSlot = Arc::new(Mutex::new(AuthWaiters { waiting: vec![auth_tx], ..AuthWaiters::default() }));
-        let client_slot: ClientSlot = Arc::default();
-        let worker_auth = Arc::clone(&auth);
-        let worker_decision = Arc::clone(&decision);
-        let worker_client = Arc::clone(&client_slot);
-        let auth_delivered = Arc::clone(&sink.auth_delivered);
-
-        // Clone data for the worker thread
-        let auth_request = self.auth.clone();
-        let base_url = self.base_url.clone();
-        let stock_version = self.stock_version;
-        let futopt_version = self.futopt_version;
-        let reconnect_config = self.reconnect_config.clone();
-        let health_check_config = self.health_check_config.clone();
-        let tls_config = self.tls_config.clone();
-        let message_queue = self.message_queue;
-        let auth_timeout = self.auth_timeout;
-        let connection = Arc::clone(&self.connection);
-        let ending_for_worker = Arc::clone(&ending);
-        let test_panic = test_panic_site();
-
-        // Spawn worker thread that owns WebSocketClient
-        let handle = thread::Builder::new()
-            .name("stock_ws_worker".to_string())
-            .spawn(move || {
-                use marketdata_core::aio::WebSocketClient as CoreClient;
-                use marketdata_core::websocket::ConnectionConfig;
-
-                let ending = ending_for_worker;
-                // A connection being reused: let the previous worker finish
-                // its teardown before this connection replaces it. Only the
-                // worker is joined, not its stream reader, so the old
-                // connection's `disconnect` callback may still arrive after
-                // this connection's `connect`.
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-
-                // Create tokio runtime
-                // Multi-thread runtime so core's dispatch/writer/health-check
-                // tasks keep running while the worker loop blocks on std::mpsc
-                // receive_timeout. With a current_thread runtime those tasks
-                // starve the moment the worker stops driving the executor,
-                // causing incoming frames (subscribed, snapshot, heartbeat...)
-                // to stall in tokio-tungstenite's buffer.
-                let rt = match tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt,
-                    Err(e) => {
-                        // No core client yet, so no event to forward: only
-                        // the Promise reports it.
-                        ending.store(true, Ordering::SeqCst);
-                        settle(&auth, AuthOutcome::Failed(Failure::Plain(format!("Failed to create runtime: {}", e))));
-                        return;
-                    }
-                };
-
-                // `baseUrl` was validated in the constructor, so the only way
-                // this can fail is a client built by other means — fall back to
-                // production rather than kill the worker thread.
-                let mut config = build_stream_config(
-                    &auth_request,
-                    base_url.as_deref(),
-                    WsProduct::Stock,
-                    stock_version,
-                    futopt_version,
-                )
-                .unwrap_or_else(|_| {
-                    ConnectionConfig::fugle_stock(auth_request.clone())
-                });
-                config.tls = tls_config;
-                message_queue.apply(&mut config);
-                config.auth_timeout = auth_timeout;
-                let client = Arc::new(CoreClient::with_full_config(config, reconnect_config.clone(), health_check_config));
-                // Before connect(): it warns about the previous connection's close.
-                client.use_reconnect_conflict_handle(&sink.listeners.reconnect_conflict);
-                client.use_credentials_handle(&sink.listeners.credentials);
-                let _ = client_slot.set(Arc::downgrade(&client));
-                // isConnected / isClosed read this connection's core state
-                // from here on (#67).
-                let state = client.state_handle();
-                *lock_connection(&connection) = Some(ConnectionHandles {
-                    state: state.clone(),
-                    messages_dropped: client.messages_dropped_handle(),
-                });
-
-                // Supervised: a panic anywhere in here is reported instead of
-                // leaving the connection silently dead (#25).
-                let run = || {
-
-                    // Forward core's stream from before connect(): `Connected` is
-                    // emitted when the socket opens, ahead of authentication, and
-                    // the authentication outcome settles the Promise (#23).
-                    // Messages come through the same reader, in order (#68).
-                    let dispatch_ended = Arc::new(AtomicBool::new(false));
-                    let not_started = Arc::new(std::sync::OnceLock::new());
-                    spawn_stream_reader(
-                        client.stream_receiver(),
-                        sink.clone(),
-                        Arc::clone(&auth),
-                        state.clone(),
-                        Arc::clone(&ending),
-                        Arc::clone(&dispatch_ended),
-                        test_panic.clone(),
-                        Arc::clone(&decision),
-                        Arc::clone(&panic_reported),
-                        Arc::clone(&not_started),
-                    );
-
-                    // Core's connect().await returns once authenticated. A
-                    // failure was already emitted as `Unauthenticated` or
-                    // `Error`, or as `Disconnected` when disconnect() aborted
-                    // it, which the forwarder turns into the rejection, unless
-                    // the settings stopped it before it started (#459): the
-                    // forwarder then takes it from `not_started`.
-                    if let Err(error) = connect_or_abort(&rt, &client, &mut close) {
-                        if matches!(error, marketdata_core::MarketDataError::ConfigError(_)) {
-                            let _ = not_started.set(error.info());
-                        }
-                        ending.store(true, Ordering::SeqCst);
-                        return;
-                    }
-
-                    if let Some(delay) = delay_after_connect {
-                        thread::sleep(delay);
-                    }
-
-                    // disconnect() arrived while authenticating, and connect() may
-                    // already have started a newer worker that is joining this
-                    // one: abandon the connection instead of reporting success
-                    // (#44) — unless the forwarder already reported it, in which
-                    // case the queued Disconnect ends it like any other.
-                    if ending.load(Ordering::SeqCst) && decide(&decision, AUTH_ABORTED) {
-                        rt.block_on(close_or_cut(&client, close.env_ended.clone(), client.disconnect()));
-                        settle(&auth, AuthOutcome::Failed(connect_aborted()));
-                        return;
-                    }
-
-                    // Main event loop
-                    loop {
-                        // Once connect() is reported resolved, not merely once
-                        // core is connected, so the panic follows `authenticated`.
-                        if decision.load(Ordering::SeqCst) == AUTH_REPORTED {
-                            inject_test_panic(test_panic.as_deref(), "ws_worker");
-                        }
-                        if dispatch_ended.load(Ordering::SeqCst) {
-                            // Core records its close before reporting it (#86),
-                            // so only an event thread panic (#25) leaves the
-                            // connection up. Closing it otherwise would overwrite
-                            // the server's close in core's state with a client
-                            // force close. This worker has not panicked, so
-                            // `panic_reported` means the event thread did.
-                            if panic_reported.load(Ordering::SeqCst) {
-                                let _ = rt.block_on(client.force_close());
-                            }
-                            break;
-                        }
-
-                        // Nothing else ends the connection: the client's
-                        // `tx` outlives the environment (#519).
-                        if close.env_ended.now() {
-                            close_connection(&rt, &client, &mut close);
-                            break;
-                        }
-
-                        // Wait briefly for a command, then re-check the flags.
-                        match cmd_rx.recv_timeout(Duration::from_millis(50)) {
-                            Ok(command) => {
-                                if !run_command(&rt, &client, &mut close, command) {
-                                    break;
-                                }
-                            }
-                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                            // The client is gone.
-                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                close_connection(&rt, &client, &mut close);
-                                break;
-                            }
-                        }
-                    }
-                    ending.store(true, Ordering::SeqCst);
-                };
-                if let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(run)) {
-                    report_panic(
-                        &PanicContext {
-                            sink: &sink,
-                            auth: &auth,
-                            state: &state,
-                            ending: &ending,
-                            reported: &panic_reported,
-                            decision: &decision,
-                        },
-                        "worker",
-                        &*payload,
-                    );
-                    // The panic left core's connection up: close it. The event
-                    // thread does not report its `Disconnected` again.
-                    let _ = rt.block_on(client.force_close());
-                }
-            })
-            .map_err(|e| runtime_error(env, format!("Failed to spawn worker thread: {}", e)))?;
-
-        *slot = Some(Worker {
-            tx: cmd_tx,
-            close: close_tx,
-            handle,
-            ending,
-            decision: worker_decision,
-            auth: worker_auth,
-            auth_delivered,
-            client: worker_client,
-        });
-        Ok(PendingConnect { rx: auth_rx, reconnect: None })
+        auth_promise(env, self.inner.start_worker(env))
     }
 
     /// Subscribe to a channel
@@ -2997,7 +2978,7 @@ impl StockWebSocketClient {
         let odd_lot = options.get("intradayOddLot").and_then(|v| v.as_bool()).unwrap_or(false);
         let sub = marketdata_core::StockSubscription::new(channel, target_symbols).with_odd_lot(odd_lot);
 
-        send_command(&env, &self.worker, WsCommand::Subscribe(Subscription::Stock(sub)), "subscribe")
+        send_command(&env, &self.inner.worker, WsCommand::Subscribe(Subscription::Stock(sub)), "subscribe")
     }
 
     /// Unsubscribe from a channel
@@ -3024,7 +3005,7 @@ impl StockWebSocketClient {
             }
         };
 
-        send_command(&env, &self.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
+        send_command(&env, &self.inner.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
     }
 
     /// Send a `ping` frame to the server.
@@ -3038,7 +3019,7 @@ impl StockWebSocketClient {
     ///                 accepted for compatibility and sent as `{ state }`.
     #[napi(ts_args_type = "params?: string | WebSocketPingParams")]
     pub fn ping(&self, env: Env, params: Option<serde_json::Value>) -> napi::Result<()> {
-        send_command(&env, &self.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
+        send_command(&env, &self.inner.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
     }
 
     /// Measure the round trip to the server: send a ping, wait for its pong,
@@ -3054,7 +3035,7 @@ impl StockWebSocketClient {
     /// @param timeoutMs - How long to wait for the pong (default: 5000).
     #[napi(ts_return_type = "Promise<number>")]
     pub fn measure_latency<'env>(&self, env: &'env Env, timeout_ms: Option<f64>) -> napi::Result<PromiseRaw<'env, Settled>> {
-        env.spawn_future(measure_latency(Arc::clone(&self.worker), timeout_ms))
+        env.spawn_future(measure_latency(Arc::clone(&self.inner.worker), timeout_ms))
     }
 
     /// Ask the server for its current subscription list.
@@ -3064,7 +3045,7 @@ impl StockWebSocketClient {
     /// `@fugle/marketdata` Node SDK semantics.
     #[napi]
     pub fn subscriptions(&self, env: Env) -> napi::Result<()> {
-        send_command(&env, &self.worker, WsCommand::QuerySubscriptions, "subscriptions")
+        send_command(&env, &self.inner.worker, WsCommand::QuerySubscriptions, "subscriptions")
     }
 
     /// Disconnect from the WebSocket server
@@ -3086,7 +3067,7 @@ impl StockWebSocketClient {
     /// The last one is the end: no connection is restored.
     #[napi]
     pub fn disconnect(&self, env: Env) -> napi::Result<()> {
-        request_disconnect(&env, &self.worker)
+        request_disconnect(&env, &self.inner.worker)
     }
 
     /// The endpoint this client connects to, e.g.
@@ -3095,18 +3076,7 @@ impl StockWebSocketClient {
     /// product path. Readable before `connect()`.
     #[napi(getter)]
     pub fn url(&self, env: Env) -> napi::Result<String> {
-        // `baseUrl` and `version` were validated in the constructor, so
-        // this cannot fail for a client built through it; no fallback to
-        // the production endpoint (#245).
-        build_stream_config(
-            &self.auth,
-            self.base_url.as_deref(),
-            WsProduct::Stock,
-            self.stock_version,
-            self.futopt_version,
-        )
-        .map(|config| config.url)
-        .map_err(|e| crate::errors::to_napi_error(&env, e))
+        self.inner.url(&env)
     }
 
     /// Messages dropped because `messageBuffer` were unread (`'dropNewest'`
@@ -3118,7 +3088,7 @@ impl StockWebSocketClient {
     /// connection's count. 0 before the first `connect()`.
     #[napi(getter)]
     pub fn messages_dropped_total(&self) -> f64 {
-        read_connection(&self.connection, |handles| handles.messages_dropped.total() as f64)
+        read_connection(&self.inner.connection, |handles| handles.messages_dropped.total() as f64)
             .unwrap_or(0.0)
     }
 
@@ -3128,7 +3098,7 @@ impl StockWebSocketClient {
     /// auto-reconnect is in progress.
     #[napi(getter)]
     pub fn is_connected(&self) -> bool {
-        read_connection(&self.connection, |handles| handles.state.is_connected()).unwrap_or(false)
+        read_connection(&self.inner.connection, |handles| handles.state.is_connected()).unwrap_or(false)
     }
 
     /// Check if client has been closed
@@ -3139,7 +3109,7 @@ impl StockWebSocketClient {
     /// connection starts.
     #[napi(getter)]
     pub fn is_closed(&self) -> bool {
-        read_connection(&self.connection, |handles| handles.state.is_closed()).unwrap_or(false)
+        read_connection(&self.inner.connection, |handles| handles.state.is_closed()).unwrap_or(false)
     }
 }
 
@@ -3168,54 +3138,11 @@ impl StockWebSocketClient {
 /// ```
 #[napi]
 pub struct FutOptWebSocketClient {
-    auth: marketdata_core::AuthRequest,
-    base_url: Option<String>,
-    stock_version: marketdata_core::websocket::StockVersion,
-    futopt_version: marketdata_core::websocket::FutOptVersion,
-    reconnect_config: marketdata_core::ReconnectionConfig,
-    health_check_config: marketdata_core::HealthCheckConfig,
-    tls_config: marketdata_core::TlsConfig,
-    message_queue: MessageQueueSettings,
-    auth_timeout: Duration,
-    callbacks: Arc<Listeners>,
-    worker: WorkerSlot,
-    connection: ConnectionSlot,
+    inner: ProductClient,
 }
 
 #[napi]
 impl FutOptWebSocketClient {
-    /// Create from pre-existing shared state (called by WebSocketClient getter).
-    /// See StockWebSocketClient::from_shared for rationale.
-    fn from_shared(
-        auth: marketdata_core::AuthRequest,
-        base_url: Option<String>,
-        stock_version: marketdata_core::websocket::StockVersion,
-        futopt_version: marketdata_core::websocket::FutOptVersion,
-        reconnect_config: marketdata_core::ReconnectionConfig,
-        health_check_config: marketdata_core::HealthCheckConfig,
-        tls_config: marketdata_core::TlsConfig,
-        message_queue: MessageQueueSettings,
-        auth_timeout: Duration,
-        callbacks: Arc<Listeners>,
-        worker: WorkerSlot,
-        connection: ConnectionSlot,
-    ) -> Self {
-        Self {
-            auth,
-            base_url,
-            stock_version,
-            futopt_version,
-            reconnect_config,
-            health_check_config,
-            tls_config,
-            message_queue,
-            auth_timeout,
-            callbacks,
-            worker,
-            connection,
-        }
-    }
-
     /// Replace the credential this client authenticates with from its next
     /// connection attempt on: the next `connect()` or automatic reconnect.
     /// Any of the three kinds may replace any other. A connection already
@@ -3232,43 +3159,7 @@ impl FutOptWebSocketClient {
     ///   given; the current credential is then kept
     #[napi(ts_args_type = "credentials: Credentials")]
     pub fn set_credentials(&self, env: Env, credentials: crate::options::Checked<Credentials>) -> napi::Result<()> {
-        let auth = credentials.0.into_auth().map_err(|e| crate::errors::to_napi_error(&env, e))?;
-        self.callbacks.credentials.set(auth).map_err(|e| crate::errors::to_napi_error(&env, e))
-    }
-
-    /// Makes new wrappers sharing this one's state, for the listeners'
-    /// `this` once the wrapper they were registered on has been collected
-    /// (see `listener_this`). Holds no `Listeners`, so no cycle: they are
-    /// passed in.
-    fn root_factory(&self) -> RootFactory {
-        let auth = self.auth.clone();
-        let base_url = self.base_url.clone();
-        let stock_version = self.stock_version;
-        let futopt_version = self.futopt_version;
-        let reconnect_config = self.reconnect_config.clone();
-        let health_check_config = self.health_check_config.clone();
-        let tls_config = self.tls_config.clone();
-        let message_queue = self.message_queue;
-        let auth_timeout = self.auth_timeout;
-        let worker = Arc::clone(&self.worker);
-        let connection = Arc::clone(&self.connection);
-        Box::new(move |env, callbacks| {
-            let client = Self::from_shared(
-                auth.clone(),
-                base_url.clone(),
-                stock_version,
-                futopt_version,
-                reconnect_config.clone(),
-                health_check_config.clone(),
-                tls_config.clone(),
-                message_queue,
-                auth_timeout,
-                callbacks,
-                Arc::clone(&worker),
-                Arc::clone(&connection),
-            );
-            unsafe { Self::to_napi_value(env.raw(), client) }
-        })
+        self.inner.set_credentials(&env, credentials.0)
     }
 
     /// Register an event handler
@@ -3287,7 +3178,7 @@ impl FutOptWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        add_listener(&self.callbacks, env, &this.object, &event, callback, false, || self.root_factory())?;
+        add_listener(&self.inner.callbacks, env, &this.object, &event, callback, false, || self.inner.root_factory(|inner| Self { inner }))?;
         Ok(this.object)
     }
 
@@ -3304,7 +3195,7 @@ impl FutOptWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        add_listener(&self.callbacks, env, &this.object, &event, callback, false, || self.root_factory())?;
+        add_listener(&self.inner.callbacks, env, &this.object, &event, callback, false, || self.inner.root_factory(|inner| Self { inner }))?;
         Ok(this.object)
     }
 
@@ -3322,7 +3213,7 @@ impl FutOptWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        add_listener(&self.callbacks, env, &this.object, &event, callback, true, || self.root_factory())?;
+        add_listener(&self.inner.callbacks, env, &this.object, &event, callback, true, || self.inner.root_factory(|inner| Self { inner }))?;
         Ok(this.object)
     }
 
@@ -3341,7 +3232,7 @@ impl FutOptWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        remove_listener(&self.callbacks, env, &event, callback)?;
+        remove_listener(&self.inner.callbacks, env, &event, callback)?;
         Ok(this.object)
     }
 
@@ -3358,7 +3249,7 @@ impl FutOptWebSocketClient {
         event: String,
         callback: Function<'_, EventArgs, Unknown<'static>>,
     ) -> napi::Result<Object<'env>> {
-        remove_listener(&self.callbacks, env, &event, callback)?;
+        remove_listener(&self.inner.callbacks, env, &event, callback)?;
         Ok(this.object)
     }
 
@@ -3366,14 +3257,14 @@ impl FutOptWebSocketClient {
     /// omitted (#307).
     #[napi(ts_args_type = "event?: WebSocketEvent", ts_return_type = "this")]
     pub fn remove_all_listeners<'env>(&self, this: This<'env>, event: Option<String>) -> Object<'env> {
-        remove_all_listeners(&self.callbacks, event.as_deref());
+        remove_all_listeners(&self.inner.callbacks, event.as_deref());
         this.object
     }
 
     /// How many listeners `event` has (#307).
     #[napi(ts_args_type = "event: WebSocketEvent")]
     pub fn listener_count(&self, event: String) -> u32 {
-        self.callbacks.count(&event) as u32
+        self.inner.callbacks.count(&event) as u32
     }
 
     /// Connect to the FutOpt WebSocket server.
@@ -3386,248 +3277,7 @@ impl FutOptWebSocketClient {
     /// (#307; [MIGRATION §12](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#12-node-websocket-events-match-1x)).
     #[napi(ts_return_type = "Promise<WebSocketAuthData | undefined>")]
     pub fn connect<'env>(&self, env: &'env Env) -> napi::Result<PromiseRaw<'env, Unknown<'env>>> {
-        auth_promise(env, self.start_worker(env))
-    }
-
-    /// Spawn the worker thread, or join the current one's reconnect (#230);
-    /// the receiver fires once it has authenticated.
-    fn start_worker(&self, env: &Env) -> napi::Result<PendingConnect> {
-        // Held until the new worker is stored, so concurrent connect() calls
-        // cannot both claim the slot (#44).
-        let mut slot = self.worker.lock().map_err(|e| {
-            runtime_error(env, format!("Lock error: {}", e))
-        })?;
-        let previous = match claim_worker_slot(&mut slot)
-            .map_err(|info| crate::errors::js_error(env, &info))?
-        {
-            Claim::Join(pending) => return Ok(pending),
-            Claim::Fresh(previous) => previous,
-        };
-        let sink = EventSink::new(
-            env,
-            Arc::clone(&self.callbacks),
-            self.message_queue.in_flight_limit(),
-        )?;
-        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WsCommand>();
-        let (close_tx, mut close) = close_request(sink.env_ended.clone());
-        let ending = Arc::new(AtomicBool::new(false));
-        let decision: AuthDecision = Arc::new(AtomicU8::new(AUTH_PENDING));
-        let panic_reported = Arc::new(AtomicBool::new(false));
-        let delay_after_connect = test_delay_after_connect();
-
-        let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<AuthOutcome>();
-        let auth: AuthSlot = Arc::new(Mutex::new(AuthWaiters { waiting: vec![auth_tx], ..AuthWaiters::default() }));
-        let client_slot: ClientSlot = Arc::default();
-        let worker_auth = Arc::clone(&auth);
-        let worker_decision = Arc::clone(&decision);
-        let worker_client = Arc::clone(&client_slot);
-        let auth_delivered = Arc::clone(&sink.auth_delivered);
-
-        let auth_request = self.auth.clone();
-        let base_url = self.base_url.clone();
-        let stock_version = self.stock_version;
-        let futopt_version = self.futopt_version;
-        let reconnect_config = self.reconnect_config.clone();
-        let health_check_config = self.health_check_config.clone();
-        let tls_config = self.tls_config.clone();
-        let message_queue = self.message_queue;
-        let auth_timeout = self.auth_timeout;
-        let connection = Arc::clone(&self.connection);
-        let ending_for_worker = Arc::clone(&ending);
-        let test_panic = test_panic_site();
-
-        let handle = thread::Builder::new()
-            .name("futopt_ws_worker".to_string())
-            .spawn(move || {
-                use marketdata_core::aio::WebSocketClient as CoreClient;
-                use marketdata_core::websocket::ConnectionConfig;
-
-                let ending = ending_for_worker;
-                // A connection being reused: let the previous worker finish
-                // its teardown before this connection replaces it. Only the
-                // worker is joined, not its stream reader, so the old
-                // connection's `disconnect` callback may still arrive after
-                // this connection's `connect`.
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-
-                // Multi-thread runtime so core's dispatch/writer/health-check
-                // tasks keep running while the worker loop blocks on std::mpsc
-                // receive_timeout. With a current_thread runtime those tasks
-                // starve the moment the worker stops driving the executor,
-                // causing incoming frames (subscribed, snapshot, heartbeat...)
-                // to stall in tokio-tungstenite's buffer.
-                let rt = match tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt,
-                    Err(e) => {
-                        // No core client yet, so no event to forward: only
-                        // the Promise reports it.
-                        ending.store(true, Ordering::SeqCst);
-                        settle(&auth, AuthOutcome::Failed(Failure::Plain(format!("Failed to create runtime: {}", e))));
-                        return;
-                    }
-                };
-
-                // See the stock sibling: `baseUrl` was validated in the
-                // constructor, so this cannot fail for a normally-built client.
-                let mut config = build_stream_config(
-                    &auth_request,
-                    base_url.as_deref(),
-                    WsProduct::FutOpt,
-                    stock_version,
-                    futopt_version,
-                )
-                .unwrap_or_else(|_| {
-                    ConnectionConfig::fugle_futopt(auth_request.clone())
-                });
-                config.tls = tls_config;
-                message_queue.apply(&mut config);
-                config.auth_timeout = auth_timeout;
-                let client = Arc::new(CoreClient::with_full_config(config, reconnect_config.clone(), health_check_config));
-                // Before connect(): it warns about the previous connection's close.
-                client.use_reconnect_conflict_handle(&sink.listeners.reconnect_conflict);
-                client.use_credentials_handle(&sink.listeners.credentials);
-                let _ = client_slot.set(Arc::downgrade(&client));
-                // isConnected / isClosed read this connection's core state
-                // from here on (#67).
-                let state = client.state_handle();
-                *lock_connection(&connection) = Some(ConnectionHandles {
-                    state: state.clone(),
-                    messages_dropped: client.messages_dropped_handle(),
-                });
-
-                // Supervised: a panic anywhere in here is reported instead of
-                // leaving the connection silently dead (#25).
-                let run = || {
-
-                    // Forward core's stream from before connect(): `Connected` is
-                    // emitted when the socket opens, ahead of authentication, and
-                    // the authentication outcome settles the Promise (#23).
-                    // Messages come through the same reader, in order (#68).
-                    let dispatch_ended = Arc::new(AtomicBool::new(false));
-                    let not_started = Arc::new(std::sync::OnceLock::new());
-                    spawn_stream_reader(
-                        client.stream_receiver(),
-                        sink.clone(),
-                        Arc::clone(&auth),
-                        state.clone(),
-                        Arc::clone(&ending),
-                        Arc::clone(&dispatch_ended),
-                        test_panic.clone(),
-                        Arc::clone(&decision),
-                        Arc::clone(&panic_reported),
-                        Arc::clone(&not_started),
-                    );
-
-                    // Core's connect().await returns once authenticated. A
-                    // failure was already emitted as `Unauthenticated` or
-                    // `Error`, or as `Disconnected` when disconnect() aborted
-                    // it, which the forwarder turns into the rejection, unless
-                    // the settings stopped it before it started (#459): the
-                    // forwarder then takes it from `not_started`.
-                    if let Err(error) = connect_or_abort(&rt, &client, &mut close) {
-                        if matches!(error, marketdata_core::MarketDataError::ConfigError(_)) {
-                            let _ = not_started.set(error.info());
-                        }
-                        ending.store(true, Ordering::SeqCst);
-                        return;
-                    }
-
-                    if let Some(delay) = delay_after_connect {
-                        thread::sleep(delay);
-                    }
-
-                    // disconnect() arrived while authenticating, and connect() may
-                    // already have started a newer worker that is joining this
-                    // one: abandon the connection instead of reporting success
-                    // (#44) — unless the forwarder already reported it, in which
-                    // case the queued Disconnect ends it like any other.
-                    if ending.load(Ordering::SeqCst) && decide(&decision, AUTH_ABORTED) {
-                        rt.block_on(close_or_cut(&client, close.env_ended.clone(), client.disconnect()));
-                        settle(&auth, AuthOutcome::Failed(connect_aborted()));
-                        return;
-                    }
-
-                    // Main event loop
-                    loop {
-                        // Once connect() is reported resolved, not merely once
-                        // core is connected, so the panic follows `authenticated`.
-                        if decision.load(Ordering::SeqCst) == AUTH_REPORTED {
-                            inject_test_panic(test_panic.as_deref(), "ws_worker");
-                        }
-                        if dispatch_ended.load(Ordering::SeqCst) {
-                            // Core records its close before reporting it (#86),
-                            // so only an event thread panic (#25) leaves the
-                            // connection up. Closing it otherwise would overwrite
-                            // the server's close in core's state with a client
-                            // force close. This worker has not panicked, so
-                            // `panic_reported` means the event thread did.
-                            if panic_reported.load(Ordering::SeqCst) {
-                                let _ = rt.block_on(client.force_close());
-                            }
-                            break;
-                        }
-
-                        // Nothing else ends the connection: the client's
-                        // `tx` outlives the environment (#519).
-                        if close.env_ended.now() {
-                            close_connection(&rt, &client, &mut close);
-                            break;
-                        }
-
-                        // Wait briefly for a command, then re-check the flags.
-                        match cmd_rx.recv_timeout(Duration::from_millis(50)) {
-                            Ok(command) => {
-                                if !run_command(&rt, &client, &mut close, command) {
-                                    break;
-                                }
-                            }
-                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                            // The client is gone.
-                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                close_connection(&rt, &client, &mut close);
-                                break;
-                            }
-                        }
-                    }
-                    ending.store(true, Ordering::SeqCst);
-                };
-                if let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(run)) {
-                    report_panic(
-                        &PanicContext {
-                            sink: &sink,
-                            auth: &auth,
-                            state: &state,
-                            ending: &ending,
-                            reported: &panic_reported,
-                            decision: &decision,
-                        },
-                        "worker",
-                        &*payload,
-                    );
-                    // The panic left core's connection up: close it. The event
-                    // thread does not report its `Disconnected` again.
-                    let _ = rt.block_on(client.force_close());
-                }
-            })
-            .map_err(|e| runtime_error(env, format!("Failed to spawn worker thread: {}", e)))?;
-
-        *slot = Some(Worker {
-            tx: cmd_tx,
-            close: close_tx,
-            handle,
-            ending,
-            decision: worker_decision,
-            auth: worker_auth,
-            auth_delivered,
-            client: worker_client,
-        });
-        Ok(PendingConnect { rx: auth_rx, reconnect: None })
+        auth_promise(env, self.inner.start_worker(env))
     }
 
     /// Subscribe to a channel
@@ -3652,7 +3302,7 @@ impl FutOptWebSocketClient {
         let after_hours = options.get("afterHours").and_then(|v| v.as_bool()).unwrap_or(false);
         let sub = marketdata_core::FutOptSubscription::new(channel, target_symbols).with_after_hours(after_hours);
 
-        send_command(&env, &self.worker, WsCommand::Subscribe(Subscription::FutOpt(sub)), "subscribe")
+        send_command(&env, &self.inner.worker, WsCommand::Subscribe(Subscription::FutOpt(sub)), "subscribe")
     }
 
     /// Unsubscribe from a channel
@@ -3677,7 +3327,7 @@ impl FutOptWebSocketClient {
             }
         };
 
-        send_command(&env, &self.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
+        send_command(&env, &self.inner.worker, WsCommand::Unsubscribe { ids: target_ids }, "unsubscribe")
     }
 
     /// Send a `ping` frame to the server.
@@ -3691,7 +3341,7 @@ impl FutOptWebSocketClient {
     ///                 accepted for compatibility and sent as `{ state }`.
     #[napi(ts_args_type = "params?: string | WebSocketPingParams")]
     pub fn ping(&self, env: Env, params: Option<serde_json::Value>) -> napi::Result<()> {
-        send_command(&env, &self.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
+        send_command(&env, &self.inner.worker, WsCommand::Ping { data: ping_data(params) }, "ping")
     }
 
     /// Measure the round trip to the server: send a ping, wait for its pong,
@@ -3707,7 +3357,7 @@ impl FutOptWebSocketClient {
     /// @param timeoutMs - How long to wait for the pong (default: 5000).
     #[napi(ts_return_type = "Promise<number>")]
     pub fn measure_latency<'env>(&self, env: &'env Env, timeout_ms: Option<f64>) -> napi::Result<PromiseRaw<'env, Settled>> {
-        env.spawn_future(measure_latency(Arc::clone(&self.worker), timeout_ms))
+        env.spawn_future(measure_latency(Arc::clone(&self.inner.worker), timeout_ms))
     }
 
     /// Ask the server for its current subscription list.
@@ -3717,7 +3367,7 @@ impl FutOptWebSocketClient {
     /// `@fugle/marketdata` Node SDK semantics.
     #[napi]
     pub fn subscriptions(&self, env: Env) -> napi::Result<()> {
-        send_command(&env, &self.worker, WsCommand::QuerySubscriptions, "subscriptions")
+        send_command(&env, &self.inner.worker, WsCommand::QuerySubscriptions, "subscriptions")
     }
 
     /// Disconnect from the WebSocket server
@@ -3739,7 +3389,7 @@ impl FutOptWebSocketClient {
     /// The last one is the end: no connection is restored.
     #[napi]
     pub fn disconnect(&self, env: Env) -> napi::Result<()> {
-        request_disconnect(&env, &self.worker)
+        request_disconnect(&env, &self.inner.worker)
     }
 
     /// The endpoint this client connects to, e.g.
@@ -3748,18 +3398,7 @@ impl FutOptWebSocketClient {
     /// product path. Readable before `connect()`.
     #[napi(getter)]
     pub fn url(&self, env: Env) -> napi::Result<String> {
-        // `baseUrl` and `version` were validated in the constructor, so
-        // this cannot fail for a client built through it; no fallback to
-        // the production endpoint (#245).
-        build_stream_config(
-            &self.auth,
-            self.base_url.as_deref(),
-            WsProduct::FutOpt,
-            self.stock_version,
-            self.futopt_version,
-        )
-        .map(|config| config.url)
-        .map_err(|e| crate::errors::to_napi_error(&env, e))
+        self.inner.url(&env)
     }
 
     /// Messages dropped because `messageBuffer` were unread (`'dropNewest'`
@@ -3771,7 +3410,7 @@ impl FutOptWebSocketClient {
     /// connection's count. 0 before the first `connect()`.
     #[napi(getter)]
     pub fn messages_dropped_total(&self) -> f64 {
-        read_connection(&self.connection, |handles| handles.messages_dropped.total() as f64)
+        read_connection(&self.inner.connection, |handles| handles.messages_dropped.total() as f64)
             .unwrap_or(0.0)
     }
 
@@ -3781,7 +3420,7 @@ impl FutOptWebSocketClient {
     /// auto-reconnect is in progress.
     #[napi(getter)]
     pub fn is_connected(&self) -> bool {
-        read_connection(&self.connection, |handles| handles.state.is_connected()).unwrap_or(false)
+        read_connection(&self.inner.connection, |handles| handles.state.is_connected()).unwrap_or(false)
     }
 
     /// Check if client has been closed
@@ -3792,7 +3431,7 @@ impl FutOptWebSocketClient {
     /// connection starts.
     #[napi(getter)]
     pub fn is_closed(&self) -> bool {
-        read_connection(&self.connection, |handles| handles.state.is_closed()).unwrap_or(false)
+        read_connection(&self.inner.connection, |handles| handles.state.is_closed()).unwrap_or(false)
     }
 }
 
