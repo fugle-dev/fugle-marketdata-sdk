@@ -192,8 +192,7 @@ client reports about its connections starts over (`is_closed()` is `False`,
 registered before the fork. Once the parent has used any `*_async` method, or
 `async for`, use `connect()` and `disconnect()` for it, not `connect_async()`
 and `disconnect_async()`, and read its messages with callbacks or a plain `for`
-over `messages()`, not `async for`. (`disconnect_async()` still returns when the
-child has no connection of its own.)
+over `messages()`, not `async for`.
 
 ### WebSocket Streaming
 
