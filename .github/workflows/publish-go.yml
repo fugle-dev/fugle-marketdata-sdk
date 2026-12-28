@@ -57,7 +57,7 @@ jobs:
     uses: ./.github/workflows/build-uniffi.yml
 
   # build-uniffi.yml already smoke-tests each platform's archive on its own.
-  # This job checks the assembled five-platform module once more on linux/arm64
+  # This job checks the assembled seven-platform module once more on linux/arm64
   # before push: only a consumer that links and runs it proves the module is
   # usable there. Assembles the module the same way `publish` does (the script
   # is deterministic) and runs the same consumer; `publish` waits for it.
@@ -96,6 +96,10 @@ jobs:
 
       - name: Smoke test
         run: scripts/smoke-go-module.sh go-module "${{ steps.version.outputs.version }}"
+
+      # With every archive present, `-tags musl` must pick the musl one only.
+      - name: Smoke test on Alpine (-tags musl)
+        run: scripts/smoke-go-module-alpine.sh go-module "${{ steps.version.outputs.version }}"
 
       # The examples are what bindings/go/README.md points users at, and
       # nothing else compiles them. Build each against the assembled module
@@ -187,6 +191,9 @@ jobs:
       # host too.
       - name: Smoke test (linux/amd64 consumer)
         run: scripts/smoke-go-module.sh go-module "${{ steps.version.outputs.version }}"
+
+      - name: Smoke test on Alpine (-tags musl)
+        run: scripts/smoke-go-module-alpine.sh go-module "${{ steps.version.outputs.version }}"
 
       - name: Upload assembled module
         uses: actions/upload-artifact@v4

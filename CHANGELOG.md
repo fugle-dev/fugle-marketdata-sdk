@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Docs only: `docs/codesamples/codesamples.json` provides per-endpoint REST
   samples for Python, Node.js, C#, Go and Rust (#547, #552).
+- **C# and Go: Linux musl (Alpine) x86_64 and aarch64** (#560). The NuGet
+  package gains `linux-musl-x64` and `linux-musl-arm64` libraries, which .NET
+  picks by itself; the package grows from about 16 MB to 22 MB. The Go module
+  gains musl static libraries, selected with `go build -tags musl`
+  ([Go on Alpine](docs/INSTALL.md#go-on-alpine)); its download grows by about
+  9 MB. Nothing changes for builds without the tag.
 
 ## [3.0.0] - Unreleased
 
@@ -81,8 +87,9 @@ queue options and [error codes](docs/errors.md).
 - **C++**: experimental. Tarballs attached to the GitHub Release; sync API
   only, C++20 ([install](docs/INSTALL.md#c-1)).
 - **Java** is not published ([bindings/java/README.md](bindings/java/README.md)).
-- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64
-  ([support policy](docs/support-policy.md#platforms)).
+- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64;
+  C# and Go also for Alpine (Linux musl) x64 / arm64, where Go needs
+  `-tags musl` ([support policy](docs/support-policy.md#platforms)).
 
 Code written against a 0.x pre-release: the **Breaking** sections under
 [Unreleased] and in the entries below list every change since.

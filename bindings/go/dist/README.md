@@ -27,14 +27,25 @@ must be enabled and a C toolchain must be available for the final link. Go
 | macOS Intel | `darwin/amd64` | macOS 11 | Xcode Command Line Tools |
 | Linux x86-64 (glibc) | `linux/amd64` | glibc 2.17 | gcc or clang |
 | Linux ARM64 (glibc) | `linux/arm64` | glibc 2.17 | gcc or clang |
+| Linux x86-64 (musl, e.g. Alpine) | `linux/amd64` with `-tags musl` | musl 1.2 | gcc and `musl-dev` |
+| Linux ARM64 (musl, e.g. Alpine) | `linux/arm64` with `-tags musl` | musl 1.2 | gcc and `musl-dev` |
 | Windows x86-64 | `windows/amd64` | Windows 10 | [mingw-w64](https://www.mingw-w64.org/) gcc on `PATH` |
 
 ```bash
 export CGO_ENABLED=1
 ```
 
-Not supported in this release: musl-based Linux (Alpine) and Windows builds
-using MSVC. `go mod vendor` is not supported because it does not
+Go cannot tell musl from glibc, so on Alpine build with the tag `musl`:
+
+```bash
+apk add gcc musl-dev
+go build -tags musl .
+```
+
+`go run` and `go test` need it too. Without it the link fails with
+``undefined reference to `fopen64'``.
+
+Not supported in this release: Windows builds using MSVC. `go mod vendor` is not supported because it does not
 copy the `lib/` directories.
 
 ## Quick start
