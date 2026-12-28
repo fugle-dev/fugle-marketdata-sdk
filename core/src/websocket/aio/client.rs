@@ -1908,6 +1908,10 @@ mod handoff_tests;
 mod closing_tests;
 
 #[cfg(test)]
+#[path = "write_failure_tests.rs"]
+mod dispatch_write_failure_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::websocket::channels::StockSubscription;
@@ -2934,20 +2938,22 @@ mod write_failure_tests {
 
     const WAIT: Duration = Duration::from_secs(5);
 
-    /// Server that authenticates one client, then neither reads nor closes:
+    /// Server that authenticates every client, then neither reads nor closes:
     /// the client's read half keeps waiting whatever happens to its writes.
     async fn silent_server() -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let url = format!("ws://{}", listener.local_addr().expect("addr"));
         tokio::spawn(async move {
-            let (tcp, _) = listener.accept().await.expect("accept");
-            let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("handshake");
-            ws.next().await; // auth
-            ws.send(Message::Text(r#"{"event":"authenticated"}"#.into()))
-                .await
-                .expect("authenticated");
-            let _held_open = ws;
-            std::future::pending::<()>().await;
+            let mut held_open = Vec::new();
+            loop {
+                let (tcp, _) = listener.accept().await.expect("accept");
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("handshake");
+                ws.next().await; // auth
+                ws.send(Message::Text(r#"{"event":"authenticated"}"#.into()))
+                    .await
+                    .expect("authenticated");
+                held_open.push(ws);
+            }
         });
         url
     }
@@ -3074,6 +3080,40 @@ mod write_failure_tests {
         assert!(matches!(event, ConnectionEvent::Reconnecting { attempt: 1 }), "{event:?}");
 
         client.force_close().await.expect("force_close");
+    }
+
+    /// While frames that arrived before the failed write are still waited for,
+    /// the caller's `disconnect()`, `force_close()` or `reconnect()` does not
+    /// wait with it, and the failed write is not reported (#574).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ending_the_connection_after_a_failed_write_does_not_wait_for_more_frames() {
+        for how in ["disconnect", "force_close", "reconnect"] {
+            let client = connected_client(slow_reconnect()).await;
+            skip_handshake(&client);
+            break_writes(&client).await;
+            let started = tokio::time::Instant::now();
+            write(&client).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_no_event(&client);
+
+            match how {
+                "disconnect" => client.disconnect().await,
+                "force_close" => client.force_close().await,
+                _ => client.reconnect().await,
+            }
+            .expect(how);
+            let took = started.elapsed();
+            assert!(took < crate::websocket::aio::dispatch::WRITE_FAILURE_DRAIN_TIME, "{how}: {took:?}");
+            if how == "reconnect" {
+                skip_handshake(&client);
+            } else {
+                let (event, _) = next_event(&client).expect("Disconnected");
+                let by_client =
+                    matches!(event, ConnectionEvent::Disconnected { intent: DisconnectIntent::Client, .. });
+                assert!(by_client, "{how}: {event:?}");
+            }
+            assert_no_event(&client);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

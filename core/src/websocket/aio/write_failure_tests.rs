@@ -1,0 +1,373 @@
+//! What the dispatch loop still reads after a failed write (#574). It is run
+//! here without a client around it, so that a test decides what has arrived,
+//! and what tokio knows of it, when the write fails.
+
+use super::*;
+use crate::websocket::aio::dispatch::{
+    dispatch_messages, Ended, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
+};
+use crate::websocket::{DisconnectIntent, StreamItem};
+use crate::{AuthRequest, ErrorKind};
+use futures_util::{FutureExt, StreamExt};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::sync::mpsc;
+use std::task::{Context, Wake, Waker};
+use std::time::Instant;
+use tokio::runtime::{Builder, Runtime};
+use tokio_tungstenite::MaybeTlsStream;
+use tungstenite::protocol::CloseFrame;
+use tungstenite::Message;
+
+const WRITE_ERROR: &str = "WebSocket write error: test";
+
+/// A connection of which only the dispatch loop runs, and the server's end.
+struct Connection {
+    client: WebSocketClient,
+    stop: Arc<Stop>,
+    ws_read: WsStream,
+    /// Keeps the write half: the socket stays open.
+    _sink: WsSink,
+    /// The client's socket.
+    socket: TcpStream,
+    server: tungstenite::WebSocket<TcpStream>,
+}
+
+/// How the dispatch loop ended.
+struct Outcome {
+    items: Vec<StreamItem>,
+    after: Duration,
+}
+
+impl Connection {
+    fn open(runtime: &Runtime) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let tcp = listener.accept().unwrap().0;
+            tcp.set_nodelay(true).unwrap();
+            tungstenite::accept(tcp).unwrap()
+        });
+        let socket = TcpStream::connect(address).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let tcp = socket.try_clone().unwrap();
+        let (sink, ws_read) = runtime.block_on(async {
+            let tcp = MaybeTlsStream::Plain(tokio::net::TcpStream::from_std(tcp).unwrap());
+            let url = format!("ws://{address}/");
+            let (ws, _) = tokio_tungstenite::client_async(url, tcp).await.unwrap();
+            let (sink, mut ws_read) = ws.split();
+            // From here on tokio takes the socket for empty until its I/O
+            // driver learns otherwise.
+            assert!(ws_read.next().now_or_never().is_none());
+            (sink, ws_read)
+        });
+        let config = ConnectionConfig::new(format!("ws://{address}/"), AuthRequest::with_api_key("test-key"));
+        let client = WebSocketClient::with_reconnection_config(config, ReconnectionConfig::default());
+        // Messages are accepted from here on.
+        assert!(client.stream.authenticated(serde_json::Value::Null, Vec::new()));
+        client.stream_receiver().try_receive().expect("Authenticated");
+        let stop = Arc::new(Stop::new(
+            Arc::clone(&client.shutdown_requested),
+            Arc::clone(&client.shutdown_notify),
+        ));
+        let server = server.join().unwrap();
+        Self { client, stop, ws_read, _sink: sink, socket, server }
+    }
+
+    fn send(&mut self, text: &str) {
+        self.server.send(Message::Text(text.into())).unwrap();
+    }
+
+    fn close(&mut self) {
+        self.server.close(Some(CloseFrame { code: 1000.into(), reason: "bye".into() })).unwrap();
+    }
+
+    /// Wait until `bytes` are in the client's socket, without tokio noticing.
+    fn arrived(&self, bytes: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut buffer = vec![0; bytes];
+        while self.socket.peek(&mut buffer).unwrap_or(0) < bytes {
+            assert!(Instant::now() < deadline, "nothing arrived");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Run the dispatch loop with a write that has failed already, until it
+    /// ends. `meanwhile` runs on a thread of its own.
+    fn fail_write(self, runtime: &Runtime, meanwhile: impl FnOnce(Peer) + Send + 'static) -> Outcome {
+        let Self { client, stop, mut ws_read, _sink, socket: _socket, server } = self;
+        let (failed, mut write_failed) = oneshot::channel();
+        let reset = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        failed
+            .send(WriteFailure {
+                error: MarketDataError::from_tungstenite(tungstenite::Error::Io(reset)),
+                message: WRITE_ERROR.to_string(),
+            })
+            .unwrap();
+        let peer = Peer { server, stop: Arc::clone(&stop), shutdown: Arc::clone(&client.shutdown_requested) };
+        let started = Instant::now();
+        let meanwhile = std::thread::spawn(move || meanwhile(peer));
+        let ended = runtime.block_on(async {
+            let health = HealthCheckConfig::disabled();
+            let ended = dispatch_messages(
+                &mut ws_read,
+                client.stream.clone(),
+                &health,
+                &client.latency,
+                Arc::clone(&client.subscriptions),
+                Arc::clone(&client.write_tx),
+                &stop,
+                Arc::clone(&client.reconnection),
+                Arc::clone(&client.state),
+                &mut write_failed,
+            );
+            timeout(Duration::from_secs(10), ended).await
+        });
+        let after = started.elapsed();
+        assert!(matches!(ended, Ok(Ended::Lost(_))), "still running, or replaced");
+        meanwhile.join().unwrap();
+        let items = std::iter::from_fn(|| client.stream_receiver().try_receive()).collect();
+        Outcome { items, after }
+    }
+}
+
+/// What a test acts on while the dispatch loop runs.
+struct Peer {
+    server: tungstenite::WebSocket<TcpStream>,
+    stop: Arc<Stop>,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Outcome {
+    fn messages(&self) -> usize {
+        self.items.iter().filter(|item| matches!(item, StreamItem::Message(_))).count()
+    }
+
+    fn events(&self) -> Vec<&ConnectionEvent> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                StreamItem::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn assert_closed_by_server(&self) {
+        let closed = ConnectionEvent::Disconnected {
+            code: Some(1000),
+            reason: "bye".to_string(),
+            intent: DisconnectIntent::Server,
+            will_reconnect: false,
+        };
+        assert_eq!(self.events(), [&closed]);
+    }
+
+    /// `Error` and `Disconnected`, both with `message`, and a reconnect.
+    fn assert_failed(&self, kind: ErrorKind, message: &str) {
+        self.assert_ended(kind, message, true);
+    }
+
+    fn assert_ended(&self, kind: ErrorKind, message: &str, reconnects: bool) {
+        let events = self.events();
+        let [ConnectionEvent::Error(info), ConnectionEvent::Disconnected { code: None, reason, intent, will_reconnect }] =
+            events[..]
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!((info.code, info.source_kind, info.message.as_str()), (3002, kind, message));
+        assert_eq!((reason.as_str(), *intent), (message, DisconnectIntent::Network));
+        assert_eq!(*will_reconnect, reconnects);
+    }
+}
+
+/// Polls the I/O driver whenever its only task yields.
+fn current_thread() -> Runtime {
+    Builder::new_current_thread().enable_all().build().unwrap()
+}
+
+/// Blocks the thread that wakes it until told to go on.
+struct Block {
+    blocked: mpsc::Sender<()>,
+    go_on: std::sync::Mutex<mpsc::Receiver<()>>,
+}
+
+impl Wake for Block {
+    fn wake(self: Arc<Self>) {
+        let _ = self.blocked.send(());
+        let _ = self.go_on.lock().unwrap().recv();
+    }
+}
+
+/// Hold up the runtime's I/O driver, in the middle of handling an event, until
+/// the returned sender is used or dropped.
+fn hold_io_driver(runtime: &Runtime) -> mpsc::Sender<()> {
+    let _context = runtime.enter();
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let address = socket.local_addr().unwrap();
+    let socket = Arc::new(tokio::net::UdpSocket::from_std(socket).unwrap());
+    let (blocked_tx, blocked) = mpsc::channel();
+    let (go_on, go_on_rx) = mpsc::channel();
+    let waker = Waker::from(Arc::new(Block { blocked: blocked_tx, go_on: go_on_rx.into() }));
+    let mut buffer = [0; 1];
+    let mut buffer = tokio::io::ReadBuf::new(&mut buffer);
+    assert!(socket.poll_recv(&mut Context::from_waker(&waker), &mut buffer).is_pending());
+    UdpSocket::bind("127.0.0.1:0").unwrap().send_to(b"x", address).unwrap();
+    blocked.recv_timeout(Duration::from_secs(5)).expect("the driver is held");
+    go_on
+}
+
+/// The Close is in the socket, but the thread that is to tell tokio so has not
+/// got to it: yielding once is not enough to find it.
+#[test]
+fn a_close_tokio_has_not_noticed_yet_is_reported() {
+    let runtime = Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let mut connection = Connection::open(&runtime);
+    let go_on = hold_io_driver(&runtime);
+    connection.close();
+    connection.arrived(7);
+
+    let outcome = connection.fail_write(&runtime, move |peer| {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(go_on);
+        drop(peer);
+    });
+    outcome.assert_closed_by_server();
+}
+
+#[test]
+fn nothing_arriving_is_waited_for_until_the_time_limit() {
+    let runtime = current_thread();
+    let outcome = Connection::open(&runtime).fail_write(&runtime, |peer| {
+        std::thread::sleep(WRITE_FAILURE_DRAIN_TIME * 2);
+        drop(peer);
+    });
+    outcome.assert_failed(ErrorKind::Network, WRITE_ERROR);
+    assert!(outcome.after >= WRITE_FAILURE_DRAIN_TIME, "{:?}", outcome.after);
+    assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME * 2, "{:?}", outcome.after);
+}
+
+/// The limit is for all frames together, not for each.
+#[test]
+fn a_server_that_keeps_sending_does_not_extend_the_time_limit() {
+    let runtime = current_thread();
+    let outcome = Connection::open(&runtime).fail_write(&runtime, |mut peer| {
+        let until = Instant::now() + WRITE_FAILURE_DRAIN_TIME * 3;
+        while Instant::now() < until {
+            let _ = peer.server.send(Message::Text(r#"{"event":"data"}"#.into()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    outcome.assert_failed(ErrorKind::Network, WRITE_ERROR);
+    assert!((2..WRITE_FAILURE_DRAIN_LIMIT).contains(&outcome.messages()), "{}", outcome.messages());
+    assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME * 2, "{:?}", outcome.after);
+}
+
+/// Even with frames there to be read: the thread is busy past the limit while
+/// they arrive. The wait still takes the first one.
+#[test]
+fn what_arrived_is_not_read_after_the_time_limit() {
+    let runtime = current_thread();
+    let connection = Connection::open(&runtime);
+    runtime.spawn(async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        std::thread::sleep(WRITE_FAILURE_DRAIN_TIME * 2);
+    });
+    let outcome = connection.fail_write(&runtime, |mut peer| {
+        std::thread::sleep(WRITE_FAILURE_DRAIN_TIME / 2);
+        peer.server.write(Message::Text(r#"{"event":"data"}"#.into())).unwrap();
+        peer.server.close(Some(CloseFrame { code: 1000.into(), reason: "bye".into() })).unwrap();
+        std::thread::sleep(WRITE_FAILURE_DRAIN_TIME * 2);
+    });
+    assert_eq!(outcome.messages(), 1);
+    outcome.assert_failed(ErrorKind::Network, WRITE_ERROR);
+}
+
+#[test]
+fn no_more_than_the_frame_limit_is_read() {
+    let text = r#"{"event":"data"}"#;
+    let runtime = current_thread();
+    for (frames, closed) in [(WRITE_FAILURE_DRAIN_LIMIT - 1, true), (WRITE_FAILURE_DRAIN_LIMIT, false)] {
+        let mut connection = Connection::open(&runtime);
+        for _ in 0..frames {
+            connection.send(text);
+        }
+        connection.close();
+        connection.arrived(frames * (2 + text.len()) + 7);
+        let outcome = connection.fail_write(&runtime, drop);
+        assert_eq!(outcome.messages(), frames);
+        if closed {
+            outcome.assert_closed_by_server();
+        } else {
+            outcome.assert_failed(ErrorKind::Network, WRITE_ERROR);
+        }
+    }
+}
+
+/// `disconnect()`, `force_close()` and `reconnect()` do not wait for it, and
+/// nothing is reported.
+#[test]
+fn a_client_being_closed_or_reconnected_ends_the_wait() {
+    for replaced in [false, true] {
+        let runtime = current_thread();
+        let outcome = Connection::open(&runtime).fail_write(&runtime, move |peer| {
+            std::thread::sleep(Duration::from_millis(100));
+            if replaced {
+                peer.stop.replace();
+            } else {
+                peer.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            peer.stop.notify.notify_waiters();
+            std::thread::sleep(WRITE_FAILURE_DRAIN_TIME);
+        });
+        assert!(outcome.items.is_empty(), "{:?}", outcome.items);
+        assert!(outcome.after >= Duration::from_millis(100), "did not wait: {:?}", outcome.after);
+        assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME, "{:?}", outcome.after);
+    }
+}
+
+/// A connection that is gone ends the wait, so the reconnect is not held up.
+/// It is still the failed write that is reported, as without the wait.
+#[test]
+fn a_connection_that_ends_meanwhile_is_reported_as_the_failed_write() {
+    let runtime = current_thread();
+    let outcome = Connection::open(&runtime).fail_write(&runtime, |peer| {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(peer);
+    });
+    outcome.assert_failed(ErrorKind::Network, WRITE_ERROR);
+    assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME, "{:?}", outcome.after);
+}
+
+/// Rejected credentials are final, also if no Close follows (#201).
+#[test]
+fn an_error_1000_arriving_meanwhile_rules_out_a_reconnect() {
+    let runtime = current_thread();
+    let outcome = Connection::open(&runtime).fail_write(&runtime, |mut peer| {
+        std::thread::sleep(Duration::from_millis(100));
+        let rejected = r#"{"event":"error","code":1000,"data":{"message":"Invalid token"}}"#;
+        peer.server.send(Message::Text(rejected.into())).unwrap();
+        drop(peer);
+    });
+    assert_eq!(outcome.messages(), 1);
+    outcome.assert_ended(ErrorKind::Network, WRITE_ERROR, false);
+}
+
+/// One known to be gone when the write fails is reported as the failed read.
+#[test]
+fn a_connection_that_ended_before_is_reported_as_the_failed_read() {
+    let runtime = current_thread();
+    let connection = Connection::open(&runtime);
+    connection.server.get_ref().shutdown(std::net::Shutdown::Write).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while connection.socket.peek(&mut [0]).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let outcome = connection.fail_write(&runtime, drop);
+    outcome.assert_failed(
+        ErrorKind::Protocol,
+        "WebSocket error: WebSocket protocol error: Connection reset without closing handshake",
+    );
+    assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME, "{:?}", outcome.after);
+}

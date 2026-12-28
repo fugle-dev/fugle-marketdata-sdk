@@ -129,6 +129,7 @@ jobs:
           cargo test --locked -p fugle-marketdata-core --all-features --test stream_end
           cargo test --locked -p fugle-marketdata-core --all-features --test close_before_write_failure
           cargo test --locked -p fugle-marketdata-core --all-features --lib websocket::sync
+          cargo test --locked -p fugle-marketdata-core --all-features --lib dispatch_write_failure_tests
 
   # A check only helps if it runs when it should. Four times one did not:
   # a `paths` filter, jest's `testMatch` and the `cargo test -p` list each

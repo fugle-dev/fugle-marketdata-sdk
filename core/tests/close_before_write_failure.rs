@@ -153,6 +153,26 @@ fn rejected_credentials_are_final() {
     });
 }
 
+/// The connection is then lost like any other, but the server's error decides
+/// on the reconnect.
+#[test]
+fn rejected_credentials_are_final_without_a_close() {
+    both(|kind| {
+        let (events, connections) = lose_mid_write(kind, |server| {
+            let error = error(1000).to_string();
+            server.send_raw(&[&[0x81, error.len() as u8], error.as_bytes()].concat());
+        });
+        if lost_on_windows(kind, false, &events) {
+            return assert_eq!(connections, 2, "{kind:?}");
+        }
+        assert_eq!((events.len(), connections), (2, 1), "{kind:?}: {events:#?}");
+        assert!(events[0].starts_with("Event(Error(ErrorInfo { code: 3002, "), "{kind:?}: {events:#?}");
+        assert!(events[1].starts_with("Event(Disconnected { code: None, "), "{kind:?}: {events:#?}");
+        let end = "intent: Network, will_reconnect: false })";
+        assert!(events[1].ends_with(end), "{kind:?}: {events:#?}");
+    });
+}
+
 #[test]
 fn another_close_is_reported_with_its_code() {
     both(|kind| {

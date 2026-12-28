@@ -87,8 +87,10 @@ code 2010. A token that expires is replaced with `set_credentials` /
 **What is not retried** is a short list; every other close reconnects:
 `disconnect()` or reconnect disabled; the server closing with code 1000
 (normal closure); and the server rejecting the credentials on a live
-connection — an `error` frame with code 1000 followed by a Close without a
-code. Closes with 1001 (server restart, no auth request within 60 s), 1008,
+connection — the last `error` frame before the connection ended had code 1000,
+however it then ended: with a Close, with or without a code, or with none, the
+connection just dropped or silent until the heartbeat timeout. Otherwise,
+closes with 1001 (server restart, no auth request within 60 s), 1008,
 1006, no code, or any code the SDK does not know all reconnect, as does the
 connection limit, which the server may end either with
 `Close(1001, "Maximum number of connections reached")` or with an
