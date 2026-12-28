@@ -167,7 +167,7 @@ impl ReconnectionManager {
     /// |---|---|
     /// | [`ReconnectionConfig::enabled`] is `false` | no |
     /// | close `1000` (normal closure) | no |
-    /// | `last_error_code == 1000`: the server rejected the credentials, then closed without a code | no |
+    /// | `last_error_code == 1000`: the server rejected the credentials, however the connection then ended | no |
     /// | anything else | yes |
     ///
     /// Close codes the server sends: `1001` (maintenance restart, no auth
@@ -179,7 +179,9 @@ impl ReconnectionManager {
     /// absent code and any unknown code;
     /// the server never sends 4xxx. Credentials rejected is the one case
     /// where retrying cannot help: the server says so with `error{1000}`
-    /// followed by a Close with no code, hence the second parameter.
+    /// followed by a Close with no code, hence the second parameter. It counts
+    /// just the same if that Close never arrives: the connection drops, or is
+    /// silent until the heartbeat timeout.
     ///
     /// Adding an exception is one row here and one in
     /// `will_reconnect_after_matrix` (`connection_event.rs`). Shared by the

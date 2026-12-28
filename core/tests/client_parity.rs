@@ -428,6 +428,7 @@ enum End {
     Drop,
     /// Nothing more is sent, with the health check on.
     Silence,
+    ErrorThenSilence(i32),
 }
 
 /// Each row, with reconnecting enabled and disabled: `will_reconnect` is what
@@ -453,6 +454,8 @@ fn will_reconnect_is_what_happens_next() {
         (ErrorThenDrop(1003), None, Network, true),
         (Drop, None, Network, true),
         (Silence, None, Network, true),
+        (ErrorThenSilence(1000), None, Network, false),
+        (ErrorThenSilence(1003), None, Network, true),
     ];
     thread::scope(|scope| {
         for (end, code, intent, retried) in table {
@@ -477,7 +480,7 @@ fn assert_will_reconnect(
     let server = Server::start([]);
     let reconnection = if enabled { quick() } else { ReconnectionConfig::disabled() };
     let health = match end {
-        End::Silence => heartbeat(Duration::from_millis(500)),
+        End::Silence | End::ErrorThenSilence(_) => heartbeat(Duration::from_millis(500)),
         _ => HealthCheckConfig::disabled(),
     };
     let client = kind.client_with_health(&server, reconnection, health);
@@ -491,7 +494,7 @@ fn assert_will_reconnect(
                 errors.iter().for_each(|&code| open.send(error(code)));
                 open.close(code);
             }
-            End::ErrorThenDrop(code) => open.send(error(code)),
+            End::ErrorThenDrop(code) | End::ErrorThenSilence(code) => open.send(error(code)),
             End::Drop | End::Silence => {}
         }
     }
@@ -511,7 +514,7 @@ fn assert_will_reconnect(
         unreachable!()
     };
     assert_eq!((*reported, *by, *will_reconnect), (code, intent, expected), "{row}");
-    if let End::Silence = end {
+    if let End::Silence | End::ErrorThenSilence(_) = end {
         let timed_out = &items[items.len() - 2];
         assert!(
             matches!(timed_out, StreamItem::Event(ConnectionEvent::HeartbeatTimeout { elapsed, .. })
