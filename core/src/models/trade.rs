@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 
 /// A single trade execution
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct Trade {
     /// Best bid price at trade time
     pub bid: Option<f64>,
@@ -67,8 +65,6 @@ impl Trade {
 ///
 /// This matches the official SDK's RestStockIntradayTradesResponse
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct TradesResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: String,

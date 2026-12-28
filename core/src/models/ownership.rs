@@ -12,8 +12,6 @@ use serde::{Deserialize, Serialize};
 
 /// One constituent of an ETF's holdings on a given date.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct EtfHoldingComponent {
     /// Constituent symbol (e.g. `"2330"`)
     pub symbol: String,
@@ -40,8 +38,6 @@ pub struct EtfHoldingComponent {
 
 /// Holdings disclosed on a single date.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct EtfHoldingsEntry {
     /// Disclosure date (YYYY-MM-DD)
     pub date: String,
@@ -53,8 +49,6 @@ pub struct EtfHoldingsEntry {
 
 /// Response for `stock/ownership/etf-holdings/{symbol}`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct EtfHoldingsResponse {
     /// Security type
     #[serde(rename = "type")]
@@ -76,8 +70,6 @@ pub struct EtfHoldingsResponse {
 
 /// Buy / sell / net shares traded by one class of institutional investor.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct InstitutionalInvestorTrade {
     /// Shares bought
     pub buy: Option<f64>,
@@ -91,8 +83,6 @@ pub struct InstitutionalInvestorTrade {
 
 /// Institutional investor trading on a single date.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct InstitutionalTradesEntry {
     /// Trading date (YYYY-MM-DD)
     pub date: String,
@@ -112,8 +102,6 @@ pub struct InstitutionalTradesEntry {
 
 /// Response for `stock/ownership/institutional-trades/{symbol}`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct InstitutionalTradesResponse {
     /// Security type
     #[serde(rename = "type")]
@@ -135,8 +123,6 @@ pub struct InstitutionalTradesResponse {
 
 /// One director's or supervisor's disclosed holdings.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct DirectorHolding {
     /// Position of this director in the disclosure
     pub order: Option<i64>,
@@ -180,8 +166,6 @@ pub struct DirectorHolding {
 
 /// Director holdings disclosed for a single month.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct DirectorHoldingsEntry {
     /// Disclosure month (YYYY-MM)
     pub date: String,
@@ -193,8 +177,6 @@ pub struct DirectorHoldingsEntry {
 
 /// Response for `stock/ownership/director-holdings/{symbol}`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct DirectorHoldingsResponse {
     /// Security type
     #[serde(rename = "type")]
@@ -216,8 +198,6 @@ pub struct DirectorHoldingsResponse {
 
 /// One holding-size bracket of the TDCC shareholder distribution.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct TdccDistributionLevel {
     /// Holding-size bracket label, as returned by the API
     #[serde(default)]
@@ -235,8 +215,6 @@ pub struct TdccDistributionLevel {
 
 /// TDCC shareholder distribution on a single date.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct TdccDistributionEntry {
     /// Data date (YYYY-MM-DD)
     pub date: String,
@@ -248,8 +226,6 @@ pub struct TdccDistributionEntry {
 
 /// Response for `stock/ownership/tdcc-distribution/{symbol}`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct TdccDistributionResponse {
     /// Security type
     #[serde(rename = "type")]

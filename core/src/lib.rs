@@ -65,7 +65,7 @@ pub use websocket::reconnection::{
 // Re-export model types for convenience
 pub use models::{
     // Common types
-    PriceLevel, ResponseMeta, TotalStats, TradeInfo, TradingHalt,
+    PriceLevel, TotalStats, TradeInfo, TradingHalt,
     // REST response types
     HistoricalCandle, HistoricalCandlesResponse, IntradayCandle, IntradayCandlesResponse,
     Quote, Ticker, Trade, TradesResponse, VolumeAtPrice, VolumesResponse,

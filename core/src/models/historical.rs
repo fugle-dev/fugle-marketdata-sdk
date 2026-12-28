@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 ///
 /// This matches the official SDK's RestStockHistoricalStatsResponse
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct StatsResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: String,

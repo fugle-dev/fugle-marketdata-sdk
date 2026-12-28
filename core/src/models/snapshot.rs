@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 ///
 /// Contains market-wide quote data for all stocks in a market.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct SnapshotQuotesResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: String,
@@ -27,8 +25,6 @@ pub struct SnapshotQuotesResponse {
 
 /// Individual stock quote in a snapshot
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct SnapshotQuote {
     /// Security type (e.g., "EQUITY")
     #[serde(rename = "type")]
@@ -80,8 +76,6 @@ pub struct SnapshotQuote {
 ///
 /// Contains top gainers or losers in a market.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct MoversResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: String,
@@ -98,8 +92,6 @@ pub struct MoversResponse {
 
 /// Individual stock in movers response
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct Mover {
     /// Security type (e.g., "EQUITY")
     #[serde(rename = "type")]
@@ -151,8 +143,6 @@ pub struct Mover {
 ///
 /// Contains most actively traded stocks in a market.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct ActivesResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: String,
@@ -169,8 +159,6 @@ pub struct ActivesResponse {
 
 /// Individual stock in actives response
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct Active {
     /// Security type (e.g., "EQUITY")
     #[serde(rename = "type")]

@@ -9,9 +9,6 @@
 //! - [`IntradayCandle`], [`IntradayCandlesResponse`] - Intraday candles
 //! - [`HistoricalCandle`], [`HistoricalCandlesResponse`] - Historical candles
 //! - [`VolumeAtPrice`], [`VolumesResponse`] - Volume profile
-//! - [`CapitalChange`], [`CapitalChangesResponse`] - Capital structure changes
-//! - [`Dividend`], [`DividendsResponse`] - Dividend announcements
-//! - [`ListingApplicant`], [`ListingApplicantsResponse`] - IPO listings
 //!
 //! # WebSocket Models
 //! - [`Channel`] - WebSocket channel types
@@ -21,7 +18,6 @@
 
 mod candle;
 mod common;
-mod corporate;
 pub mod futopt;
 mod historical;
 mod ownership;
@@ -36,7 +32,7 @@ mod trade;
 mod volume;
 
 // Common types
-pub use common::{PriceLevel, ResponseMeta, TotalStats, TradeInfo, TradingHalt};
+pub use common::{PriceLevel, TotalStats, TradeInfo, TradingHalt};
 
 // REST response types
 pub use candle::{
@@ -57,10 +53,6 @@ pub use technical::{
 };
 pub use snapshot::{
     Active, ActivesResponse, Mover, MoversResponse, SnapshotQuote, SnapshotQuotesResponse,
-};
-pub use corporate::{
-    CapitalChange, CapitalChangesResponse, Dividend, DividendsResponse, ListingApplicant,
-    ListingApplicantsResponse,
 };
 pub use trade::{Trade, TradesResponse};
 pub use volume::{VolumeAtPrice, VolumesResponse};

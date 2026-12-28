@@ -30,8 +30,6 @@ use serde::{Deserialize, Serialize};
 /// assert_eq!(response.candles.len(), 1);
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptHistoricalCandlesResponse {
     /// Product code, echoed from the request path (e.g., "TXF")
     pub product: String,
@@ -87,8 +85,6 @@ impl FutOptHistoricalCandlesResponse {
 /// Every price field is optional: the request's `fields` param chooses which
 /// ones the server returns.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptHistoricalCandle {
     /// Date (YYYY-MM-DD), or a timestamp for intraday timeframes
     pub date: String,
@@ -171,8 +167,6 @@ impl FutOptHistoricalCandle {
 /// assert_eq!(response.data[0].settlement_price, Some(17545.0));
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptDailyResponse {
     /// Trading date (YYYY-MM-DD)
     pub date: Option<String>,
@@ -199,8 +193,6 @@ pub struct FutOptDailyResponse {
 
 /// One contract month's daily quote for FutOpt
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
-#[cfg_attr(feature = "js", napi_derive::napi(object))]
 pub struct FutOptDailyData {
     /// Contract month (e.g., "202609", or "202609/202610" for a spread)
     #[serde(rename = "contractMonth")]
