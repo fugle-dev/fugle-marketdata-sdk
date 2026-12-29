@@ -105,6 +105,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Python: `disconnect_async()` closes only what was there when it was
   run**, not a `connect_async()` run right after it, as in
   `asyncio.gather(ws.disconnect_async(), ws.connect_async())` (#568).
+- **Python: `connect()` no longer hangs when messages ahead of the server's
+  `authenticated` fill the queue of `messages()`** (#586). With no `message`
+  or `raw_message` callback, it waited for a message to be queued that could
+  only be queued once `messages()` was read, that is, after `connect()` had
+  returned. It took `message_buffer` messages (4096 by default) before
+  `authenticated`, or 256 with `message_overflow="drop_oldest"` or
+  `message_max_age_ms`. `connect()` now returns then, and `messages()` yields
+  the same messages in the same order. Otherwise it still returns once
+  `authenticated` has been delivered.
 - **C++: a `disconnect()` that comes just as `connect()` begins ends it**
   with `ConnectionAborted` (2010), as in the other languages. It found
   nothing to close and returned, and the connection was opened (#568).

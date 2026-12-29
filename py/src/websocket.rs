@@ -1862,7 +1862,9 @@ fn hold_authenticated() -> (ReleaseAuthenticated, AuthenticatedReleased) {
 /// Held by the stream reader until the callbacks of the first `authenticated`
 /// have returned and the server's `authenticated` message has been delivered;
 /// dropping it lets the blocking `connect()` return, as 2.x did (#415). A
-/// reader that ends or panics drops it too.
+/// reader that ends or panics drops it too, and so does one about to wait for
+/// an iterator to make room: whoever reads it may be waiting for that
+/// `connect()` (#586).
 struct AuthenticatedDelivered(Latch);
 
 impl Drop for AuthenticatedDelivered {
@@ -2019,7 +2021,13 @@ fn spawn_stream_reader(
                             let wants_dict = callbacks.count(EventType::Message) > 0;
                             let is_auth_frame = auth_frame.as_deref() == Some(msg.raw.as_str());
                             if !wants_raw && !wants_dict {
-                                handoff.push(msg, &stop);
+                                // Who is to make room may be waiting for
+                                // `connect()` to return (#586).
+                                handoff.push(msg, &stop, || {
+                                    auth_frame = None;
+                                    delivered_first.take();
+                                });
+                                hold_for_test(test_panic.as_deref(), "ws_hold_handoff");
                                 if is_auth_frame {
                                     auth_frame = None;
                                     delivered_first.take();
@@ -2152,7 +2160,8 @@ async fn inject_test_delay_async(_site: Option<&str>, _here: &str) {}
 /// `go`. Once per directory, so the connects after the first pass.
 /// `ws_hold_run`: called, and not admitted yet; `ws_hold_open`: admitted, with
 /// no connection to abort yet; `ws_hold_failed`: failed, about to wait for its
-/// callbacks.
+/// callbacks. `ws_hold_handoff` holds the stream reader instead: it has queued
+/// a message for the iterators, and not looked for the next one yet.
 #[cfg(debug_assertions)]
 fn hold_for_test(site: Option<&str>, here: &str) {
     let Some(dir) = site.and_then(|s| s.strip_prefix(here)?.strip_prefix(':')) else { return };
