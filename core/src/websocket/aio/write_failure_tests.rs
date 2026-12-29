@@ -3,10 +3,9 @@
 //! and what tokio knows of it, when the write fails.
 
 use super::*;
-use crate::websocket::aio::dispatch::{
-    dispatch_messages, Ended, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
-};
+use crate::websocket::aio::dispatch::{dispatch_messages, Ended};
 use crate::websocket::aio::socket::Socket;
+use crate::websocket::inbound::{WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME};
 use crate::websocket::{DisconnectIntent, StreamItem};
 use crate::{AuthRequest, ErrorKind};
 use futures_util::{FutureExt, StreamExt};

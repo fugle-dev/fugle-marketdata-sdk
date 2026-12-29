@@ -8,13 +8,14 @@ use crate::websocket::aio::{SharedState, WsStream};
 use crate::websocket::connection_event::{
     peer_close_disconnect, will_reconnect_after, ConnectionClose,
 };
+use crate::websocket::inbound::{
+    Data, Inbound, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
+};
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
 };
 use crate::websocket::stream_queue::StreamSender;
-use crate::websocket::protocol::{
-    frame_unsubscribe, handle_subscribed_event, parse_binary_frame, parse_text_frame,
-};
+use crate::websocket::protocol::frame_unsubscribe;
 use crate::websocket::{
     ConnectionEvent, DisconnectIntent, HealthCheckConfig, ReconnectionManager,
     SubscriptionManager,
@@ -26,15 +27,6 @@ use std::time::Duration;
 use tokio::sync::{mpsc as tokio_mpsc, oneshot, Mutex};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
-
-/// Most frames read after a failed write before it is reported. Bounds how
-/// long a socket that keeps delivering data can postpone the report.
-pub(crate) const WRITE_FAILURE_DRAIN_LIMIT: usize = 256;
-
-/// Longest these frames are read and waited for, all together: also the most a
-/// failed write can delay its report, and with it the reconnect. A connection
-/// that is gone does not use it up.
-pub(crate) const WRITE_FAILURE_DRAIN_TIME: Duration = Duration::from_millis(500);
 
 /// How [`dispatch_messages`] ended.
 pub(crate) enum Ended {
@@ -185,9 +177,7 @@ pub(crate) async fn dispatch_messages(
     let mut probe_send: Option<BoxFuture<'static, ()>> = None;
     let mut write_failed = Some(write_failed);
     let mut pending_write_failure: Option<PendingWriteFailure> = None;
-    // The code of the last `error` frame this connection delivered: `1000`
-    // is the server rejecting the credentials before it closes (#201).
-    let mut last_error_code: Option<i32> = None;
+    let mut inbound = Inbound::new(&stream, latency, &subscriptions);
     let will_reconnect = |intent: DisconnectIntent, close: ConnectionClose| {
         let reconnection = Arc::clone(&reconnection);
         // Not `stopping()`: recorded as final, a loss racing `reconnect()` would
@@ -198,8 +188,6 @@ pub(crate) async fn dispatch_messages(
             will_reconnect_after(&mgr, intent, close, closing)
         }
     };
-    // The close this loop returns when no Close frame carried a code.
-    let no_code = |last_error_code: Option<i32>| ConnectionClose { code: None, last_error_code };
     // Registered before the flag is first read, below.
     let stopped = stop.notify.notified();
     tokio::pin!(stopped);
@@ -245,9 +233,9 @@ pub(crate) async fn dispatch_messages(
                             &stream,
                             &state,
                             elapsed,
-                            will_reconnect(DisconnectIntent::Network, no_code(last_error_code)).await,
+                            will_reconnect(DisconnectIntent::Network, inbound.close_with(None)).await,
                         );
-                        return Ended::Lost(no_code(last_error_code));
+                        return Ended::Lost(inbound.close_with(None));
                     }
                 }
             }
@@ -352,17 +340,17 @@ pub(crate) async fn dispatch_messages(
                 // both suppressed when shutdown was caller-initiated, and
                 // both held back once the close was reported (#159).
                 if stop.stopping() {
-                    return Ended::Lost(no_code(last_error_code));
+                    return Ended::Lost(inbound.close_with(None));
                 }
                 let will_reconnect =
-                    will_reconnect(DisconnectIntent::Network, no_code(last_error_code)).await;
+                    will_reconnect(DisconnectIntent::Network, inbound.close_with(None)).await;
                 stream.connection_failed(
                     &state,
                     ConnectionEvent::error_with_message(&error, message.clone()),
                     message,
                     will_reconnect,
                 );
-                return Ended::Lost(no_code(last_error_code));
+                return Ended::Lost(inbound.close_with(None));
             }
             Next::WriterGone => {
                 // The writer stopped without a failure (its queue or sink
@@ -388,70 +376,26 @@ pub(crate) async fn dispatch_messages(
                         None,
                         "Connection closed".to_string(),
                         DisconnectIntent::Network,
-                        will_reconnect(DisconnectIntent::Network, no_code(last_error_code)).await,
+                        will_reconnect(DisconnectIntent::Network, inbound.close_with(None)).await,
                     );
                 }
-                return Ended::Lost(no_code(last_error_code));
+                return Ended::Lost(inbound.close_with(None));
             }
         };
 
         match msg_result {
             Ok(Message::Text(text)) => {
-                debug!(
-                    target: "fugle_marketdata::ws",
-                    bytes = text.len(),
-                    kind = "text",
-                    "ws frame received"
-                );
-                match parse_text_frame(&text) {
-                    Ok(ws_msg) => {
-                        if latency.intercept_pong(&ws_msg, std::time::Instant::now()) {
-                            continue;
-                        }
-                        if let Some(code) = ws_msg.error_code() {
-                            last_error_code = Some(code);
-                        }
-                        // Mutex is only taken when event == "subscribed" (cheap
-                        // string compare for every other message).
-                        let cancels = handle_subscribed_event(&subscriptions, &ws_msg);
-                        send_cancels(&write_tx, cancels).await;
-                        stream.push_message(ws_msg);
-                    }
-                    Err(e) => {
-                        // Not after the client's close has been reported (#159).
-                        stream.emit_unless_closed(ConnectionEvent::error_with_message(
-                            &e,
-                            format!("Failed to deserialize message: {}", e),
-                        ));
-                    }
+                let mut cancels = Vec::new();
+                if let Some(message) = inbound.data(Data::Text(&text), &mut cancels) {
+                    send_cancels(&write_tx, cancels).await;
+                    stream.push_message(message);
                 }
             }
             Ok(Message::Binary(data)) => {
-                debug!(
-                    target: "fugle_marketdata::ws",
-                    bytes = data.len(),
-                    kind = "binary",
-                    "ws frame received"
-                );
-                match parse_binary_frame(&data) {
-                    Ok(ws_msg) => {
-                        if latency.intercept_pong(&ws_msg, std::time::Instant::now()) {
-                            continue;
-                        }
-                        if let Some(code) = ws_msg.error_code() {
-                            last_error_code = Some(code);
-                        }
-                        let cancels = handle_subscribed_event(&subscriptions, &ws_msg);
-                        send_cancels(&write_tx, cancels).await;
-                        stream.push_message(ws_msg);
-                    }
-                    Err(e) => {
-                        // Not after the client's close has been reported (#159).
-                        stream.emit_unless_closed(ConnectionEvent::error_with_message(
-                            &e,
-                            format!("Failed to deserialize binary message: {}", e),
-                        ));
-                    }
+                let mut cancels = Vec::new();
+                if let Some(message) = inbound.data(Data::Binary(&data), &mut cancels) {
+                    send_cancels(&write_tx, cancels).await;
+                    stream.push_message(message);
                 }
             }
             Ok(Message::Pong(_)) => {
@@ -461,7 +405,7 @@ pub(crate) async fn dispatch_messages(
             }
             Ok(Message::Close(close_frame)) => {
                 let code = close_frame.as_ref().map(|cf| cf.code.into());
-                let close = ConnectionClose { code, last_error_code };
+                let close = inbound.close_with(code);
                 // The flag and the emit are not atomic: `disconnect()` may
                 // set the flag right after this check. The latch keeps the
                 // shutdown path from reporting the same close again (#41).
@@ -500,11 +444,11 @@ pub(crate) async fn dispatch_messages(
                 // `Disconnected { intent: Client }`. Once it has, neither
                 // event follows it (#159).
                 if stop.stopping() {
-                    return Ended::Lost(no_code(last_error_code));
+                    return Ended::Lost(inbound.close_with(None));
                 }
                 let err_msg = format!("WebSocket error: {}", e);
                 let will_reconnect =
-                    will_reconnect(DisconnectIntent::Network, no_code(last_error_code)).await;
+                    will_reconnect(DisconnectIntent::Network, inbound.close_with(None)).await;
                 stream.connection_failed(
                     &state,
                     ConnectionEvent::error_with_message(
@@ -514,7 +458,7 @@ pub(crate) async fn dispatch_messages(
                     err_msg,
                     will_reconnect,
                 );
-                return Ended::Lost(no_code(last_error_code));
+                return Ended::Lost(inbound.close_with(None));
             }
             Ok(Message::Frame(_)) => {
                 // Raw frames shouldn't appear in normal usage

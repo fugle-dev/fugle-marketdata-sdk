@@ -3094,7 +3094,7 @@ mod write_failure_tests {
             }
             .expect(how);
             let took = started.elapsed();
-            assert!(took < crate::websocket::aio::dispatch::WRITE_FAILURE_DRAIN_TIME, "{how}: {took:?}");
+            assert!(took < crate::websocket::inbound::WRITE_FAILURE_DRAIN_TIME, "{how}: {took:?}");
             if how == "reconnect" {
                 skip_handshake(&client);
             } else {
