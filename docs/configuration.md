@@ -134,6 +134,13 @@ twice ([migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default))
 A `subscribe` or `unsubscribe` of your own may be called at any point of a
 reconnect.
 
+**The SDK does not fetch what you missed while disconnected**, and
+`messages_dropped` does not count it. A channel that sends a `snapshot` when
+you subscribe sends a new one, but do not rely on it to fill the gap. This
+matters most for `trades`, where each message is a trade of its own: if you
+need every one, read them from the REST `intraday/trades` endpoint (stock or
+futopt) once the connection is back.
+
 Subscribe once, after `connect()` returns:
 
 ```python
