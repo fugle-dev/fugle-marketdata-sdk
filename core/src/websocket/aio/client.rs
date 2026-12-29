@@ -6,9 +6,7 @@ use crate::websocket::aio::closing::{
 };
 use crate::websocket::aio::connect_wait::{ConnectWaiters, Opening};
 use crate::websocket::aio::dispatch::{dispatch_messages, Ended};
-use crate::websocket::aio::reconnect::{
-    queue_subscriptions, tls_connector_for, try_reconnect,
-};
+use crate::websocket::aio::reconnect::{queue_frame, tls_connector_for, try_reconnect};
 use crate::websocket::aio::writer::{
     holding, retire_writer, start_writer_with, write_queue, WriteFailure, Writers,
 };
@@ -16,14 +14,14 @@ use crate::websocket::aio::socket::{split, WriteHalf};
 use crate::websocket::aio::{read_state, write_state, SharedState, WsSink, WsStream};
 use crate::websocket::connect_gate::ConnectGate;
 use crate::websocket::credentials::CredentialsSlot;
+use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::liveness::{
     latency_connection_lost, latency_frame, latency_timeout, latency_timeout_or_default,
     LatencyWaiters,
 };
 use crate::websocket::stream_queue::{QueueReceiver, ReconnectConflictHandle, StreamSender};
-use crate::websocket::sync::owner_thread::report_resubscribe_failures;
 use crate::websocket::protocol::{
-    frame_request, AuthHandshake, frame_resubscribe, frame_subscribe, frame_subscribe_futopt,
+    frame_request, AuthHandshake, frame_subscribe, frame_subscribe_futopt,
     frame_unsubscribe, unsubscribe_wire_ids,
 };
 use crate::websocket::{
@@ -746,13 +744,11 @@ impl WebSocketClient {
                         let queued = {
                             let _handoff =
                                 self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-                            // Ids a previous connection issued are stale.
-                            self.subscriptions.clear_server_ids();
-                            let stored = frame_resubscribe(self.subscriptions.get_all());
-                            #[cfg(test)]
-                            let stored = self.subscriptions.with_unbuildable(stored);
-                            let (write_tx, write_rx) = write_queue(stored.len());
-                            let failures = queue_subscriptions(stored, &write_tx);
+                            let ((write_tx, write_rx), failures) = queue_frames(
+                                stored_frames(&self.subscriptions),
+                                write_queue,
+                                |(write_tx, _), json| queue_frame(write_tx, json),
+                            );
                             *write_state(&self.state) = ConnectionState::Connected;
                             (write_tx, write_rx, failures)
                         };

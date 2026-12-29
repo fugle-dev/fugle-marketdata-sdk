@@ -5,18 +5,18 @@
 
 use crate::models::{Channel, SubscribeRequest, WebSocketRequest};
 use crate::websocket::connect_gate::{ConnectClaim, ConnectGate};
+use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::liveness::{
     latency_connection_lost, latency_frame, latency_timeout, latency_timeout_or_default,
     LatencyWaiters,
 };
 use crate::websocket::stream_queue::QueueReceiver;
 use crate::websocket::protocol::{
-    frame_request, AuthHandshake, frame_resubscribe, frame_subscribe, frame_subscribe_futopt,
+    frame_request, AuthHandshake, frame_subscribe, frame_subscribe_futopt,
     frame_unsubscribe, unsubscribe_wire_ids,
 };
 use crate::websocket::sync::owner_thread::{
-    do_auth_handshake, do_blocking_connect, queue_subscriptions, report_resubscribe_failures,
-    run_supervisor, OwnerShared,
+    do_auth_handshake, do_blocking_connect, queue_frame, run_supervisor, OwnerShared,
     WRITE_QUEUE_CAPACITY,
 };
 use crate::websocket::credentials::CredentialsSlot;
@@ -331,16 +331,16 @@ impl WebSocketClient {
         // of them, so this thread cannot block on a queue nothing drains yet.
         let (write_rx, failures) = {
             let _handoff = self.shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-            // Ids a previous connection issued are stale.
-            self.shared.subscriptions.clear_server_ids();
-            let frames = frame_resubscribe(self.shared.subscriptions.get_all());
-            #[cfg(test)]
-            let frames = self.shared.subscriptions.with_unbuildable(frames);
-            let (write_tx, write_rx) =
-                mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + frames.len());
-            #[cfg(test)]
-            self.shared.before_replay.reached();
-            let failures = queue_subscriptions(frames, &write_tx);
+            let ((write_tx, write_rx), failures) = queue_frames(
+                stored_frames(&self.shared.subscriptions),
+                |frames| {
+                    let queue = mpsc::sync_channel(WRITE_QUEUE_CAPACITY + frames);
+                    #[cfg(test)]
+                    self.shared.before_replay.reached();
+                    queue
+                },
+                |(write_tx, _), json| queue_frame(write_tx, json),
+            );
             *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
             // A client closed meanwhile is not reopened: its stream has
             // ended (#441). Dropping `ws` closes the socket.
