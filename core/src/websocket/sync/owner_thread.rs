@@ -1705,6 +1705,73 @@ mod tests {
         assert_eq!(events[3], "m:error");
     }
 
+    /// Tells the supervisor to stop when it reports `on`, on its own thread:
+    /// before it does anything else.
+    struct StopOn {
+        queue: crate::websocket::stream_queue::QueueReceiver,
+        on: &'static str,
+        stop: Arc<AtomicBool>,
+        after: Mutex<Vec<String>>,
+    }
+
+    impl std::task::Wake for StopOn {
+        fn wake(self: Arc<Self>) {
+            let waker = std::task::Waker::from(Arc::clone(&self));
+            let mut context = std::task::Context::from_waker(&waker);
+            while let std::task::Poll::Ready(Some(item)) = self.queue.poll_recv(&mut context) {
+                let StreamItem::Event(event) = item else { continue };
+                let event = format!("{event:?}");
+                if self.stop.load(Ordering::SeqCst) {
+                    self.after.lock().unwrap().push(event);
+                } else if event.starts_with(self.on) {
+                    self.stop.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+    }
+
+    /// Looked at once the connection is lost, after the wait, after a failed
+    /// attempt and before the next one: whoever stops the client reports its
+    /// end, as `a_reconnect_told_to_stop_reports_nothing_more` has it for the
+    /// async client (#570).
+    #[test]
+    fn a_supervisor_told_to_stop_reports_nothing_more() {
+        let rejects = r#"{"event":"error","code":1000,"data":{"message":"Invalid token"}}"#;
+        for (on, url) in [
+            ("Disconnected", refusing_url()),
+            ("Reconnecting", refusing_url()),
+            ("Unauthenticated", answering_url(rejects)),
+            ("Error", refusing_url()),
+        ] {
+            let (stream, queue) = event_stream();
+            let mut shared = owner_shared(stream, HealthCheckConfig::disabled());
+            shared.config = ConnectionConfig::new(url, AuthRequest::with_api_key("k"));
+            let delay = Duration::from_millis(100);
+            let policy = crate::websocket::ReconnectionConfig::new(5, delay, delay).expect("valid");
+            shared.reconnection = Mutex::new(ReconnectionManager::new(policy));
+            let stop = Arc::clone(&shared.should_stop);
+            let reader = Arc::new(StopOn { queue, on, stop, after: Mutex::default() });
+            std::task::Wake::wake(Arc::clone(&reader));
+            let ws = socket_to(|mut peer| peer.close(None).expect("close"));
+            let (_write_tx, write_rx) = mpsc::sync_channel(1);
+            let shared = Arc::new(shared);
+
+            run_supervisor(ws, write_rx, Arc::clone(&shared));
+
+            assert!(shared.should_stop.load(Ordering::SeqCst), "{on} was not reported");
+            let after = reader.after.lock().unwrap();
+            assert!(after.is_empty(), "{on}: {after:?}");
+            if on == "Disconnected" {
+                // Not left as it is for a reconnect.
+                let state = shared.state.read().unwrap().clone();
+                assert!(
+                    matches!(state, ConnectionState::Closed { code: Some(1000), intent: DisconnectIntent::Client, .. }),
+                    "{state:?}"
+                );
+            }
+        }
+    }
+
     /// A plain WebSocket to a peer that completes the handshake and then
     /// runs `peer` with its end of the connection.
     fn socket_to(peer: impl FnOnce(WebSocket<TcpStream>) + Send + 'static) -> SyncWs {
@@ -1782,6 +1849,30 @@ mod tests {
                 intent: DisconnectIntent::Network,
             }
         );
+    }
+
+    /// As `a_connection_that_ends_without_a_close_is_a_network_loss` has it
+    /// for the async client (#570).
+    #[test]
+    fn a_connection_that_ends_without_a_close_is_a_network_loss() {
+        let (stream, rx) = event_stream();
+        let shared = owner_shared(stream, HealthCheckConfig::disabled());
+        let mut ws = socket_to(|mut peer| close_1000(&mut peer));
+        let close = ws.read();
+        assert!(matches!(close, Ok(Message::Close(_))), "{close:?}");
+        let (_write_tx, write_rx) = mpsc::sync_channel(1);
+
+        owner_loop(ws, write_rx, &shared);
+
+        let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let [StreamItem::Event(event)] = &events[..] else { panic!("{events:?}") };
+        let lost = ConnectionEvent::Disconnected {
+            code: None,
+            reason: "Connection closed".to_string(),
+            intent: DisconnectIntent::Network,
+            will_reconnect: false,
+        };
+        assert_eq!(event, &lost);
     }
 
     /// A plain WebSocket to a peer that completes the handshake and then
@@ -2261,11 +2352,14 @@ mod tests {
                 (HealthCheckConfig::disabled(), shut_writes as fn(&mut SyncWs)),
                 (probe_at_once(), fill),
             ] {
+                let (peer_tx, peer) = mpsc::channel();
                 let mut ws = socket_with(move |peer| {
                     if frame_behind {
                         peer.write(Message::Text(DATA.into())).expect("data");
                     }
+                    peer_tx.send(peer.get_ref().try_clone().expect("clone")).expect("test");
                 });
+                let mut peer = peer.recv().expect("peer");
                 break_writes(&mut ws);
                 let (stream, rx) = event_stream();
                 let shared = owner_shared(stream, health);
@@ -2277,8 +2371,17 @@ mod tests {
                     let running = scope.spawn(|| owner_loop(ws, write_rx, &shared));
                     reached.recv_timeout(Duration::from_secs(10)).expect("the write failed");
                     shared.should_stop.store(true, Ordering::SeqCst);
+                    peer.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
                     let resumed = Instant::now();
                     resume.send(()).expect("resume");
+                    // The server reads from here on, so that a Close would get
+                    // through if the socket did not discard writes by now. An
+                    // attempt at one shows in the time it takes, below.
+                    let mut received = Vec::new();
+                    let _ = peer.read_to_end(&mut received);
+                    // What `fill` sent is zeros.
+                    received.retain(|byte| *byte != 0);
+                    assert!(received.is_empty(), "{frame_behind}: sent {received:?}");
                     (running.join().expect("owner loop"), resumed.elapsed())
                 });
 
