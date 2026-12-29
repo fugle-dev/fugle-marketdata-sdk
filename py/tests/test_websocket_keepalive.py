@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from tests.exit_child import END_ON_ERROR
 from tests.ws_loopback import InProcessLoopbackServer
 
 PY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -110,11 +111,24 @@ CHILD_SIGINT = "import signal; signal.signal(signal.SIGINT, signal.default_int_h
 
 
 class Child:
-    """The script in a child process, its stdout read line by line."""
+    """The script in a child process, its stdout read line by line.
 
-    def __init__(self, url, product="stock", mode="leave", reconnect="default", script=SCRIPT):
+    One that raises ends at once, whatever connections it has open, unless
+    ``end_on_error`` is false.
+    """
+
+    def __init__(
+        self,
+        url,
+        product="stock",
+        mode="leave",
+        reconnect="default",
+        script=SCRIPT,
+        end_on_error=True,
+    ):
+        prelude = CHILD_SIGINT + (END_ON_ERROR if end_on_error else "")
         self.proc = subprocess.Popen(
-            [sys.executable, "-c", CHILD_SIGINT + script, url, product, mode, reconnect],
+            [sys.executable, "-c", prelude + script, url, product, mode, reconnect],
             cwd=PY_DIR,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -157,7 +171,9 @@ class Child:
         try:
             self.proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            pytest.fail(f"still running {timeout}s later; output {self.lines}")
+            while not self._queue.empty():
+                self.lines.append(self._queue.get())
+            pytest.fail(f"still running {timeout}s later; output {self.lines}\n{self.stderr()}")
         while True:
             try:
                 line = self._queue.get(timeout=5)
@@ -179,12 +195,25 @@ class Child:
             self.proc.wait()
 
 
-def assert_clean_exit(child):
-    returncode = child.wait_exit()
+def assert_clean_exit(child, timeout=WAIT_S):
+    returncode = child.wait_exit(timeout)
     stderr = child.stderr()
     assert returncode == 0, stderr
     assert "Exception ignored" not in stderr, stderr
     assert "Traceback" not in stderr, stderr
+
+
+def test_a_script_that_fails_ends_and_says_why():
+    """For the tests that use ``Child``: the connection would keep it running."""
+    script = SCRIPT + "raise RuntimeError('the reason')\n"
+    with InProcessLoopbackServer(flood=True) as srv:
+        child = Child(srv.url, script=script)
+        try:
+            assert child.wait_exit() == 1
+            assert "main-done" in child.lines, child.lines
+            assert "RuntimeError: the reason" in child.stderr(), child.stderr()
+        finally:
+            child.kill()
 
 
 @pytest.mark.parametrize("product", ["stock", "futopt"])
