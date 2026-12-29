@@ -205,7 +205,7 @@ impl<'a> Inbound<'a> {
             }
         }
         if will_reconnect {
-            After::Reconnect(Retry { code })
+            After::Reconnect(Retry::new(code))
         } else {
             After::Final
         }
@@ -408,7 +408,7 @@ mod tests {
                 let after = client.inbound().end(end, policy(), || false, || closing);
 
                 let expected_after =
-                    if closing { After::Final } else { After::Reconnect(Retry { code }) };
+                    if closing { After::Final } else { After::Reconnect(Retry::new(code)) };
                 assert_eq!(after, expected_after, "{reason}");
                 let reason = reason.to_string();
                 let state = client.state.read().unwrap().clone();
@@ -453,7 +453,7 @@ mod tests {
             let client = Client::new();
             let heartbeat = matches!(end, End::HeartbeatTimeout(_));
             let after = client.inbound().end(end, policy(), || true, || false);
-            let expected = if heartbeat { After::Reconnect(Retry { code }) } else { After::Stopped };
+            let expected = if heartbeat { After::Reconnect(Retry::new(code)) } else { After::Stopped };
             assert_eq!(after, expected);
             assert_eq!(client.events().is_empty(), !heartbeat, "{code:?}");
             let connected = *client.state.read().unwrap() == ConnectionState::Connected;

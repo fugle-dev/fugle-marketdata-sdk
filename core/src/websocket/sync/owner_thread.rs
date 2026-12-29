@@ -12,8 +12,9 @@ use crate::websocket::inbound::{
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
 };
+use crate::websocket::retry::{Failed, Next, Retry};
 use crate::websocket::tunnel::{Deadline, Tunnel};
-use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
+use crate::websocket::stream_queue::StreamSender;
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, parse_text_frame, AuthHandshake,
     AuthOutcome, ResubscribeFrame, AUTH_FAILED_CLOSE_TIMEOUT,
@@ -1241,86 +1242,41 @@ pub(crate) fn run_supervisor(
                 return;
             }
 
-            let delay = {
+            let next = {
                 let mut mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                mgr.next_delay()
+                retry.next(&mut mgr)
             };
-            let Some(d) = delay else {
-                let attempts = {
-                    let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                    mgr.current_attempt()
-                };
-                // Unless a racing `disconnect()` reported the close first.
-                shared.stream.reconnect_failed(
-                    &shared.state,
-                    retry.code,
-                    attempts,
-                    MAX_ATTEMPTS_REASON.to_string(),
-                    DisconnectIntent::Network,
-                );
-                return;
-            };
-
-            let attempt = {
-                let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                mgr.current_attempt()
+            let (attempt, delay) = match next {
+                Next::Attempt { attempt, delay } => (attempt, delay),
+                Next::GiveUp(given_up) => {
+                    given_up.report(&shared.stream, &shared.state);
+                    return;
+                }
             };
             // A close reported since the check above ends the loop here,
             // so nothing follows the final event (#145).
-            if !shared.stream.connect_step(
-                &shared.state,
-                ConnectionState::Reconnecting { attempt },
-                Some(ConnectionEvent::Reconnecting { attempt }),
-            ) {
+            if !Retry::begin(&shared.stream, &shared.state, attempt, delay) {
                 return;
             }
-            warn!(
-                target: "fugle_marketdata::ws",
-                attempt,
-                delay_ms = d.as_millis() as u64,
-                "ws reconnect attempt"
-            );
 
-            backoff(&shared, d);
+            backoff(&shared, delay);
             // `disconnect()` during the backoff: it reports the final
             // `Disconnected` itself (#98); nothing further from here.
             if shared.should_stop.load(Ordering::SeqCst) {
                 return;
             }
 
+            let stopping = || shared.should_stop.load(Ordering::SeqCst);
             match reconnect_and_authenticate(&shared) {
                 Ok(pair) => break Some(pair),
-                // Stopped mid-attempt, or the close was reported meanwhile
-                // (#145); the shutdown path owns the close.
-                Err(MarketDataError::ClientClosed) => return,
-                Err(_) if shared.should_stop.load(Ordering::SeqCst) => return,
-                // The server rejected the credentials (reported as
-                // `Unauthenticated` by `reconnect_and_authenticate`): the
-                // same ones would be rejected again, so the loop stops here
-                // with `ReconnectFailed`, the state `Closed` (#201).
-                Err(MarketDataError::AuthError { msg, .. }) => {
-                    let attempts = {
-                        let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                        mgr.current_attempt()
-                    };
-                    // Unless a racing `disconnect()` reported the close first.
-                    shared.stream.reconnect_failed(
-                        &shared.state,
-                        retry.code,
-                        attempts,
-                        rejected_reason(&msg),
-                        DisconnectIntent::Server,
-                    );
-                    return;
-                }
-                Err(e) => {
-                    // Report why this attempt failed before the next
-                    // `Reconnecting` (#200).
-                    if !shared.stream.emit_unless_closed(ConnectionEvent::error(&e)) {
+                Err(error) => match retry.failed(&shared.stream, attempt, error, stopping) {
+                    Failed::Stop => return,
+                    Failed::Again => {}
+                    Failed::GiveUp(given_up) => {
+                        given_up.report(&shared.stream, &shared.state);
                         return;
                     }
-                    continue;
-                }
+                },
             }
         };
         connection = new_conn;
