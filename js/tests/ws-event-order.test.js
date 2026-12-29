@@ -41,12 +41,24 @@ function runChild(script, env, timeoutMs = 10000) {
 }
 
 /**
+ * For a child's script: wait for `messagesDropped`. A `connect()` whose
+ * authenticated frame was dropped resolves before that is reported, and either
+ * may reach the script first (#606).
+ */
+const UNTIL_DROP_REPORTED = `
+        const limit = Date.now() + 3000;
+        while (!events.includes('messagesDropped') && Date.now() < limit) {
+          await new Promise((done) => setTimeout(done, 10));
+        }`;
+
+/**
  * Loopback server. Auth is acked, or rejected while `rejectAuth` is set.
  * With `dropAfterAuth`, the socket is terminated right after the ack; with
  * `frameAfterAuth`, one `data` frame follows the ack at once; with
- * `dropOnSubscribe`, the first `subscribe` terminates its socket. Each
- * `subscribe` is answered with one `data` frame carrying its symbol, or with
- * `floodThenClose` frames numbered from 0 followed by a Close.
+ * `dropOnSubscribe`, the first `subscribe` terminates its socket, and
+ * `frameAfterAuth` applies from then on. Each `subscribe` is answered with one
+ * `data` frame carrying its symbol, or with `floodThenClose` frames numbered
+ * from 0 followed by a Close.
  *
  * `wss.burst(n)` sends `n` `data` frames to every client right away;
  * `wss.sent` counts those written.
@@ -75,7 +87,7 @@ function startServer({ rejectAuth = false, dropAfterAuth = false, frameAfterAuth
           return;
         }
         socket.send(JSON.stringify({ event: 'authenticated', data: { message: 'Authenticated successfully' } }));
-        if (frameAfterAuth) socket.send(JSON.stringify({ event: 'data', data: { after: 'auth' }, channel: 'trades' }));
+        if (frameAfterAuth && !dropNext) socket.send(JSON.stringify({ event: 'data', data: { after: 'auth' }, channel: 'trades' }));
         if (dropAfterAuth) setTimeout(() => socket.terminate(), 20);
       });
       socket.on('message', (raw) => {
@@ -328,12 +340,11 @@ describe.each(['stock', 'futopt'])('%s event order (#62)', (product) => {
       ws.on('authenticated', () => events.push('authenticated'));
       ws.on('messagesDropped', () => events.push('messagesDropped'));
       ws.on('message', (raw) => events.push('message:' + JSON.parse(raw).event));
-      ws.connect().then(() => {
+      ws.connect().then(async () => {
         events.push('resolved');
-        setTimeout(() => {
-          console.log('RESULT ' + JSON.stringify(events));
-          ws.disconnect();
-        }, 200);
+        ${UNTIL_DROP_REPORTED}
+        console.log('RESULT ' + JSON.stringify(events));
+        ws.disconnect();
       });
     `,
       { URL: `ws://127.0.0.1:${wss.address().port}`, FUGLE_MARKETDATA_TEST_DELAY_AFTER_AUTH_MS: '300' },
@@ -364,8 +375,9 @@ describe.each(['stock', 'futopt'])('%s event order (#62)', (product) => {
       ws.on('disconnect', ({ willReconnect }) => {
         if (!willReconnect) return;
         events = [];
-        ws.connect().then(() => {
+        ws.connect().then(async () => {
           events.push('joined');
+          ${UNTIL_DROP_REPORTED}
           console.log('RESULT ' + JSON.stringify({ events, dropped: ws.messagesDroppedTotal }));
           ws.disconnect();
         });
