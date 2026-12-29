@@ -9,12 +9,12 @@ use crate::websocket::aio::socket::{connect, split, Socket, WriteHalf, Ws};
 use crate::websocket::aio::{SharedState, WsSink, WsStream};
 use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::credentials::CredentialsSlot;
+use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::tunnel::Tunnel;
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
-use crate::websocket::sync::owner_thread::{report_resubscribe_failures, ResubscribeFailure};
 use crate::websocket::protocol::{
-    classify_auth_response, closed_during_auth, frame_auth, frame_resubscribe, AuthHandshake,
-    AuthOutcome, ResubscribeFrame, AUTH_FAILED_CLOSE_TIMEOUT,
+    classify_auth_response, closed_during_auth, frame_auth, AuthHandshake, AuthOutcome,
+    AUTH_FAILED_CLOSE_TIMEOUT,
 };
 use crate::models::WebSocketMessage;
 use crate::websocket::{
@@ -64,25 +64,15 @@ pub(crate) async fn open_ws(
     opened.map_err(MarketDataError::from_tungstenite)
 }
 
-/// Put each of `frames` on a channel that has room for all of them and that
-/// nothing drains yet, without waiting; returns the ones that could not be,
-/// unreported: they are reported after the connection's `Authenticated`.
-pub(crate) fn queue_subscriptions(
-    frames: Vec<ResubscribeFrame>,
+/// Put a stored subscription's frame on a channel that has room for it and
+/// that nothing drains yet, without waiting.
+pub(crate) fn queue_frame(
     write_tx: &tokio_mpsc::Sender<String>,
-) -> Vec<ResubscribeFailure> {
-    let mut failures = Vec::new();
-    for ResubscribeFrame { label, frame } in frames {
-        let sent = frame.and_then(|json| {
-            write_tx.try_send(json).map_err(|e| MarketDataError::ConnectionError {
-                msg: format!("Failed to queue the frame: {e}"),
-            })
-        });
-        if let Err(e) = sent {
-            failures.push((label, e));
-        }
-    }
-    failures
+    json: String,
+) -> Result<(), MarketDataError> {
+    write_tx.try_send(json).map_err(|e| MarketDataError::ConnectionError {
+        msg: format!("Failed to queue the frame: {e}"),
+    })
 }
 
 /// Send the auth frame for `auth`, then read frames off `ws_read` until a terminal
@@ -316,13 +306,11 @@ pub(crate) async fn try_reconnect(
                                         let _handoff = handoff
                                             .lock()
                                             .unwrap_or_else(PoisonError::into_inner);
-                                        // Ids the lost connection issued are stale.
-                                        subscriptions.clear_server_ids();
-                                        let stored = frame_resubscribe(subscriptions.get_all());
-                                        #[cfg(test)]
-                                        let stored = subscriptions.with_unbuildable(stored);
-                                        let (write_tx, write_rx) = write_queue(stored.len());
-                                        let failures = queue_subscriptions(stored, &write_tx);
+                                        let ((write_tx, write_rx), failures) = queue_frames(
+                                            stored_frames(&subscriptions),
+                                            write_queue,
+                                            |(write_tx, _), json| queue_frame(write_tx, json),
+                                        );
                                         // A close reported meanwhile keeps it
                                         // from reopening (#145).
                                         let open = stream.connect_step(
@@ -538,6 +526,7 @@ mod tests {
     use crate::errors::error_code;
     use crate::metrics_compat::DropCounter;
     use crate::models::{Channel, SubscribeRequest};
+    use crate::websocket::protocol::{frame_resubscribe, ResubscribeFrame};
     use crate::websocket::stream_queue::stream;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
@@ -548,7 +537,8 @@ mod tests {
         stream: &StreamSender,
         write_tx: &tokio_mpsc::Sender<String>,
     ) -> Result<(), MarketDataError> {
-        report_resubscribe_failures(stream, queue_subscriptions(frames, write_tx))
+        let (_, failures) = queue_frames(frames, |_| write_tx, |write_tx, json| queue_frame(write_tx, json));
+        report_resubscribe_failures(stream, failures)
     }
 
     /// Two trades rows fold into one frame; books stays on its own.

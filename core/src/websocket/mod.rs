@@ -13,6 +13,7 @@ pub(crate) mod connect_gate;
 pub mod connection_event;
 pub mod credentials;
 pub mod factory;
+pub(crate) mod handoff;
 pub mod health_check;
 pub(crate) mod liveness;
 pub mod stream;

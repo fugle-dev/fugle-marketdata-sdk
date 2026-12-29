@@ -8,13 +8,14 @@
 use crate::websocket::connection_event::{
     peer_close_disconnect, will_reconnect_after, ConnectionClose,
 };
+use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
 };
 use crate::websocket::tunnel::{Deadline, Tunnel};
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
 use crate::websocket::protocol::{
-    classify_auth_response, closed_during_auth, frame_auth, frame_resubscribe, parse_binary_frame,
+    classify_auth_response, closed_during_auth, frame_auth, parse_binary_frame,
     parse_text_frame, AuthHandshake, AuthOutcome, ResubscribeFrame, AUTH_FAILED_CLOSE_TIMEOUT,
 };
 use crate::websocket::{
@@ -1163,47 +1164,19 @@ fn replay_subscriptions(
     stream: &StreamSender,
     write_tx: &mpsc::SyncSender<String>,
 ) -> Result<(), MarketDataError> {
-    report_resubscribe_failures(stream, queue_subscriptions(frames, write_tx))
+    let (_, failures) = queue_frames(frames, |_| write_tx, |write_tx, json| queue_frame(write_tx, json));
+    report_resubscribe_failures(stream, failures)
 }
 
-/// A resubscribe frame that could not be built or queued: its label and
-/// why, for [`report_resubscribe_failures`].
-pub(crate) type ResubscribeFailure = (String, MarketDataError);
-
-/// The queueing half of a replay: queue each of `frames` (see
-/// [`frame_resubscribe`]), in order, skipping the ones that cannot be, and
-/// return those failures unreported.
-pub(crate) fn queue_subscriptions(
-    frames: Vec<ResubscribeFrame>,
+/// Put a stored subscription's frame on a queue that nothing drains yet: it
+/// must have room, as this waits for it.
+pub(crate) fn queue_frame(
     write_tx: &mpsc::SyncSender<String>,
-) -> Vec<ResubscribeFailure> {
-    let mut failures = Vec::new();
-    for ResubscribeFrame { label, frame } in frames {
-        let sent = frame.and_then(|json| {
-            write_tx.send(json).map_err(|_| MarketDataError::ConnectionError {
-                msg: "Writer queue closed (supervisor exited)".to_string(),
-            })
-        });
-        if let Err(e) = sent {
-            failures.push((label, e));
-        }
-    }
-    failures
-}
-
-/// The reporting half of a replay: an `Error` per failure, naming its
-/// label, in order, unless the client's close has been reported (#145).
-/// Returns the first failure.
-pub(crate) fn report_resubscribe_failures(
-    stream: &StreamSender,
-    failures: Vec<ResubscribeFailure>,
+    json: String,
 ) -> Result<(), MarketDataError> {
-    let mut first_err = None;
-    for (label, e) in failures {
-        stream.emit_unless_closed(ConnectionEvent::resubscribe_failed(&label, &e));
-        first_err.get_or_insert(e);
-    }
-    first_err.map_or(Ok(()), Err)
+    write_tx.send(json).map_err(|_| MarketDataError::ConnectionError {
+        msg: "Writer queue closed (supervisor exited)".to_string(),
+    })
 }
 
 /// Run the auth handshake on a freshly-reconnected stream and emit lifecycle events.
@@ -1279,12 +1252,8 @@ fn reconnect_and_authenticate(
 
     #[cfg(test)]
     shared.replay_hold.reached();
-    let write_rx = open_reconnected(shared, data, frames, || {
-        // Before the replay is read: the old ids are stale, and a cancel
-        // whose key this leaves unsubscribed can be dropped with them (#136).
-        shared.subscriptions.clear_server_ids();
-        frame_resubscribe(shared.subscriptions.get_all())
-    })?;
+    let write_rx =
+        open_reconnected(shared, data, frames, || stored_frames(&shared.subscriptions))?;
     crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws re-authenticated");
     Ok((ws, write_rx))
 }
@@ -1330,17 +1299,16 @@ fn open_reconnected(
 
     let (write_rx, failures, open) = {
         let _handoff = shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-        let resubscribe = resubscribe();
-        #[cfg(test)]
-        let resubscribe = shared.subscriptions.with_unbuildable(resubscribe);
-        // The replay queues every resubscribe frame before this thread starts
-        // draining, so the channel must hold them all, and nothing else may
-        // get on it first, or `send` would block forever (#587).
-        let (write_tx, write_rx) =
-            mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + resubscribe.len());
-        #[cfg(test)]
-        shared.before_replay.reached();
-        let failures = queue_subscriptions(resubscribe, &write_tx);
+        let ((write_tx, write_rx), failures) = queue_frames(
+            resubscribe(),
+            |frames| {
+                let queue = mpsc::sync_channel(WRITE_QUEUE_CAPACITY + frames);
+                #[cfg(test)]
+                shared.before_replay.reached();
+                queue
+            },
+            |(write_tx, _), json| queue_frame(write_tx, json),
+        );
         *shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
         let open =
             shared.stream.connect_step(&shared.state, ConnectionState::Connected, None);
@@ -1519,6 +1487,7 @@ mod tests {
     use crate::errors::error_code;
     use crate::metrics_compat::DropCounter;
     use crate::models::{Channel, SubscribeRequest};
+    use crate::websocket::protocol::frame_resubscribe;
     use crate::websocket::stream_queue::stream;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
