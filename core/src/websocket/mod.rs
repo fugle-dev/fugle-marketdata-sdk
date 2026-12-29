@@ -12,6 +12,8 @@ pub mod config;
 pub(crate) mod connect_gate;
 pub mod connection_event;
 pub mod credentials;
+#[doc(hidden)]
+pub mod delivery;
 pub mod factory;
 pub mod health_check;
 pub(crate) mod liveness;

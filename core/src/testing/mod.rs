@@ -59,6 +59,11 @@
 //! [`crate::DisconnectIntent::Client`] is reachable by calling
 //! [`crate::aio::WebSocketClient::disconnect`].
 //!
+//! # Without a connection
+//!
+//! [`FakeStream`] queues what a client would report, for tests of what reads
+//! a client's stream.
+//!
 //! The mock implements the same subscribe-ACK protocol that
 //! `core/src/websocket/protocol.rs` produces — both single-symbol and
 //! batch forms. Whenever the wire protocol changes, the mock MUST be
@@ -67,6 +72,10 @@
 
 #![cfg(all(feature = "test-utils", feature = "tokio-comp"))]
 #![allow(missing_docs, reason = "internal test utilities — public for cross-crate test use")]
+
+mod fake_stream;
+
+pub use fake_stream::FakeStream;
 
 use crate::models::streaming::StreamMessage;
 use crate::websocket::aio::WebSocketClient;

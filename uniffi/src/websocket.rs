@@ -35,7 +35,8 @@ use crate::models::StreamMessage;
 use marketdata_core::aio::admission::{Admission, Delivered};
 use marketdata_core::aio::connect_slot::{Attempt, ConnectSlot, GivenUp, Opening, Settled, SlotOwner, Stored};
 use marketdata_core::aio::WebSocketClient as CoreWebSocketClient;
-use marketdata_core::websocket::{ConnectionEvent, StreamItem, StreamReceiver};
+use marketdata_core::websocket::delivery::{Delivery, DeliveryReader};
+use marketdata_core::websocket::{ConnectionEvent, StreamReceiver};
 use marketdata_core::AuthRequest;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1826,9 +1827,10 @@ impl Drop for ReleaseKept {
 /// Spawn the thread that forwards core's stream to the listener.
 ///
 /// Messages are forwarded only while the connection that produced them is
-/// authenticated as far as this reader has reported, so frames of a rejected
-/// attempt never reach `on_message`, and none are forwarded once `stopping`
-/// is set by `disconnect()`.
+/// authenticated as far as this reader has reported, which is
+/// [`DeliveryReader`]'s part, so frames of a rejected attempt never reach
+/// `on_message`, and none are forwarded once `stopping` is set by
+/// `disconnect()`.
 ///
 /// Exits after a terminal event (`Disconnected { will_reconnect: false }` or
 /// `ReconnectFailed`) — core emits nothing after those — or once the stream
@@ -1857,30 +1859,23 @@ fn spawn_stream_reader(
             let _running = running;
             // Dropped before it: a `disconnect()` that waited for this thread
             // leaves it holding neither (#463).
-            let (listener, stream) = (listener, stream);
+            let (listener, mut deliveries) = (listener, DeliveryReader::new(stream));
             // Dropped before it, so a `disconnect()` that waited for this
             // thread leaves no client behind.
             let _kept = ReleaseKept(kept);
             // Dropped before it: what that wakes may run on this thread and
             // is no listener method.
             let _serving = Serving::new(client_id);
-            let mut authenticated = false;
             let mut released = Some(released);
             let mut calls = ListenerCalls::new(listener.as_ref(), callback_failures);
-            while let Ok(item) = stream.receive() {
-                match item {
-                    StreamItem::Message(message)
-                        if authenticated && !stopping.load(Ordering::SeqCst) =>
-                    {
-                        calls.call("on_message", |l| l.on_message(StreamMessage::from(message)));
-                    }
-                    StreamItem::Event(event) => {
-                        match event {
-                            ConnectionEvent::Authenticated { .. } => authenticated = true,
-                            ConnectionEvent::Unauthenticated { .. }
-                            | ConnectionEvent::Disconnected { .. } => authenticated = false,
-                            _ => {}
+            for delivery in deliveries.by_ref() {
+                match delivery {
+                    Delivery::Message { message, .. } => {
+                        if !stopping.load(Ordering::SeqCst) {
+                            calls.call("on_message", |l| l.on_message(StreamMessage::from(message)));
                         }
+                    }
+                    Delivery::Event(event) => {
                         delivered.observe(&event);
                         if matches!(event, ConnectionEvent::Authenticated { .. }) {
                             if let Some(released) = released.take() {
@@ -1892,7 +1887,8 @@ fn spawn_stream_reader(
                             break;
                         }
                     }
-                    _ => {}
+                    // No `connect()` waits for that frame here.
+                    Delivery::AuthFrameDropped => {}
                 }
             }
         })
@@ -2259,7 +2255,7 @@ pub fn new_websocket_client_with_config(
 mod tests {
     use super::*;
     use marketdata_core::aio::connect_slot::Phase;
-    use marketdata_core::testing::MockWsServer;
+    use marketdata_core::testing::{FakeStream, MockWsServer};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Test listener that tracks callback invocations
@@ -4275,6 +4271,110 @@ mod tests {
             .await
             .expect("the reader ended");
         assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    /// A stream reader fed by a [`FakeStream`]: no server, no core client.
+    struct FakeReader {
+        fake: FakeStream,
+        listener: Arc<TestListener>,
+        stopping: Arc<AtomicBool>,
+        release: ReleaseAuthenticated,
+        reader: StreamReader,
+    }
+
+    impl FakeReader {
+        fn start(message_buffer: usize) -> Self {
+            let config = marketdata_core::ConnectionConfig::builder("ws://127.0.0.1", AuthRequest::with_api_key("k"))
+                .message_buffer(message_buffer)
+                .build();
+            let (fake, stream) = FakeStream::new(&config);
+            let listener = Arc::new(TestListener::recording_messages());
+            let stopping = Arc::new(AtomicBool::new(false));
+            let (release, released) = std::sync::mpsc::channel();
+            let reader = spawn_stream_reader(
+                1,
+                stream,
+                Arc::clone(&listener) as Arc<dyn WebSocketListener>,
+                Arc::clone(&stopping),
+                Delivered::default(),
+                Arc::default(),
+                Arc::default(),
+                released,
+                KeptClient::default(),
+            )
+            .expect("the thread started");
+            Self { fake, listener, stopping, release, reader }
+        }
+
+        /// What the listener was told, once the reader has ended after the
+        /// final event, not for want of a client.
+        async fn ended(self) -> Vec<String> {
+            drop(self.release);
+            tokio::time::timeout(std::time::Duration::from_secs(5), self.reader.finished())
+                .await
+                .expect("the reader ended");
+            drop(self.fake);
+            self.listener.events()
+        }
+    }
+
+    const AUTH: &str = r#"{"event":"authenticated"}"#;
+    const DATA: &str = r#"{"event":"data"}"#;
+
+    /// #569: the reader on its own. The frames of a rejected attempt are left
+    /// out, and it ends after `ReconnectFailed`.
+    #[tokio::test]
+    async fn the_reader_forwards_messages_of_authenticated_connections_only() {
+        let r = FakeReader::start(100);
+        r.fake.connected();
+        r.fake.authenticated(&[DATA, AUTH]);
+        r.fake.message(DATA);
+        r.fake.disconnected(true);
+        r.fake.reconnecting(1);
+        r.fake.connected();
+        r.fake.unauthenticated(&[DATA, r#"{"event":"error"}"#]);
+        r.fake.reconnect_failed(1);
+        assert_eq!(
+            r.ended().await,
+            [
+                "connected",
+                "authenticated(None)",
+                "message(data)",
+                "message(authenticated)",
+                "message(data)",
+                "disconnected(true)",
+                "reconnecting(1)",
+                "connected",
+                "unauthenticated(None)",
+                "reconnect_failed(1)",
+            ]
+        );
+    }
+
+    /// Dropped by a full queue, the `authenticated` frame holds nothing up.
+    #[tokio::test]
+    async fn the_reader_goes_on_without_a_dropped_auth_frame() {
+        let r = FakeReader::start(1);
+        // Held at `on_authenticated`, so the queue stays full until then.
+        r.fake.authenticated(&[DATA, AUTH]);
+        assert_eq!(r.fake.messages_dropped(), 1);
+        r.fake.disconnected(false);
+        let events = r.ended().await;
+        assert_eq!(events.first().map(String::as_str), Some("authenticated(None)"), "{events:?}");
+        assert_eq!(events.last().map(String::as_str), Some("disconnected(false)"), "{events:?}");
+        let messages: Vec<_> = events.iter().filter(|e| e.starts_with("message(")).collect();
+        assert_eq!(messages, ["message(data)"], "{events:?}");
+    }
+
+    /// After `disconnect()` was called, events still arrive; messages do not.
+    #[tokio::test]
+    async fn the_reader_forwards_no_message_once_stopping() {
+        let r = FakeReader::start(100);
+        r.fake.authenticated(&[AUTH]);
+        r.fake.message(DATA);
+        r.stopping.store(true, Ordering::SeqCst);
+        r.fake.disconnected(false);
+        assert_eq!(r.ended().await, ["authenticated(None)", "disconnected(false)"]);
     }
 
     /// The join runs on the stream reader, which `disconnect()` waits for.
