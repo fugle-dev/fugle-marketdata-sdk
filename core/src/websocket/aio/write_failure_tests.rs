@@ -784,10 +784,14 @@ fn a_connection_that_ends_without_a_close_is_a_network_loss() {
     let mut connection = Connection::open(&runtime);
     connection.close();
     connection.arrived(7);
-    let Connection { client, stop, mut ws_read, _sink, socket: _socket, server } = connection;
+    let Connection { client, stop, mut ws_read, mut _sink, socket: _socket, mut server } = connection;
     let ended = runtime.block_on(async {
         let close = ws_read.next().await;
         assert!(matches!(close, Some(Ok(Message::Close(_)))), "{close:?}");
+        // The answer is read: left unread it resets the connection, which on
+        // Windows fails the next read instead of ending it.
+        _sink.flush().await.unwrap();
+        while server.read().is_ok() {}
         drop(server);
         let (_running, mut write_failed) = oneshot::channel();
         let health = HealthCheckConfig::disabled();

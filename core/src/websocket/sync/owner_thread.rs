@@ -1701,7 +1701,10 @@ mod tests {
             let stop = Arc::clone(&shared.should_stop);
             let reader = Arc::new(StopOn { queue, on, stop, after: Mutex::default() });
             std::task::Wake::wake(Arc::clone(&reader));
-            let ws = socket_to(|mut peer| peer.close(None).expect("close"));
+            let ws = socket_to(|mut peer| {
+                peer.close(None).expect("close");
+                while peer.read().is_ok() {}
+            });
             let (_write_tx, write_rx) = mpsc::sync_channel(1);
             let shared = Arc::new(shared);
 
@@ -1806,9 +1809,20 @@ mod tests {
     fn a_connection_that_ends_without_a_close_is_a_network_loss() {
         let (stream, rx) = event_stream();
         let shared = owner_shared(stream, HealthCheckConfig::disabled());
-        let mut ws = socket_to(|mut peer| close_1000(&mut peer));
+        let (gone, server_gone) = mpsc::channel::<()>();
+        let mut ws = socket_to(move |mut peer| {
+            close_1000(&mut peer);
+            // The answer is read: left unread it resets the connection, which
+            // on Windows fails the next read instead of ending it.
+            while peer.read().is_ok() {}
+            drop(peer);
+            drop(gone);
+        });
         let close = ws.read();
         assert!(matches!(close, Ok(Message::Close(_))), "{close:?}");
+        ws.flush().expect("answer");
+        let ended = server_gone.recv_timeout(Duration::from_secs(5));
+        assert_eq!(ended, Err(mpsc::RecvTimeoutError::Disconnected), "the server is still there");
         let (_write_tx, write_rx) = mpsc::sync_channel(1);
 
         owner_loop(ws, write_rx, &shared);
@@ -2291,15 +2305,33 @@ mod tests {
         );
     }
 
+    /// The frames a client sent after what [`fill`] did, which is zeros. The
+    /// last may have been cut off.
+    fn frames_after_fill(bytes: &[u8]) -> Vec<(u8, String)> {
+        let start = bytes.iter().position(|byte| *byte != 0).unwrap_or(bytes.len());
+        let mut rest = &bytes[start..];
+        let mut frames = Vec::new();
+        while let [first, second, after @ ..] = rest {
+            let len = usize::from(second & 0x7f);
+            assert!(second & 0x80 != 0 && len < 126, "not a short frame of a client: {rest:?}");
+            let (mask, payload) = after.split_at(after.len().min(4));
+            let (payload, next) = payload.split_at(payload.len().min(len));
+            let payload = payload.iter().zip(mask.iter().cycle()).map(|(byte, mask)| byte ^ mask);
+            frames.push((first & 0x0f, String::from_utf8(payload.collect()).expect("UTF-8")));
+            rest = next;
+        }
+        frames
+    }
+
     /// Told to stop once a write has failed, the loop ends without a report
     /// and without the closing handshake: with a frame it has already
     /// received, and with none; for a write and for a probe.
     #[test]
     fn told_to_stop_after_a_failed_write_nothing_is_reported() {
         for frame_behind in [true, false] {
-            for (health, break_writes) in [
-                (HealthCheckConfig::disabled(), shut_writes as fn(&mut SyncWs)),
-                (probe_at_once(), fill),
+            for (health, break_writes, probes) in [
+                (HealthCheckConfig::disabled(), shut_writes as fn(&mut SyncWs), false),
+                (probe_at_once(), fill, true),
             ] {
                 let (peer_tx, peer) = mpsc::channel();
                 let mut ws = socket_with(move |peer| {
@@ -2320,17 +2352,26 @@ mod tests {
                     let running = scope.spawn(|| owner_loop(ws, write_rx, &shared));
                     reached.recv_timeout(Duration::from_secs(10)).expect("the write failed");
                     shared.should_stop.store(true, Ordering::SeqCst);
+                    // The server makes room, so that whatever the client still
+                    // writes gets through.
+                    let mut received = Vec::new();
+                    peer.set_read_timeout(Some(Duration::from_millis(200))).expect("timeout");
+                    let _ = peer.read_to_end(&mut received);
                     peer.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
                     let resumed = Instant::now();
                     resume.send(()).expect("resume");
-                    // The server reads from here on, so that a Close would get
-                    // through if the socket did not discard writes by now. An
-                    // attempt at one shows in the time it takes, below.
-                    let mut received = Vec::new();
                     let _ = peer.read_to_end(&mut received);
-                    // What `fill` sent is zeros.
-                    received.retain(|byte| *byte != 0);
-                    assert!(received.is_empty(), "{frame_behind}: sent {received:?}");
+                    // On Windows the probe that timed out may arrive all the
+                    // same. Nothing else may, a second one included; elsewhere
+                    // nothing at all.
+                    let sent = frames_after_fill(&received);
+                    let late_probe = |(opcode, text): &(u8, String)| {
+                        cfg!(windows) && probes && *opcode == 1 && probe_frame().starts_with(text.as_str())
+                    };
+                    assert!(
+                        sent.len() <= 1 && sent.iter().all(late_probe),
+                        "{frame_behind}: sent {sent:?}"
+                    );
                     (running.join().expect("owner loop"), resumed.elapsed())
                 });
 
@@ -2339,6 +2380,17 @@ mod tests {
                 assert!(after < Duration::from_secs(1), "{after:?}");
             }
         }
+    }
+
+    #[test]
+    fn frames_are_found_after_fill() {
+        // `a` masked with 1, 0, 0, 0: a mask may contain zeros.
+        let text = [0x81, 0x81, 1, 0, 0, 0, b'a' ^ 1];
+        let close = [0x88, 0x80, 0, 0, 0, 0];
+        let a = || (1, "a".to_string());
+        assert_eq!(frames_after_fill(&[0; 9]), []);
+        assert_eq!(frames_after_fill(&[&[0; 9][..], &text].concat()), [a()]);
+        assert_eq!(frames_after_fill(&[&text[..], &close].concat()), [a(), (8, String::new())]);
     }
 
     /// A `wss` connection whose server sends a data frame and the first
