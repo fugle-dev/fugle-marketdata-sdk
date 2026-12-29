@@ -7,6 +7,179 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - Unreleased
+
+> **Draft.** Nothing in this section is released yet: it is the summary the
+> stable release will carry, and its date is filled in when 3.0.0 is tagged.
+> The release-candidate entries below list every change rc by rc.
+
+Every package is version 3.0.0, from one `v3.0.0` tag. C#, Go and C++ are
+offered from 3.0 (there is no 1.x or 2.x), and the Rust crates go from 0.9
+straight to 3.0; from now on they all share the version number.
+
+### Python and Node.js 3.0.0, compared with `fugle-marketdata` 2.x and `@fugle/marketdata` 1.x
+
+The full guide, with a before/after for each difference, is
+[MIGRATION.md](MIGRATION.md#migrating-from-the-legacy-fugle-marketdata-sdks).
+It compares 3.0 with 2.8.0 / 1.8.0.
+
+- **One Rust core under both packages.** Networking, reconnection and
+  parsing are shared, so Python and Node.js behave the same. Most call sites
+  run unchanged: the constructors, the REST namespaces and parameters, and
+  WebSocket `subscribe` / `unsubscribe` and events keep their 2.x / 1.x
+  shapes ([drop-in list](MIGRATION.md#drop-in-compatible-no-changes-needed)).
+- **Native packages.** Prebuilt for Linux (glibc and musl) x64 / arm64, macOS
+  x64 / arm64 and Windows x64; Python 3.8+ and Node.js 18+. The Node.js
+  package no longer runs in a browser or front-end bundle. On other
+  platforms, pin `fugle-marketdata<3` / `@fugle/marketdata@<3`
+  ([supported platforms](MIGRATION.md#supported-platforms)).
+- **The changes most upgrades run into**
+  ([summary](MIGRATION.md#the-five-changes-most-upgrades-run-into)):
+  auto-reconnect and the health check are on by default; errors have
+  different types and messages, and Node.js REST rejects on an HTTP error
+  instead of resolving the error body; the Python `message` callback gets a
+  `dict`; past 4096 unread messages (about 8192 for Node.js `message`
+  listeners) the client drops new ones unless `message_overflow` /
+  `messageOverflow` says otherwise.
+- **Other defaults** ([table](MIGRATION.md#defaults-that-changed)): a 10 s
+  authentication timeout and a 30 s REST request timeout.
+- **Mistakes fail at the call.** An unknown REST parameter, client option or
+  WebSocket channel raises (Python) or throws / rejects (Node.js) instead of
+  being ignored.
+- **`base_url` / `baseUrl` is the host and path prefix only**, as in 2.5+ /
+  1.5+: the SDK appends the version segment, and the WebSocket version comes
+  from `version`. Code written for Python 2.4 / Node 1.4 must drop `/v1.0`
+  ([§22](MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10)).
+- **The legacy plumbing is gone**: `get_client()`, `request()`, `options`,
+  the 2.x submodules and the 1.x `lib/**` paths
+  ([§19](MIGRATION.md#19-the-legacy-clients-plumbing-is-gone-get_client-request-options)).
+- **New**: the `indices` channel, connection state and latency,
+  `reconnect` and `messages_dropped` / `messagesDropped` events, Python
+  `_async` REST methods and the `messages()` iterator, and changing
+  credentials on a live client
+  ([list](MIGRATION.md#new-things-the-legacy-sdks-did-not-have)).
+
+How long 2.x and 1.x are maintained is in the
+[support policy](docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x).
+
+### C#, Go and C++ 3.0.0
+
+Their first stable release; the earlier pre-releases were numbered 0.1.0-rc.1
+to 0.2.0-rc.N. The three languages run on the same Rust
+core as Python and Node.js, with the same reconnect, health check, message
+queue options and [error codes](docs/errors.md).
+
+- **C#**: [`Fugle.MarketData`](bindings/csharp/README.md) on NuGet, for
+  .NET Standard 2.0, .NET 8 and .NET 10.
+- **Go**: [`github.com/fugle-dev/fugle-marketdata-go/v3`](bindings/go/README.md),
+  linked statically against a prebuilt library; Go 1.23.4+ with cgo.
+- **C++**: experimental. Tarballs attached to the GitHub Release; sync API
+  only, C++20 ([install](docs/INSTALL.md#c-1)).
+- **Java** is not published ([bindings/java/README.md](bindings/java/README.md)).
+- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64;
+  C# and Go also for Alpine (Linux musl) x64 / arm64, where Go needs
+  `-tags musl` ([support policy](docs/support-policy.md#platforms)).
+
+Code written against a 0.x pre-release: the **Breaking** sections in the
+entries below list every change since.
+
+### Rust crates 3.0.0
+
+`fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
+candidates straight to 3.0.0. Depend on `fugle-marketdata`: the core crate is
+for internal use and carries no compatibility promise. The minimum Rust version
+is 1.88.
+
+Coming from 0.7 or earlier, read [MIGRATION-0.8.md](MIGRATION-0.8.md) too:
+`base_url` no longer takes a version segment, and FutOpt streaming now defaults
+to v1.1, which sends trial-matching frames.
+
+Changed since 0.7, and already so in the 0.9.0 release candidates:
+
+- **REST returns the response body.** `send()` returns `serde_json::Value`
+  instead of a typed response, and `tickers()` keeps the whole envelope. Index
+  the value, or decode it into a type of your own
+  ([§1](MIGRATION-0.9.md#1-rest-methods-return-the-response-body)).
+- **One stream for messages and events.** `messages()`, `message_stream()`,
+  `events()` and `state_events()` are replaced by `stream_receiver()` and, on
+  the async client, `stream()`
+  ([§11](MIGRATION-0.9.md#11-rust-one-stream-for-messages-and-events)).
+- **Events and errors carry more.** `ConnectionEvent` variants have new fields
+  ([§8](MIGRATION-0.9.md#8-rust-connection-events)), `ConnectionEvent::Error` holds an
+  `ErrorInfo`, and `ApiError` / `AuthError` gain `http`
+  ([§13](MIGRATION-0.9.md#13-errors-one-set-of-fields-in-every-language)).
+- **`connect()` while connected fails** with `AlreadyConnected` (2011) instead
+  of returning `Ok`
+  ([§16](MIGRATION-0.9.md#16-websocket-connect-while-connected-code-2011)).
+- **`WebSocketMessage::data` is a method**, parsed on first use: write
+  `msg.data()`, and build a message with `WebSocketMessage::parse`
+  ([§22](MIGRATION-0.9.md#22-rust-websocketmessagedata-is-a-method)).
+- **REST parameters.** `sort("asc" | "desc")` replaces `sort_asc()` and
+  `sort_desc()`
+  ([§19](MIGRATION-0.9.md#19-sort-one-shape-on-every-builder)). `stddev` on `bb`, `period()`
+  on `kdj` and `date()` on the corporate actions are removed
+  ([§18](MIGRATION-0.9.md#18-parameters-the-documentation-does-not-list)).
+- **A blank credential counts as none**, and the request or `connect()` fails
+  with a configuration error
+  ([§14](MIGRATION-0.9.md#14-credentials-checked-once-in-core)).
+- **Reconnect attempts are unlimited by default**: `max_attempts` is `0`
+  instead of `5`, so `ReconnectFailed` arrives only if you set a limit (#149).
+
+Changed since the last 0.9.0 release candidate:
+
+- **Fewer exports.** `fugle-marketdata` exports a list of names instead of
+  everything in the core crate. The REST response types, the streaming data
+  models and frame parsers, `AsyncRuntime`, `ReconnectionManager` and
+  `SubscriptionManager` are among those gone
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **The mock server is gone**: the `test-utils` feature is removed, and with it
+  `testing::MockWsServer`. Run a WebSocket server of your own in tests
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **Builders are removed** from `ReconnectionConfig` and `SubscribeRequest`.
+  Use `ReconnectionConfig::default()` and assign fields, or
+  `ReconnectionConfig::new(max_attempts, initial_delay, max_delay)`, and
+  `SubscribeRequest::new(channel, symbol)`. `ConnectionConfig::builder` stays
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **`#[non_exhaustive]`** is on the config, subscription and request structs,
+  several enums and the variants with named fields. Struct literals no longer
+  compile, a `match` needs a `_` arm and a pattern needs `..`
+  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
+- **FutOpt and config signatures.** `after_hours()` on the FutOpt intraday
+  requests takes a `bool`, `offset()` and `limit()` of FutOpt `trades` take a
+  `u32`, and `ConnectionConfig::read_timeout`, which had no effect, is removed
+  (#413).
+- **`RetryPolicy` and `RestClient::with_retry` are removed**; retry around the
+  request, using `is_retryable()`
+  ([example](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed)).
+- **A client's stream ends** once the client is closed for good, so a loop that
+  reads it now finishes
+  ([what to change](MIGRATION.md#rust-09-to-30-a-clients-stream-ends-when-the-client-is-closed)).
+- **A subscription that names no symbol fails** with `InvalidParameter` (1005):
+  an empty list, or symbols that are all blank.
+  `subscribe()` and `subscribe_futopt()` used to return `Ok` and no data came
+  (#526).
+- **REST requests time out after 30 seconds in all**, not per phase; raise it
+  with `RestClient::with_request_timeout`
+  ([details](MIGRATION.md#rest-timeout-from-300-rc20-or-earlier)). A connection
+  lost or timed out while the body is read is now code 2001 or 3001, not 9999
+  (#400).
+- **TLS failures.** A rejected server certificate is `TlsCertificate` (2013),
+  and a custom root CA without a PEM certificate is a configuration error
+  (1004) instead of being ignored
+  ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier)).
+- **WebSocket errors.** A connection lost while the sync client waits to be
+  authenticated is `WebSocketError` (3002), as on the async client, instead of
+  `ConnectionError` (2001)
+  ([what to change](MIGRATION.md#rust-sync-websocketclient-from-300-rc25-or-earlier-a-connection-lost-while-authenticating)).
+  A connection that ends without a Close frame is `WebSocketErrorKind::Io` and
+  retryable, not `Protocol`
+  ([what to change](MIGRATION.md#websocket-source_kind-from-300-rc25-or-earlier-a-connection-that-ends-without-a-close-frame)).
+  On the async client, `ping()`, `subscriptions()` and `send()` fail with 2001
+  while reconnecting instead of reporting success
+  ([what to change](MIGRATION.md#websocket-ping-from-300-rc25-or-earlier-an-error-while-reconnecting)).
+
+## [3.0.0-rc.26] - 2026-12-30
+
 ### Breaking
 
 - **Rust** (sync `WebSocketClient`): a connection that fails while `connect()`
@@ -211,167 +384,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#569](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/569)). No
   behavior change. `core::testing::FakeStream` queues events and messages
   without a server, for tests of what reads them.
-
-## [3.0.0] - Unreleased
-
-> **Draft.** Nothing in this section is released yet: it is the summary the
-> stable release will carry, and its date is filled in when 3.0.0 is tagged.
-> The release-candidate entries below list every change rc by rc.
-
-Every package is version 3.0.0, from one `v3.0.0` tag. C#, Go and C++ are
-offered from 3.0 (there is no 1.x or 2.x), and the Rust crates go from 0.9
-straight to 3.0; from now on they all share the version number.
-
-### Python and Node.js 3.0.0, compared with `fugle-marketdata` 2.x and `@fugle/marketdata` 1.x
-
-The full guide, with a before/after for each difference, is
-[MIGRATION.md](MIGRATION.md#migrating-from-the-legacy-fugle-marketdata-sdks).
-It compares 3.0 with 2.8.0 / 1.8.0.
-
-- **One Rust core under both packages.** Networking, reconnection and
-  parsing are shared, so Python and Node.js behave the same. Most call sites
-  run unchanged: the constructors, the REST namespaces and parameters, and
-  WebSocket `subscribe` / `unsubscribe` and events keep their 2.x / 1.x
-  shapes ([drop-in list](MIGRATION.md#drop-in-compatible-no-changes-needed)).
-- **Native packages.** Prebuilt for Linux (glibc and musl) x64 / arm64, macOS
-  x64 / arm64 and Windows x64; Python 3.8+ and Node.js 18+. The Node.js
-  package no longer runs in a browser or front-end bundle. On other
-  platforms, pin `fugle-marketdata<3` / `@fugle/marketdata@<3`
-  ([supported platforms](MIGRATION.md#supported-platforms)).
-- **The changes most upgrades run into**
-  ([summary](MIGRATION.md#the-five-changes-most-upgrades-run-into)):
-  auto-reconnect and the health check are on by default; errors have
-  different types and messages, and Node.js REST rejects on an HTTP error
-  instead of resolving the error body; the Python `message` callback gets a
-  `dict`; past 4096 unread messages (about 8192 for Node.js `message`
-  listeners) the client drops new ones unless `message_overflow` /
-  `messageOverflow` says otherwise.
-- **Other defaults** ([table](MIGRATION.md#defaults-that-changed)): a 10 s
-  authentication timeout and a 30 s REST request timeout.
-- **Mistakes fail at the call.** An unknown REST parameter, client option or
-  WebSocket channel raises (Python) or throws / rejects (Node.js) instead of
-  being ignored.
-- **`base_url` / `baseUrl` is the host and path prefix only**, as in 2.5+ /
-  1.5+: the SDK appends the version segment, and the WebSocket version comes
-  from `version`. Code written for Python 2.4 / Node 1.4 must drop `/v1.0`
-  ([§22](MIGRATION.md#22-from-python-24--node-14-base_url-no-longer-includes-v10)).
-- **The legacy plumbing is gone**: `get_client()`, `request()`, `options`,
-  the 2.x submodules and the 1.x `lib/**` paths
-  ([§19](MIGRATION.md#19-the-legacy-clients-plumbing-is-gone-get_client-request-options)).
-- **New**: the `indices` channel, connection state and latency,
-  `reconnect` and `messages_dropped` / `messagesDropped` events, Python
-  `_async` REST methods and the `messages()` iterator, and changing
-  credentials on a live client
-  ([list](MIGRATION.md#new-things-the-legacy-sdks-did-not-have)).
-
-How long 2.x and 1.x are maintained is in the
-[support policy](docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x).
-
-### C#, Go and C++ 3.0.0
-
-Their first stable release; the earlier pre-releases were numbered 0.1.0-rc.1
-to 0.2.0-rc.N. The three languages run on the same Rust
-core as Python and Node.js, with the same reconnect, health check, message
-queue options and [error codes](docs/errors.md).
-
-- **C#**: [`Fugle.MarketData`](bindings/csharp/README.md) on NuGet, for
-  .NET Standard 2.0, .NET 8 and .NET 10.
-- **Go**: [`github.com/fugle-dev/fugle-marketdata-go/v3`](bindings/go/README.md),
-  linked statically against a prebuilt library; Go 1.23.4+ with cgo.
-- **C++**: experimental. Tarballs attached to the GitHub Release; sync API
-  only, C++20 ([install](docs/INSTALL.md#c-1)).
-- **Java** is not published ([bindings/java/README.md](bindings/java/README.md)).
-- Prebuilt for Linux (glibc) x64 / arm64, macOS x64 / arm64 and Windows x64;
-  C# and Go also for Alpine (Linux musl) x64 / arm64, where Go needs
-  `-tags musl` ([support policy](docs/support-policy.md#platforms)).
-
-Code written against a 0.x pre-release: the **Breaking** sections under
-[Unreleased] and in the entries below list every change since.
-
-### Rust crates 3.0.0
-
-`fugle-marketdata` and `fugle-marketdata-core` go from the 0.9.0 release
-candidates straight to 3.0.0. Depend on `fugle-marketdata`: the core crate is
-for internal use and carries no compatibility promise. The minimum Rust version
-is 1.88.
-
-Coming from 0.7 or earlier, read [MIGRATION-0.8.md](MIGRATION-0.8.md) too:
-`base_url` no longer takes a version segment, and FutOpt streaming now defaults
-to v1.1, which sends trial-matching frames.
-
-Changed since 0.7, and already so in the 0.9.0 release candidates:
-
-- **REST returns the response body.** `send()` returns `serde_json::Value`
-  instead of a typed response, and `tickers()` keeps the whole envelope. Index
-  the value, or decode it into a type of your own
-  ([§1](MIGRATION-0.9.md#1-rest-methods-return-the-response-body)).
-- **One stream for messages and events.** `messages()`, `message_stream()`,
-  `events()` and `state_events()` are replaced by `stream_receiver()` and, on
-  the async client, `stream()`
-  ([§11](MIGRATION-0.9.md#11-rust-one-stream-for-messages-and-events)).
-- **Events and errors carry more.** `ConnectionEvent` variants have new fields
-  ([§8](MIGRATION-0.9.md#8-rust-connection-events)), `ConnectionEvent::Error` holds an
-  `ErrorInfo`, and `ApiError` / `AuthError` gain `http`
-  ([§13](MIGRATION-0.9.md#13-errors-one-set-of-fields-in-every-language)).
-- **`connect()` while connected fails** with `AlreadyConnected` (2011) instead
-  of returning `Ok`
-  ([§16](MIGRATION-0.9.md#16-websocket-connect-while-connected-code-2011)).
-- **`WebSocketMessage::data` is a method**, parsed on first use: write
-  `msg.data()`, and build a message with `WebSocketMessage::parse`
-  ([§22](MIGRATION-0.9.md#22-rust-websocketmessagedata-is-a-method)).
-- **REST parameters.** `sort("asc" | "desc")` replaces `sort_asc()` and
-  `sort_desc()`
-  ([§19](MIGRATION-0.9.md#19-sort-one-shape-on-every-builder)). `stddev` on `bb`, `period()`
-  on `kdj` and `date()` on the corporate actions are removed
-  ([§18](MIGRATION-0.9.md#18-parameters-the-documentation-does-not-list)).
-- **A blank credential counts as none**, and the request or `connect()` fails
-  with a configuration error
-  ([§14](MIGRATION-0.9.md#14-credentials-checked-once-in-core)).
-- **Reconnect attempts are unlimited by default**: `max_attempts` is `0`
-  instead of `5`, so `ReconnectFailed` arrives only if you set a limit (#149).
-
-Changed since the last 0.9.0 release candidate:
-
-- **Fewer exports.** `fugle-marketdata` exports a list of names instead of
-  everything in the core crate. The REST response types, the streaming data
-  models and frame parsers, `AsyncRuntime`, `ReconnectionManager` and
-  `SubscriptionManager` are among those gone
-  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
-- **The mock server is gone**: the `test-utils` feature is removed, and with it
-  `testing::MockWsServer`. Run a WebSocket server of your own in tests
-  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
-- **Builders are removed** from `ReconnectionConfig` and `SubscribeRequest`.
-  Use `ReconnectionConfig::default()` and assign fields, or
-  `ReconnectionConfig::new(max_attempts, initial_delay, max_delay)`, and
-  `SubscribeRequest::new(channel, symbol)`. `ConnectionConfig::builder` stays
-  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
-- **`#[non_exhaustive]`** is on the config, subscription and request structs,
-  several enums and the variants with named fields. Struct literals no longer
-  compile, a `match` needs a `_` arm and a pattern needs `..`
-  ([§23](MIGRATION-0.9.md#23-rust-explicit-exports-builders-removed-and-non_exhaustive)).
-- **FutOpt and config signatures.** `after_hours()` on the FutOpt intraday
-  requests takes a `bool`, `offset()` and `limit()` of FutOpt `trades` take a
-  `u32`, and `ConnectionConfig::read_timeout`, which had no effect, is removed
-  (#413).
-- **`RetryPolicy` and `RestClient::with_retry` are removed**; retry around the
-  request, using `is_retryable()`
-  ([example](MIGRATION.md#rust-09-to-30-retrypolicy-is-removed)).
-- **A client's stream ends** once the client is closed for good, so a loop that
-  reads it now finishes
-  ([what to change](MIGRATION.md#rust-09-to-30-a-clients-stream-ends-when-the-client-is-closed)).
-- **A subscription that names no symbol fails** with `InvalidParameter` (1005):
-  an empty list, or symbols that are all blank.
-  `subscribe()` and `subscribe_futopt()` used to return `Ok` and no data came
-  (#526).
-- **REST requests time out after 30 seconds in all**, not per phase; raise it
-  with `RestClient::with_request_timeout`
-  ([details](MIGRATION.md#rest-timeout-from-300-rc20-or-earlier)). A connection
-  lost or timed out while the body is read is now code 2001 or 3001, not 9999
-  (#400).
-- **TLS failures.** A rejected server certificate is `TlsCertificate` (2013),
-  and a custom root CA without a PEM certificate is a configuration error
-  (1004) instead of being ignored
-  ([upgrade steps](MIGRATION.md#tls-certificate-errors-from-300-rc20-or-earlier)).
 
 ## [3.0.0-rc.25] - 2026-12-28
 

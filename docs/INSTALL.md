@@ -17,7 +17,7 @@ existing users of the legacy `fugle-marketdata` (PyPI) and
 Every package shares one version number, released together from one
 `vX.Y.Z` or `vX.Y.Z-rc.N` tag:
 
-Current version: `3.0.0-rc.25` (PyPI spells it `3.0.0rc25`).
+Current version: `3.0.0-rc.26` (PyPI spells it `3.0.0rc26`).
 
 C#, Go and C++ are offered from 3.0: there is no 1.x or 2.x of them. The Rust
 crates go from 0.9 straight to 3.0 and share the number from then on. Releases
@@ -56,7 +56,7 @@ No source distribution is published. On any other platform pip cannot use a
 [Unsupported platforms](#unsupported-platforms).
 
 ```bash
-pip install --pre "fugle-marketdata==3.0.0rc25"
+pip install --pre "fugle-marketdata==3.0.0rc26"
 ```
 
 ```python
@@ -126,7 +126,7 @@ in `/v3`, in `go get` and in every `import`; the repository it is published to
 | `windows/amd64` | MinGW-w64 gcc |
 
 ```bash
-CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go/v3@v3.0.0-rc.25
+CGO_ENABLED=1 go get github.com/fugle-dev/fugle-marketdata-go/v3@v3.0.0-rc.26
 ```
 
 ```go
@@ -206,7 +206,7 @@ On macOS these commands need a release after 3.0.0-rc.20; see
 that one and earlier.
 
 ```bash
-VERSION=3.0.0-rc.25
+VERSION=3.0.0-rc.26
 PLATFORM=osx-arm64  # or linux-x64, linux-arm64, osx-x64
 
 curl -LO "https://github.com/fugle-dev/fugle-marketdata-sdk/releases/download/v${VERSION}/fugle-marketdata-cpp-${PLATFORM}-${VERSION}.tar.gz"
@@ -343,10 +343,10 @@ Without a version, `cargo add` takes the latest stable release, which is still
 
 ```bash
 # Sync clients (the default): REST and WebSocket, without tokio
-cargo add fugle-marketdata@=3.0.0-rc.25
+cargo add fugle-marketdata@=3.0.0-rc.26
 
 # Adds the async WebSocket client, fugle_marketdata::aio::WebSocketClient
-cargo add fugle-marketdata@=3.0.0-rc.25 --features tokio-comp
+cargo add fugle-marketdata@=3.0.0-rc.26 --features tokio-comp
 ```
 
 `tokio-comp` adds an async client for WebSocket only. The REST client is
@@ -408,7 +408,7 @@ but `require('@fugle/marketdata')` throws `Cannot find native binding`. Pin
 Two causes:
 
 - **Missing `--pre`.** Pre-releases need `--pre` or an explicit version such
-  as `fugle-marketdata==3.0.0rc25`.
+  as `fugle-marketdata==3.0.0rc26`.
 - **No wheel for your platform.** pip picks the newest release that installs
   (see [Unsupported platforms](#unsupported-platforms)); with an explicit 3.x
   version it reports `No matching distribution found` instead.
