@@ -3,10 +3,9 @@
 //! and what tokio knows of it, when the write fails.
 
 use super::*;
-use crate::websocket::aio::dispatch::{
-    dispatch_messages, Ended, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
-};
+use crate::websocket::aio::dispatch::{dispatch_messages, Ended};
 use crate::websocket::aio::socket::Socket;
+use crate::websocket::inbound::{WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME};
 use crate::websocket::{DisconnectIntent, StreamItem};
 use crate::{AuthRequest, ErrorKind};
 use futures_util::{FutureExt, StreamExt};
@@ -671,5 +670,106 @@ fn a_failed_write_or_heartbeat_timeout_racing_reconnect_is_not_final() {
             assert_eq!(matches!(first, ConnectionEvent::HeartbeatTimeout { .. }), heartbeat, "{case}");
             assert_eq!(*will_reconnect, !closing, "{case}");
         }
+    }
+}
+
+/// The ack of a subscription cancelled meanwhile is delivered once its
+/// `unsubscribe` is queued, also when that has to wait for room: whoever reads
+/// the ack finds nothing left to send (#570).
+#[test]
+fn an_ack_is_delivered_after_the_cancel_it_calls_for() {
+    let ack = r#"{"event":"subscribed","data":{"id":"A","channel":"trades","symbol":"2330"}}"#;
+    for ack in [Message::Text(ack.into()), Message::Binary(ack.into())] {
+        assert_cancel_queued_before_delivery(ack);
+    }
+}
+
+fn assert_cancel_queued_before_delivery(ack: Message) {
+    let runtime = current_thread();
+    let mut connection = Connection::open(&runtime);
+    let bytes = 2 + ack.len();
+    connection.server.send(ack).unwrap();
+    connection.arrived(bytes);
+    let Connection { client, stop, mut ws_read, _sink, socket, server: _server } = connection;
+    let request = crate::models::SubscribeRequest::new(crate::models::Channel::Trades, "2330");
+    let key = request.key();
+    client.subscriptions.subscribe(request);
+    assert_eq!(client.subscriptions.resolve_unsubscribe(&key), None, "cancelled once acked");
+    let (sender, mut queue) = tokio::sync::mpsc::channel(1);
+    sender.try_send("fills the queue".to_string()).unwrap();
+
+    runtime.block_on(async {
+        *client.write_tx.lock().await = Some(sender);
+        let health = HealthCheckConfig::disabled();
+        let (_running, mut write_failed) = oneshot::channel();
+        let mut running =
+            std::pin::pin!(dispatch(&client, &stop, &mut ws_read, &health, &mut write_failed));
+        let delivered = || client.stream_receiver().try_receive();
+        let deadline = Instant::now() + Duration::from_secs(5);
+
+        // The poll that takes the ack out of the socket goes on until it waits.
+        while socket.peek(&mut [0]).is_ok() {
+            assert!(Instant::now() < deadline, "the ack is not read");
+            assert!(running.as_mut().now_or_never().is_none());
+            assert!(delivered().is_none(), "delivered before its cancel is queued");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+
+        assert_eq!(queue.try_recv().as_deref(), Ok("fills the queue"));
+        let item = loop {
+            assert!(running.as_mut().now_or_never().is_none());
+            if let Some(item) = delivered() {
+                break item;
+            }
+            assert!(Instant::now() < deadline, "the ack is not delivered");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
+        assert!(matches!(&item, StreamItem::Message(ack) if ack.event == "subscribed"), "{item:?}");
+        assert_eq!(queue.try_recv().as_deref(), Ok(r#"{"event":"unsubscribe","data":{"id":"A"}}"#));
+    });
+}
+
+/// A loss waits for the reconnect policy, which something else has locked.
+/// `disconnect()` or `reconnect()` called meanwhile is seen: whoever told the
+/// task to stop reports the end, not this (#570).
+#[test]
+fn a_loss_is_not_reported_if_told_to_stop_while_waiting_for_the_policy() {
+    for stopped in [None, Some("disconnect"), Some("reconnect")] {
+        let runtime = current_thread();
+        let mut connection = Connection::open(&runtime);
+        connection.close();
+        connection.arrived(7);
+        let Connection { client, stop, mut ws_read, _sink, socket, server: _server } = connection;
+
+        runtime.block_on(async {
+            let policy = client.reconnection.lock().await;
+            let health = HealthCheckConfig::disabled();
+            let (_running, mut write_failed) = oneshot::channel();
+            let mut running =
+                std::pin::pin!(dispatch(&client, &stop, &mut ws_read, &health, &mut write_failed));
+            // The poll that takes the Close out of the socket goes on until it
+            // waits for the policy.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while socket.peek(&mut [0]).is_ok() {
+                assert!(Instant::now() < deadline, "the Close is not read");
+                assert!(running.as_mut().now_or_never().is_none());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            match stopped {
+                Some("disconnect") => {
+                    client.shutdown_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                Some(_) => stop.replace(),
+                None => {}
+            }
+            assert!(running.as_mut().now_or_never().is_none(), "did not wait for the policy");
+            drop(policy);
+
+            let ended = timeout(Duration::from_secs(10), running).await;
+            let Ok(Ended::Lost(close)) = ended else { panic!("still running, or replaced") };
+            assert_eq!(close.code, Some(1000), "{stopped:?}");
+        });
+        let reported = client.stream_receiver().try_receive();
+        assert_eq!(reported.is_none(), stopped.is_some(), "{stopped:?}: {reported:?}");
     }
 }

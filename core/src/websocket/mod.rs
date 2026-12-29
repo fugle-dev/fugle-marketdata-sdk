@@ -17,6 +17,7 @@ pub mod delivery;
 pub mod factory;
 pub(crate) mod handoff;
 pub mod health_check;
+pub(crate) mod inbound;
 pub(crate) mod liveness;
 pub mod stream;
 pub(crate) mod stream_queue;

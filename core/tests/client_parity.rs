@@ -305,6 +305,25 @@ fn a_binary_frame_counts_like_a_text_one() {
 }
 
 #[test]
+fn a_binary_ack_cancels_what_was_unsubscribed_before_it() {
+    both(|kind| {
+        let server = Server::start([]);
+        let client = kind.client(&server, ReconnectionConfig::disabled());
+        client.connect().unwrap();
+        let mut connection = server.accept();
+        client.subscribe("2330");
+        client.unsubscribe(["trades:2330"]);
+        connection.read_subscribe();
+
+        let ack = json!({"event": "subscribed", "data": acked("2330", "A")});
+        connection.send_message(Message::Binary(ack.to_string().into_bytes().into()));
+        read_acks(&client, 1);
+
+        assert_eq!(client.frames_sent(&mut connection), [unsubscribe(json!({"id": "A"}))]);
+    });
+}
+
+#[test]
 fn a_ping_is_answered_once_and_not_delivered() {
     both(|kind| {
         let server = Server::start([]);
