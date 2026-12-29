@@ -28,8 +28,10 @@ pub enum Delivery {
         /// the `Authenticated` before it.
         auth_frame: bool,
     },
-    /// The frame that authenticated the connection was dropped from the
-    /// queue: it will not come.
+    /// The frame that authenticated the connection is no longer to be waited
+    /// for: as a rule the queue dropped it. It can still come, as a message
+    /// without `auth_frame`: under `DropOldest`, a frame the handshake read
+    /// before it may be the one dropped, and that is reported ahead of it.
     AuthFrameDropped,
 }
 
@@ -41,8 +43,8 @@ pub enum Delivery {
 /// - Each `Authenticated` is followed by exactly one of a message with
 ///   `auth_frame` set and [`Delivery::AuthFrameDropped`], before any other
 ///   event. The latter comes as soon as there is nothing else in the queue,
-///   or right before the next event. There is neither if the `frame` of the
-///   `Authenticated` is empty.
+///   or right before the next event, even one queued ahead of the frame (see
+///   there). There is neither if the `frame` of the `Authenticated` is empty.
 ///
 /// Meant to be the stream's only reader: what another one takes is missing
 /// here.

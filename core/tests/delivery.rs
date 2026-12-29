@@ -182,6 +182,23 @@ fn an_auth_frame_pushed_out_is_reported_before_the_next_event() {
     );
 }
 
+/// The drop of an earlier frame is reported in its place, ahead of the auth
+/// frame. That is given up then, and comes as any other message.
+#[test]
+fn an_auth_frame_behind_a_drop_report_comes_unmarked() {
+    for later in 0..3 {
+        let (fake, stream) = FakeStream::new(&config(1 + later, MessageOverflow::DropOldest));
+        fake.authenticated(&[&data("early"), AUTH]);
+        let later: Vec<_> = (0..later).map(|i| i.to_string()).collect();
+        for id in &later {
+            fake.message(&data(id));
+        }
+        let mut expected = vec!["authenticated", "auth frame dropped", "dropped(1)", "authenticated"];
+        expected.extend(later.iter().map(String::as_str));
+        assert_eq!(read_all(fake, stream), expected);
+    }
+}
+
 #[test]
 fn an_auth_frame_that_got_too_old_is_dropped() {
     let config = ConnectionConfig::builder("ws://127.0.0.1", AuthRequest::with_api_key("k"))
