@@ -420,7 +420,7 @@ fn a_connection_that_ended_before_is_reported_as_the_failed_read() {
     }
     let outcome = connection.fail_write(&runtime, drop);
     outcome.assert_failed(
-        ErrorKind::Protocol,
+        ErrorKind::Network,
         "WebSocket error: WebSocket protocol error: Connection reset without closing handshake",
     );
     assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME, "{:?}", outcome.after);
