@@ -526,24 +526,6 @@ pub(crate) fn will_reconnect_after(
     mgr.should_reconnect(close.code, close.last_error_code)
 }
 
-/// The `Disconnected` a peer Close frame should produce, if any.
-///
-/// Once the caller has requested shutdown, a Close is either the peer's ack
-/// of ours or a server close racing it; either way the shutdown path
-/// reports the close as `Client`, so this returns `None` (#22). Shared by
-/// the async dispatch loop and the sync owner thread.
-pub(crate) fn peer_close_disconnect(
-    code: Option<u16>,
-    reason: Option<String>,
-    shutdown_requested: bool,
-) -> Option<(Option<u16>, String, DisconnectIntent)> {
-    if shutdown_requested {
-        return None;
-    }
-    let reason = reason.unwrap_or_else(|| "Server initiated close".to_string());
-    Some((code, reason, DisconnectIntent::Server))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,22 +617,5 @@ mod tests {
         assert!(will_reconnect_after(&mgr(true), Server, plain(Some(1002)), false));
         assert!(will_reconnect_after(&mgr(true), Server, plain(Some(4001)), false));
         assert!(will_reconnect_after(&mgr(true), Server, plain(Some(4999)), false));
-    }
-
-    #[test]
-    fn peer_close_is_server_intent_before_shutdown() {
-        assert_eq!(
-            peer_close_disconnect(Some(1001), Some("bye".into()), false),
-            Some((Some(1001), "bye".to_string(), DisconnectIntent::Server))
-        );
-        assert_eq!(
-            peer_close_disconnect(None, None, false),
-            Some((None, "Server initiated close".to_string(), DisconnectIntent::Server))
-        );
-    }
-
-    #[test]
-    fn peer_close_is_silent_once_shutdown_requested() {
-        assert_eq!(peer_close_disconnect(Some(1000), Some("ack".into()), true), None);
     }
 }

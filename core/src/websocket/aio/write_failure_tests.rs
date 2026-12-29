@@ -728,3 +728,48 @@ fn assert_cancel_queued_before_delivery(ack: Message) {
         assert_eq!(queue.try_recv().as_deref(), Ok(r#"{"event":"unsubscribe","data":{"id":"A"}}"#));
     });
 }
+
+/// A loss waits for the reconnect policy, which something else has locked.
+/// `disconnect()` or `reconnect()` called meanwhile is seen: whoever told the
+/// task to stop reports the end, not this (#570).
+#[test]
+fn a_loss_is_not_reported_if_told_to_stop_while_waiting_for_the_policy() {
+    for stopped in [None, Some("disconnect"), Some("reconnect")] {
+        let runtime = current_thread();
+        let mut connection = Connection::open(&runtime);
+        connection.close();
+        connection.arrived(7);
+        let Connection { client, stop, mut ws_read, _sink, socket, server: _server } = connection;
+
+        runtime.block_on(async {
+            let policy = client.reconnection.lock().await;
+            let health = HealthCheckConfig::disabled();
+            let (_running, mut write_failed) = oneshot::channel();
+            let mut running =
+                std::pin::pin!(dispatch(&client, &stop, &mut ws_read, &health, &mut write_failed));
+            // The poll that takes the Close out of the socket goes on until it
+            // waits for the policy.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while socket.peek(&mut [0]).is_ok() {
+                assert!(Instant::now() < deadline, "the Close is not read");
+                assert!(running.as_mut().now_or_never().is_none());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            match stopped {
+                Some("disconnect") => {
+                    client.shutdown_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                Some(_) => stop.replace(),
+                None => {}
+            }
+            assert!(running.as_mut().now_or_never().is_none(), "did not wait for the policy");
+            drop(policy);
+
+            let ended = timeout(Duration::from_secs(10), running).await;
+            let Ok(Ended::Lost(close)) = ended else { panic!("still running, or replaced") };
+            assert_eq!(close.code, Some(1000), "{stopped:?}");
+        });
+        let reported = client.stream_receiver().try_receive();
+        assert_eq!(reported.is_none(), stopped.is_some(), "{stopped:?}: {reported:?}");
+    }
+}

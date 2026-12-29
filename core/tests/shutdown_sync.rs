@@ -80,7 +80,7 @@ async fn sync_shutdown_emits_no_error_when_peer_drops_on_close() {
 /// the owner thread either mid-read (the race branch) or as the reply to our
 /// own Close; the assertion holds for both, so this test samples the race
 /// without depending on timing. The race branch's decision itself is
-/// covered deterministically by `peer_close_disconnect`'s unit tests (#41).
+/// covered deterministically by `Inbound::end`'s unit tests (#41).
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_shutdown_ignores_server_close_racing_disconnect() {
     assert_single_client_disconnect(common::AfterAuth::ServerCloseOnNotify {

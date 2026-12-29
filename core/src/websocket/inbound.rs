@@ -1,16 +1,23 @@
-//! What a connection receives, the same for both clients.
+//! What a connection receives and how its end is reported, the same for both
+//! clients.
 //!
-//! Each client keeps what differs: how it reads and writes the socket, and how
-//! it queues the unsubscribe frames this asks for. The frames of the auth
-//! handshake do not come through here (see `StreamSender::authenticated`).
+//! Each client keeps what differs: how it reads and writes the socket, how it
+//! queues the unsubscribe frames this asks for, and what is still read after a
+//! failed write. The frames of the auth handshake do not come through here (see
+//! `StreamSender::authenticated`).
 
 use crate::models::WebSocketMessage;
-use crate::tracing_compat::debug;
-use crate::websocket::connection_event::ConnectionClose;
+use crate::tracing_compat::{debug, warn};
+use crate::websocket::connection_event::{will_reconnect_after, ConnectionClose};
 use crate::websocket::liveness::LatencyWaiters;
 use crate::websocket::protocol::{handle_subscribed_event, parse_binary_frame, parse_text_frame};
 use crate::websocket::stream_queue::StreamSender;
-use crate::websocket::{ConnectionEvent, SubscriptionManager};
+use crate::websocket::{
+    ConnectionEvent, ConnectionState, DisconnectIntent, ReconnectionManager, SubscriptionManager,
+};
+use crate::MarketDataError;
+use std::ops::Deref;
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 /// Most frames read after a failed write before it is reported. Bounds how
@@ -28,10 +35,24 @@ pub(crate) enum Data<'a> {
     Binary(&'a [u8]),
 }
 
+/// How a connection ended.
+pub(crate) enum End {
+    /// The server sent a Close.
+    Closed { code: Option<u16>, reason: Option<String> },
+    /// It ended without one.
+    Dropped,
+    /// Reading from it, or writing to it, failed. `message` is what is
+    /// reported, in place of the error's own text.
+    Failed { error: MarketDataError, message: String },
+    /// The health check declared it dead, after this long without a frame.
+    HeartbeatTimeout(Duration),
+}
+
 /// One authenticated connection, as its frames are read. The next connection
 /// gets its own.
 pub(crate) struct Inbound<'a> {
     stream: &'a StreamSender,
+    state: &'a RwLock<ConnectionState>,
     latency: &'a LatencyWaiters,
     subscriptions: &'a SubscriptionManager,
     /// The code of the last `error` frame this connection delivered: `1000`
@@ -42,10 +63,11 @@ pub(crate) struct Inbound<'a> {
 impl<'a> Inbound<'a> {
     pub(crate) fn new(
         stream: &'a StreamSender,
+        state: &'a RwLock<ConnectionState>,
         latency: &'a LatencyWaiters,
         subscriptions: &'a SubscriptionManager,
     ) -> Self {
-        Self { stream, latency, subscriptions, last_error_code: None }
+        Self { stream, state, latency, subscriptions, last_error_code: None }
     }
 
     /// Take in a frame. Returns the message in it, for the caller to push onto
@@ -105,6 +127,70 @@ impl<'a> Inbound<'a> {
         Some(message)
     }
 
+    /// Report that the connection ended, unless the client was told to stop.
+    /// Returns the end for the reconnect policy, reported or not.
+    ///
+    /// `stopping` is whether the client is being closed or `reconnect()`
+    /// replaces this connection: whoever asked reports what is to be reported
+    /// (#22). The two are not atomic, and the stream holds back a second report
+    /// (#41, #159). It is not asked about a heartbeat timeout: the caller has,
+    /// as it goes on reading when it is to stop.
+    ///
+    /// `closing` is whether no connection follows whatever the policy says. Not
+    /// so while `reconnect()` replaces the connection: recorded as final, this
+    /// loss would refuse the one about to be opened (#607).
+    ///
+    /// `policy` is the caller's lock on the reconnect policy. Both closures are
+    /// called with it held, so what is reported is as recent as can be.
+    pub(crate) fn end<P: Deref<Target = ReconnectionManager>>(
+        &self,
+        end: End,
+        policy: P,
+        stopping: impl FnOnce() -> bool,
+        closing: impl FnOnce() -> bool,
+    ) -> ConnectionClose {
+        let (code, intent) = match end {
+            End::Closed { code, .. } => (code, DisconnectIntent::Server),
+            _ => (None, DisconnectIntent::Network),
+        };
+        let close = self.close_with(code);
+        if !matches!(end, End::HeartbeatTimeout(_)) && stopping() {
+            return close;
+        }
+        let will_reconnect = will_reconnect_after(&policy, intent, close, closing());
+        // Reporting wakes the stream's reader on this thread. One that calls
+        // `subscribe()` right there may need the policy: with it still locked,
+        // the sync client would wait for itself.
+        drop(policy);
+
+        match end {
+            End::Closed { reason, .. } => {
+                let reason = reason.unwrap_or_else(|| "Server initiated close".to_string());
+                self.stream.connection_lost(self.state, code, reason, intent, will_reconnect);
+            }
+            End::Dropped => {
+                let reason = "Connection closed".to_string();
+                self.stream.connection_lost(self.state, code, reason, intent, will_reconnect);
+            }
+            End::Failed { error, message } => {
+                let event = ConnectionEvent::error_with_message(&error, message.clone());
+                self.stream.connection_failed(self.state, event, message, will_reconnect);
+            }
+            End::HeartbeatTimeout(elapsed) => {
+                let elapsed_ms = elapsed.as_millis() as u64;
+                warn!(
+                    target: "fugle_marketdata::ws",
+                    elapsed_ms,
+                    "heartbeat timeout: no inbound frame in window"
+                );
+                let event = ConnectionEvent::HeartbeatTimeout { elapsed };
+                let reason = format!("Heartbeat timeout after {elapsed_ms}ms");
+                self.stream.connection_failed(self.state, event, reason, will_reconnect);
+            }
+        }
+        close
+    }
+
     /// How this connection ended, for the reconnect policy. `code` is that of
     /// the server's Close, if there was one.
     pub(crate) fn close_with(&self, code: Option<u16>) -> ConnectionClose {
@@ -119,9 +205,10 @@ mod tests {
     use crate::models::{Channel, SubscribeRequest};
     use crate::websocket::liveness::probe_frame;
     use crate::websocket::stream_queue::{stream, QueueReceiver};
-    use crate::websocket::{ConnectionConfig, ConnectionState, StreamItem};
+    use crate::websocket::{ConnectionConfig, ReconnectionConfig, StreamItem};
     use crate::AuthRequest;
-    use std::sync::{mpsc, RwLock};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::task::{Context, Wake, Waker};
 
     /// A client that is `Connected`, without its socket.
     struct Client {
@@ -149,7 +236,7 @@ mod tests {
         }
 
         fn inbound(&self) -> Inbound<'_> {
-            Inbound::new(&self.stream, &self.latency, &self.subscriptions)
+            Inbound::new(&self.stream, &self.state, &self.latency, &self.subscriptions)
         }
 
         fn events(&self) -> Vec<ConnectionEvent> {
@@ -259,6 +346,170 @@ mod tests {
             assert_eq!(client.events().len(), 1, "Disconnected");
             assert!(data(&mut client.inbound(), Data::Text("{")).is_none());
             assert!(client.events().is_empty());
+        }
+    }
+
+    fn reset() -> MarketDataError {
+        MarketDataError::from_tungstenite(tungstenite::Error::Io(
+            std::io::ErrorKind::ConnectionReset.into(),
+        ))
+    }
+
+    /// Every way to end, with the events before its `Disconnected`, and the
+    /// `code`, `reason` and `intent` of that.
+    #[allow(clippy::type_complexity)]
+    fn ends() -> Vec<(End, Vec<ConnectionEvent>, (Option<u16>, &'static str, DisconnectIntent))> {
+        use DisconnectIntent::{Network, Server};
+        let elapsed = Duration::from_millis(1500);
+        let failed = ConnectionEvent::error_with_message(&reset(), "the message".to_string());
+        let closed = |code, reason: Option<&str>| End::Closed { code, reason: reason.map(Into::into) };
+        vec![
+            (closed(Some(1001), Some("bye")), vec![], (Some(1001), "bye", Server)),
+            (closed(Some(1001), Some("")), vec![], (Some(1001), "", Server)),
+            (closed(None, None), vec![], (None, "Server initiated close", Server)),
+            (End::Dropped, vec![], (None, "Connection closed", Network)),
+            (
+                End::Failed { error: reset(), message: "the message".to_string() },
+                vec![failed],
+                (None, "the message", Network),
+            ),
+            (
+                End::HeartbeatTimeout(elapsed),
+                vec![ConnectionEvent::HeartbeatTimeout { elapsed }],
+                (None, "Heartbeat timeout after 1500ms", Network),
+            ),
+        ]
+    }
+
+    fn policy() -> Box<ReconnectionManager> {
+        Box::new(ReconnectionManager::new(ReconnectionConfig::default()))
+    }
+
+    /// A connection follows, unless the client is being closed: the event, the
+    /// state and what the caller is told all agree.
+    #[test]
+    fn an_end_is_reported_with_the_state_to_match() {
+        for closing in [false, true] {
+            for (end, mut expected, (code, reason, intent)) in ends() {
+                let client = Client::new();
+                let close = client.inbound().end(end, policy(), || false, || closing);
+
+                assert_eq!(close, ConnectionClose { code, last_error_code: None }, "{reason}");
+                let reason = reason.to_string();
+                let state = client.state.read().unwrap().clone();
+                if closing {
+                    let reason = reason.clone();
+                    assert_eq!(state, ConnectionState::Closed { code, reason, intent });
+                } else {
+                    assert_eq!(state, ConnectionState::Disconnected, "{reason}");
+                }
+                let will_reconnect = !closing;
+                expected.push(ConnectionEvent::Disconnected { code, reason, intent, will_reconnect });
+                assert_eq!(client.events(), expected);
+            }
+        }
+    }
+
+    /// The policy is asked with both codes, and the caller is told both.
+    #[test]
+    fn an_end_the_policy_does_not_retry_is_final() {
+        let rejected = r#"{"event":"error","code":1000,"data":{"message":"no"}}"#;
+        let normal = |code| End::Closed { code: Some(code), reason: None };
+        for (end, code, error) in
+            [(normal(1000), Some(1000), None), (normal(1001), Some(1001), Some(1000)), (End::Dropped, None, Some(1000))]
+        {
+            let client = Client::new();
+            let mut inbound = client.inbound();
+            if error.is_some() {
+                data(&mut inbound, Data::Text(rejected)).expect("a message");
+            }
+            let close = inbound.end(end, policy(), || false, || false);
+            assert_eq!(close, ConnectionClose { code, last_error_code: error });
+            let events = client.events();
+            assert!(
+                matches!(events[..], [ConnectionEvent::Disconnected { will_reconnect: false, .. }]),
+                "{events:?}"
+            );
+        }
+    }
+
+    /// Whoever told the client to stop reports what there is to report. A
+    /// heartbeat timeout was looked at by the caller.
+    #[test]
+    fn an_end_is_not_reported_once_told_to_stop() {
+        for (end, _, (code, ..)) in ends() {
+            let client = Client::new();
+            let heartbeat = matches!(end, End::HeartbeatTimeout(_));
+            let close = client.inbound().end(end, policy(), || true, || false);
+            assert_eq!(close.code, code);
+            assert_eq!(client.events().is_empty(), !heartbeat, "{code:?}");
+            let connected = *client.state.read().unwrap() == ConnectionState::Connected;
+            assert_eq!(connected, !heartbeat, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn an_end_is_not_reported_after_the_client_s_close() {
+        for (end, ..) in ends() {
+            let client = Client::new();
+            client.stream.client_closed(&client.state, 1000, "bye".to_string());
+            assert_eq!(client.events().len(), 1, "Disconnected");
+            let closed = client.state.read().unwrap().clone();
+            client.inbound().end(end, policy(), || false, || false);
+            assert!(client.events().is_empty());
+            assert_eq!(*client.state.read().unwrap(), closed);
+        }
+    }
+
+    type Log = Arc<Mutex<Vec<&'static str>>>;
+
+    /// A lock on the policy that logs when it is released.
+    struct Locked(Box<ReconnectionManager>, Log);
+
+    impl Deref for Locked {
+        type Target = ReconnectionManager;
+        fn deref(&self) -> &ReconnectionManager {
+            &self.0
+        }
+    }
+
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push("unlocked");
+        }
+    }
+
+    /// The stream's reader, woken on the thread that reports.
+    struct Reader(Log);
+
+    impl Wake for Reader {
+        fn wake(self: Arc<Self>) {
+            self.0.lock().unwrap().push("read");
+        }
+    }
+
+    /// Both flags are read with the policy locked, and it is released before
+    /// anything is reported: the reader may need it (#570).
+    #[test]
+    fn the_policy_is_unlocked_before_the_reader_is_woken() {
+        for (end, ..) in ends() {
+            let client = Client::new();
+            let log = Log::default();
+            let waker = Waker::from(Arc::new(Reader(Arc::clone(&log))));
+            assert!(client.queue.poll_recv(&mut Context::from_waker(&waker)).is_pending());
+            let read = |flag| {
+                log.lock().unwrap().push(flag);
+                false
+            };
+            let mut expected = vec!["stopping", "closing", "unlocked", "read"];
+            if matches!(end, End::HeartbeatTimeout(_)) {
+                expected.remove(0);
+            }
+
+            let policy = Locked(policy(), Arc::clone(&log));
+            client.inbound().end(end, policy, || read("stopping"), || read("closing"));
+
+            assert_eq!(*log.lock().unwrap(), expected);
         }
     }
 }

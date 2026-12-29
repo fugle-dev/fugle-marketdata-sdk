@@ -5,12 +5,10 @@
 //! On disconnect, optionally runs the reconnect loop and rebuilds the
 //! WebSocket+queue+state in place.
 
-use crate::websocket::connection_event::{
-    peer_close_disconnect, will_reconnect_after, ConnectionClose,
-};
+use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::inbound::{
-    Data, Inbound, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
+    Data, End, Inbound, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
 };
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
@@ -752,13 +750,11 @@ fn read_auth_response(ws: &mut SyncWs, deadline: Option<Instant>) -> AuthHandsha
     }
 }
 
-/// The `will_reconnect` for a close observed by the owner thread.
-fn will_reconnect(shared: &OwnerShared, intent: DisconnectIntent, close: ConnectionClose) -> bool {
-    let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-    // A loss racing `reconnect()` is not recorded as final: it would refuse
-    // the connection `reconnect()` is about to open.
-    let stopping = shared.should_stop.load(Ordering::SeqCst) && !shared.replacing();
-    will_reconnect_after(&mgr, intent, close, stopping)
+/// [`Inbound::end`] for a connection of this client.
+fn report_end(shared: &OwnerShared, inbound: &Inbound<'_>, end: End) -> ConnectionClose {
+    let policy = shared.reconnection.lock().expect("reconnection lock poisoned");
+    let stopping = || shared.should_stop.load(Ordering::SeqCst);
+    inbound.end(end, policy, stopping, || stopping() && !shared.replacing())
 }
 
 /// End the connection of a client told to stop.
@@ -816,7 +812,7 @@ fn owner_loop(
     // Unsubscribe frames for subscriptions unsubscribed before their ack
     // arrived (#136); written ahead of the outbound queue.
     let mut cancel_frames: VecDeque<String> = VecDeque::new();
-    let mut inbound = Inbound::new(&shared.stream, &shared.latency, &shared.subscriptions);
+    let mut inbound = Inbound::new(&shared.stream, &shared.state, &shared.latency, &shared.subscriptions);
     // A failed write waiting for the frames that arrived before it, with how
     // many more of them are read. Nothing is written from then on.
     let mut failed_write: Option<(FailedWrite, usize)> = None;
@@ -844,14 +840,20 @@ fn owner_loop(
                     }
                     Some(Err(_)) | None => {
                         match failure {
-                            FailedWrite::Failed(e) => report_write_error(shared, e, inbound.close_with(None)),
+                            FailedWrite::Failed(e) => {
+                                let message = format!("WebSocket write error: {e}");
+                                let error = MarketDataError::from_tungstenite(e);
+                                return report_end(shared, &inbound, End::Failed { error, message });
+                            }
                             FailedWrite::ProbeTimedOut(_)
-                                if shared.should_stop.load(Ordering::SeqCst) => {}
+                                if shared.should_stop.load(Ordering::SeqCst) =>
+                            {
+                                return inbound.close_with(None);
+                            }
                             FailedWrite::ProbeTimedOut(window) => {
-                                report_heartbeat_timeout(shared, window, inbound.close_with(None));
+                                return report_end(shared, &inbound, End::HeartbeatTimeout(window));
                             }
                         }
-                        return inbound.close_with(None);
                     }
                 }
             }
@@ -892,26 +894,11 @@ fn owner_loop(
                 on_inbound(&mut liveness);
             }
             Ok(Message::Close(frame)) => {
-                let code = frame.as_ref().map(|cf| u16::from(cf.code));
-                let close = inbound.close_with(code);
-                // `should_stop` is checked before the read, so a caller's
-                // `disconnect()` can land while this read is blocked; the
-                // shutdown path then reports the close as `Client` (#22).
-                // The check and the emit are not atomic, so the latch keeps
-                // both sides from reporting it (#41).
-                if let Some((code, reason, intent)) = peer_close_disconnect(
-                    code,
-                    frame.as_ref().map(|cf| cf.reason.to_string()),
-                    shared.should_stop.load(Ordering::SeqCst),
-                ) {
-                    shared.stream.connection_lost(
-                        &shared.state,
-                        code,
-                        reason,
-                        intent,
-                        will_reconnect(shared, intent, close),
-                    );
-                }
+                let end = End::Closed {
+                    code: frame.as_ref().map(|cf| cf.code.into()),
+                    reason: frame.as_ref().map(|cf| cf.reason.to_string()),
+                };
+                let close = report_end(shared, &inbound, end);
                 // Unlike the graceful path at the loop top, there is no
                 // write-queue drain here even when `should_stop` is set: the
                 // peer closed first, so tungstenite is in `ClosedByPeer` and
@@ -930,41 +917,13 @@ fn owner_loop(
             }
             Err(tungstenite::Error::ConnectionClosed)
             | Err(tungstenite::Error::AlreadyClosed) => {
-                // Suppress when caller initiated shutdown — the
-                // shutdown path emits the canonical
-                // `Disconnected { intent: Client }` itself, mirroring
-                // the async `dispatch.rs` short-circuit.
-                if !shared.should_stop.load(Ordering::SeqCst) {
-                    shared.stream.connection_lost(
-                        &shared.state,
-                        None,
-                        "Connection closed".to_string(),
-                        DisconnectIntent::Network,
-                        will_reconnect(shared, DisconnectIntent::Network, inbound.close_with(None)),
-                    );
-                }
-                return inbound.close_with(None);
+                // Without a Close frame.
+                return report_end(shared, &inbound, End::Dropped);
             }
             Err(e) => {
-                // WebSocket transport error — emit both `Error`
-                // (preserves diagnostic surface) and
-                // `Disconnected { intent: Network }` so consumers
-                // pattern-matching on `ConnectionEvent::Disconnected`
-                // observe abnormal closes the same way they observe
-                // clean closes. Mirrors the async `dispatch.rs` Err
-                // arm. Suppressed when caller initiated shutdown, and
-                // held back once the close was reported (#159).
-                if shared.should_stop.load(Ordering::SeqCst) {
-                    return inbound.close_with(None);
-                }
-                let err_msg = format!("WebSocket read error: {e}");
-                shared.stream.connection_failed(
-                    &shared.state,
-                    ConnectionEvent::error_with_message(&MarketDataError::from_tungstenite(e), err_msg.clone()),
-                    err_msg,
-                    will_reconnect(shared, DisconnectIntent::Network, inbound.close_with(None)),
-                );
-                return inbound.close_with(None);
+                let message = format!("WebSocket read error: {e}");
+                let error = MarketDataError::from_tungstenite(e);
+                return report_end(shared, &inbound, End::Failed { error, message });
             }
         }
 
@@ -1009,8 +968,7 @@ fn owner_loop(
                         if stopping() {
                             break;
                         }
-                        report_heartbeat_timeout(shared, elapsed, inbound.close_with(None));
-                        return inbound.close_with(None);
+                        return report_end(shared, &inbound, End::HeartbeatTimeout(elapsed));
                     }
                 }
             }
@@ -1048,43 +1006,6 @@ fn owner_loop(
             shared.note_write();
         }
     }
-}
-
-/// Report a connection declared dead by the liveness check:
-/// `HeartbeatTimeout`, then `Disconnected { intent: Network }`.
-fn report_heartbeat_timeout(shared: &OwnerShared, elapsed: Duration, close: ConnectionClose) {
-    let elapsed_ms = elapsed.as_millis() as u64;
-    warn!(
-        target: "fugle_marketdata::ws",
-        elapsed_ms,
-        "heartbeat timeout: no inbound frame in window"
-    );
-    // Through the latch, so a racing `disconnect()` cannot report this
-    // connection's close a second time (#47), and under one lock, so a
-    // `disconnect()` that reported the close first is not followed by the
-    // timeout (#159).
-    shared.stream.connection_failed(
-        &shared.state,
-        ConnectionEvent::HeartbeatTimeout { elapsed },
-        format!("Heartbeat timeout after {elapsed_ms}ms"),
-        will_reconnect(shared, DisconnectIntent::Network, close),
-    );
-}
-
-/// A failed write ends the connection just like a failed read: report
-/// `Error`, then `Disconnected`, unless the caller is shutting down or
-/// has reported the close already (#159).
-fn report_write_error(shared: &OwnerShared, e: tungstenite::Error, close: ConnectionClose) {
-    if shared.should_stop.load(Ordering::SeqCst) {
-        return;
-    }
-    let err_msg = format!("WebSocket write error: {e}");
-    shared.stream.connection_failed(
-        &shared.state,
-        ConnectionEvent::error_with_message(&MarketDataError::from_tungstenite(e), err_msg.clone()),
-        err_msg,
-        will_reconnect(shared, DisconnectIntent::Network, close),
-    );
 }
 
 /// Queue each of `frames` (see [`frame_resubscribe`]), in order. A frame
@@ -1480,7 +1401,7 @@ mod tests {
         });
 
         let shared = &client.shared;
-        let inbound = Inbound::new(&shared.stream, &shared.latency, &shared.subscriptions);
+        let inbound = Inbound::new(&shared.stream, &shared.state, &shared.latency, &shared.subscriptions);
         let close = stop_connection(&mut ws, write_rx, shared, &inbound);
         assert_eq!(close.code, Some(1000));
         drop(ws);
@@ -1608,19 +1529,42 @@ mod tests {
     /// is followed by another connection; during `disconnect()` it is not.
     #[test]
     fn a_loss_racing_reconnect_is_not_final() {
-        let (stream, _rx) = event_stream();
-        let mut shared = owner_shared(stream, HealthCheckConfig::disabled());
-        shared.reconnection =
-            Mutex::new(ReconnectionManager::new(crate::websocket::ReconnectionConfig::default()));
-        let close = ConnectionClose { code: None, last_error_code: None };
-        let lost = |shared: &OwnerShared| will_reconnect(shared, DisconnectIntent::Network, close);
+        // A heartbeat timeout: the only end reported on a client told to stop.
+        let lost = |set: fn(&OwnerShared)| {
+            let (stream, rx) = event_stream();
+            let mut shared = owner_shared(stream, HealthCheckConfig::disabled());
+            shared.reconnection =
+                Mutex::new(ReconnectionManager::new(crate::websocket::ReconnectionConfig::default()));
+            set(&shared);
+            let inbound =
+                Inbound::new(&shared.stream, &shared.state, &shared.latency, &shared.subscriptions);
+            report_end(&shared, &inbound, End::HeartbeatTimeout(Duration::from_secs(1)));
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .find_map(|item| match item {
+                    StreamItem::Event(ConnectionEvent::Disconnected { will_reconnect, .. }) => {
+                        Some(will_reconnect)
+                    }
+                    _ => None,
+                })
+                .expect("Disconnected")
+        };
 
-        shared.should_stop.store(true, Ordering::SeqCst);
-        assert!(!lost(&shared), "a stop on its own");
-        shared.replacing.store(true, Ordering::SeqCst);
-        assert!(lost(&shared), "a stop for reconnect()");
-        shared.closing.store(true, Ordering::SeqCst);
-        assert!(!lost(&shared), "disconnect() got in");
+        assert!(!lost(|shared| shared.should_stop.store(true, Ordering::SeqCst)), "a stop on its own");
+        assert!(
+            lost(|shared| {
+                shared.should_stop.store(true, Ordering::SeqCst);
+                shared.replacing.store(true, Ordering::SeqCst);
+            }),
+            "a stop for reconnect()"
+        );
+        assert!(
+            !lost(|shared| {
+                shared.should_stop.store(true, Ordering::SeqCst);
+                shared.replacing.store(true, Ordering::SeqCst);
+                shared.closing.store(true, Ordering::SeqCst);
+            }),
+            "disconnect() got in"
+        );
     }
 
     /// The owner loop's shared state for a connected client with `health`
