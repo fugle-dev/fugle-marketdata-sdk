@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **All languages**: a subscription the server refused no longer stops the
+  others after a reconnect. The server refuses a `subscribe` frame whole (error
+  1001) when it would exceed the account's subscription limit, and the SDK
+  subscribed again with one frame per channel and modifier, the refused symbols
+  included, so that none of them was streamed, on this and every later
+  reconnect. The same could happen at the limit with a FutOpt alias (`TXF1!`)
+  and its contract, which take one place. Now only the symbols the server
+  acknowledged on the last connection are batched, except that symbols that
+  share one subscription are sent one by one, and the others follow, one frame
+  per `subscribe` call. This applies to `connect()` too: subscriptions made one
+  call at a time before it are sent one frame each, so pass an array to send
+  them in one
+  ([#621](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/621)).
+- **All languages**: unsubscribing a symbol by channel and symbol also removes
+  the other symbols of the same subscription from the local subscriptions, as
+  unsubscribing by server id did. A FutOpt alias (`TXF1!`) and the contract it
+  stands for, or an index and its alias (`IX0002` and `TW50`), are one
+  subscription on the server, so unsubscribing either ends both; the other one
+  was still listed as subscribed, and came back on the next reconnect
+  ([#622](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/622)).
+
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the

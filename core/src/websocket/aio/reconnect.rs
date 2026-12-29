@@ -468,7 +468,7 @@ mod tests {
     use crate::errors::error_code;
     use crate::metrics_compat::DropCounter;
     use crate::models::{Channel, SubscribeRequest};
-    use crate::websocket::protocol::{frame_resubscribe, ResubscribeFrame};
+    use crate::websocket::protocol::{frame_resubscribe, ReplayRow, ResubscribeFrame};
     use crate::websocket::stream_queue::stream;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
@@ -485,11 +485,15 @@ mod tests {
 
     /// Two trades rows fold into one frame; books stays on its own.
     fn frames() -> Vec<ResubscribeFrame> {
-        frame_resubscribe(vec![
-            SubscribeRequest::new(Channel::Trades, "2330"),
-            SubscribeRequest::new(Channel::Books, "2317"),
-            SubscribeRequest::new(Channel::Trades, "2454"),
-        ])
+        frame_resubscribe(
+            [
+                SubscribeRequest::new(Channel::Trades, "2330"),
+                SubscribeRequest::new(Channel::Books, "2317"),
+                SubscribeRequest::new(Channel::Trades, "2454"),
+            ]
+            .map(|req| ReplayRow { req, acked: None, call: 0 })
+            .into(),
+        )
     }
 
     fn event_stream() -> (StreamSender, crate::websocket::stream_queue::QueueReceiver) {

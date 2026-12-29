@@ -137,9 +137,38 @@ fn changes_made_while_waiting_to_reconnect_are_sent_once() {
 
         let mut second = server.accept();
         client.read_until_message("authenticated");
+        // Neither was acknowledged: one frame per call (#621).
         assert_eq!(
             client.frames_sent(&mut second),
-            [subscribe(json!({"channel": "trades", "symbols": ["2317", "2454"]}))]
+            [
+                subscribe(json!({"channel": "trades", "symbol": "2317"})),
+                subscribe(json!({"channel": "trades", "symbol": "2454"})),
+            ]
+        );
+    });
+}
+
+#[test]
+fn acknowledged_subscriptions_are_batched_after_a_reconnect() {
+    both(|kind| {
+        let server = Server::start([]);
+        let client = kind.client(&server, quick());
+        client.connect().unwrap();
+        let mut first = server.accept();
+        for (symbol, id) in [("2330", "A"), ("2317", "B")] {
+            client.subscribe(symbol);
+            first.read_subscribe();
+            first.ack(symbol, id);
+        }
+        read_acks(&client, 2);
+        first.close(Some(1001));
+        client.read_until_event(is_reconnecting);
+
+        let mut second = server.accept();
+        client.read_until_message("authenticated");
+        assert_eq!(
+            client.frames_sent(&mut second),
+            [subscribe(json!({"channel": "trades", "symbols": ["2330", "2317"]}))]
         );
     });
 }
@@ -244,10 +273,19 @@ fn a_subscribe_waiting_for_room_is_sent_on_the_next_connection() {
         let mut second = server.accept();
         client.read_until_message("authenticated");
         let sent = client.frames_sent(&mut second);
-        let [Sent::Text(frame)] = sent.as_slice() else { panic!("{sent:#?}") };
-        let subscribed: BTreeSet<String> =
-            serde_json::from_value(frame["data"]["symbols"].clone()).expect("symbols");
-        assert_eq!((&frame["event"], subscribed), (&json!("subscribe"), symbols));
+        // Never acknowledged, so each caller's is a frame of its own (#621).
+        let subscribed: BTreeSet<String> = sent
+            .iter()
+            .map(|sent| {
+                let Sent::Text(frame) = sent else { panic!("{sent:#?}") };
+                assert_eq!(
+                    (&frame["event"], &frame["data"]["channel"]),
+                    (&json!("subscribe"), &json!("trades"))
+                );
+                frame["data"]["symbol"].as_str().expect("symbol").to_string()
+            })
+            .collect();
+        assert_eq!((sent.len(), subscribed), (CALLERS, symbols));
     });
 }
 

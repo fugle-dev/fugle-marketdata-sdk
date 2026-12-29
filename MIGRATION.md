@@ -1154,10 +1154,10 @@ the latest data instead ([details](docs/configuration.md#receiving-messages-and-
 #### 16. Python `subscribed` data can be a list
 
 - **A `subscribed` message's `data` can be a list.** After an automatic
-  reconnect (§5) the SDK subscribes again with one frame per channel,
-  batching the symbols, so for a channel with more than one symbol the
-  server answers with a `subscribed` whose `data` is a list of
-  subscriptions, even if you subscribed one symbol at a time. (Subscribing with `symbols=[...]` yourself gets the same shape.)
+  reconnect (§5) the SDK subscribes again, batching into one frame per
+  channel the symbols the server had acknowledged, so for a channel with more
+  than one of them the server answers with a `subscribed` whose `data` is a
+  list of subscriptions, even if you subscribed one symbol at a time. (Subscribing with `symbols=[...]` yourself gets the same shape.)
   Code such as `msg["data"]["id"]` then fails; handle both shapes:
 
 ```python

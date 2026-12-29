@@ -14,7 +14,7 @@ use crate::websocket::channels::{FutOptSubscription, StockSubscription};
 use crate::websocket::SubscriptionManager;
 use crate::MarketDataError;
 use indexmap::IndexMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 use tungstenite::protocol::CloseFrame;
 
@@ -227,15 +227,110 @@ pub(crate) struct ResubscribeFrame {
     pub(crate) frame: Result<String, MarketDataError>,
 }
 
-/// Fold the stored per-symbol rows back into one subscribe frame per channel
-/// and modifier (#111), so a reconnect re-sends a 1000-symbol batch as one
-/// frame rather than 1000.
+/// A `subscribed` ack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ack {
+    /// The id the server issued.
+    pub(crate) id: String,
+    /// Which connection it came on: later ones have higher numbers.
+    pub(crate) connection: u64,
+}
+
+/// A stored subscription, as [`frame_resubscribe`] needs it.
+#[derive(Debug)]
+pub(crate) struct ReplayRow {
+    pub(crate) req: SubscribeRequest,
+    /// Its last ack, on any connection. `None` also when an unsubscribe may
+    /// have ended what it acknowledged.
+    pub(crate) acked: Option<Ack>,
+    /// Which `subscribe` call it is of.
+    pub(crate) call: u64,
+}
+
+/// The subscribe frames for the stored per-symbol rows, batched so that a
+/// reconnect re-sends a 1000-symbol batch as one frame rather than 1000
+/// (#111), and so that a subscription the server refused does not cost the
+/// others: the server refuses a frame whole when the symbols it streams and
+/// those of the frame together exceed the account's limit (#621).
 ///
-/// Groups keep the order in which their channel/modifier first appears, and
-/// symbols keep their order within a group. A group of one is sent with
-/// `symbol`, larger groups with `symbols`. A row without a symbol is sent on
-/// its own, unchanged.
-pub(crate) fn frame_resubscribe(rows: Vec<SubscribeRequest>) -> Vec<ResubscribeFrame> {
+/// First come the rows acknowledged on the last connection that acknowledged
+/// any, one frame per channel and modifier, in the order those first appear.
+/// That connection had room for all of them. Rows acknowledged with one id (a
+/// FutOpt alias and its contract) are streamed as one, yet each symbol of a
+/// frame counts. So the first row of each id is its representative, the others are
+/// sent one by one after the representatives, and one representative is held
+/// back to be sent last: the last whose id no other row has, which leaves
+/// room for each of the others until it is sent. When every id has another
+/// row, a row is refused at the limit in any order (the one that brings the
+/// last id fills it), so the last representative is held and the rows of its
+/// id go last: every id is still subscribed. With a single id there is
+/// nothing to hold back, and its representative goes first.
+///
+/// Then come the rows last acknowledged on an earlier connection. The server
+/// may have refused them since: once `TXF1!` has moved on to the next contract
+/// it takes a place of its own, and one row too many is stored. Last come the
+/// rows without an ack to go by. Both are sent one frame per `subscribe` call, save
+/// that a row whose id an earlier row has follows its call's frame on its own.
+///
+/// A frame of one row is sent with `symbol`, larger ones with `symbols`. A row
+/// without a symbol is sent on its own, unchanged.
+pub(crate) fn frame_resubscribe(rows: Vec<ReplayRow>) -> Vec<ResubscribeFrame> {
+    let last = rows.iter().filter_map(|row| row.acked.as_ref()).map(|ack| ack.connection).max();
+    let (current, unsure): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(|row| row.acked.as_ref().is_some_and(|ack| Some(ack.connection) == last));
+
+    let mut ids: HashSet<String> = HashSet::new();
+    let mut shared: HashSet<String> = HashSet::new();
+    let (mut representatives, mut duplicates) = (Vec::new(), Vec::new());
+    for row in current {
+        match &row.acked {
+            Some(ack) if !ids.insert(ack.id.clone()) => {
+                shared.insert(ack.id.clone());
+                duplicates.push(row);
+            }
+            _ => representatives.push(row),
+        }
+    }
+
+    let mut frames = Vec::new();
+    if duplicates.is_empty() {
+        frames.extend(batches(representatives));
+    } else if representatives.len() == 1 {
+        frames.extend(representatives.into_iter().chain(duplicates).map(|row| vec![row.req]));
+    } else {
+        let held = representatives
+            .iter()
+            .rposition(|row| row.acked.as_ref().is_some_and(|ack| !shared.contains(&ack.id)))
+            .unwrap_or(representatives.len() - 1);
+        let held = representatives.remove(held);
+        // Stable: only the rows of the held id move, to the end.
+        duplicates.sort_by_key(|row| row.acked == held.acked);
+        frames.extend(batches(representatives));
+        frames.extend(duplicates.into_iter().map(|row| vec![row.req]));
+        frames.push(vec![held.req]);
+    }
+
+    // Keyed by whether without an ack, then by call.
+    let mut calls: BTreeMap<(bool, u64), Vec<ReplayRow>> = BTreeMap::new();
+    for row in unsure {
+        calls.entry((row.acked.is_none(), row.call)).or_default().push(row);
+    }
+    for call in calls.into_values() {
+        let (duplicates, representatives): (Vec<_>, Vec<_>) = call
+            .into_iter()
+            .partition(|row| row.acked.as_ref().is_some_and(|ack| !ids.insert(ack.id.clone())));
+        frames.extend(batches(representatives));
+        frames.extend(duplicates.into_iter().map(|row| vec![row.req]));
+    }
+
+    frames.into_iter().map(resubscribe_frame).collect()
+}
+
+/// `rows` grouped by channel and modifier. Groups keep the order in which
+/// their channel/modifier first appears, and rows their order within a group.
+/// A row without a symbol is a group of its own.
+fn batches(rows: impl IntoIterator<Item = ReplayRow>) -> impl Iterator<Item = Vec<SubscribeRequest>> {
     #[derive(PartialEq, Eq, Hash)]
     enum Group {
         /// channel, after hours, intraday odd lot
@@ -245,51 +340,50 @@ pub(crate) fn frame_resubscribe(rows: Vec<SubscribeRequest>) -> Vec<ResubscribeF
     }
 
     let mut groups: IndexMap<Group, Vec<SubscribeRequest>> = IndexMap::new();
-    for (i, row) in rows.into_iter().enumerate() {
-        let group = match row.symbol {
+    for (i, ReplayRow { req, .. }) in rows.into_iter().enumerate() {
+        let group = match req.symbol {
             Some(_) => Group::Batch(
-                row.channel.clone(),
-                row.after_hours == Some(true),
-                row.intraday_odd_lot == Some(true),
+                req.channel.clone(),
+                req.after_hours == Some(true),
+                req.intraday_odd_lot == Some(true),
             ),
             None => Group::Alone(i),
         };
-        groups.entry(group).or_default().push(row);
+        groups.entry(group).or_default().push(req);
     }
+    groups.into_values()
+}
 
-    groups
-        .into_values()
-        .map(|mut rows| {
-            let (label, req) = if rows.len() == 1 {
-                let row = rows.remove(0);
-                (row.key(), row)
-            } else {
-                let after_hours = rows[0].after_hours == Some(true);
-                let odd_lot = rows[0].intraday_odd_lot == Some(true);
-                // Same precedence as `SubscribeRequest::key()`: a row can only
-                // carry both flags when built by hand, and then the label
-                // names after-hours while the frame still sends both.
-                let modifier = match (after_hours, odd_lot) {
-                    (true, _) => ":afterhours",
-                    (false, true) => ":oddlot",
-                    _ => "",
-                };
-                let channel = rows[0].channel.clone();
-                let label = format!("{channel}{modifier} ({} symbols)", rows.len());
-                let req = SubscribeRequest {
-                    channel,
-                    symbol: None,
-                    symbols: Some(rows.into_iter().filter_map(|row| row.symbol).collect()),
-                    after_hours: after_hours.then_some(true),
-                    intraday_odd_lot: odd_lot.then_some(true),
-                };
-                (label, req)
-            };
-            let frame = serde_json::to_string(&WebSocketRequest::subscribe(req))
-                .map_err(|e| MarketDataError::DeserializationError { source: e });
-            ResubscribeFrame { label, frame }
-        })
-        .collect()
+/// One frame for `rows`: a group of [`batches`], or a single row.
+fn resubscribe_frame(mut rows: Vec<SubscribeRequest>) -> ResubscribeFrame {
+    let (label, req) = if rows.len() == 1 {
+        let row = rows.remove(0);
+        (row.key(), row)
+    } else {
+        let after_hours = rows[0].after_hours == Some(true);
+        let odd_lot = rows[0].intraday_odd_lot == Some(true);
+        // Same precedence as `SubscribeRequest::key()`: a row can only
+        // carry both flags when built by hand, and then the label
+        // names after-hours while the frame still sends both.
+        let modifier = match (after_hours, odd_lot) {
+            (true, _) => ":afterhours",
+            (false, true) => ":oddlot",
+            _ => "",
+        };
+        let channel = rows[0].channel.clone();
+        let label = format!("{channel}{modifier} ({} symbols)", rows.len());
+        let req = SubscribeRequest {
+            channel,
+            symbol: None,
+            symbols: Some(rows.into_iter().filter_map(|row| row.symbol).collect()),
+            after_hours: after_hours.then_some(true),
+            intraday_odd_lot: odd_lot.then_some(true),
+        };
+        (label, req)
+    };
+    let frame = serde_json::to_string(&WebSocketRequest::subscribe(req))
+        .map_err(|e| MarketDataError::DeserializationError { source: e });
+    ResubscribeFrame { label, frame }
 }
 
 /// Build the unsubscribe frame from a list of server ids. Sends
@@ -416,13 +510,13 @@ pub(crate) fn handle_subscribed_event(
     subscriptions: &SubscriptionManager,
     msg: &WebSocketMessage,
 ) -> Vec<String> {
-    let mut cancels = Vec::new();
     if msg.event != "subscribed" {
-        return cancels;
+        return Vec::new();
     }
 
     // Batched shape: data is an array of subscription entries.
     if let Some(arr) = msg.data().and_then(|d| d.as_array()) {
+        let mut acks = Vec::new();
         for entry in arr {
             let Some(id) = entry.get("id").and_then(|v| v.as_str()) else {
                 continue;
@@ -441,14 +535,9 @@ pub(crate) fn handle_subscribed_event(
                 .get("intradayOddLot")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            cancels.extend(subscriptions.record_ack(
-                build_sub_key(channel, symbol, after_hours, odd_lot),
-                id.to_string(),
-            ));
+            acks.push((build_sub_key(channel, symbol, after_hours, odd_lot), id.to_string()));
         }
-        // One ack can carry two keys the server issued the same id for.
-        dedupe_in_place(&mut cancels);
-        return cancels;
+        return subscriptions.record_acks(acks);
     }
 
     // Single shape: pull fields from data object when present, falling back
@@ -479,12 +568,10 @@ pub(crate) fn handle_subscribed_event(
         .unwrap_or(false);
 
     if let (Some(id), Some(channel), Some(symbol)) = (id, channel, symbol) {
-        cancels.extend(subscriptions.record_ack(
-            build_sub_key(&channel, &symbol, after_hours, odd_lot),
-            id,
-        ));
+        let key = build_sub_key(&channel, &symbol, after_hours, odd_lot);
+        return subscriptions.record_acks(vec![(key, id)]);
     }
-    cancels
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -809,21 +896,49 @@ mod tests {
         let manager = SubscriptionManager::new();
         // A FutOpt alias and the contract it resolves to: the server issues
         // one id for both, so one unsubscribe covers them.
-        manager.subscribe(SubscribeRequest::new(Channel::Trades, "TXF1"));
+        manager.subscribe(SubscribeRequest::new(Channel::Trades, "TXF1!"));
         manager.subscribe(SubscribeRequest::new(Channel::Trades, "TXFK6"));
-        assert_eq!(manager.resolve_unsubscribe("trades:TXF1"), None);
+        assert_eq!(manager.resolve_unsubscribe("trades:TXF1!"), None);
         assert_eq!(manager.resolve_unsubscribe("trades:TXFK6"), None);
 
         let msg = parse_msg(
             r#"{"event":"subscribed","data":[
-                {"id":"sub-1","channel":"trades","symbol":"TXF1"},
+                {"id":"sub-1","channel":"trades","symbol":"TXF1!"},
                 {"id":"sub-1","channel":"trades","symbol":"TXFK6"}
             ]}"#,
         );
         assert_eq!(handle_subscribed_event(&manager, &msg), ["sub-1"]);
     }
 
-    fn resubscribe(rows: Vec<SubscribeRequest>) -> Vec<(String, serde_json::Value)> {
+    /// Rows of one call, never acknowledged.
+    fn one_call(rows: Vec<SubscribeRequest>) -> Vec<ReplayRow> {
+        rows.into_iter().map(|req| ReplayRow { req, acked: None, call: 0 }).collect()
+    }
+
+    /// With an ack of the connection numbered 1.
+    fn row(symbol: &str, acked: Option<&str>, call: u64) -> ReplayRow {
+        ReplayRow {
+            req: SubscribeRequest::new(Channel::Trades, symbol),
+            acked: acked.map(|id| Ack { id: id.into(), connection: 1 }),
+            call,
+        }
+    }
+
+    /// The symbols of each frame, in order.
+    fn framed(rows: Vec<ReplayRow>) -> Vec<Vec<String>> {
+        resubscribe(rows)
+            .into_iter()
+            .map(|(_, frame)| {
+                let data = &frame["data"];
+                let many = data["symbols"].as_array().into_iter().flatten();
+                many.chain([&data["symbol"]])
+                    .filter_map(|symbol| symbol.as_str().map(String::from))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn resubscribe(rows: Vec<ReplayRow>) -> Vec<(String, serde_json::Value)> {
         frame_resubscribe(rows)
             .into_iter()
             .map(|f| {
@@ -842,7 +957,7 @@ mod tests {
 
     #[test]
     fn resubscribe_batches_by_channel_and_modifier_in_first_seen_order() {
-        let frames = resubscribe(vec![
+        let frames = resubscribe(one_call(vec![
             SubscribeRequest::new(Channel::Trades, "2330"),
             SubscribeRequest::new(Channel::Books, "2317"),
             odd_lot("2330"),
@@ -850,7 +965,7 @@ mod tests {
             SubscribeRequest::new(Channel::Books, "0050"),
             odd_lot("2603"),
             SubscribeRequest::new(Channel::Trades, "2881"),
-        ]);
+        ]));
 
         assert_eq!(frames.len(), 3);
         assert_eq!(frames[0].0, "trades (3 symbols)");
@@ -878,7 +993,7 @@ mod tests {
             after_hours: Some(true),
             ..Default::default()
         };
-        let frames = resubscribe(vec![after_hours]);
+        let frames = resubscribe(one_call(vec![after_hours]));
 
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].0, "books:TXFE6:afterhours");
@@ -895,7 +1010,7 @@ mod tests {
             intraday_odd_lot: Some(false),
             ..SubscribeRequest::new(Channel::Trades, "2454")
         };
-        let frames = resubscribe(vec![SubscribeRequest::new(Channel::Trades, "2330"), explicit_false]);
+        let frames = resubscribe(one_call(vec![SubscribeRequest::new(Channel::Trades, "2330"), explicit_false]));
 
         assert_eq!(frames.len(), 1);
         assert_eq!(
@@ -910,12 +1025,110 @@ mod tests {
             channel: "indices".into(),
             ..Default::default()
         };
-        let frames = resubscribe(vec![channel_only(), channel_only()]);
+        let frames = resubscribe(one_call(vec![channel_only(), channel_only()]));
 
         assert_eq!(frames.len(), 2);
         for (label, frame) in &frames {
             assert_eq!(label, "indices");
             assert_eq!(frame, &json!({"event":"subscribe","data":{"channel":"indices"}}));
+        }
+    }
+
+    #[test]
+    fn resubscribe_merges_acknowledged_rows_across_calls() {
+        let rows = vec![row("2330", Some("a"), 0), row("2317", Some("b"), 1)];
+        assert_eq!(framed(rows), [vec!["2330", "2317"]]);
+    }
+
+    #[test]
+    fn resubscribe_sends_unacknowledged_rows_by_call_after_the_acknowledged() {
+        let rows = vec![
+            row("0050", None, 3),
+            row("2330", None, 1),
+            row("2317", Some("a"), 1),
+            row("2454", None, 2),
+            row("2603", None, 1),
+        ];
+        assert_eq!(framed(rows), [vec!["2317"], vec!["2330", "2603"], vec!["2454"], vec!["0050"]]);
+    }
+
+    #[test]
+    fn resubscribe_sends_rows_of_an_earlier_ack_between_the_others() {
+        let earlier = |symbol: &str, id: &str, call| ReplayRow {
+            acked: Some(Ack { id: id.into(), connection: 0 }),
+            ..row(symbol, None, call)
+        };
+        let rows = vec![
+            row("0050", None, 0),
+            earlier("2454", "d", 2),
+            earlier("2603", "c", 1),
+            row("2330", Some("a"), 3),
+            row("2317", Some("b"), 4),
+        ];
+        assert_eq!(framed(rows), [vec!["2330", "2317"], vec!["2603"], vec!["2454"], vec!["0050"]]);
+
+        // Two ids asked for as four symbols count as two.
+        let rows = vec![
+            earlier("TXF1!", "t", 1),
+            earlier("TXFA7", "t", 1),
+            earlier("MXF1!", "m", 1),
+            earlier("MXFA7", "m", 1),
+            row("2330", Some("a"), 0),
+        ];
+        assert_eq!(
+            framed(rows),
+            [vec!["2330"], vec!["TXF1!", "MXF1!"], vec!["TXFA7"], vec!["MXFA7"]]
+        );
+    }
+
+    #[test]
+    fn resubscribe_holds_back_a_representative_whose_id_is_not_shared() {
+        let rows = vec![
+            row("MXFA7", Some("m"), 0),
+            row("TXF1!", Some("t"), 1),
+            row("TXFA7", Some("t"), 2),
+            row("2330", None, 3),
+        ];
+        assert_eq!(framed(rows), [vec!["TXF1!"], vec!["TXFA7"], vec!["MXFA7"], vec!["2330"]]);
+    }
+
+    #[test]
+    fn resubscribe_sends_the_rows_of_a_single_id_representative_first() {
+        let rows = vec![row("TXF1!", Some("t"), 0), row("TXFA7", Some("t"), 1)];
+        assert_eq!(framed(rows), [vec!["TXF1!"], vec!["TXFA7"]]);
+    }
+
+    /// Every way up to five rows can share ids, at the limit: the server
+    /// refuses a frame whole when what it streams and the frame's symbols
+    /// exceed the limit.
+    #[test]
+    fn resubscribe_at_the_limit_restores_every_id() {
+        for rows in 1..=5_u32 {
+            for case in 0..rows.pow(rows) {
+                let ids: Vec<u32> = (0..rows).map(|i| case / rows.pow(i) % rows).collect();
+                let distinct: HashSet<u32> = ids.iter().copied().collect();
+                let an_id_of_one_row =
+                    ids.iter().any(|id| ids.iter().filter(|other| *other == id).count() == 1);
+                let stored = ids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| row(&i.to_string(), Some(&id.to_string()), 0))
+                    .collect();
+
+                let (mut streamed, mut refused) = (HashSet::new(), 0);
+                for frame in framed(stored) {
+                    if streamed.len() + frame.len() > distinct.len() {
+                        refused += 1;
+                    } else {
+                        streamed.extend(frame.iter().map(|i| ids[i.parse::<usize>().unwrap()]));
+                    }
+                }
+
+                assert_eq!(streamed, distinct, "{ids:?}");
+                if an_id_of_one_row {
+                    assert_eq!(refused, 0, "{ids:?}");
+                }
+            }
         }
     }
 

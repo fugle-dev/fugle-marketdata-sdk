@@ -175,8 +175,8 @@ impl SubscribeRequest {
     /// must occupy its own row in `SubscriptionManager` so that the server's
     /// per-symbol ACK can be recorded against a stable local key. This helper
     /// materializes the expansion; single-symbol requests pass through
-    /// unchanged. A reconnect folds the rows back into one frame per channel
-    /// and modifier.
+    /// unchanged. A reconnect batches the rows again: the acknowledged ones by
+    /// channel and modifier, the others as they were subscribed.
     ///
     /// Modifier flags (`after_hours`, `intraday_odd_lot`) are duplicated to
     /// every expanded entry — batches always share their modifier flags
