@@ -43,6 +43,14 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — a connection that ends without a Close frame is `Network` (#580, breaking)
+
+No symbol changes. The break is in behaviour: when the server ends a WebSocket
+connection without a Close frame, or before it has answered the upgrade,
+`WebSocketErrorKind` is `Io` instead of `Protocol`, so `source_kind()` is
+`Network` and `is_retryable()` is `true`. The code does not change here; for the
+sync client while authenticating, see #564.
+
 ### Unreleased — one timeout for a whole REST request (#444, breaking)
 
 - `+` `RestClient::with_request_timeout(self, Duration) -> Result<Self, MarketDataError>`.

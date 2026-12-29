@@ -26,7 +26,8 @@ use thiserror::Error;
 pub enum WebSocketErrorKind {
     /// Protocol-level violation: malformed frame, illegal state transition,
     /// reserved bits set. Never retryable — indicates an SDK / version
-    /// mismatch or a server-side bug.
+    /// mismatch or a server-side bug. A connection that ends without a Close
+    /// frame, or before it is upgraded, is [`Io`](Self::Io) instead (#580).
     Protocol,
     /// Frame exceeded the configured `max_message_size` / `max_frame_size`.
     /// Never retryable; the producer is misbehaving.
@@ -46,7 +47,8 @@ pub enum WebSocketErrorKind {
     /// action, but automatic reconnect goes on after it: the certificate may
     /// be replaced meanwhile.
     TlsCertificate,
-    /// Transport IO failure: connection reset, EOF, write error, etc.
+    /// Transport IO failure: connection reset, write error, the end of the
+    /// connection with or without a Close frame or during the upgrade, etc.
     /// Retryable with backoff.
     Io,
     /// HTTP error during the WebSocket upgrade. `u16` is the status code.
@@ -89,18 +91,13 @@ pub enum WebSocketErrorKind {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
-    /// Transport-level transient failure: connection reset, timeout,
-    /// heartbeat gap, server outage (5xx). Generally safe to retry with
-    /// backoff.
+    /// Transport-level transient failure: connection reset, or ended without a
+    /// Close frame or during the upgrade, timeout, heartbeat gap, server
+    /// outage (5xx). Generally safe to retry with backoff.
     Network,
     /// Protocol-level violation or unclassified WebSocket failure. Indicates
     /// an SDK / version mismatch or a server-side bug; retry is unlikely
     /// to help.
-    ///
-    /// 0.5.1 maps **every** [`MarketDataError::WebSocketError`] to this
-    /// kind because the variant is currently string-only. 0.6.0 refines
-    /// the mapping when `WebSocketErrorKind` lands — IO failures will move
-    /// to [`ErrorKind::Network`] and TLS failures to [`ErrorKind::Auth`].
     Protocol,
     /// Authentication / authorization failure: bad credentials, 401/403,
     /// expired token, TLS cert failure. Human intervention required.
@@ -528,7 +525,12 @@ impl MarketDataError {
     ///
     /// rustls reports a certificate it rejects through the socket, so it
     /// arrives as an `Io` error (#456).
+    ///
+    /// `tungstenite` counts a connection that ends without a Close frame, or
+    /// before the upgrade is answered, as a protocol error. Here it is a lost
+    /// connection, like a reset (#580).
     pub(crate) fn from_tungstenite(err: tungstenite::Error) -> Self {
+        use tungstenite::error::ProtocolError;
         use tungstenite::Error as WsError;
 
         // Map each upstream variant to the right `WebSocketErrorKind`.
@@ -542,7 +544,12 @@ impl MarketDataError {
                 WebSocketErrorKind::TlsCertificate,
                 format!("TLS certificate error: {}", err),
             ),
-            WsError::ConnectionClosed | WsError::AlreadyClosed | WsError::Io(_) => (
+            WsError::ConnectionClosed
+            | WsError::AlreadyClosed
+            | WsError::Io(_)
+            | WsError::Protocol(
+                ProtocolError::ResetWithoutClosingHandshake | ProtocolError::HandshakeIncomplete,
+            ) => (
                 WebSocketErrorKind::Io,
                 format!("WebSocket transport error: {}", err),
             ),
@@ -1023,27 +1030,50 @@ mod tests {
         assert!(err.is_retryable());
     }
 
+    /// The server sent something invalid. 0.6.0: not retryable (was in 0.5.x).
     #[test]
     fn test_from_tungstenite_protocol_error() {
-        // 0.6.0: Protocol kind is NOT retryable (was retryable in 0.5.x).
-        use tokio_tungstenite::tungstenite::Error as WsError;
         use tokio_tungstenite::tungstenite::error::ProtocolError;
+        use tokio_tungstenite::tungstenite::Error as WsError;
 
-        let ws_err = WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake);
-        let err = MarketDataError::from_tungstenite(ws_err);
+        for violation in [
+            ProtocolError::InvalidOpcode(3),
+            ProtocolError::NonZeroReservedBits,
+            ProtocolError::ReceivedAfterClosing,
+            ProtocolError::InvalidCloseSequence,
+            ProtocolError::MissingUpgradeWebSocketHeader,
+        ] {
+            let err = MarketDataError::from_tungstenite(WsError::Protocol(violation));
 
-        assert_eq!(err.to_error_code(), 3002);
-        assert!(matches!(
-            err,
-            MarketDataError::WebSocketError {
-                kind: WebSocketErrorKind::Protocol,
-                ..
-            }
-        ));
-        assert!(
-            !err.is_retryable(),
-            "Protocol violations must not retry (0.6.0+); retry against the same SDK + server combo will keep failing"
-        );
+            assert_eq!(err.to_error_code(), 3002, "{err:?}");
+            assert!(
+                matches!(err, MarketDataError::WebSocketError { kind: WebSocketErrorKind::Protocol, .. }),
+                "{err:?}"
+            );
+            assert_eq!(err.source_kind(), ErrorKind::Protocol, "{err:?}");
+            assert!(!err.is_retryable(), "{err:?}");
+        }
+    }
+
+    /// `tungstenite` calls the end of a connection without a Close frame, or
+    /// during the upgrade, a protocol error; to a caller the connection was
+    /// lost (#580).
+    #[test]
+    fn an_end_without_a_close_is_a_lost_connection() {
+        use tokio_tungstenite::tungstenite::error::ProtocolError;
+        use tokio_tungstenite::tungstenite::Error as WsError;
+
+        for end in [ProtocolError::ResetWithoutClosingHandshake, ProtocolError::HandshakeIncomplete] {
+            let err = MarketDataError::from_tungstenite(WsError::Protocol(end));
+
+            assert_eq!(err.to_error_code(), 3002);
+            assert!(
+                matches!(err, MarketDataError::WebSocketError { kind: WebSocketErrorKind::Io, .. }),
+                "{err:?}"
+            );
+            assert_eq!(err.source_kind(), ErrorKind::Network);
+            assert!(err.is_retryable());
+        }
     }
 
     #[test]
@@ -1120,20 +1150,6 @@ mod tests {
             msg: "throttle".to_string(),
         };
         assert_eq!(err.source_kind(), ErrorKind::RateLimit);
-    }
-
-    #[test]
-    fn tungstenite_protocol_routes_to_protocol_kind() {
-        use tokio_tungstenite::tungstenite::error::ProtocolError;
-        use tokio_tungstenite::tungstenite::Error as WsError;
-        let ws_err = WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake);
-        let err = MarketDataError::from_tungstenite(ws_err);
-        match err {
-            MarketDataError::WebSocketError { kind, .. } => {
-                assert_eq!(kind, WebSocketErrorKind::Protocol);
-            }
-            other => panic!("expected WebSocketError, got {other:?}"),
-        }
     }
 
     #[test]

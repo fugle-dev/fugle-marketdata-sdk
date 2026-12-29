@@ -739,6 +739,27 @@ def test_ping_while_reconnecting_is_a_connection_error(product):
 
 @hard_timeout
 @pytest.mark.parametrize("product", PRODUCTS)
+def test_a_connection_that_ends_without_a_close_is_a_network_error(product):
+    """The server drops it with no Close frame: 3002, ``network`` (#580)."""
+    with InProcessLoopbackServer() as srv:
+        ws = product_ws(srv.url, product)
+        recorder = Recorder(ws)
+        try:
+            ws.connect()
+            recorder.wait_for("authenticated", TIMEOUT_S)
+            srv.drop_connections()
+            recorder.wait_for("disconnect", TIMEOUT_S)
+
+            errors = [args[0] for args in recorder.args_of("error")]
+            assert [(e.code, e.source_kind) for e in errors] == [(3002, "network")], (
+                recorder.calls
+            )
+        finally:
+            disconnect_quietly(ws)
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
 def test_last_disconnect_is_not_overwritten_when_the_reconnect_is_given_up(product):
     with InProcessLoopbackServer() as srv:
         ws = _reconnecting_ws(srv.url, product)

@@ -3004,6 +3004,10 @@ mod tests {
         let (warnings, errors): (Vec<_>, Vec<_>) =
             errors.into_iter().partition(|e| e.contains("automatic reconnect"));
         assert_eq!(errors.len(), 1, "{errors:?}");
+        // A lost connection, not a protocol error (#580).
+        let lost = listener.last_error.lock().unwrap().clone().expect("an error");
+        assert_eq!(lost.code, marketdata_core::error_code::WEBSOCKET, "{lost:?}");
+        assert!(matches!(lost.source_kind, crate::errors::ErrorSourceKind::Network), "{lost:?}");
         assert_eq!(warnings, Vec::<String>::new());
         assert_eq!(
             lifecycle,

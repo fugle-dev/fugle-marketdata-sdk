@@ -106,6 +106,17 @@ describe.each(['stock', 'futopt'])('%s disconnect event intent / willReconnect (
     ]);
   });
 
+  test('the server ends the connection without a Close: error 3002 is network (#580)', async () => {
+    await setup(NO_RECONNECT);
+    const failures = [];
+    ws.on('error', (err) => failures.push(err));
+    for (const socket of wss.clients) socket.terminate();
+    await waitFor(() => disconnects.length === 1, 'disconnect');
+
+    expect(failures.map((err) => [err.code, err.sourceKind])).toEqual([[3002, 'network']]);
+    expect(disconnects[0]).toMatchObject({ intent: 'network', willReconnect: false });
+  });
+
   test('server Close 1001 with reconnect off: willReconnect false', async () => {
     await setup(NO_RECONNECT);
     for (const socket of wss.clients) socket.close(1001, 'going away');

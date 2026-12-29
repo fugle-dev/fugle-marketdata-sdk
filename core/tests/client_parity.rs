@@ -4,8 +4,7 @@
 //! both, with one set of assertions, and stays as it is while the code under
 //! it moves.
 //!
-//! Where the two differ is in `client_differences.rs`. The `source_kind` of a
-//! connection that ends without a Close is left out: it may change (#526).
+//! Where the two differ is in `client_differences.rs`.
 
 #![cfg(feature = "tokio-comp")]
 
@@ -13,7 +12,7 @@
 mod pair;
 
 use marketdata_core::{
-    error_code, ConnectionEvent, ConnectionState, DisconnectIntent, HealthCheckConfig,
+    error_code, ConnectionEvent, ConnectionState, DisconnectIntent, ErrorKind, HealthCheckConfig,
     ReconnectionConfig, StreamItem, WebSocketRequest,
 };
 use pair::*;
@@ -355,7 +354,7 @@ fn a_ping_counts_as_activity() {
 /// `fail` makes the connection fail under the client, and returns it if it is
 /// still open: `Error`, then `Disconnected` with the same text, and the client
 /// is closed with it.
-fn assert_fails(fail: impl Fn(Connection) -> Option<Connection> + Sync) {
+fn assert_fails(source_kind: ErrorKind, fail: impl Fn(Connection) -> Option<Connection> + Sync) {
     both(|kind| {
         let server = Server::start([]);
         let client = kind.client(&server, ReconnectionConfig::disabled());
@@ -380,6 +379,7 @@ fn assert_fails(fail: impl Fn(Connection) -> Option<Connection> + Sync) {
             panic!("{items:#?}")
         };
         assert_eq!(&error.message, reason);
+        assert_eq!(error.source_kind, source_kind, "{error:?}");
         assert_closed(&client, None, reason, DisconnectIntent::Network);
     });
 }
@@ -395,13 +395,13 @@ fn assert_closed(client: &Client, code: Option<u16>, reason: &str, intent: Disco
 
 #[test]
 fn a_connection_that_ends_without_a_close_is_an_error_and_a_disconnect() {
-    assert_fails(|_| None);
+    assert_fails(ErrorKind::Network, |_| None);
 }
 
 #[test]
 fn an_invalid_frame_is_an_error_and_a_disconnect() {
     // The opcode 3 is reserved.
-    assert_fails(|mut connection| {
+    assert_fails(ErrorKind::Protocol, |mut connection| {
         connection.send_raw(&[0x83, 0]);
         Some(connection)
     });
@@ -410,7 +410,7 @@ fn an_invalid_frame_is_an_error_and_a_disconnect() {
 #[test]
 fn a_frame_over_the_size_limit_is_an_error_and_a_disconnect() {
     // The header of a binary frame of 1 GiB; none of it follows.
-    assert_fails(|mut connection| {
+    assert_fails(ErrorKind::Protocol, |mut connection| {
         connection.send_raw(&[0x82, 127, 0, 0, 0, 0, 0x40, 0, 0, 0]);
         Some(connection)
     });
