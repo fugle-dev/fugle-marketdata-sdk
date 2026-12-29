@@ -599,6 +599,15 @@ fn socket(ws: &mut SyncWs) -> Option<&mut Socket> {
     }
 }
 
+fn is_tls(ws: &SyncWs) -> bool {
+    matches!(ws.get_ref(), MaybeTlsStream::Rustls(_))
+}
+
+/// Whether a read or write only ran out of time: the connection is still up.
+fn timed_out(e: &tungstenite::Error) -> bool {
+    matches!(e, tungstenite::Error::Io(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
+}
+
 /// Any inbound frame proves the connection alive.
 fn on_inbound(liveness: &mut Option<Liveness<Instant>>) {
     if let Some(liveness) = liveness.as_mut() {
@@ -648,11 +657,7 @@ fn write_probe(ws: &mut SyncWs, deadline: Instant) -> ProbeWrite {
     set_write_timeout(ws, Some(PROBE_MODE_WRITE_TIMEOUT));
     match result {
         Ok(()) => ProbeWrite::Sent,
-        Err(tungstenite::Error::Io(e))
-            if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
-        {
-            ProbeWrite::TimedOut
-        }
+        Err(e) if timed_out(&e) => ProbeWrite::TimedOut,
         Err(e) => ProbeWrite::Failed(e),
     }
 }
@@ -931,7 +936,16 @@ fn owner_loop(
             Ok(Message::Ping(payload)) => {
                 on_inbound(&mut liveness);
                 // tungstenite does not auto-pong in blocking mode — respond manually.
-                let _ = ws.send(Message::Pong(payload));
+                if let Err(e) = ws.send(Message::Pong(payload)) {
+                    // One that found no room in time is sent with a later
+                    // write. Over TLS any other failure fails the next read as
+                    // well, which writes what is left of the Pong first, and
+                    // would hide a Close (#584).
+                    if is_tls(&ws) && !timed_out(&e) {
+                        failed_write = Some((FailedWrite::Failed(e), WRITE_FAILURE_DRAIN_LIMIT));
+                        read_only_what_arrived(&mut ws);
+                    }
+                }
             }
             Ok(Message::Pong(_)) => {
                 on_inbound(&mut liveness);
@@ -2082,7 +2096,6 @@ mod tests {
         assert_at_once(&ended);
     }
 
-    /// The async client still has this wrong (#584).
     #[test]
     fn a_failed_write_does_not_hide_a_close_behind_a_ping() {
         let mut ws = socket_with(|peer| {
@@ -2091,6 +2104,153 @@ mod tests {
         });
         shut_writes(&mut ws);
         assert_closed_by_the_server(&run_with_a_frame_queued(ws, HealthCheckConfig::disabled()));
+    }
+
+    trait Stream: Read + Write + Send {}
+    impl<S: Read + Write + Send> Stream for S {}
+    type Peer = WebSocket<Box<dyn Stream>>;
+
+    /// A connection, with TLS or without, whose server has sent what `before`
+    /// does and goes on with `meanwhile`.
+    fn connection(
+        tls: bool,
+        before: impl FnOnce(&mut Peer) + Send + 'static,
+        meanwhile: impl FnOnce(Peer) + Send + 'static,
+    ) -> SyncWs {
+        let (server_tls, client_tls) = crate::tls::localhost_configs();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (connected, handshaken) = mpsc::channel::<()>();
+        let (sent, received) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let tcp = listener.accept().expect("accept").0;
+            tcp.set_nodelay(true).expect("nodelay");
+            let stream: Box<dyn Stream> = if tls {
+                let session = rustls::ServerConnection::new(server_tls).expect("session");
+                Box::new(rustls::StreamOwned::new(session, tcp))
+            } else {
+                Box::new(tcp)
+            };
+            let mut peer = tungstenite::accept(stream).expect("handshake");
+            // Not together with the end of the handshake, which is read by now.
+            handshaken.recv().expect("connected");
+            before(&mut peer);
+            peer.flush().expect("flush");
+            sent.send(()).expect("sent");
+            meanwhile(peer);
+        });
+        let url = format!("{}://localhost:{}/", if tls { "wss" } else { "ws" }, addr.port());
+        let socket = Socket::new(TcpStream::connect(addr).expect("connect"));
+        let stream =
+            wrap_tls(&url, &url::Host::Domain("localhost"), socket, client_tls).expect("wrap");
+        let ws = tungstenite::client(url, stream).expect("client handshake").0;
+        connected.send(()).expect("peer");
+        received.recv().expect("sent");
+        ws
+    }
+
+    fn ping(peer: &mut Peer) {
+        peer.write(Message::Ping("p".into())).expect("ping");
+    }
+
+    fn close_1000_of(peer: &mut Peer) {
+        let frame = tungstenite::protocol::CloseFrame { code: 1000.into(), reason: "bye".into() };
+        peer.close(Some(frame)).expect("close");
+    }
+
+    /// Until the client is gone, without reading.
+    fn stay(peer: Peer) {
+        std::thread::sleep(Duration::from_secs(5));
+        drop(peer);
+    }
+
+    /// Run the owner loop on `ws` with nothing to write.
+    fn run_with_nothing_queued(ws: SyncWs) -> Ended {
+        let (stream, rx) = event_stream();
+        // Messages are accepted from here on.
+        assert!(stream.authenticated(serde_json::Value::Null, Vec::new()));
+        rx.try_recv().expect("Authenticated");
+        let shared = owner_shared(stream, HealthCheckConfig::disabled());
+        let (_write_tx, write_rx) = mpsc::sync_channel(1);
+        let started = Instant::now();
+        let close = owner_loop(ws, write_rx, &shared);
+        let after = started.elapsed();
+        Ended { close, items: std::iter::from_fn(|| rx.try_recv().ok()).collect(), after }
+    }
+
+    /// The Pong is the first write to fail (#584). Over TLS the next read tried
+    /// to write it again, unless the Close was read together with the Ping:
+    /// hence the large frame in between.
+    #[test]
+    fn a_failed_pong_does_not_hide_a_close() {
+        for tls in [false, true] {
+            let before = |peer: &mut Peer| {
+                ping(peer);
+                let text = format!(r#"{{"event":"data","data":"{}"}}"#, "x".repeat(256 * 1024));
+                peer.write(Message::Text(text.into())).expect("data");
+                close_1000_of(peer);
+            };
+            let mut ws = connection(tls, before, stay);
+            shut_writes(&mut ws);
+            assert_closed_by_the_server(&run_with_nothing_queued(ws));
+        }
+    }
+
+    #[test]
+    fn a_failed_pong_with_nothing_behind_it_is_reported_at_once_with_tls() {
+        let mut ws = connection(true, ping, stay);
+        shut_writes(&mut ws);
+        let ended = run_with_nothing_queued(ws);
+        assert_write_error(&ended, 0);
+        assert_at_once(&ended);
+    }
+
+    /// There is a frame to read every time.
+    #[test]
+    fn a_server_that_keeps_sending_does_not_hide_a_failed_pong_with_tls() {
+        let (gone, was_gone) = mpsc::channel();
+        let mut ws = connection(true, ping, move |mut peer| {
+            let until = Instant::now() + Duration::from_secs(5);
+            let mut sending = true;
+            while sending && Instant::now() < until {
+                sending = peer.send(Message::Text(DATA.into())).is_ok();
+            }
+            gone.send(!sending).expect("test");
+        });
+        shut_writes(&mut ws);
+        let ended = run_with_nothing_queued(ws);
+        assert_write_error(&ended, ended.items.len() - 2);
+        let limit = READ_POLL_INTERVAL + WRITE_FAILURE_DRAIN_TIME + Duration::from_secs(1);
+        assert!(ended.after < limit, "{:?}", ended.after);
+        assert!(was_gone.recv().expect("peer"), "the server had stopped sending");
+    }
+
+    /// The server is not reading, but what it sends still arrives.
+    #[test]
+    fn a_pong_that_cannot_be_written_in_time_does_not_end_the_connection() {
+        for tls in [false, true] {
+            let (close, told_to_close) = mpsc::channel::<()>();
+            let before = |peer: &mut Peer| {
+                ping(peer);
+                peer.write(Message::Text(DATA.into())).expect("data");
+            };
+            let mut ws = connection(tls, before, move |mut peer| {
+                told_to_close.recv().expect("test");
+                close_1000_of(&mut peer);
+                stay(peer);
+            });
+            fill(&mut ws);
+            set_write_timeout(&mut ws, Some(Duration::from_millis(50)));
+
+            // Longer than a connection given up on is still read.
+            let closing = std::thread::spawn(move || {
+                std::thread::sleep(WRITE_FAILURE_DRAIN_TIME * 2);
+                close.send(()).expect("peer");
+            });
+            let ended = run_with_nothing_queued(ws);
+            closing.join().expect("closing");
+            assert_closed_by_the_server(&ended);
+        }
     }
 
     #[test]
@@ -2227,31 +2387,14 @@ mod tests {
     /// A `wss` connection whose server sends a data frame and the first
     /// `part` of the record with its Close, in one write.
     fn tls_socket_with_part_of_a_close(part: fn(usize) -> usize) -> SyncWs {
-        let key = rcgen::KeyPair::generate().expect("key");
-        let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()])
-            .and_then(|params| params.self_signed(&key))
-            .expect("certificate");
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let server = rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("versions")
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.der().clone()],
-                rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).expect("key"),
-            )
-            .expect("server config");
-        let tls = crate::tls::TlsConfig {
-            root_cert_pem: Some(cert.pem().into_bytes()),
-            ..Default::default()
-        };
+        let (server, tls) = crate::tls::localhost_configs();
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
         let (connected, handshaken) = mpsc::channel::<()>();
         std::thread::spawn(move || {
             let (tcp, _) = listener.accept().expect("accept");
-            let session = rustls::ServerConnection::new(Arc::new(server)).expect("session");
+            let session = rustls::ServerConnection::new(server).expect("session");
             let mut peer =
                 tungstenite::accept(rustls::StreamOwned::new(session, tcp)).expect("handshake");
             handshaken.recv().expect("connected");
@@ -2274,7 +2417,7 @@ mod tests {
             &url,
             &url::Host::Domain("localhost"),
             Socket::new(TcpStream::connect(addr).expect("connect")),
-            crate::tls::build_rustls_config(&tls).expect("tls"),
+            tls,
         )
         .expect("wrap");
         let mut ws = tungstenite::client(url, stream).expect("client handshake").0;

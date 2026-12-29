@@ -12,6 +12,7 @@ use crate::websocket::aio::reconnect::{
 use crate::websocket::aio::writer::{
     holding, retire_writer, start_writer_with, write_queue, WriteFailure, Writers,
 };
+use crate::websocket::aio::socket::{split, WriteHalf};
 use crate::websocket::aio::{read_state, write_state, SharedState, WsSink, WsStream};
 use crate::websocket::connect_gate::ConnectGate;
 use crate::websocket::credentials::CredentialsSlot;
@@ -31,7 +32,7 @@ use crate::websocket::{
     SubscriptionManager,
 };
 use crate::MarketDataError;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use std::sync::{Arc, PoisonError};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::{oneshot, watch, Mutex, Notify};
@@ -696,7 +697,7 @@ impl WebSocketClient {
         };
 
         // Split the stream into read/write halves
-        let (mut ws_sink, mut ws_read) = ws_stream.split();
+        let (mut write_half, mut ws_read) = split(ws_stream);
 
         crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws connected");
         self.stream.emit(ConnectionEvent::Connected {
@@ -713,7 +714,7 @@ impl WebSocketClient {
         // try_connect; see aio/reconnect.rs).
         let handshake = tokio::select! {
             handshake = crate::websocket::aio::reconnect::authenticate(
-                &mut ws_sink,
+                &mut write_half.sink,
                 &mut ws_read,
                 auth,
                 &self.config,
@@ -726,7 +727,7 @@ impl WebSocketClient {
         // leaves it, and its `Disconnected` is the only close reported.
         let Some(handshake) = handshake.filter(|_| !self.stopping()) else {
             drop(connecting);
-            let _ = timeout(ABORTED_CLOSE_TIMEOUT, ws_sink.close()).await;
+            let _ = timeout(ABORTED_CLOSE_TIMEOUT, write_half.sink.close()).await;
             return Err(MarketDataError::ConnectionAborted);
         };
 
@@ -741,7 +742,7 @@ impl WebSocketClient {
                 // nothing here waits, and they are written only once
                 // `Authenticated` has been queued, as on a reconnect (#174).
                 let (write_failed, failures) = self
-                    .start_writer_task(ws_sink, || {
+                    .start_writer_task(write_half, || {
                         let queued = {
                             let _handoff =
                                 self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1785,11 +1786,11 @@ impl WebSocketClient {
     /// what `queue` returned.
     async fn start_writer_task<T>(
         &self,
-        sink: WsSink,
+        write_half: WriteHalf,
         queue: impl FnOnce() -> (tokio_mpsc::Sender<String>, tokio_mpsc::Receiver<String>, T),
     ) -> (oneshot::Receiver<WriteFailure>, T) {
         let (_, write_failed, queued) = start_writer_with(
-            sink,
+            write_half,
             &self.ws_sink,
             &self.write_tx,
             &self.writer_handle,
@@ -1916,6 +1917,7 @@ mod dispatch_write_failure_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::StreamExt;
     use crate::websocket::channels::StockSubscription;
     use crate::websocket::DisconnectIntent;
     use crate::AuthRequest;
@@ -3758,14 +3760,16 @@ mod disconnect_during_reconnect_tests {
     async fn writer_is_not_installed_once_shutdown_was_requested() {
         let (url, _accepted, _drop_it) = server(Later::NeverAuthenticate).await;
         let client = client(url.clone(), Duration::from_secs(30)).await;
-        let (ws, _) = tokio_tungstenite::connect_async(&url).await.expect("connect");
-        let (sink, _read) = ws.split();
+        let tcp = tokio::net::TcpStream::connect(url.trim_start_matches("ws://").trim_end_matches('/')).await.expect("connect");
+        let tcp = tokio_tungstenite::MaybeTlsStream::Plain(crate::websocket::aio::socket::Socket::new(tcp));
+        let (ws, _) = tokio_tungstenite::client_async(&url, tcp).await.expect("connect");
+        let (write_half, _read) = split(ws);
         let current = client.write_tx.lock().await.clone().expect("writer");
         let generation = client.writers.generation.load(Ordering::SeqCst);
 
         client.shutdown_requested.store(true, Ordering::SeqCst);
         let started = start_writer(
-            sink,
+            write_half,
             &client.ws_sink,
             &client.write_tx,
             &client.writer_handle,

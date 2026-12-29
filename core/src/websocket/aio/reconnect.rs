@@ -5,6 +5,7 @@ use crate::websocket::aio::connect_wait::{ConnectWaiters, ReconnectEnd};
 use crate::websocket::aio::writer::{
     start_writer_with, write_queue, WriteFailure, Writers,
 };
+use crate::websocket::aio::socket::{connect, split, Socket, WriteHalf, Ws};
 use crate::websocket::aio::{SharedState, WsSink, WsStream};
 use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::credentials::CredentialsSlot;
@@ -30,10 +31,7 @@ use tokio::sync::{oneshot, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout, Duration};
 use tokio_tungstenite::tungstenite::handshake::client::Response;
-use tokio_tungstenite::{
-    client_async_tls_with_config, connect_async_tls_with_config, Connector, MaybeTlsStream,
-    WebSocketStream,
-};
+use tokio_tungstenite::{client_async_tls_with_config, Connector};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Build the rustls `Connector` shared by initial connect and reconnect paths.
@@ -52,15 +50,15 @@ pub(crate) fn tls_connector_for(
 pub(crate) async fn open_ws(
     config: &ConnectionConfig,
     connector: Connector,
-) -> Result<(WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, Response), MarketDataError> {
+) -> Result<(Ws, Response), MarketDataError> {
     let opened = match Tunnel::for_config(config)? {
         None => {
-            connect_async_tls_with_config(&config.url, None, false, Some(connector)).await
+            connect(&config.url, connector).await
         }
         // TLS verifies the target's name, taken from the URL, not the proxy's.
         Some(tunnel) => {
             let tcp = tunnel.open().await?;
-            client_async_tls_with_config(&config.url, tcp, None, Some(connector)).await
+            client_async_tls_with_config(&config.url, Socket::new(tcp), None, Some(connector)).await
         }
     };
     opened.map_err(MarketDataError::from_tungstenite)
@@ -288,7 +286,7 @@ pub(crate) async fn try_reconnect(
                     () = shutdown.as_mut() => return None,
                 };
                 match connected {
-                    Ok((new_sink, ws_read, data, frames)) => {
+                    Ok((write_half, ws_read, data, frames)) => {
                         // Reset reconnection manager on success
                         {
                             let mut reconnection = reconnection.lock().await;
@@ -306,7 +304,7 @@ pub(crate) async fn try_reconnect(
                         // has been queued (#174).
                         let (write_failed_rx, failures) = {
                             let (_, write_failed_rx, failures) = start_writer_with(
-                                new_sink,
+                                write_half,
                                 &ws_sink,
                                 &write_tx_slot,
                                 &writer_handle,
@@ -421,7 +419,7 @@ pub(crate) async fn try_reconnect(
 
 /// What [`try_connect`] hands over: the two halves of the socket, and the
 /// payload and frames of the handshake, not reported yet.
-pub(crate) type AuthenticatedSocket = (WsSink, WsStream, serde_json::Value, Vec<WebSocketMessage>);
+pub(crate) type AuthenticatedSocket = (WriteHalf, WsStream, serde_json::Value, Vec<WebSocketMessage>);
 
 /// Attempt a fresh connection: connect to WebSocket and authenticate.
 ///
@@ -486,7 +484,7 @@ pub(crate) async fn try_connect(
     };
 
     // Split the stream
-    let (mut new_ws_sink, mut ws_read) = ws_stream.split();
+    let (mut write_half, mut ws_read) = split(ws_stream);
 
     if stopping() {
         return Err(MarketDataError::ClientClosed);
@@ -502,7 +500,7 @@ pub(crate) async fn try_connect(
 
     // Shared with WebSocketClient::connect
     let handshake = authenticate(
-        &mut new_ws_sink,
+        &mut write_half.sink,
         &mut ws_read,
         auth,
         &config,
@@ -515,7 +513,7 @@ pub(crate) async fn try_connect(
 
     match handshake {
         AuthHandshake::Authenticated { data, frames } => {
-            Ok((new_ws_sink, ws_read, data, frames))
+            Ok((write_half, ws_read, data, frames))
         }
         AuthHandshake::Rejected { message, data, frames } => {
             if !stream.connect_step(&state, ConnectionState::Disconnected, None)
@@ -703,7 +701,7 @@ mod tests {
         let tcp = tcp.into_std().expect("std socket");
         let handle = tcp.try_clone().expect("second handle");
         let tcp = tokio::net::TcpStream::from_std(tcp).expect("tokio socket");
-        let (ws, _) = tokio_tungstenite::client_async(&config.url, MaybeTlsStream::Plain(tcp))
+        let (ws, _) = tokio_tungstenite::client_async(&config.url, tokio_tungstenite::MaybeTlsStream::Plain(Socket::new(tcp)))
             .await
             .expect("client handshake");
         handle.shutdown(std::net::Shutdown::Write).expect("shutdown");

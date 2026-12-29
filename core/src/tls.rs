@@ -248,6 +248,27 @@ impl ServerCertVerifier for AlwaysTrustVerifier {
     }
 }
 
+/// The two ends of a TLS connection to `localhost`: a certificate made for it,
+/// and a client that trusts it.
+#[cfg(test)]
+pub(crate) fn localhost_configs() -> (Arc<rustls::ServerConfig>, Arc<ClientConfig>) {
+    let key = rcgen::KeyPair::generate().expect("key");
+    let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+        .and_then(|params| params.self_signed(&key))
+        .expect("certificate");
+    let server = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).expect("key"),
+        )
+        .expect("server config");
+    let client = TlsConfig { root_cert_pem: Some(cert.pem().into_bytes()), ..Default::default() };
+    (Arc::new(server), build_rustls_config(&client).expect("client config"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

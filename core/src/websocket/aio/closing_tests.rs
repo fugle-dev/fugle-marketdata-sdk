@@ -2,6 +2,7 @@
 //! ended (#573), at points only a hook can hold.
 
 use super::*;
+use futures_util::StreamExt;
 use crate::websocket::channels::StockSubscription;
 use crate::websocket::{DisconnectIntent, StreamItem};
 use crate::AuthRequest;

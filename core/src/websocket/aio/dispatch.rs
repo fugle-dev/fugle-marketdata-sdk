@@ -252,8 +252,10 @@ pub(crate) async fn dispatch_messages(
         }
 
         // A failed write on this connection ends it as well (#97); every
-        // branch is cancel-safe, so the losing one drops nothing. Reads are
-        // polled first, so a frame that is ready wins over a write failure.
+        // branch is cancel-safe, so the losing one drops nothing. The failure
+        // is polled before the read: of a server that keeps sending there may
+        // always be a frame ready, and the failure would never be seen (#584).
+        // What has arrived by then is still read first, up to a limit.
         let next = if let Some(mut pending) = pending_write_failure.take() {
             // Frames that arrived before the write failed come first: a
             // peer's Close among them decides the report and the reconnect,
@@ -290,15 +292,6 @@ pub(crate) async fn dispatch_messages(
                 // Before the read, which may be ready every time. Of a client
                 // being closed, the server's answer is still to be read.
                 () = stopped.as_mut(), if !notified => Next::Stop,
-                read = async {
-                    match deadline {
-                        Some(at) => tokio::time::timeout_at(at, ws_read.next()).await.ok(),
-                        None => Some(ws_read.next().await),
-                    }
-                } => match read {
-                    Some(frame) => Next::Frame(frame),
-                    None => Next::Deadline,
-                },
                 failure = async {
                     match write_failed.as_mut() {
                         Some(rx) => rx.await.ok(),
@@ -307,6 +300,15 @@ pub(crate) async fn dispatch_messages(
                 } => match failure {
                     Some(failure) => Next::WriteFailed(failure),
                     None => Next::WriterGone,
+                },
+                read = async {
+                    match deadline {
+                        Some(at) => tokio::time::timeout_at(at, ws_read.next()).await.ok(),
+                        None => Some(ws_read.next().await),
+                    }
+                } => match read {
+                    Some(frame) => Next::Frame(frame),
+                    None => Next::Deadline,
                 },
                 () = async {
                     match probe_send.as_mut() {
