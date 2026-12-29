@@ -51,7 +51,14 @@ impl Stop {
     }
 
     fn flagged(&self) -> bool {
-        self.shutdown_requested.load(Ordering::SeqCst) || self.replaced()
+        self.closing() || self.replaced()
+    }
+
+    /// Whether the client is being closed, so that no connection follows. Not
+    /// so for a connection that is only [`replaced`](Self::replaced):
+    /// `reconnect()` is about to open another.
+    pub(crate) fn closing(&self) -> bool {
+        self.shutdown_requested.load(Ordering::SeqCst)
     }
 
     pub(crate) fn replaced(&self) -> bool {

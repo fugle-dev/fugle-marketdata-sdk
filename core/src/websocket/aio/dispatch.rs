@@ -190,10 +190,12 @@ pub(crate) async fn dispatch_messages(
     let mut last_error_code: Option<i32> = None;
     let will_reconnect = |intent: DisconnectIntent, close: ConnectionClose| {
         let reconnection = Arc::clone(&reconnection);
-        let stopping = stop.stopping();
+        // Not `stopping()`: recorded as final, a loss racing `reconnect()` would
+        // refuse the connection that is about to be opened (#607).
+        let closing = stop.closing();
         async move {
             let mgr = reconnection.lock().await;
-            will_reconnect_after(&mgr, intent, close, stopping)
+            will_reconnect_after(&mgr, intent, close, closing)
         }
     };
     // The close this loop returns when no Close frame carried a code.
