@@ -284,10 +284,14 @@ mod aio_client {
     }
 
     /// The server reads, but not fast enough: the timeout still ends it.
+    /// It starts reading only once the timeout runs, however long queueing took:
+    /// it could otherwise have read most of the queue by then.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_queue_too_long_for_the_timeout_is_cut_off() {
         let limit = Duration::from_secs(1);
-        let (url, received) = server(Behaviour { per_frame: Duration::from_millis(200), ..QUIET }, None);
+        let (read, hold) = mpsc::channel();
+        let behaviour = Behaviour { per_frame: Duration::from_millis(200), ..QUIET };
+        let (url, received) = server(behaviour, Some(hold));
         let client = aio::WebSocketClient::new(config(&url));
         client.connect().await.expect("connect");
         let padding = "x".repeat(1024 * 1024);
@@ -295,7 +299,11 @@ mod aio_client {
             client.subscribe(trades(format!("s{i}-{padding}"))).await.expect("subscribe");
         }
         let at = Instant::now();
-        client.shutdown_with_timeout(limit).await.expect("shutdown");
+        let mut closing = std::pin::pin!(client.shutdown_with_timeout(limit));
+        // The first poll starts the timeout.
+        assert!(closing.as_mut().now_or_never().is_none(), "nothing left to send");
+        read.send(()).expect("server");
+        closing.await.expect("shutdown");
         assert!(at.elapsed() < limit + SLACK, "{:?}", at.elapsed());
         let received = received.recv_timeout(WAIT).expect("the connection ended");
         assert!(received.symbols.len() < FRAMES, "the server was fast enough");
