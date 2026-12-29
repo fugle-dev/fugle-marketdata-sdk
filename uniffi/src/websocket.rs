@@ -3793,13 +3793,18 @@ mod tests {
             }
             client.connect_impl().await.expect("connect");
             if round == 0 {
+                // `connect()` does not wait for the listener, which may be
+                // told after it has returned (#611). The warning comes before
+                // this connection's `authenticated`.
+                listener.wait_authenticated(3).await;
                 let last = listener.last_error.lock().unwrap().clone().expect("an error");
                 assert_eq!(last.code, marketdata_core::error_code::RECONNECT_CONFLICT);
                 server.drop_transport_for(2).await;
             }
         }
-        assert_eq!(conflict_warnings(&listener).len(), 1, "{:?}", listener.events());
+        // Returns once the listener has been told everything.
         client.disconnect_impl().await;
+        assert_eq!(conflict_warnings(&listener).len(), 1, "{:?}", listener.events());
     }
 
     #[tokio::test(flavor = "multi_thread")]
