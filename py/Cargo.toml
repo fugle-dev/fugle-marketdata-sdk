@@ -26,6 +26,8 @@ default = ["extension-module"]
 extension-module = ["pyo3/extension-module"]
 
 [dev-dependencies]
+# `FakeStream` drives the stream reader without a socket (#569).
+marketdata-core = { workspace = true, features = ["test-utils"] }
 # Tests that touch Python objects need a real interpreter in-process.
 # `auto-initialize` cannot live in [dependencies]: it conflicts with
 # `extension-module`, which is on for the wheel build.

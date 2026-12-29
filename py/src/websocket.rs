@@ -1902,9 +1902,8 @@ fn wait_for_authenticated(py: Python<'_>, delivered: &Latch, pid: u32) -> PyResu
 /// rejected connect still has to reach `unauthenticated`. The thread exits
 /// once the stream ends: the client is closed for good, or dropped (#441).
 ///
-/// A message is delivered only between an `Authenticated` this thread
-/// forwarded and the next `Disconnected`, so frames of a rejected
-/// authentication never reach `message`. Whether a `message` or
+/// Core's `DeliveryReader` leaves out the frames of a rejected authentication
+/// and marks the server's `authenticated` message (#569). Whether a `message` or
 /// `raw_message` callback is registered is checked for each message: if one
 /// is, the callbacks get the message — `raw_message` first, with the frame's
 /// text, then `message`, with the dict built only when one is registered
@@ -1935,7 +1934,8 @@ fn spawn_stream_reader(
     ended: InFlight,
 ) -> PyResult<std::thread::JoinHandle<()>> {
     use crate::callback::EventType;
-    use marketdata_core::websocket::{ConnectionEvent, StreamItem};
+    use marketdata_core::websocket::delivery::{Delivery, DeliveryReader};
+    use marketdata_core::websocket::ConnectionEvent;
 
     std::thread::Builder::new()
         .name(name.to_string())
@@ -1946,52 +1946,28 @@ fn spawn_stream_reader(
             // The kind of item being handled, to name the thread in a panic
             // report (#25).
             let handling = std::cell::Cell::new("event");
+            let mut deliveries = DeliveryReader::new(stream);
             let run = || {
-                let mut authenticated = false;
                 let mut released = Some(released);
                 // Moved in, so a panic drops it too.
                 let mut delivered_first = delivered_first;
-                // The text of the first `authenticated` message, until it has
-                // been delivered.
-                let mut auth_frame: Option<String> = None;
-                // The connection is over for good: the reader reads what is
-                // queued and ends, rather than wait for core's client to be
-                // dropped.
-                let mut over = false;
-                loop {
-                    let next = match (over || auth_frame.is_some()).then(|| stream.try_receive()) {
-                        Some(Some(item)) => Ok(item),
-                        Some(None) if over => break,
-                        // Core queued the message with `Authenticated`, so
-                        // with nothing queued it was dropped.
-                        Some(None) => {
-                            auth_frame = None;
-                            delivered_first.take();
-                            stream.receive()
-                        }
-                        None => stream.receive(),
-                    };
-                    let Ok(item) = next else { break };
-                    match item {
-                        StreamItem::Event(event) => {
-                            // Not held up by a later event's callbacks.
-                            if auth_frame.take().is_some() {
-                                delivered_first.take();
-                            }
+                for delivery in deliveries.by_ref() {
+                    match delivery {
+                        Delivery::Event(event) => {
                             handling.set("event");
                             inject_test_panic(test_panic.as_deref(), "ws_events");
-                            match event {
-                                ConnectionEvent::Authenticated { .. } => authenticated = true,
-                                ConnectionEvent::Unauthenticated { .. }
-                                | ConnectionEvent::Disconnected { .. } => authenticated = false,
-                                _ => {}
-                            }
                             delivered.observe(&event);
+                            // Dropped on every way out of here, after the
+                            // callbacks.
+                            let mut _connect_returns = None;
                             if let ConnectionEvent::Authenticated { frame, .. } = &event {
                                 if let Some(released) = released.take() {
                                     // Only ever the sender's drop.
                                     let _ = released.recv();
-                                    auth_frame = Some(frame.clone());
+                                }
+                                // No message to wait for.
+                                if frame.is_empty() {
+                                    _connect_returns = delivered_first.take();
                                 }
                             }
                             let ended = matches!(
@@ -1999,7 +1975,6 @@ fn spawn_stream_reader(
                                 ConnectionEvent::Disconnected { will_reconnect: false, .. }
                                     | ConnectionEvent::ReconnectFailed { .. }
                             );
-                            over |= ended;
                             if abandoned.load(Ordering::SeqCst) {
                                 continue;
                             }
@@ -2014,24 +1989,23 @@ fn spawn_stream_reader(
                                 }
                             }
                         }
-                        StreamItem::Message(msg) if authenticated => {
+                        Delivery::AuthFrameDropped => drop(delivered_first.take()),
+                        Delivery::Message { message: msg, auth_frame } => {
                             handling.set("message");
                             inject_test_panic(test_panic.as_deref(), "ws_messages");
+                            // The auth frame comes once, so this is dropped on
+                            // every way out of here, after the callbacks.
+                            let mut connect_returns = if auth_frame { delivered_first.take() } else { None };
                             let wants_raw = callbacks.count(EventType::RawMessage) > 0;
                             let wants_dict = callbacks.count(EventType::Message) > 0;
-                            let is_auth_frame = auth_frame.as_deref() == Some(msg.raw.as_str());
                             if !wants_raw && !wants_dict {
                                 // Who is to make room may be waiting for
                                 // `connect()` to return (#586).
                                 handoff.push(msg, &stop, || {
-                                    auth_frame = None;
+                                    connect_returns.take();
                                     delivered_first.take();
                                 });
                                 hold_for_test(test_panic.as_deref(), "ws_hold_handoff");
-                                if is_auth_frame {
-                                    auth_frame = None;
-                                    delivered_first.take();
-                                }
                                 continue;
                             }
                             if abandoned.load(Ordering::SeqCst) {
@@ -2052,12 +2026,7 @@ fn spawn_stream_reader(
                                     }
                                 }
                             });
-                            if is_auth_frame {
-                                auth_frame = None;
-                                delivered_first.take();
-                            }
                         }
-                        _ => {}
                     }
                 }
             };
@@ -4820,6 +4789,193 @@ pub fn message_to_dict(py: Python<'_>, msg: &marketdata_core::WebSocketMessage) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use marketdata_core::testing::FakeStream;
+    use marketdata_core::MessageOverflow;
+
+    const AUTH: &str = r#"{"event":"authenticated"}"#;
+    const DATA: &str = r#"{"event":"data"}"#;
+
+    /// A stream reader on its own, with a `connect()` waiting for it. The
+    /// client lives on, so nothing below happens for want of one.
+    struct FakeReader {
+        fake: FakeStream,
+        handoff: Arc<Handoff>,
+        abandoned: Arc<AtomicBool>,
+        release: ReleaseAuthenticated,
+        /// Released once that `connect()` may return.
+        delivered: Latch,
+        ended: Latch,
+        /// The callbacks run, and for each whether `connect()` could have
+        /// returned by then.
+        calls: mpsc::Receiver<(String, bool)>,
+    }
+
+    impl FakeReader {
+        /// `callbacks`: the events to register one for.
+        fn start(
+            message_buffer: usize,
+            overflow: MessageOverflow,
+            callbacks: &[&'static str],
+            test_panic: Option<&str>,
+        ) -> Self {
+            let auth = marketdata_core::AuthRequest::with_api_key("test-key");
+            let config = marketdata_core::ConnectionConfig::builder("ws://127.0.0.1", auth)
+                .message_buffer(message_buffer)
+                .message_overflow(overflow)
+                .build();
+            let (fake, stream) = FakeStream::new(&config);
+            let (delivered, ended) = (Latch::default(), Latch::default());
+            let (called, calls) = mpsc::channel();
+            let registry = Arc::new(CallbackRegistry::new());
+            Python::attach(|py| {
+                for &event in callbacks {
+                    let (called, delivered) = (called.clone(), delivered.clone());
+                    let callback = pyo3::types::PyCFunction::new_closure(py, None, None, move |args, _| {
+                        let first = args.get_item(0).map(|arg| arg.to_string()).unwrap_or_default();
+                        let what = match event {
+                            "message" | "raw_message" if first.contains("authenticated") => " authenticated",
+                            "message" | "raw_message" => " data",
+                            _ => "",
+                        };
+                        let _ = called.send((format!("{event}{what}"), delivered.wait_timeout(Duration::ZERO)));
+                    })
+                    .expect("callback");
+                    registry.register(event, &callback).expect("registered");
+                }
+            });
+            let handoff = Arc::new(Handoff::new(None));
+            let abandoned = Arc::new(AtomicBool::new(false));
+            let (release, released) = hold_authenticated();
+            spawn_stream_reader(
+                "test-reader",
+                stream,
+                registry,
+                Arc::clone(&handoff),
+                Arc::default(),
+                Delivered::default(),
+                Arc::default(),
+                None,
+                Arc::clone(&abandoned),
+                test_panic.map(str::to_string),
+                released,
+                Some(AuthenticatedDelivered(delivered.clone())),
+                IdleRuntime::new(&Arc::default(), || Stored::Empty),
+                InFlight(ended.clone()),
+            )
+            .expect("the thread started");
+            Self { fake, handoff, abandoned, release, delivered, ended, calls }
+        }
+
+        /// The callbacks run until `connect()` may return and the reader has
+        /// ended after `disconnect()`.
+        fn finish(self) -> Vec<(String, bool)> {
+            drop(self.release);
+            assert!(self.delivered.wait_timeout(Duration::from_secs(5)), "connect() would hang");
+            self.fake.disconnected(false);
+            assert!(self.ended.wait_timeout(Duration::from_secs(5)), "the reader did not end");
+            self.calls.try_iter().collect()
+        }
+    }
+
+    fn calls(expected: &[(&str, bool)]) -> Vec<(String, bool)> {
+        expected.iter().map(|&(call, returned)| (call.to_string(), returned)).collect()
+    }
+
+    /// `connect()` returns after the callbacks for the server's
+    /// `authenticated` message, both of them, and before those for the next.
+    #[test]
+    fn connect_returns_once_the_callbacks_of_the_auth_frame_have() {
+        let r = FakeReader::start(100, MessageOverflow::DropNewest, &["authenticated", "raw_message", "message"], None);
+        r.fake.authenticated(&[DATA, AUTH]);
+        r.fake.message(DATA);
+        assert_eq!(
+            r.finish(),
+            calls(&[
+                ("authenticated", false),
+                ("raw_message data", false),
+                ("message data", false),
+                ("raw_message authenticated", false),
+                ("message authenticated", false),
+                ("raw_message data", true),
+                ("message data", true),
+            ])
+        );
+    }
+
+    /// The report of a drop ahead of the auth frame lets `connect()` return;
+    /// the frame still reaches `message`.
+    #[test]
+    fn an_auth_frame_behind_a_drop_report_is_still_delivered() {
+        let r = FakeReader::start(1, MessageOverflow::DropOldest, &["authenticated", "messages_dropped", "message"], None);
+        r.fake.authenticated(&[DATA, AUTH]);
+        assert_eq!(
+            r.finish(),
+            calls(&[("authenticated", false), ("messages_dropped", true), ("message authenticated", true)])
+        );
+    }
+
+    /// Without the text of its frame there is no message to wait for.
+    #[test]
+    fn connect_returns_after_an_authenticated_without_a_frame() {
+        for abandoned in [false, true] {
+            let r = FakeReader::start(100, MessageOverflow::DropNewest, &["authenticated"], None);
+            r.fake.authenticated(&[]);
+            r.abandoned.store(abandoned, Ordering::SeqCst);
+            let expected: &[(&str, bool)] = if abandoned { &[] } else { &[("authenticated", false)] };
+            assert_eq!(r.finish(), calls(expected));
+        }
+    }
+
+    /// The client is dropped with a `connect()` still waiting: no callback
+    /// runs any more, and it returns whatever becomes of the auth frame.
+    #[test]
+    fn connect_returns_on_an_abandoned_connection() {
+        let all: &[&str] = &["authenticated", "messages_dropped", "message"];
+        for (case, buffer, overflow, callbacks) in [
+            ("delivered", 100, MessageOverflow::DropNewest, all),
+            ("dropped", 1, MessageOverflow::DropNewest, all),
+            ("behind a drop report", 1, MessageOverflow::DropOldest, all),
+            ("left to messages()", 100, MessageOverflow::DropNewest, &[]),
+        ] {
+            let r = FakeReader::start(buffer, overflow, callbacks, None);
+            r.fake.authenticated(&[DATA, AUTH]);
+            r.abandoned.store(true, Ordering::SeqCst);
+            let handoff = Arc::clone(&r.handoff);
+            assert_eq!(r.finish(), [], "{case}");
+            let left = std::iter::from_fn(|| handoff.try_receive()).count();
+            assert_eq!(left, if callbacks.is_empty() { 2 } else { 0 }, "{case}");
+        }
+    }
+
+    /// A panic of the reader, wherever, lets `connect()` return.
+    #[test]
+    fn connect_returns_when_the_reader_panics() {
+        for site in ["ws_events", "ws_messages", "ws_message_dict"] {
+            let r = FakeReader::start(100, MessageOverflow::DropNewest, &["message", "error"], Some(site));
+            r.fake.authenticated(&[AUTH]);
+            assert_eq!(r.finish(), calls(&[("error", true)]), "{site}");
+        }
+    }
+
+    /// The last event ends the reader, with the client still there, once what
+    /// was queued before it is read; `messages()` ends too.
+    #[test]
+    fn the_reader_ends_after_the_last_event() {
+        for reconnecting in [false, true] {
+            let r = FakeReader::start(100, MessageOverflow::DropNewest, &[], None);
+            drop(r.release);
+            r.fake.authenticated(&[AUTH]);
+            r.fake.message(DATA);
+            r.fake.disconnected(reconnecting);
+            if reconnecting {
+                r.fake.reconnecting(1);
+                r.fake.reconnect_failed(1);
+            }
+            assert!(r.ended.wait_timeout(Duration::from_secs(5)), "the reader did not end");
+            assert_eq!(std::iter::from_fn(|| r.handoff.try_receive()).count(), 2);
+            assert!(r.handoff.is_finished());
+        }
+    }
 
     #[test]
     fn a_failed_disconnect_does_not_replace_the_exception_of_the_block() {
