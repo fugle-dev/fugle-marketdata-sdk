@@ -14,7 +14,9 @@ use crate::websocket::aio::socket::{split, WriteHalf};
 use crate::websocket::aio::{read_state, write_state, SharedState, WsSink, WsStream};
 use crate::websocket::connect_gate::ConnectGate;
 use crate::websocket::credentials::CredentialsSlot;
-use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
+use crate::websocket::handoff::{
+    change_subscriptions, queue_frames, report_resubscribe_failures, sent_later, stored_frames,
+};
 use crate::websocket::liveness::{
     latency_connection_lost, latency_frame, latency_timeout, latency_timeout_or_default,
     LatencyWaiters,
@@ -36,6 +38,9 @@ use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::{oneshot, watch, Mutex, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, Duration};
+
+/// What the write slot holds: the current connection's outbound sender.
+type WriteSlot = Option<tokio_mpsc::Sender<String>>;
 
 /// WebSocket client for real-time market data
 pub struct WebSocketClient {
@@ -1362,14 +1367,14 @@ impl WebSocketClient {
             // Held across `handoff`, as a connection being installed holds
             // it: the sender is the one of the connection the state is of.
             let slot = self.write_tx.lock().await;
-            let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-            let sender = self.connected_sender(&slot)?;
-            for row in rows {
-                self.subscriptions.subscribe(row);
-            }
-            #[cfg(test)]
-            self.waiters.recorded.reached();
-            sender
+            self.change_subscriptions(&slot, || {
+                for row in rows {
+                    self.subscriptions.subscribe(row);
+                }
+                #[cfg(test)]
+                self.waiters.recorded.reached();
+            })?
+            .0
         };
         match sender {
             Some(sender) => self.send_recorded(sender, json).await,
@@ -1378,12 +1383,12 @@ impl WebSocketClient {
     }
 
     /// Send the frame of a change already made to the stored subscriptions,
-    /// on the sender [`connected_sender`](Self::connected_sender) picked. A
+    /// on the sender [`change_subscriptions`](Self::change_subscriptions) picked. A
     /// connection lost in between is not an error when another one follows:
     /// that one is sent the stored subscriptions as they are now (#409).
     async fn send_recorded(
         &self,
-        sender: Option<tokio_mpsc::Sender<String>>,
+        sender: WriteSlot,
         json: String,
     ) -> Result<(), MarketDataError> {
         let Err(e) = send_on(sender, json).await else { return Ok(()) };
@@ -1392,35 +1397,23 @@ impl WebSocketClient {
             return Err(e);
         }
         let retries = self.reconnection.lock().await.should_reconnect(None, None);
-        let replaced = match *read_state(&self.state) {
-            ConnectionState::Closed { .. } => false,
-            // Still to be reported lost: the policy decides what follows.
-            ConnectionState::Connected => retries,
-            // Lost, or being replaced by `reconnect()`.
-            _ => true,
-        };
-        if replaced { Ok(()) } else { Err(e) }
+        if sent_later(&self.state, retries) { Ok(()) } else { Err(e) }
     }
 
-    /// `None` when not connected, so nothing is to be sent; otherwise what
-    /// the write slot holds.
-    ///
-    /// `ClientClosed` once the client is closed or closing: no connection
-    /// follows, so "not connected" would not mean "sent later" (#502).
-    /// Checked last, as a close sets `shutdown_requested` before it changes
-    /// the slot or the state.
-    fn connected_sender(
+    /// [`change_subscriptions`] on this client. `slot` is the content of the
+    /// write slot, which the caller holds.
+    fn change_subscriptions<T>(
         &self,
-        slot: &Option<tokio_mpsc::Sender<String>>,
-    ) -> Result<Option<Option<tokio_mpsc::Sender<String>>>, MarketDataError> {
-        let sender =
-            matches!(*read_state(&self.state), ConnectionState::Connected).then(|| slot.clone());
-        #[cfg(test)]
-        self.waiters.sender_read.reached();
-        if self.stopping() || self.is_closed_sync() {
-            return Err(MarketDataError::ClientClosed);
-        }
-        Ok(sender)
+        slot: &WriteSlot,
+        change: impl FnOnce() -> T,
+    ) -> Result<(Option<WriteSlot>, T), MarketDataError> {
+        let handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
+        let closing = || {
+            #[cfg(test)]
+            self.waiters.sender_read.reached();
+            self.stopping()
+        };
+        change_subscriptions(&handoff, &self.state, || slot.clone(), closing, change)
     }
 
     /// Unsubscribe by server id(s) or local key(s) — accepts single or batch
@@ -1458,11 +1451,9 @@ impl WebSocketClient {
 
         // One step with respect to a handoff, so that an id the lost
         // connection issued is never sent on the next one (#409).
-        let (wire_ids, sender) = {
+        let (sender, wire_ids) = {
             let slot = self.write_tx.lock().await;
-            let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
-            let sender = self.connected_sender(&slot)?;
-            (unsubscribe_wire_ids(&self.subscriptions, &keys), sender)
+            self.change_subscriptions(&slot, || unsubscribe_wire_ids(&self.subscriptions, &keys))?
         };
         match sender {
             Some(sender) if !wire_ids.is_empty() => {

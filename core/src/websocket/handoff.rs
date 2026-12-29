@@ -11,8 +11,59 @@
 
 use crate::websocket::protocol::{frame_resubscribe, ResubscribeFrame};
 use crate::websocket::stream_queue::StreamSender;
-use crate::websocket::{ConnectionEvent, SubscriptionManager};
+use crate::websocket::{ConnectionEvent, ConnectionState, SubscriptionManager};
 use crate::MarketDataError;
+use std::sync::{MutexGuard, PoisonError, RwLock};
+
+/// Make `change` to the stored subscriptions, and pick what to send its frame
+/// on. `None` when not connected: nothing is to be sent, as the handoff to the
+/// next connection sends what is stored by then (#407, #409). Otherwise what
+/// `sender` returned: the content of the write slot.
+///
+/// `handoff` is held by the caller, so that the sender is the one of the
+/// connection the state is of, and that a handoff sees the change either not
+/// at all or whole.
+///
+/// `ClientClosed`, and no change, once the client is closed or closing: no
+/// connection follows, so "not connected" would not mean "sent later" (#502).
+/// A close does not take `handoff`, so this is checked last: it sets what
+/// `closing` reads before it clears the slot or changes the state, and whoever
+/// read either as it left them sees it here.
+///
+/// None of the closures is called with `state` locked.
+pub(crate) fn change_subscriptions<S, T>(
+    _handoff: &MutexGuard<'_, ()>,
+    state: &RwLock<ConnectionState>,
+    sender: impl FnOnce() -> S,
+    closing: impl FnOnce() -> bool,
+    change: impl FnOnce() -> T,
+) -> Result<(Option<S>, T), MarketDataError> {
+    let is = |wanted: fn(&ConnectionState) -> bool| {
+        wanted(&state.read().unwrap_or_else(PoisonError::into_inner))
+    };
+    let connected = is(|state| matches!(state, ConnectionState::Connected));
+    let sender = connected.then(sender);
+    if closing() || is(|state| matches!(state, ConnectionState::Closed { .. })) {
+        return Err(MarketDataError::ClientClosed);
+    }
+    Ok((sender, change()))
+}
+
+/// Whether a change already made to the stored subscriptions, whose frame
+/// could not be sent, reaches the server on a later connection (#409).
+/// `retries` is whether the client reconnects once this one is lost.
+///
+/// Call it only once the frame has failed, on a client that is not closing,
+/// with `retries` read before.
+pub(crate) fn sent_later(state: &RwLock<ConnectionState>, retries: bool) -> bool {
+    match *state.read().unwrap_or_else(PoisonError::into_inner) {
+        ConnectionState::Closed { .. } => false,
+        // Still to be reported lost: the policy decides what follows.
+        ConnectionState::Connected => retries,
+        // Lost, or being replaced by `reconnect()`.
+        _ => true,
+    }
+}
 
 /// A resubscribe frame that could not be built or queued: its label and
 /// why, for [`report_resubscribe_failures`].
@@ -75,9 +126,10 @@ mod tests {
     use crate::metrics_compat::DropCounter;
     use crate::models::{Channel, SubscribeRequest};
     use crate::websocket::stream_queue::{stream, QueueReceiver};
-    use crate::websocket::{ConnectionConfig, ConnectionState, StreamItem};
+    use crate::websocket::{ConnectionConfig, DisconnectIntent, StreamItem};
     use crate::AuthRequest;
-    use std::sync::RwLock;
+    use std::cell::RefCell;
+    use std::sync::Mutex;
 
     fn subscribed(rows: &[(Channel, &str)]) -> SubscriptionManager {
         let subscriptions = SubscriptionManager::new();
@@ -106,6 +158,97 @@ mod tests {
             .collect()
     }
 
+    fn closed() -> ConnectionState {
+        ConnectionState::Closed { code: None, reason: String::new(), intent: DisconnectIntent::Client }
+    }
+
+    fn not_connected() -> [ConnectionState; 4] {
+        [
+            ConnectionState::Disconnected,
+            ConnectionState::Connecting,
+            ConnectionState::Authenticating,
+            ConnectionState::Reconnecting { attempt: 1 },
+        ]
+    }
+
+    type Changed = Result<(Option<&'static str>, &'static str), MarketDataError>;
+
+    /// Calls `change_subscriptions` with the state `before`, which becomes
+    /// `after` once the sender has been read. Returns the result and the
+    /// closures called, each of which could have locked the state.
+    fn change(
+        before: ConnectionState,
+        after: Option<ConnectionState>,
+        closing: bool,
+    ) -> (Changed, Vec<&'static str>) {
+        let (handoff, state) = (Mutex::new(()), RwLock::new(before));
+        let calls = RefCell::new(Vec::new());
+        let called = |name| {
+            drop(state.try_write().unwrap_or_else(|_| panic!("the state is locked in {name}")));
+            calls.borrow_mut().push(name);
+        };
+        let result = change_subscriptions(
+            &handoff.lock().unwrap(),
+            &state,
+            || {
+                called("sender");
+                "sender"
+            },
+            || {
+                called("closing");
+                if let Some(after) = after {
+                    *state.write().unwrap() = after;
+                }
+                closing
+            },
+            || {
+                called("change");
+                "changed"
+            },
+        );
+        (result, calls.into_inner())
+    }
+
+    #[test]
+    fn a_change_picks_the_sender_then_looks_for_a_close_then_is_made() {
+        let (result, calls) = change(ConnectionState::Connected, None, false);
+        assert_eq!(result.expect("open"), (Some("sender"), "changed"));
+        assert_eq!(calls, ["sender", "closing", "change"]);
+    }
+
+    #[test]
+    fn a_change_while_not_connected_is_made_with_nothing_to_send_it_on() {
+        for state in not_connected() {
+            let (result, calls) = change(state.clone(), None, false);
+            assert_eq!(result.expect("open"), (None, "changed"), "{state:?}");
+            assert_eq!(calls, ["closing", "change"], "{state:?}");
+        }
+    }
+
+    /// Whatever the state was when the sender was picked.
+    #[test]
+    fn a_change_is_refused_once_the_client_closes() {
+        for before in not_connected().into_iter().chain([ConnectionState::Connected]) {
+            for (after, closing) in [(None, true), (Some(closed()), false)] {
+                let (result, calls) = change(before.clone(), after, closing);
+                assert!(matches!(result, Err(MarketDataError::ClientClosed)), "{before:?}: {result:?}");
+                assert!(!calls.contains(&"change"), "{before:?}: {calls:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_not_sent_is_sent_later_unless_no_connection_follows() {
+        for retries in [false, true] {
+            let later = |state| sent_later(&RwLock::new(state), retries);
+            assert!(!later(closed()));
+            assert_eq!(later(ConnectionState::Connected), retries);
+            for state in not_connected() {
+                assert!(later(state.clone()), "{state:?}");
+            }
+        }
+    }
+
     #[test]
     fn stored_frames_drop_what_an_earlier_connection_left() {
         let subscriptions = subscribed(&[(Channel::Trades, "2330"), (Channel::Books, "2317")]);
@@ -131,24 +274,24 @@ mod tests {
             (Channel::Aggregates, "2603"),
         ]);
         subscriptions.fail_resubscribe("books:2317");
-        let calls = RwLock::new(Vec::new());
+        let calls = RefCell::new(Vec::new());
 
         let (queue, failures) = queue_frames(
             stored_frames(&subscriptions),
             |frames| {
-                calls.write().unwrap().push(format!("open {frames}"));
+                calls.borrow_mut().push(format!("open {frames}"));
                 "the queue"
             },
             |queue, json| {
                 assert_eq!(*queue, "the queue");
                 let symbol = ["2330", "2317", "2454", "2603"].into_iter().find(|s| json.contains(s));
-                calls.write().unwrap().push(format!("put {}", symbol.expect("a symbol")));
+                calls.borrow_mut().push(format!("put {}", symbol.expect("a symbol")));
                 if symbol == Some("2454") { Err(failure("full")) } else { Ok(()) }
             },
         );
 
         assert_eq!(queue, "the queue");
-        assert_eq!(*calls.read().unwrap(), ["open 4", "put 2330", "put 2454", "put 2603"]);
+        assert_eq!(*calls.borrow(), ["open 4", "put 2330", "put 2454", "put 2603"]);
         let failures: Vec<_> = failures.into_iter().map(|(label, e)| (label, e.to_string())).collect();
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(failures[0].0 == "books:2317" && failures[0].1.contains("injected"), "{failures:?}");
