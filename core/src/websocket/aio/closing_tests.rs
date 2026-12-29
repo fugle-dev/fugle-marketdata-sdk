@@ -16,7 +16,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// Far below any limit that involves the server.
 const PROMPT: Duration = Duration::from_secs(1);
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Behaviour {
     /// Authenticates every connection and answers its Close.
     Normal,
@@ -24,6 +24,13 @@ enum Behaviour {
     Mute,
     /// Does not authenticate the second connection.
     SecondHangs,
+    /// Drops the first connection instead of sending it a Close.
+    Drops,
+    /// Closes the first connection with code 1000 instead of 1001.
+    ClosesNormally,
+    /// Sends an `error` with code 1000, for rejected credentials, before that
+    /// Close.
+    Rejects,
 }
 
 /// Connections so far.
@@ -58,6 +65,9 @@ impl Server {
                 tokio::spawn(async move {
                     count.send_modify(|counts| counts.accepted += 1);
                     let mut tcp = serve(tcp, behaviour, n, closed, &count).await;
+                    if behaviour == Behaviour::Drops && n == 1 {
+                        return;
+                    }
                     // A Close frame ends the WebSocket, not the socket.
                     let mut buffer = [0; 1024];
                     while matches!(tcp.read(&mut buffer).await, Ok(read) if read > 0) {}
@@ -116,7 +126,15 @@ async fn serve(
     let send = async {
         if let Some(closed) = closed {
             if closed.await.is_ok() {
-                let frame = CloseFrame { code: 1001.into(), reason: "bye".into() };
+                if behaviour == Behaviour::Drops {
+                    return;
+                }
+                if behaviour == Behaviour::Rejects {
+                    let rejected = r#"{"event":"error","code":1000,"data":{"message":"Invalid token"}}"#;
+                    let _ = sink.send(Message::Text(rejected.into())).await;
+                }
+                let code: u16 = if behaviour == Behaviour::ClosesNormally { 1000 } else { 1001 };
+                let frame = CloseFrame { code: code.into(), reason: "bye".into() };
                 let _ = sink.send(Message::Close(Some(frame))).await;
             }
         }
@@ -410,4 +428,152 @@ async fn the_gate_is_free_when_those_waiting_for_it_are_woken() {
     // Woken on this thread, by the drop itself.
     assert_eq!(*woken.1.lock().unwrap(), [false], "still held");
     assert!(waiting.as_mut().poll(&mut context).is_ready());
+}
+
+/// A client whose first connection was just lost, held where the dispatch task
+/// has seen that nobody asked it to stop, and has yet to work out whether a
+/// connection follows.
+async fn held_loss(
+    behaviour: Behaviour,
+    reconnection: ReconnectionConfig,
+) -> (Server, Arc<WebSocketClient>, Arc<Stop>, std::sync::mpsc::Sender<()>) {
+    let mut server = Server::start(behaviour).await;
+    let client = connected(&server, reconnection).await;
+    let stop = Arc::clone(&client.dispatch_handle.lock().await.as_ref().expect("a task").stop);
+    let (reached, resume) = stop.flags_read.arm();
+    server.close();
+    tokio::task::spawn_blocking(move || reached.recv_timeout(WAIT).expect("the loss is seen"))
+        .await
+        .expect("held");
+    (server, client, stop, resume)
+}
+
+/// Call `reconnect()`, and return once it has begun to replace the connection
+/// of `stop`.
+async fn begin_reconnect(
+    client: &Arc<WebSocketClient>,
+    stop: &Stop,
+) -> JoinHandle<Result<(), MarketDataError>> {
+    let client = Arc::clone(client);
+    let call = tokio::spawn(async move { timeout(WAIT, client.reconnect()).await.expect("returns") });
+    wait_until("reconnect() has begun", || stop.replaced()).await;
+    call
+}
+
+async fn wait_until(what: &str, reached: impl Fn() -> bool) {
+    let wait = async {
+        while !reached() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(WAIT, wait).await.expect(what);
+}
+
+/// The `will_reconnect` of each `Disconnected`.
+fn losses(events: &[ConnectionEvent]) -> Vec<bool> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ConnectionEvent::Disconnected { will_reconnect, .. } => Some(*will_reconnect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The connection is lost just as `reconnect()` replaces it. A connection
+/// follows, so the loss is not the client's final close (#607), as on the sync
+/// client. It is the only one: no automatic reconnect opens another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_loss_racing_reconnect_is_not_final() {
+    for behaviour in [Behaviour::Normal, Behaviour::Drops] {
+        let (server, client, stop, resume) = held_loss(behaviour, quick()).await;
+        let reconnect = begin_reconnect(&client, &stop).await;
+        resume.send(()).expect("held");
+        let result = reconnect.await.expect("reconnect");
+        // Well past the delay of an automatic reconnect.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let events = events(&client);
+        assert!(result.is_ok(), "{behaviour:?}: {result:?}, {events:?}");
+        assert_eq!(client.state(), ConnectionState::Connected, "{behaviour:?}");
+        assert_eq!(losses(&events), [true], "{behaviour:?}: {events:?}");
+        assert!(
+            !events.iter().any(|event| matches!(event, ConnectionEvent::Reconnecting { .. })),
+            "{behaviour:?}: {events:?}"
+        );
+        assert_eq!(server.accepted(), 2, "{behaviour:?}");
+        client.force_close().await.expect("force_close");
+    }
+}
+
+/// The client is closed while `reconnect()` replaces a connection just lost:
+/// that is final, and no connection is opened.
+async fn assert_close_beats_reconnect<F>(close: impl Fn(Arc<WebSocketClient>) -> F)
+where
+    F: Future<Output = Result<(), MarketDataError>> + Send + 'static,
+{
+    for behaviour in [Behaviour::Normal, Behaviour::Drops] {
+        let (server, client, stop, resume) = held_loss(behaviour, quick()).await;
+        let reconnect = begin_reconnect(&client, &stop).await;
+        let closing = tokio::spawn(close(Arc::clone(&client)));
+        wait_until("the close has begun", || client.stopping()).await;
+        resume.send(()).expect("held");
+
+        timeout(WAIT, closing).await.expect("returns").expect("close").expect("closed");
+        let result = reconnect.await.expect("reconnect");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let events = events(&client);
+        assert!(
+            matches!(result, Err(MarketDataError::ConnectionAborted)),
+            "{behaviour:?}: {result:?}"
+        );
+        let state = client.state();
+        assert!(matches!(state, ConnectionState::Closed { .. }), "{behaviour:?}: {state:?}");
+        assert_eq!(losses(&events), [false], "{behaviour:?}: {events:?}");
+        assert_eq!(server.accepted(), 1, "{behaviour:?}: reconnected");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disconnect_during_a_reconnect_racing_a_loss_is_final() {
+    assert_close_beats_reconnect(|client| async move { client.disconnect().await }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn force_close_during_a_reconnect_racing_a_loss_is_final() {
+    assert_close_beats_reconnect(|client| async move { client.force_close().await }).await;
+}
+
+/// A loss that no automatic reconnect follows closes the client for good,
+/// whether `reconnect()` is called just as it happens or afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_loss_not_retried_racing_reconnect_is_final() {
+    for (behaviour, reconnection) in [
+        (Behaviour::Normal, ReconnectionConfig::disabled()),
+        (Behaviour::Drops, ReconnectionConfig::disabled()),
+        (Behaviour::ClosesNormally, quick()),
+        (Behaviour::Rejects, quick()),
+    ] {
+        for races in [false, true] {
+            let case = format!("{behaviour:?}, races: {races}");
+            let (server, client, stop, resume) = held_loss(behaviour, reconnection.clone()).await;
+            let result = if races {
+                let reconnect = begin_reconnect(&client, &stop).await;
+                resume.send(()).expect("held");
+                reconnect.await.expect("reconnect")
+            } else {
+                resume.send(()).expect("held");
+                wait_until("closed", || matches!(client.state(), ConnectionState::Closed { .. })).await;
+                client.reconnect().await
+            };
+
+            let events = events(&client);
+            assert!(matches!(result, Err(MarketDataError::ClientClosed)), "{case}: {result:?}");
+            let state = client.state();
+            assert!(matches!(state, ConnectionState::Closed { .. }), "{case}: {state:?}");
+            assert_eq!(losses(&events), [false], "{case}: {events:?}");
+            assert_eq!(server.accepted(), 1, "{case}");
+        }
+    }
 }
