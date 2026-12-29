@@ -6,15 +6,17 @@ use super::*;
 use crate::websocket::aio::dispatch::{
     dispatch_messages, Ended, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
 };
+use crate::websocket::aio::socket::Socket;
 use crate::websocket::{DisconnectIntent, StreamItem};
 use crate::{AuthRequest, ErrorKind};
 use futures_util::{FutureExt, StreamExt};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::sync::mpsc;
 use std::task::{Context, Wake, Waker};
 use std::time::Instant;
 use tokio::runtime::{Builder, Runtime};
-use tokio_tungstenite::MaybeTlsStream;
+use tokio_tungstenite::{Connector, MaybeTlsStream};
 use tungstenite::protocol::CloseFrame;
 use tungstenite::Message;
 
@@ -51,7 +53,7 @@ impl Connection {
         socket.set_nonblocking(true).unwrap();
         let tcp = socket.try_clone().unwrap();
         let (sink, ws_read) = runtime.block_on(async {
-            let tcp = MaybeTlsStream::Plain(tokio::net::TcpStream::from_std(tcp).unwrap());
+            let tcp = MaybeTlsStream::Plain(Socket::new(tokio::net::TcpStream::from_std(tcp).unwrap()));
             let url = format!("ws://{address}/");
             let (ws, _) = tokio_tungstenite::client_async(url, tcp).await.unwrap();
             let (sink, mut ws_read) = ws.split();
@@ -120,6 +122,15 @@ async fn dispatch_after_failed_write(client: &WebSocketClient, stop: &Stop, ws_r
             message: WRITE_ERROR.to_string(),
         })
         .unwrap();
+    dispatch(client, stop, ws_read, &mut write_failed).await
+}
+
+async fn dispatch(
+    client: &WebSocketClient,
+    stop: &Stop,
+    ws_read: &mut WsStream,
+    write_failed: &mut oneshot::Receiver<WriteFailure>,
+) -> Ended {
     dispatch_messages(
         ws_read,
         client.stream.clone(),
@@ -130,7 +141,7 @@ async fn dispatch_after_failed_write(client: &WebSocketClient, stop: &Stop, ws_r
         stop,
         Arc::clone(&client.reconnection),
         Arc::clone(&client.state),
-        &mut write_failed,
+        write_failed,
     )
     .await
 }
@@ -424,4 +435,189 @@ fn a_connection_that_ended_before_is_reported_as_the_failed_read() {
         "WebSocket error: WebSocket protocol error: Connection reset without closing handshake",
     );
     assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME, "{:?}", outcome.after);
+}
+
+trait Stream: Read + Write + Send {}
+impl<S: Read + Write + Send> Stream for S {}
+type Server = tungstenite::WebSocket<Box<dyn Stream>>;
+
+/// Which write is the first to fail.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum First {
+    /// One of the writer's: it has reported it before anything is read.
+    Frame,
+    /// The Pong for a Ping, while the writer has nothing to write.
+    Pong,
+}
+
+/// Run the dispatch loop, and the writer, on a connection that cannot be
+/// written to any more. The server has sent what `before` does by then, and
+/// goes on with `meanwhile` (#584).
+fn unwritable(
+    tls: bool,
+    first: First,
+    before: impl FnOnce(&mut Server) + Send + 'static,
+    meanwhile: impl FnOnce(Server) + Send + 'static,
+) -> Outcome {
+    let (server_tls, client_tls) = crate::tls::localhost_configs();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (connected, handshaken) = mpsc::channel::<()>();
+    let (sent, received) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let tcp = listener.accept().unwrap().0;
+        tcp.set_nodelay(true).unwrap();
+        let stream: Box<dyn Stream> = if tls {
+            let session = rustls::ServerConnection::new(server_tls).unwrap();
+            Box::new(rustls::StreamOwned::new(session, tcp))
+        } else {
+            Box::new(tcp)
+        };
+        let mut server = tungstenite::accept(stream).unwrap();
+        // Not together with the end of the handshake, which is read by now.
+        handshaken.recv().unwrap();
+        before(&mut server);
+        server.flush().unwrap();
+        sent.send(()).unwrap();
+        meanwhile(server);
+    });
+
+    let runtime = current_thread();
+    let socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let tcp = socket.try_clone().unwrap();
+    let url = format!("{}://localhost:{port}/", if tls { "wss" } else { "ws" });
+    let (write_half, mut ws_read) = runtime.block_on(async {
+        let tcp = Socket::new(tokio::net::TcpStream::from_std(tcp).unwrap());
+        let connector = Connector::Rustls(client_tls);
+        let opened =
+            tokio_tungstenite::client_async_tls_with_config(&url, tcp, None, Some(connector)).await;
+        split(opened.unwrap().0)
+    });
+    connected.send(()).unwrap();
+    received.recv().unwrap();
+    socket.shutdown(Shutdown::Write).unwrap();
+
+    let config = ConnectionConfig::new(url, AuthRequest::with_api_key("test-key"));
+    let client = WebSocketClient::with_reconnection_config(config, ReconnectionConfig::default());
+    // Messages are accepted from here on.
+    assert!(client.stream.authenticated(serde_json::Value::Null, Vec::new()));
+    client.stream_receiver().try_receive().expect("Authenticated");
+    let stop = Stop::new(Arc::clone(&client.shutdown_requested), Arc::clone(&client.shutdown_notify));
+    let (ended, after) = runtime.block_on(async {
+        let queue = || {
+            let (write_tx, write_rx) = write_queue(0);
+            (write_tx, write_rx, ())
+        };
+        let (mut write_failed, ()) = client.start_writer_task(write_half, queue).await;
+        let started = Instant::now();
+        let ended = async {
+            match first {
+                First::Frame => dispatch_after_failed_write(&client, &stop, &mut ws_read).await,
+                First::Pong => dispatch(&client, &stop, &mut ws_read, &mut write_failed).await,
+            }
+        };
+        (timeout(Duration::from_secs(10), ended).await, started.elapsed())
+    });
+    assert!(matches!(ended, Ok(Ended::Lost(_))), "still running, or replaced");
+    let items = std::iter::from_fn(|| client.stream_receiver().try_receive()).collect();
+    drop((ws_read, client, socket, runtime));
+    server.join().unwrap();
+    Outcome { items, after }
+}
+
+impl Outcome {
+    /// As lost, by the failed write or by the read that ended it: which one is
+    /// found first is a race.
+    fn assert_lost(&self) {
+        let events = self.events();
+        let [ConnectionEvent::Error(info), ConnectionEvent::Disconnected { .. }] = events[..] else {
+            panic!("{events:?}");
+        };
+        let expected = ["WebSocket write error: ", "WebSocket error: "];
+        assert!(expected.iter().any(|start| info.message.starts_with(start)), "{info:?}");
+        self.assert_failed(ErrorKind::Network, &info.message);
+    }
+}
+
+fn ping(server: &mut Server) {
+    server.write(Message::Ping("p".into())).unwrap();
+}
+
+/// Four times: with TLS or without, whichever write fails first.
+fn each(scenario: impl Fn(bool, First)) {
+    for tls in [false, true] {
+        for first in [First::Frame, First::Pong] {
+            println!("tls: {tls}, first: {first:?}");
+            scenario(tls, first);
+        }
+    }
+}
+
+#[test]
+fn a_ping_before_the_close_does_not_hide_it() {
+    each(|tls, first| {
+        // Two: once a write has failed, the next must not fail the read either.
+        let ping_and_close = |server: &mut Server| {
+            ping(server);
+            ping(server);
+            server.close(Some(CloseFrame { code: 1000.into(), reason: "bye".into() })).unwrap();
+        };
+        unwritable(tls, first, ping_and_close, drop).assert_closed_by_server();
+    });
+}
+
+/// There is a frame to read every time, so the failed write must not wait for
+/// a moment without one. Many are there from the start: how long the socket
+/// then goes without a pause depends on the system.
+#[test]
+fn a_server_that_keeps_sending_does_not_hide_a_failed_pong() {
+    const ARRIVED: usize = 3000;
+    for tls in [false, true] {
+        let (gone, was_gone) = mpsc::channel();
+        let ping_and_data = |server: &mut Server| {
+            ping(server);
+            for _ in 0..ARRIVED {
+                server.write(Message::Text(r#"{"event":"data"}"#.into())).unwrap();
+            }
+        };
+        let outcome = unwritable(tls, First::Pong, ping_and_data, move |mut server| {
+            let until = Instant::now() + Duration::from_secs(5);
+            let mut sending = true;
+            // Written many at a time: faster than they are read.
+            while sending && Instant::now() < until {
+                sending = server.write(Message::Text(r#"{"event":"data"}"#.into())).is_ok();
+            }
+            gone.send(!sending).unwrap();
+        });
+        outcome.assert_lost();
+        assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME * 3, "tls: {tls}, {:?}", outcome.after);
+        assert!(outcome.messages() < ARRIVED / 2, "tls: {tls}, {}", outcome.messages());
+        assert!(was_gone.recv().unwrap(), "tls: {tls}: the server had stopped sending");
+    }
+}
+
+#[test]
+fn a_failed_pong_with_nothing_behind_it_is_reported_after_the_time_limit() {
+    for tls in [false, true] {
+        let (done, wait) = mpsc::channel::<()>();
+        let outcome = unwritable(tls, First::Pong, ping, move |server| {
+            // Open until well after the limit.
+            let _ = wait.recv_timeout(WRITE_FAILURE_DRAIN_TIME * 4);
+            drop(server);
+        });
+        drop(done);
+        outcome.assert_lost();
+        assert!(outcome.after >= WRITE_FAILURE_DRAIN_TIME, "tls: {tls}, {:?}", outcome.after);
+        assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME * 3, "tls: {tls}, {:?}", outcome.after);
+    }
+}
+
+#[test]
+fn a_failed_pong_on_a_connection_that_is_gone_is_reported_at_once() {
+    for tls in [false, true] {
+        let outcome = unwritable(tls, First::Pong, ping, drop);
+        outcome.assert_lost();
+        assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME, "tls: {tls}, {:?}", outcome.after);
+    }
 }

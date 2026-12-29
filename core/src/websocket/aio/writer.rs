@@ -1,5 +1,6 @@
 //! Single-writer task that drains outbound JSON frames into the WS sink.
 
+use crate::websocket::aio::socket::{WriteHalf, Writes};
 use crate::websocket::aio::WsSink;
 use crate::websocket::stream_queue::StreamSender;
 use crate::websocket::ConnectionEvent;
@@ -12,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{self, Message};
 
 /// A failed write, handed from the writer task to its dispatch loop.
 #[derive(Debug)]
@@ -86,7 +87,7 @@ pub(crate) fn retire_writer(writers: &Writers) {
 /// [`start_writer_with`] on an empty channel.
 #[cfg(test)]
 pub(crate) async fn start_writer(
-    sink: WsSink,
+    write_half: WriteHalf,
     ws_sink: &Arc<Mutex<Option<WsSink>>>,
     write_tx: &Mutex<Option<tokio_mpsc::Sender<String>>>,
     writer_handle: &Mutex<Option<JoinHandle<()>>>,
@@ -99,7 +100,7 @@ pub(crate) async fn start_writer(
         (tx, rx, ())
     };
     let stopping = || shutdown_requested.is_some_and(|flag| flag.load(Ordering::SeqCst));
-    start_writer_with(sink, ws_sink, write_tx, writer_handle, writers, stream, stopping, queue)
+    start_writer_with(write_half, ws_sink, write_tx, writer_handle, writers, stream, stopping, queue)
         .await
         .map(|(tx, write_failed, ())| (tx, write_failed))
 }
@@ -110,26 +111,27 @@ pub(crate) fn write_queue(queued: usize) -> (tokio_mpsc::Sender<String>, tokio_m
     tokio_mpsc::channel(WRITE_QUEUE_CAPACITY + queued)
 }
 
-/// Install `sink` as the connection's write half and spawn its writer.
+/// Install `write_half` as the connection's write half and spawn its writer.
 ///
-/// The previous writer is stopped and awaited before `sink` is installed,
-/// so none of its queued frames can reach the new socket (#105). The new
-/// sender goes into `write_tx`, the task into `writer_handle`. Returns the
-/// new sender, the receiver of the new writer's failed write for its
-/// dispatch loop, and what `queue` returned.
+/// The previous writer is stopped and awaited before it is installed, so none
+/// of its queued frames can reach the new socket (#105). From here on a failed
+/// write is reported by the new writer, whoever made it (#584). The new sender
+/// goes into `write_tx`, the task into `writer_handle`. Returns the new
+/// sender, the receiver of the new writer's failed write for its dispatch
+/// loop, and what `queue` returned.
 ///
 /// `queue` makes the outbound channel (see [`write_queue`]): it runs once
 /// the previous writer is gone, before the sender is published and before
 /// the writer is spawned, with nothing awaited in between. What it puts on
 /// the channel is therefore written first, and only after it has returned.
 ///
-/// Once `stopping` returns true, nothing is installed, `sink` is dropped and
-/// `None` is returned (#110). It is called while `write_tx` is held: a
+/// Once `stopping` returns true, nothing is installed, `write_half` is dropped
+/// and `None` is returned (#110). It is called while `write_tx` is held: a
 /// shutdown or `reconnect()` sets its flag before clearing `write_tx`, so a
 /// writer installed here is always the one it clears and closes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn start_writer_with<T>(
-    sink: WsSink,
+    write_half: WriteHalf,
     ws_sink: &Arc<Mutex<Option<WsSink>>>,
     write_tx: &Mutex<Option<tokio_mpsc::Sender<String>>>,
     writer_handle: &Mutex<Option<JoinHandle<()>>>,
@@ -149,6 +151,7 @@ pub(crate) async fn start_writer_with<T>(
         previous.abort();
         let _ = previous.await;
     }
+    let WriteHalf { sink, writes } = write_half;
     *ws_sink.lock().await = Some(sink);
 
     let (tx, rx, queued) = queue();
@@ -156,7 +159,9 @@ pub(crate) async fn start_writer_with<T>(
     let (finish_tx, finish_rx) = oneshot::channel();
     *writers.finish.lock().unwrap_or_else(PoisonError::into_inner) = Some(finish_tx);
     let current = writers.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    writes.keep_failure();
     let task = run_writer_task(
+        writes,
         rx,
         finish_rx,
         Arc::clone(ws_sink),
@@ -185,7 +190,9 @@ pub(crate) async fn holding(task: impl std::future::Future<Output = ()>, _held: 
 /// which reports `Error` then `Disconnected` and decides on reconnecting
 /// (#97). With no dispatch loop left to take it, `Error` is reported here,
 /// unless this writer's connection was retired or replaced (#105).
+#[allow(clippy::too_many_arguments)]
 async fn run_writer_task(
+    writes: Arc<Writes>,
     mut rx: tokio_mpsc::Receiver<String>,
     mut finish: oneshot::Receiver<()>,
     ws_sink: Arc<Mutex<Option<WsSink>>>,
@@ -200,6 +207,13 @@ async fn run_writer_task(
     loop {
         let text = tokio::select! {
             biased;
+            // First, as nothing after it is sent: of a frame written below, or
+            // of the Pong for a Ping, which the dispatch loop's read writes
+            // (#584). Either looked like a success there.
+            e = writes.failure() => {
+                report_failure(tungstenite::Error::Io(e), write_failed, &writers, current, &stream);
+                return;
+            }
             _ = &mut finish, if !finishing => {
                 finishing = true;
                 rx.close();
@@ -226,27 +240,38 @@ async fn run_writer_task(
             }
         };
         if let Err(e) = written {
-            // Same wording as the sync client's write error.
-            let failure = WriteFailure {
-                message: format!("WebSocket write error: {e}"),
-                error: crate::MarketDataError::from_tungstenite(e),
-            };
-            if let Err(failure) = write_failed.send(failure) {
-                // Not after the client's close has been reported (#159).
-                // `force_close()` retires the writer before it reports the
-                // close, so the generation check catches nearly all of it;
-                // what is left is the few instructions between that load
-                // and the emit. No seam reproduces that deterministically,
-                // so this gate has no test of its own: it is covered by
-                // the `emit_unless_closed` tests only.
-                if writers.generation.load(Ordering::SeqCst) == current {
-                    stream.emit_unless_closed(ConnectionEvent::error_with_message(
-                        &failure.error,
-                        failure.message,
-                    ));
-                }
-            }
-            break;
+            report_failure(e, write_failed, &writers, current, &stream);
+            return;
+        }
+    }
+}
+
+/// Hand a failed write to the dispatch loop, or report it here if there is
+/// none left to take it.
+fn report_failure(
+    e: tungstenite::Error,
+    write_failed: oneshot::Sender<WriteFailure>,
+    writers: &Writers,
+    current: u64,
+    stream: &StreamSender,
+) {
+    // Same wording as the sync client's write error.
+    let failure = WriteFailure {
+        message: format!("WebSocket write error: {e}"),
+        error: MarketDataError::from_tungstenite(e),
+    };
+    if let Err(failure) = write_failed.send(failure) {
+        // Not after the client's close has been reported (#159).
+        // `force_close()` retires the writer before it reports the close, so
+        // the generation check catches nearly all of it; what is left is the
+        // few instructions between that load and the emit. No seam reproduces
+        // that deterministically, so this gate has no test of its own: it is
+        // covered by the `emit_unless_closed` tests only.
+        if writers.generation.load(Ordering::SeqCst) == current {
+            stream.emit_unless_closed(ConnectionEvent::error_with_message(
+                &failure.error,
+                failure.message,
+            ));
         }
     }
 }

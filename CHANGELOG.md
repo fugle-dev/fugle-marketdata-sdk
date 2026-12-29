@@ -89,10 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (credentials rejected) that used to be missed the same way now counts:
   `will_reconnect` can be `false` where it was `true`, and the client does not
   reconnect, as after any other end of such a connection (#201). The Close can
-  still be missed if a Ping came before it
-  ([#584](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/584)), and on
-  Windows if the server resets the connection: Windows then discards what has
-  not been read yet
+  still be missed on Windows if the server resets the connection: Windows then
+  discards what has not been read yet
   ([#574](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/574)).
 - **Rust** (sync `WebSocketClient`): a write that fails after the server's Close
   frame has arrived no longer hides it. `Disconnected` carries the server's
@@ -104,6 +102,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resets the connection: Windows then discards what has not been read yet, the
   Close included
   ([#574](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/574)).
+- **All languages** (in Rust, the async `WebSocketClient`, and the sync one over
+  `wss`): a Ping before the server's Close no longer hides the Close when the
+  Pong for it cannot be written. The client reported a lost connection and
+  reconnected, even after a Close with code 1000. With no Close it still does,
+  with the same code (3002) and `source_kind`, but the message can differ: on
+  the async client it names the failed write (`WebSocket write error: ...`) or
+  how the connection ended (`WebSocket error: ...`), whichever is found first,
+  and on the sync one it is `WebSocket write error: ...` where it was
+  `WebSocket read error: ...`. The async client reports it up to 500 ms later
+  if the connection is not gone, as after any failed write. Once it knows of a
+  failed write, of any kind, it reads at most 256 more frames, for at most
+  500 ms, also from a server that keeps sending: a Close further behind is not
+  seen
+  ([#584](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/584)).
+- **Rust** (sync `WebSocketClient`, over `ws`): a Pong that cannot be written
+  ends the connection at once, as on the async client and over `wss`: `Error`
+  and `Disconnected` are reported, and the client reconnects if configured to.
+  The failure was ignored, and a connection that stayed open without a word was
+  only found lost by the next write or health check. If the connection is gone,
+  the message is `WebSocket write error: ...` where it was
+  `WebSocket read error: ...`. A Pong that merely finds no room in time still
+  does not end the connection
+  ([#584](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/584)).
 - **Rust** (sync `WebSocketClient`), all as on the async client
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)):
   - A host name with several addresses is tried address by address, within

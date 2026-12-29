@@ -3,6 +3,7 @@
 //! a handoff, on a first connection too (#570).
 
 use super::*;
+use futures_util::StreamExt;
 use crate::models::futopt::FutOptChannel;
 use crate::websocket::channels::{FutOptSubscription, StockSubscription};
 use crate::websocket::queue_reader::{

@@ -117,7 +117,7 @@ fn lost_on_windows(kind: Kind, tls: bool, events: &[String]) -> bool {
         return false;
     }
     let (errors, always): (&[&str], bool) = match (kind, tls) {
-        (Kind::Async, _) => (&["WebSocket error: "], false),
+        (Kind::Async, _) => (&["WebSocket error: ", "WebSocket write error: "], false),
         (Kind::Sync, true) => (&["WebSocket write error: "], true),
         (Kind::Sync, false) => (&["WebSocket write error: ", "WebSocket read error: "], false),
     };
@@ -185,17 +185,18 @@ fn another_close_is_reported_with_its_code() {
     });
 }
 
-/// The Pong for it cannot be written either. Only the sync client: the async
-/// one takes that for the end of the connection, and reconnects (#584).
+/// The Pong for it cannot be written either (#584).
 #[test]
 fn a_ping_before_the_close_does_not_hide_it() {
-    let seen = lose_mid_write(Kind::Sync, |server| {
-        server.send_raw(&[&b"\x89\x01p"[..], b"\x88\x05\x03\xe8bye"].concat());
+    both(|kind| {
+        let seen = lose_mid_write(kind, |server| {
+            server.send_raw(&[&b"\x89\x01p"[..], b"\x88\x05\x03\xe8bye"].concat());
+        });
+        if lost_on_windows(kind, false, &seen.0) {
+            return assert_eq!(seen.1, 2, "{kind:?}");
+        }
+        assert_eq!(seen, (vec![disconnected("Some(1000)", "bye", false)], 1), "{kind:?}");
     });
-    if lost_on_windows(Kind::Sync, false, &seen.0) {
-        return assert_eq!(seen.1, 2);
-    }
-    assert_eq!(seen, (vec![disconnected("Some(1000)", "bye", false)], 1));
 }
 
 /// Only the sync client: the async one names the failed read instead. So may
@@ -213,6 +214,15 @@ fn without_a_close_the_failed_write_is_reported() {
 /// Close is read.
 #[test]
 fn a_normal_close_is_final_with_tls() {
+    normal_close_with_tls(false);
+}
+
+#[test]
+fn a_ping_before_the_close_does_not_hide_it_with_tls() {
+    normal_close_with_tls(true);
+}
+
+fn normal_close_with_tls(ping: bool) {
     let key = KeyPair::generate().unwrap();
     let cert = CertificateParams::new(vec!["localhost".into()]).unwrap().self_signed(&key).unwrap();
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -238,6 +248,9 @@ fn a_normal_close_is_final_with_tls() {
             ws.send(Message::Text(r#"{"event":"authenticated"}"#.into())).unwrap();
             // As in `lose_mid_write`.
             assert!(ws.read().is_err());
+            if ping {
+                ws.write(Message::Ping("p".into())).unwrap();
+            }
             ws.close(Some(CloseFrame { code: 1000.into(), reason: "bye".into() })).unwrap();
         });
 
