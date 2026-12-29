@@ -6,6 +6,7 @@ use crate::websocket::aio::closing::{
 };
 use crate::websocket::aio::connect_wait::{ConnectWaiters, Opening};
 use crate::websocket::aio::dispatch::{dispatch_messages, Ended};
+use crate::websocket::inbound::After;
 use crate::websocket::aio::reconnect::{queue_frame, tls_connector_for, try_reconnect};
 use crate::websocket::aio::writer::{
     holding, retire_writer, start_writer_with, write_queue, WriteFailure, Writers,
@@ -1695,8 +1696,8 @@ impl WebSocketClient {
                 // the receiver is still alive, so a write failing from here
                 // on is never reported as `Error` (#105).
                 retire_writer(&writers);
-                let close = match ended {
-                    Ended::Lost(close) => close,
+                let after = match ended {
+                    Ended::Lost(after) => after,
                     Ended::Replaced => {
                         close_replaced(current_ws_read, &write_side).await;
                         break;
@@ -1722,9 +1723,14 @@ impl WebSocketClient {
                 // Also when no reconnect follows: the socket would otherwise
                 // stay open until the client is closed or dropped (#573).
                 close_lost(&write_side, &stop).await;
+                // Reported as final: no attempt is made, so there is no
+                // `ReconnectFailed` either (#86).
+                let After::Reconnect(retry) = after else {
+                    break;
+                };
                 // Attempt auto-reconnect; returns new streams on success.
                 match try_reconnect(
-                    close,
+                    retry,
                     Arc::clone(&reconnection),
                     config.clone(),
                     Arc::clone(&state),
@@ -1754,7 +1760,7 @@ impl WebSocketClient {
                         // Loop back to dispatch with the new connection
                     }
                     None => {
-                        // Reconnection failed or not configured — exit task
+                        // Reconnection failed — exit task
                         break;
                     }
                 }

@@ -493,10 +493,8 @@ impl ConnectionEvent {
     }
 }
 
-/// How a connection ended, as far as the reconnect policy is concerned:
-/// returned by the sync owner loop and the async dispatch loop, consumed by
-/// their reconnect loops.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How a connection ended, as far as the reconnect policy is concerned.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ConnectionClose {
     /// The peer's close code; `None` for a Close frame without one, a
     /// dropped transport, a transport error or a heartbeat timeout.

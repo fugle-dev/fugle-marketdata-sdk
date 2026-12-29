@@ -7,11 +7,11 @@ use crate::websocket::aio::writer::{
 };
 use crate::websocket::aio::socket::{connect, split, Socket, WriteHalf, Ws};
 use crate::websocket::aio::{SharedState, WsSink, WsStream};
-use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::credentials::CredentialsSlot;
 use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::tunnel::Tunnel;
 use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
+use crate::websocket::retry::Retry;
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, AuthHandshake, AuthOutcome,
     AUTH_FAILED_CLOSE_TIMEOUT,
@@ -159,10 +159,8 @@ pub(crate) async fn await_auth_response(
 /// (cloned from the spawned task) because `mpsc::Sender` is `!Sync` and
 /// holding `&mpsc::Sender` across await points would make the future `!Send`.
 /// Returns the new read half and the receiver of its writer's failed write
-/// on successful reconnect, `None` if the policy does not retry `close`
-/// (see [`ReconnectionManager::should_reconnect`]), all attempts are
-/// exhausted, an attempt's credentials were rejected (#201), or
-/// `stop` was set.
+/// on successful reconnect, `None` if all attempts are exhausted, an attempt's
+/// credentials were rejected (#201), or `stop` was set.
 ///
 /// Once `disconnect()` or `reconnect()` sets `stop` this emits nothing further
 /// (`disconnect()` queues the final `Disconnected` itself, #98):
@@ -177,7 +175,7 @@ pub(crate) async fn await_auth_response(
 /// (#230).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn try_reconnect(
-    close: ConnectionClose,
+    retry: Retry,
     reconnection: Arc<Mutex<ReconnectionManager>>,
     config: ConnectionConfig,
     state: SharedState,
@@ -198,20 +196,6 @@ pub(crate) async fn try_reconnect(
     let shutdown = stop.notify.notified();
     tokio::pin!(shutdown);
     shutdown.as_mut().enable();
-
-    // Check if we should attempt reconnection
-    let should_reconnect = {
-        let reconnection = reconnection.lock().await;
-        reconnection.should_reconnect(close.code, close.last_error_code)
-    };
-
-    if !should_reconnect {
-        // Not retriable. The close was already reported as
-        // `Disconnected { will_reconnect: false }`, which recorded the
-        // matching `Closed` state (#86); no attempt was made, so there is no
-        // `ReconnectFailed` to report.
-        return None;
-    }
 
     // Attempt reconnection with exponential backoff. Liveness detection
     // is owned by each dispatch-task instance via the read-site timeout;
@@ -365,7 +349,7 @@ pub(crate) async fn try_reconnect(
                         // Unless a racing `disconnect()` reported the close first.
                         stream.reconnect_failed(
                             &state,
-                            close.code,
+                            retry.code,
                             attempts,
                             rejected_reason(&msg),
                             DisconnectIntent::Server,
@@ -393,7 +377,7 @@ pub(crate) async fn try_reconnect(
                 // Unless a racing `disconnect()` reported the close first.
                 stream.reconnect_failed(
                     &state,
-                    close.code,
+                    retry.code,
                     attempts,
                     MAX_ATTEMPTS_REASON.to_string(),
                     DisconnectIntent::Network,

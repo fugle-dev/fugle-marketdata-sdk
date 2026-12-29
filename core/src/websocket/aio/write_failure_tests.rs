@@ -766,8 +766,9 @@ fn a_loss_is_not_reported_if_told_to_stop_while_waiting_for_the_policy() {
             drop(policy);
 
             let ended = timeout(Duration::from_secs(10), running).await;
-            let Ok(Ended::Lost(close)) = ended else { panic!("still running, or replaced") };
-            assert_eq!(close.code, Some(1000), "{stopped:?}");
+            let Ok(Ended::Lost(after)) = ended else { panic!("still running, or replaced") };
+            let expected = if stopped.is_some() { After::Stopped } else { After::Final };
+            assert_eq!(after, expected, "{stopped:?}");
         });
         let reported = client.stream_receiver().try_receive();
         assert_eq!(reported.is_none(), stopped.is_some(), "{stopped:?}: {reported:?}");

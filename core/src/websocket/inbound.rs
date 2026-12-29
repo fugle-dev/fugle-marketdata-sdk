@@ -11,6 +11,7 @@ use crate::tracing_compat::{debug, warn};
 use crate::websocket::connection_event::{will_reconnect_after, ConnectionClose};
 use crate::websocket::liveness::LatencyWaiters;
 use crate::websocket::protocol::{handle_subscribed_event, parse_binary_frame, parse_text_frame};
+use crate::websocket::retry::Retry;
 use crate::websocket::stream_queue::StreamSender;
 use crate::websocket::{
     ConnectionEvent, ConnectionState, DisconnectIntent, ReconnectionManager, SubscriptionManager,
@@ -46,6 +47,18 @@ pub(crate) enum End {
     Failed { error: MarketDataError, message: String },
     /// The health check declared it dead, after this long without a frame.
     HeartbeatTimeout(Duration),
+}
+
+/// What follows a connection that ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum After {
+    /// Nothing from here: the client was told to stop, or `reconnect()`
+    /// replaces the connection. Whoever asked goes on. Nothing was reported.
+    Stopped,
+    /// No connection. Reported so, unless the client's close already was.
+    Final,
+    /// A reconnect. Reported so, unless the client's close already was.
+    Reconnect(Retry),
 }
 
 /// One authenticated connection, as its frames are read. The next connection
@@ -128,7 +141,10 @@ impl<'a> Inbound<'a> {
     }
 
     /// Report that the connection ended, unless the client was told to stop.
-    /// Returns the end for the reconnect policy, reported or not.
+    /// Returns what follows. This is the one place that decides whether to
+    /// reconnect: the caller does as it is told, so that what is reported is
+    /// what happens. It checks whether it is to stop first, as that may have
+    /// changed since, and a heartbeat timeout is never `Stopped`.
     ///
     /// `stopping` is whether the client is being closed or `reconnect()`
     /// replaces this connection: whoever asked reports what is to be reported
@@ -148,14 +164,14 @@ impl<'a> Inbound<'a> {
         policy: P,
         stopping: impl FnOnce() -> bool,
         closing: impl FnOnce() -> bool,
-    ) -> ConnectionClose {
+    ) -> After {
         let (code, intent) = match end {
             End::Closed { code, .. } => (code, DisconnectIntent::Server),
             _ => (None, DisconnectIntent::Network),
         };
-        let close = self.close_with(code);
+        let close = ConnectionClose { code, last_error_code: self.last_error_code };
         if !matches!(end, End::HeartbeatTimeout(_)) && stopping() {
-            return close;
+            return After::Stopped;
         }
         let will_reconnect = will_reconnect_after(&policy, intent, close, closing());
         // Reporting wakes the stream's reader on this thread. One that calls
@@ -188,13 +204,11 @@ impl<'a> Inbound<'a> {
                 self.stream.connection_failed(self.state, event, reason, will_reconnect);
             }
         }
-        close
-    }
-
-    /// How this connection ended, for the reconnect policy. `code` is that of
-    /// the server's Close, if there was one.
-    pub(crate) fn close_with(&self, code: Option<u16>) -> ConnectionClose {
-        ConnectionClose { code, last_error_code: self.last_error_code }
+        if will_reconnect {
+            After::Reconnect(Retry { code })
+        } else {
+            After::Final
+        }
     }
 }
 
@@ -265,7 +279,7 @@ mod tests {
                 data(&mut inbound, kind(r#"{"event":"data","channel":"trades"}"#)).expect("a message");
             assert_eq!(message.event, "data");
             assert!(cancels.is_empty(), "{cancels:?}");
-            assert_eq!(inbound.close_with(None), ConnectionClose::default());
+            assert_eq!(inbound.last_error_code, None);
             assert!(client.events().is_empty());
         }
     }
@@ -300,10 +314,9 @@ mod tests {
                 let error = format!(r#"{{"event":"error","code":{code},"data":{{"message":"no"}}}}"#);
                 assert!(data(&mut inbound, kind(&error)).is_some(), "delivered as well");
                 data(&mut inbound, kind(r#"{"event":"data"}"#)).expect("a message");
-                let close = ConnectionClose { code: Some(1001), last_error_code: Some(code) };
-                assert_eq!(inbound.close_with(Some(1001)), close);
+                assert_eq!(inbound.last_error_code, Some(code));
             }
-            assert_eq!(client.inbound().close_with(None), ConnectionClose::default());
+            assert_eq!(client.inbound().last_error_code, None);
         }
     }
 
@@ -392,9 +405,11 @@ mod tests {
         for closing in [false, true] {
             for (end, mut expected, (code, reason, intent)) in ends() {
                 let client = Client::new();
-                let close = client.inbound().end(end, policy(), || false, || closing);
+                let after = client.inbound().end(end, policy(), || false, || closing);
 
-                assert_eq!(close, ConnectionClose { code, last_error_code: None }, "{reason}");
+                let expected_after =
+                    if closing { After::Final } else { After::Reconnect(Retry { code }) };
+                assert_eq!(after, expected_after, "{reason}");
                 let reason = reason.to_string();
                 let state = client.state.read().unwrap().clone();
                 if closing {
@@ -410,21 +425,18 @@ mod tests {
         }
     }
 
-    /// The policy is asked with both codes, and the caller is told both.
+    /// The policy is asked with both codes.
     #[test]
     fn an_end_the_policy_does_not_retry_is_final() {
         let rejected = r#"{"event":"error","code":1000,"data":{"message":"no"}}"#;
         let normal = |code| End::Closed { code: Some(code), reason: None };
-        for (end, code, error) in
-            [(normal(1000), Some(1000), None), (normal(1001), Some(1001), Some(1000)), (End::Dropped, None, Some(1000))]
-        {
+        for (end, rejects) in [(normal(1000), false), (normal(1001), true), (End::Dropped, true)] {
             let client = Client::new();
             let mut inbound = client.inbound();
-            if error.is_some() {
+            if rejects {
                 data(&mut inbound, Data::Text(rejected)).expect("a message");
             }
-            let close = inbound.end(end, policy(), || false, || false);
-            assert_eq!(close, ConnectionClose { code, last_error_code: error });
+            assert_eq!(inbound.end(end, policy(), || false, || false), After::Final);
             let events = client.events();
             assert!(
                 matches!(events[..], [ConnectionEvent::Disconnected { will_reconnect: false, .. }]),
@@ -440,8 +452,9 @@ mod tests {
         for (end, _, (code, ..)) in ends() {
             let client = Client::new();
             let heartbeat = matches!(end, End::HeartbeatTimeout(_));
-            let close = client.inbound().end(end, policy(), || true, || false);
-            assert_eq!(close.code, code);
+            let after = client.inbound().end(end, policy(), || true, || false);
+            let expected = if heartbeat { After::Reconnect(Retry { code }) } else { After::Stopped };
+            assert_eq!(after, expected);
             assert_eq!(client.events().is_empty(), !heartbeat, "{code:?}");
             let connected = *client.state.read().unwrap() == ConnectionState::Connected;
             assert_eq!(connected, !heartbeat, "{code:?}");
