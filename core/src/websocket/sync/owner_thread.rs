@@ -1491,6 +1491,7 @@ mod tests {
     use crate::websocket::stream_queue::stream;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
+    use std::sync::atomic::AtomicUsize;
 
     /// Two trades rows fold into one frame; books stays on its own.
     fn frames() -> Vec<ResubscribeFrame> {
@@ -2076,8 +2077,56 @@ mod tests {
     impl<S: Read + Write + Send> Stream for S {}
     type Peer = WebSocket<Box<dyn Stream>>;
 
+    /// Counts the bytes written to a socket.
+    struct Counted {
+        tcp: TcpStream,
+        written: Arc<AtomicUsize>,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.tcp.read(buf)
+        }
+    }
+
+    impl Write for Counted {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let n = self.tcp.write(buf)?;
+            self.written.fetch_add(n, Ordering::SeqCst);
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.tcp.flush()
+        }
+    }
+
+    /// Wait until `sent` bytes can be read: written by the peer is not yet
+    /// arrived, and after a failed write only what has arrived is read. No more
+    /// than the receive buffer holds ever arrives, on Linux at most the default
+    /// in `tcp_rmem`: usually 128 KB.
+    fn wait_for_arrival(ws: &mut SyncWs, sent: usize) {
+        let tcp = tcp_stream(ws).expect("tcp");
+        tcp.set_nonblocking(true).expect("nonblocking");
+        let mut buf = vec![0; sent];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let arrived = match tcp.peek(&mut buf) {
+                Ok(n) => n,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => 0,
+                Err(e) => panic!("peek: {e}"),
+            };
+            if arrived >= sent {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{arrived} of {sent} bytes arrived");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        tcp.set_nonblocking(false).expect("blocking");
+    }
+
     /// A connection, with TLS or without, whose server has sent what `before`
-    /// does and goes on with `meanwhile`.
+    /// does, all of which has arrived, and goes on with `meanwhile`.
     fn connection(
         tls: bool,
         before: impl FnOnce(&mut Peer) + Send + 'static,
@@ -2087,10 +2136,12 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
         let (connected, handshaken) = mpsc::channel::<()>();
-        let (sent, received) = mpsc::channel::<()>();
+        let (sent, received) = mpsc::channel();
         std::thread::spawn(move || {
             let tcp = listener.accept().expect("accept").0;
             tcp.set_nodelay(true).expect("nodelay");
+            let written = Arc::new(AtomicUsize::new(0));
+            let tcp = Counted { tcp, written: Arc::clone(&written) };
             let stream: Box<dyn Stream> = if tls {
                 let session = rustls::ServerConnection::new(server_tls).expect("session");
                 Box::new(rustls::StreamOwned::new(session, tcp))
@@ -2100,18 +2151,19 @@ mod tests {
             let mut peer = tungstenite::accept(stream).expect("handshake");
             // Not together with the end of the handshake, which is read by now.
             handshaken.recv().expect("connected");
+            let handshake = written.load(Ordering::SeqCst);
             before(&mut peer);
             peer.flush().expect("flush");
-            sent.send(()).expect("sent");
+            sent.send(written.load(Ordering::SeqCst) - handshake).expect("sent");
             meanwhile(peer);
         });
         let url = format!("{}://localhost:{}/", if tls { "wss" } else { "ws" }, addr.port());
         let socket = Socket::new(TcpStream::connect(addr).expect("connect"));
         let stream =
             wrap_tls(&url, &url::Host::Domain("localhost"), socket, client_tls).expect("wrap");
-        let ws = tungstenite::client(url, stream).expect("client handshake").0;
+        let mut ws = tungstenite::client(url, stream).expect("client handshake").0;
         connected.send(()).expect("peer");
-        received.recv().expect("sent");
+        wait_for_arrival(&mut ws, received.recv().expect("sent"));
         ws
     }
 
@@ -2146,13 +2198,14 @@ mod tests {
 
     /// The Pong is the first write to fail (#584). Over TLS the next read tried
     /// to write it again, unless the Close was read together with the Ping:
-    /// hence the large frame in between.
+    /// hence the large frame in between, which still has to arrive in full
+    /// (#601).
     #[test]
     fn a_failed_pong_does_not_hide_a_close() {
         for tls in [false, true] {
             let before = |peer: &mut Peer| {
                 ping(peer);
-                let text = format!(r#"{{"event":"data","data":"{}"}}"#, "x".repeat(256 * 1024));
+                let text = format!(r#"{{"event":"data","data":"{}"}}"#, "x".repeat(32 * 1024));
                 peer.write(Message::Text(text.into())).expect("data");
                 close_1000_of(peer);
             };

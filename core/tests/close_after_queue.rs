@@ -191,7 +191,8 @@ mod aio_client {
 
     /// The queue is full and the server not reading when `disconnect()` is
     /// called; it reads on before the timeout. The calls waiting for room get
-    /// it, and are sent.
+    /// it, and are sent. A subscription is recorded once its call has found the
+    /// client open, right before it is queued: one that has not is refused.
     #[tokio::test(flavor = "multi_thread")]
     async fn calls_waiting_for_room_are_sent_once_the_server_reads() {
         const CALLERS: usize = 80;
@@ -206,7 +207,11 @@ mod aio_client {
                 tokio::spawn(async move { client.subscribe(trades(format!("s{i}"))).await })
             })
             .collect();
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        let deadline = Instant::now() + WAIT;
+        while client.subscription_count() < 1 + CALLERS {
+            assert!(Instant::now() < deadline, "{} calls begun", client.subscription_count());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         assert!(calls.iter().any(|call| !call.is_finished()), "the queue is not full");
 
         let closing = tokio::spawn({
@@ -362,7 +367,8 @@ mod sync_client {
     }
 
     /// Callers waiting for room when `disconnect()` is called: each one that
-    /// returns `Ok` was sent, and none is refused, as the server reads on.
+    /// returns `Ok` was sent, and none is refused, as the server reads on. As
+    /// above, `disconnect()` comes once their subscriptions are recorded.
     #[test]
     fn calls_waiting_for_room_are_sent_once_the_server_reads() {
         const CALLERS: usize = 120;
@@ -376,6 +382,14 @@ mod sync_client {
                 thread::spawn(move || client.subscribe(trades(format!("s{i}"))))
             })
             .collect();
+        let deadline = Instant::now() + WAIT;
+        while client.subscription_count() < 1 + CALLERS {
+            assert!(Instant::now() < deadline, "{} calls begun", client.subscription_count());
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Recorded is not yet queued, and nothing tells when the calls are: one
+        // that gets there more than a moment after the queue has run empty is
+        // refused, as it should be. This gives them time to.
         thread::sleep(Duration::from_millis(800));
         assert!(calls.iter().any(|call| !call.is_finished()), "the queue is not full");
         let closing = Arc::clone(&client);
