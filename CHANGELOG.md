@@ -204,8 +204,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Node.js:** `ws.stock` and `ws.futopt` share one WebSocket worker
   implementation instead of a copy each (#567). No behavior change.
-- **Python, C#, Go, Java and C++:** which messages of the stream reach the
-  callbacks or the listener is decided in core, in `websocket::delivery`,
+- **Node.js, Python, C#, Go, Java and C++:** which messages of the stream reach
+  the callbacks or the listeners is decided in core, in `websocket::delivery`,
   which also tells the server's `authenticated` frame from the others for the
   bindings that wait for it
   ([#569](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/569)). No

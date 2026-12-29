@@ -54,6 +54,7 @@ const UNTIL_DROP_REPORTED = `
 /**
  * Loopback server. Auth is acked, or rejected while `rejectAuth` is set.
  * With `dropAfterAuth`, the socket is terminated right after the ack; with
+ * `frameBeforeAuth`, one `data` frame comes right before the ack; with
  * `frameAfterAuth`, one `data` frame follows the ack at once; with
  * `dropOnSubscribe`, the first `subscribe` terminates its socket, and
  * `frameAfterAuth` applies from then on. Each `subscribe` is answered with one
@@ -63,7 +64,7 @@ const UNTIL_DROP_REPORTED = `
  * `wss.burst(n)` sends `n` `data` frames to every client right away;
  * `wss.sent` counts those written.
  */
-function startServer({ rejectAuth = false, dropAfterAuth = false, frameAfterAuth = false, dropOnSubscribe = false, floodThenClose = 0 } = {}) {
+function startServer({ rejectAuth = false, dropAfterAuth = false, frameBeforeAuth = false, frameAfterAuth = false, dropOnSubscribe = false, floodThenClose = 0 } = {}) {
   return new Promise((resolve) => {
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     let dropNext = dropOnSubscribe;
@@ -86,6 +87,7 @@ function startServer({ rejectAuth = false, dropAfterAuth = false, frameAfterAuth
           socket.close();
           return;
         }
+        if (frameBeforeAuth) socket.send(JSON.stringify({ event: 'data', data: { before: 'auth' }, channel: 'trades' }));
         socket.send(JSON.stringify({ event: 'authenticated', data: { message: 'Authenticated successfully' } }));
         if (frameAfterAuth && !dropNext) socket.send(JSON.stringify({ event: 'data', data: { after: 'auth' }, channel: 'trades' }));
         if (dropAfterAuth) setTimeout(() => socket.terminate(), 20);
@@ -390,6 +392,83 @@ describe.each(['stock', 'futopt'])('%s event order (#62)', (product) => {
     expect(result.dropped).toBeGreaterThan(0);
     expect(result.events).toEqual(expect.arrayContaining(['authenticated', 'messagesDropped', 'joined']));
     expect(result.events).not.toContain('message:authenticated');
+  });
+
+  test('connect() resolves when a frame ahead of the authenticated one is dropped, which still reaches message (#569)', async () => {
+    // With room for one message, the authenticated frame pushes out the one
+    // the server sent before it. The drop is reported first, and connect()
+    // waits no longer; the frame itself comes after that.
+    await setup({ frameBeforeAuth: true }, { messageOverflow: 'dropOldest', messageBuffer: 1 });
+    const events = [];
+    recordAll(ws, events);
+    ws.on('messagesDropped', () => events.push('messagesDropped'));
+
+    await ws.connect();
+    await waitFor(() => events.includes('message:authenticated'), 'the authenticated frame');
+    expect(events).toEqual(['connect', 'authenticated', 'messagesDropped', 'message:authenticated']);
+    expect(ws.messagesDroppedTotal).toBe(1);
+  });
+
+  test('frames of a connection given up while it authenticates never reach message (#569)', async () => {
+    await setup();
+    // disconnect() on the automatic reconnect's connection, before the server
+    // accepts it: that connection is not reported as authenticated, and
+    // neither are its frames, though core reads them. The server runs in the
+    // client's process, so disconnect() comes first for certain; the worker is
+    // still in the delay after the first connect(), so the connection stays
+    // open for the frames to be read.
+    const { code, result, stderr } = await runChild(
+      `
+      const { WebSocketServer } = require('ws');
+      const { WebSocketClient } = require('./');
+      const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+      wss.on('listening', () => {
+        const ws = new WebSocketClient({
+          apiKey: 'test-key',
+          baseUrl: 'ws://127.0.0.1:' + wss.address().port,
+          reconnect: { maxAttempts: 3, initialDelayMs: 100, maxDelayMs: 100 },
+        })[${JSON.stringify(product)}];
+        const events = [];
+        for (const name of ['connect', 'authenticated', 'unauthenticated', 'reconnect', 'error']) {
+          ws.on(name, () => events.push(name));
+        }
+        ws.on('message', (raw) => events.push('message:' + JSON.parse(raw).event));
+        ws.on('disconnect', ({ willReconnect }) => {
+          events.push('disconnect:' + willReconnect);
+          // The last event: every frame has been read by now.
+          if (willReconnect) return;
+          console.log('RESULT ' + JSON.stringify(events));
+          for (const socket of wss.clients) socket.terminate();
+          wss.close();
+        });
+        let connections = 0;
+        wss.on('connection', (socket) => {
+          connections += 1;
+          const second = connections === 2;
+          socket.on('message', (raw) => {
+            if (JSON.parse(raw).event !== 'auth') return;
+            if (second) ws.disconnect();
+            socket.send(JSON.stringify({ event: 'authenticated', data: { message: 'Authenticated successfully' } }));
+            if (second) socket.send(JSON.stringify({ event: 'data', data: {}, channel: 'trades' }));
+          });
+        });
+        ws.connect().then(() => {
+          for (const socket of wss.clients) socket.terminate();
+        });
+      });
+    `,
+      { FUGLE_MARKETDATA_TEST_DELAY_AFTER_CONNECT_MS: '1500' },
+    );
+    expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+    expect(result.filter((e) => e !== 'error')).toEqual([
+      'connect',
+      'authenticated',
+      'message:authenticated',
+      'disconnect:true',
+      'reconnect',
+      'connect',
+      'disconnect:false',
+    ]);
   });
 
   test('every message arrives between authenticated and disconnect (#68)', async () => {
