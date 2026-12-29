@@ -26,12 +26,21 @@ enum Behaviour {
     SecondHangs,
 }
 
+/// Connections so far.
+#[derive(Default)]
+struct Counts {
+    accepted: usize,
+    /// Those whose auth request has arrived.
+    authenticating: usize,
+    /// Those whose socket the client has closed.
+    gone: usize,
+}
+
 /// The first connection is sent a Close with code 1001 once `close` fires.
 struct Server {
     url: String,
     close: Option<oneshot::Sender<()>>,
-    /// Connections accepted, and those whose socket the client has closed.
-    counts: watch::Receiver<(usize, usize)>,
+    counts: watch::Receiver<Counts>,
 }
 
 impl Server {
@@ -39,7 +48,7 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let url = format!("ws://{}", listener.local_addr().expect("addr"));
         let (close, closed) = oneshot::channel::<()>();
-        let (count, counts) = watch::channel((0, 0));
+        let (count, counts) = watch::channel(Counts::default());
         let count = Arc::new(count);
         tokio::spawn(async move {
             let mut closed = Some(closed);
@@ -47,12 +56,12 @@ impl Server {
                 let Ok((tcp, _)) = listener.accept().await else { return };
                 let (count, closed) = (Arc::clone(&count), closed.take());
                 tokio::spawn(async move {
-                    count.send_modify(|(accepted, _)| *accepted += 1);
-                    let mut tcp = serve(tcp, behaviour, n, closed).await;
+                    count.send_modify(|counts| counts.accepted += 1);
+                    let mut tcp = serve(tcp, behaviour, n, closed, &count).await;
                     // A Close frame ends the WebSocket, not the socket.
                     let mut buffer = [0; 1024];
                     while matches!(tcp.read(&mut buffer).await, Ok(read) if read > 0) {}
-                    count.send_modify(|(_, gone)| *gone += 1);
+                    count.send_modify(|counts| counts.gone += 1);
                 });
             }
         });
@@ -63,22 +72,24 @@ impl Server {
         self.close.take().expect("once").send(()).expect("the first connection");
     }
 
-    async fn wait_accepted(&mut self, n: usize) {
-        timeout(WAIT, self.counts.wait_for(|(accepted, _)| *accepted >= n))
+    /// An accepted connection may still be in its handshake; one counted here
+    /// waits for the answer to its auth request.
+    async fn wait_authenticating(&mut self, n: usize) {
+        timeout(WAIT, self.counts.wait_for(|counts| counts.authenticating >= n))
             .await
-            .expect("no connection")
+            .expect("no auth request")
             .expect("server");
     }
 
     async fn wait_gone(&mut self, n: usize) {
-        timeout(PROMPT, self.counts.wait_for(|(_, gone)| *gone >= n))
+        timeout(PROMPT, self.counts.wait_for(|counts| counts.gone >= n))
             .await
             .expect("the socket is still open")
             .expect("server");
     }
 
     fn accepted(&self) -> usize {
-        self.counts.borrow().0
+        self.counts.borrow().accepted
     }
 }
 
@@ -88,9 +99,12 @@ async fn serve(
     behaviour: Behaviour,
     n: usize,
     closed: Option<oneshot::Receiver<()>>,
+    count: &watch::Sender<Counts>,
 ) -> TcpStream {
     let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("handshake");
-    ws.next().await; // auth
+    if let Some(Ok(_)) = ws.next().await {
+        count.send_modify(|counts| counts.authenticating += 1);
+    }
     if behaviour == Behaviour::SecondHangs && n == 2 {
         return ws.into_inner();
     }
@@ -340,7 +354,7 @@ async fn reconnect_replaces_an_automatic_reconnect_being_authenticated() {
     let mut server = Server::start(Behaviour::SecondHangs).await;
     let client = connected(&server, quick()).await;
     server.close();
-    server.wait_accepted(2).await;
+    server.wait_authenticating(2).await;
 
     timeout(PROMPT, client.reconnect()).await.expect("prompt").expect("reconnect");
 
