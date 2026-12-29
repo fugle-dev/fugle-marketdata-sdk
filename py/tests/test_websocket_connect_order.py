@@ -11,11 +11,13 @@ import time
 
 import pytest
 
-from fugle_marketdata import AuthError, MarketDataError
+from fugle_marketdata import AuthError, MarketDataError, ReconnectConfig, WebSocketClient
 from tests.ws_loopback import (
+    OP_TEXT,
     PANIC_ENV,
     TIMEOUT_S,
     InProcessLoopbackServer,
+    disconnect_quietly,
     is_debug_build,
     product_ws,
     to_thread,
@@ -287,14 +289,236 @@ def test_connection_lost_meanwhile(server, product):
     ws.disconnect()
 
 
+def data(name):
+    return {"event": "data", "data": {"name": name}, "channel": "trades"}
+
+
+def name_of(message):
+    return message["data"]["name"] if message["event"] == "data" else message["event"]
+
+
+def around_authenticated(server, before=(), after=()):
+    """Send data frames right before and after every ``authenticated``."""
+    replies = server._server._replies
+
+    def with_frames(frame):
+        sent = replies(frame)
+        if frame.get("event") == "auth":
+            return [data(name) for name in before] + sent + [data(name) for name in after]
+        return sent
+
+    server._server._replies = with_frames
+
+
+def send_data(server, name):
+    for send in list(server._server._senders.values()):
+        try:
+            send(OP_TEXT, json.dumps(data(name)).encode())
+        except OSError:
+            pass  # the client has gone
+
+
+def wait_until(done, what):
+    deadline = time.monotonic() + TIMEOUT_S
+    while not done():
+        assert time.monotonic() < deadline, f"timed out waiting for {what}"
+        time.sleep(0.005)
+
+
+def start_connect(ws):
+    """``ws.connect()`` on a thread; the list gets its error, or ``None``."""
+    outcome = []
+
+    def connect():
+        try:
+            ws.connect()
+            outcome.append(None)
+        except Exception as e:  # noqa: BLE001 - asserted by the caller
+            outcome.append(e)
+
+    thread = threading.Thread(target=connect, daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def assert_returns(connecting):
+    thread, outcome = connecting
+    thread.join(TIMEOUT_S)
+    assert not thread.is_alive(), "connect() did not return"
+    assert outcome == [None]
+
+
+# The server's `authenticated` message is dropped, for the one after it
+# (`drop_oldest`) or for want of room behind the one before it (`drop_newest`):
+# `connect()` returns all the same.
 @hard_timeout
 @pytest.mark.parametrize("product", PRODUCTS)
-def test_message_dropped_by_a_full_buffer(server, product):
-    # The server's frame may be dropped; `connect()` returns all the same.
-    ws = product_ws(server.url, product, message_buffer=1, message_overflow="drop_oldest")
-    ws.on("authenticated", lambda frame: time.sleep(SLOW_S))
+@pytest.mark.parametrize(
+    "overflow, frames",
+    [
+        pytest.param("drop_oldest", {"after": ["other"]}, id="drop_oldest"),
+        pytest.param("drop_newest", {"before": ["other"]}, id="drop_newest"),
+    ],
+)
+def test_message_dropped_by_a_full_buffer(server, product, overflow, frames):
+    around_authenticated(server, **frames)
+    ws = product_ws(server.url, product, message_buffer=1, message_overflow=overflow)
+    got = []
+    # Holds the reader back until the message is gone.
+    ws.on("authenticated", lambda frame: wait_until(lambda: ws.messages_dropped_total() > 0, "the drop"))
+    ws.on("message", lambda message: got.append(name_of(message)))
+    try:
+        assert_returns(start_connect(ws))
+        wait_until(lambda: got, "the message kept")
+        assert got == ["other"]
+        assert ws.messages_dropped_total() == 1
+    finally:
+        disconnect_quietly(ws)
+
+
+# As above, with more messages all the time and a slow callback, so the reader
+# never finds the queue empty: what lets `connect()` return is the
+# `messages_dropped` report.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+@pytest.mark.parametrize("overflow", ["drop_oldest", "drop_newest"])
+def test_message_dropped_while_others_keep_coming(server, product, overflow):
+    buffer = 5
+    if overflow == "drop_newest":
+        around_authenticated(server, before=[f"before-{i}" for i in range(buffer)])
+    ws = product_ws(server.url, product, message_buffer=buffer, message_overflow=overflow)
+    got = []
+    stop = threading.Event()
+
+    def message(message):
+        time.sleep(0.02)
+        got.append(name_of(message))
+
+    def keep_sending():
+        while not stop.is_set():
+            send_data(server, "more")
+            time.sleep(0.001)
+
+    ws.on("authenticated", lambda frame: wait_until(lambda: ws.messages_dropped_total() > 1, "the drops"))
+    ws.on("message", message)
+    sender = threading.Thread(target=keep_sending, daemon=True)
+    sender.start()
+    try:
+        assert_returns(start_connect(ws))
+        handled = len(got)
+        assert sender.is_alive()
+        assert "authenticated" not in got
+        # In time: not much more than was queued as the callback returned.
+        assert handled <= 4 * buffer, f"connect() returned after {handled} messages"
+        wait_until(lambda: len(got) > handled + buffer, "further messages")
+    finally:
+        stop.set()
+        sender.join(TIMEOUT_S)
+        disconnect_quietly(ws)
+
+
+# `disconnect()` elsewhere, with `authenticated` handled and its message still
+# to be delivered: `connect()` returns, after the message.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_disconnect_elsewhere_before_the_message_is_delivered(server, product):
+    ws = product_ws(server.url, product)
+    inside = threading.Event()
+    done = []
+
+    def authenticated(frame):
+        inside.set()
+        # The other thread's `disconnect()` has taken the connection.
+        wait_until(ws.is_closed, "the disconnect()")
+        done.append("authenticated")
+
+    ws.on("authenticated", authenticated)
+    ws.on("message", slow(done, "message"))
+    ws.on("disconnect", lambda code, reason: done.append("disconnect"))
+    connecting = start_connect(ws)
+    assert inside.wait(TIMEOUT_S)
+    closer = threading.Thread(target=ws.disconnect, daemon=True)
+    closer.start()
+    assert_returns(connecting)
+    assert done[:2] == ["authenticated", "message"]
+    closer.join(TIMEOUT_S)
+    assert not closer.is_alive(), "disconnect() hung"
+    assert done == ["authenticated", "message", "disconnect"]
+
+
+# The connection is over for good, and nobody has called `disconnect()`: the
+# stream reader ends, and iterators with it.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+@pytest.mark.parametrize("ending", ["server_close", "reconnect_failed"])
+def test_reader_ends_after_the_last_event(server, product, ending):
+    reconnect = ReconnectConfig.disabled()
+    if ending == "reconnect_failed":
+        reconnect = ReconnectConfig(max_attempts=1, initial_delay_ms=100, max_delay_ms=100)
+    ws = getattr(WebSocketClient(api_key="test-key", base_url=server.url, reconnect=reconnect), product)
     ws.connect()
-    ws.disconnect()
+    messages = ws.messages()
+    read = []
+    reading = threading.Thread(target=lambda: read.extend(name_of(m) for m in messages), daemon=True)
+    reading.start()
+    try:
+        if ending == "server_close":
+            server.close_connections(1000, "done")
+        else:
+            server.refuse_connections()
+            server.drop_connections()
+        reading.join(TIMEOUT_S)
+        assert not reading.is_alive(), "the stream reader did not end"
+        assert read == ["authenticated"]
+        assert ws.is_closed() is True
+    finally:
+        disconnect_quietly(ws)
+
+
+# Nothing waits for the message of a reconnect's `authenticated`: dropped, it
+# holds up neither the messages after it nor `disconnect()`.
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_message_of_a_reconnect_dropped(server, product):
+    client = WebSocketClient(
+        api_key="test-key",
+        base_url=server.url,
+        reconnect=ReconnectConfig(max_attempts=3, initial_delay_ms=100, max_delay_ms=100),
+        message_buffer=1,
+        message_overflow="drop_oldest",
+    )
+    ws = getattr(client, product)
+    done = []
+
+    def authenticated(frame):
+        done.append("authenticated")
+        if done.count("authenticated") == 2:
+            wait_until(lambda: ws.messages_dropped_total() > 0, "the drop")
+
+    ws.on("authenticated", authenticated)
+    ws.on("message", lambda message: done.append(f"message:{name_of(message)}"))
+    ws.on("disconnect", lambda code, reason: done.append("disconnect"))
+    ws.on("messages_dropped", lambda dropped, total: done.append(f"dropped:{dropped}"))
+    try:
+        ws.connect()
+        around_authenticated(server, after=["first"])
+        server.drop_connections()
+        wait_until(lambda: "message:first" in done, "the first message")
+        send_data(server, "second")
+        wait_until(lambda: "message:second" in done, "the second message")
+        assert ws.messages_dropped_total() == 1
+    finally:
+        disconnect_quietly(ws)
+    assert done == [
+        "authenticated",
+        "message:authenticated",
+        "disconnect",
+        "authenticated",
+        "dropped:1",
+        "message:first",
+        "message:second",
+        "disconnect",
+    ]
 
 
 @hard_timeout
