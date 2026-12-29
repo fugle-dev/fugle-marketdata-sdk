@@ -134,12 +134,22 @@ twice ([migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default))
 A `subscribe` or `unsubscribe` of your own may be called at any point of a
 reconnect.
 
-**The SDK does not fetch what you missed while disconnected**, and
-`messages_dropped` does not count it. A channel that sends a `snapshot` when
-you subscribe sends a new one, but do not rely on it to fill the gap. This
-matters most for `trades`, where each message is a trade of its own: if you
-need every one, read them from the REST `intraday/trades` endpoint (stock or
-futopt) once the connection is back.
+**The SDK does not fetch what you missed while disconnected**, and its
+dropped-message count does not include it. A `snapshot` may arrive when the SDK
+subscribes again, but that is not guaranteed. This matters most for `trades`,
+which are not sent again. If you need every trade, read them from the REST
+`intraday/trades` endpoint (stock or futopt):
+
+- **Start from the last trade you received**, not from the `disconnect` event:
+  a connection that dies silently is noticed only after 35 s by default. Wait
+  until `subscribed` has arrived again before you read, so that no trade falls
+  in between.
+- **Page back.** One call returns the newest 50 trades unless you pass `limit`
+  (at most 500); raise `offset` until you reach that last trade. New trades
+  shift the pages while the market is open, and the result overlaps what the
+  WebSocket delivers, so expect duplicates.
+- **Ask for what you subscribed to**: odd lots and the after-hours session have
+  to be requested, otherwise you get board lots and the regular session.
 
 Subscribe once, after `connect()` returns:
 
