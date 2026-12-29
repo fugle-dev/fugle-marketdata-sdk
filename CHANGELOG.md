@@ -116,6 +116,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   500 ms, also from a server that keeps sending: a Close further behind is not
   seen
   ([#584](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/584)).
+- **Rust** (sync `WebSocketClient`, over `ws`): a Pong that cannot be written
+  ends the connection at once, as on the async client and over `wss`: `Error`
+  and `Disconnected` are reported, and the client reconnects if configured to.
+  The failure was ignored, and a connection that stayed open without a word was
+  only found lost by the next write or health check. If the connection is gone,
+  the message is `WebSocket write error: ...` where it was
+  `WebSocket read error: ...`. A Pong that merely finds no room in time still
+  does not end the connection
+  ([#584](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/584)).
 - **Rust** (sync `WebSocketClient`), all as on the async client
   ([#564](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/564)):
   - A host name with several addresses is tried address by address, within

@@ -599,10 +599,6 @@ fn socket(ws: &mut SyncWs) -> Option<&mut Socket> {
     }
 }
 
-fn is_tls(ws: &SyncWs) -> bool {
-    matches!(ws.get_ref(), MaybeTlsStream::Rustls(_))
-}
-
 /// Whether a read or write only ran out of time: the connection is still up.
 fn timed_out(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
@@ -938,10 +934,11 @@ fn owner_loop(
                 // tungstenite does not auto-pong in blocking mode — respond manually.
                 if let Err(e) = ws.send(Message::Pong(payload)) {
                     // One that found no room in time is sent with a later
-                    // write. Over TLS any other failure fails the next read as
-                    // well, which writes what is left of the Pong first, and
-                    // would hide a Close (#584).
-                    if is_tls(&ws) && !timed_out(&e) {
+                    // write. Any other failure ends the connection, as on the
+                    // async client. Over TLS it would fail the next read too,
+                    // which writes what is left of the Pong first, and hide a
+                    // Close (#584).
+                    if !timed_out(&e) {
                         failed_write = Some((FailedWrite::Failed(e), WRITE_FAILURE_DRAIN_LIMIT));
                         read_only_what_arrived(&mut ws);
                     }
@@ -2197,32 +2194,37 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_pong_with_nothing_behind_it_is_reported_at_once_with_tls() {
-        let mut ws = connection(true, ping, stay);
-        shut_writes(&mut ws);
-        let ended = run_with_nothing_queued(ws);
-        assert_write_error(&ended, 0);
-        assert_at_once(&ended);
+    fn a_failed_pong_with_nothing_behind_it_is_reported_at_once() {
+        for tls in [false, true] {
+            let mut ws = connection(tls, ping, stay);
+            shut_writes(&mut ws);
+            let ended = run_with_nothing_queued(ws);
+            assert_write_error(&ended, 0);
+            assert_at_once(&ended);
+        }
     }
 
     /// There is a frame to read every time.
     #[test]
-    fn a_server_that_keeps_sending_does_not_hide_a_failed_pong_with_tls() {
-        let (gone, was_gone) = mpsc::channel();
-        let mut ws = connection(true, ping, move |mut peer| {
-            let until = Instant::now() + Duration::from_secs(5);
-            let mut sending = true;
-            while sending && Instant::now() < until {
-                sending = peer.send(Message::Text(DATA.into())).is_ok();
-            }
-            gone.send(!sending).expect("test");
-        });
-        shut_writes(&mut ws);
-        let ended = run_with_nothing_queued(ws);
-        assert_write_error(&ended, ended.items.len() - 2);
-        let limit = READ_POLL_INTERVAL + WRITE_FAILURE_DRAIN_TIME + Duration::from_secs(1);
-        assert!(ended.after < limit, "{:?}", ended.after);
-        assert!(was_gone.recv().expect("peer"), "the server had stopped sending");
+    fn a_server_that_keeps_sending_does_not_hide_a_failed_pong() {
+        for tls in [false, true] {
+            let (gone, was_gone) = mpsc::channel();
+            let mut ws = connection(tls, ping, move |mut peer| {
+                let until = Instant::now() + Duration::from_secs(5);
+                let mut sending = true;
+                // Written many at a time: faster than they are read.
+                while sending && Instant::now() < until {
+                    sending = peer.write(Message::Text(DATA.into())).is_ok();
+                }
+                gone.send(!sending).expect("test");
+            });
+            shut_writes(&mut ws);
+            let ended = run_with_nothing_queued(ws);
+            assert_write_error(&ended, ended.items.len() - 2);
+            let limit = READ_POLL_INTERVAL + WRITE_FAILURE_DRAIN_TIME + Duration::from_secs(1);
+            assert!(ended.after < limit, "{:?}", ended.after);
+            assert!(was_gone.recv().expect("peer"), "the server had stopped sending");
+        }
     }
 
     /// The server is not reading, but what it sends still arrives.
