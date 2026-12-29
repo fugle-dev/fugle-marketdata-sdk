@@ -277,4 +277,34 @@ describe.each(PRODUCTS)('%s thread panic supervision (#25)', (product, subscript
     expect(rejection.message).toMatch(/^WebSocket event thread panicked: injected test panic at ws_events/);
     expect(errors).toBe(1);
   });
+
+  test('an event thread panic on the authenticated frame leaves connect() resolved, then fires error (#569)', async () => {
+    // `authenticated` has been reported and connect() waits only for that
+    // frame to reach `message`: it resolves all the same. The panic's report
+    // waits 300 ms, so the Promise has settled by the time `error` is queued.
+    const run = await runChild(
+      `${PRELUDE}
+      (async () => {
+        const ws = new WebSocketClient({ apiKey: 'test-key', baseUrl: process.env.URL })[${JSON.stringify(product)}];
+        const order = [];
+        for (const name of ['authenticated', 'message', 'error', 'disconnect']) ws.on(name, () => order.push(name));
+        const events = record(ws);
+        await ws.connect().then(() => order.push('resolved'), (reason) => order.push('rejected:' + reason.code));
+        await waitFor(() => order.includes('disconnect'));
+        // The worker closes the connection after the panic is reported.
+        await waitFor(() => ws.isClosed);
+        console.log('RESULT ' + JSON.stringify({ order, errors: events.error, isClosed: ws.isClosed }));
+      })();
+    `,
+      { url, site: 'ws_messages', env: { FUGLE_MARKETDATA_TEST_DELAY_BEFORE_PANIC_DECISION_MS: '300' } },
+    );
+
+    expect({ code: run.code, stderr: run.stderr }).toMatchObject({ code: 0 });
+    const { order, errors, isClosed } = run.result;
+    expect(order).toEqual(['authenticated', 'resolved', 'error', 'disconnect']);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ isError: true, code: -1, sourceKind: 'protocol' });
+    expect(errors[0].message).toMatch(/^WebSocket event thread panicked: injected test panic at ws_messages/);
+    expect(isClosed).toBe(true);
+  });
 });

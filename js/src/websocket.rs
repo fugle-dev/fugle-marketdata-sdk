@@ -3512,6 +3512,7 @@ fn spawn_stream_reader(
                 let event = match delivery {
                     Delivery::Event(event) => event,
                     Delivery::Message { message, auth_frame } => {
+                        inject_test_panic(test_panic.as_deref(), "ws_messages");
                         if reported {
                             // The frame verbatim: re-serializing the routing
                             // struct would drop unknown fields and emit nulls
@@ -3798,7 +3799,8 @@ fn test_panic_site() -> Option<String> {
     None
 }
 
-/// Panic if the test asked for one at `here` (`ws_worker`, `ws_events`).
+/// Panic if the test asked for one at `here` (`ws_worker`, `ws_events`,
+/// `ws_messages`).
 #[cfg(debug_assertions)]
 fn inject_test_panic(site: Option<&str>, here: &str) {
     if site == Some(here) {
