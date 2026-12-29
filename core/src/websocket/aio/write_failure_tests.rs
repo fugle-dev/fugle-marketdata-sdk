@@ -766,10 +766,47 @@ fn a_loss_is_not_reported_if_told_to_stop_while_waiting_for_the_policy() {
             drop(policy);
 
             let ended = timeout(Duration::from_secs(10), running).await;
-            let Ok(Ended::Lost(close)) = ended else { panic!("still running, or replaced") };
-            assert_eq!(close.code, Some(1000), "{stopped:?}");
+            let Ok(Ended::Lost(after)) = ended else { panic!("still running, or replaced") };
+            let expected = if stopped.is_some() { After::Stopped } else { After::Final };
+            assert_eq!(after, expected, "{stopped:?}");
         });
         let reported = client.stream_receiver().try_receive();
         assert_eq!(reported.is_none(), stopped.is_some(), "{stopped:?}: {reported:?}");
     }
+}
+
+/// The read ends without a Close: not to be taken for the server's (#570). A
+/// socket that breaks off fails the read instead, so the loop is made to see
+/// this by reading the server's Close before it starts.
+#[test]
+fn a_connection_that_ends_without_a_close_is_a_network_loss() {
+    let runtime = current_thread();
+    let mut connection = Connection::open(&runtime);
+    connection.close();
+    connection.arrived(7);
+    let Connection { client, stop, mut ws_read, mut _sink, socket: _socket, mut server } = connection;
+    let ended = runtime.block_on(async {
+        let close = ws_read.next().await;
+        assert!(matches!(close, Some(Ok(Message::Close(_)))), "{close:?}");
+        // The answer is read: left unread it resets the connection, which on
+        // Windows fails the next read instead of ending it.
+        _sink.flush().await.unwrap();
+        while server.read().is_ok() {}
+        drop(server);
+        let (_running, mut write_failed) = oneshot::channel();
+        let health = HealthCheckConfig::disabled();
+        let ended = dispatch(&client, &stop, &mut ws_read, &health, &mut write_failed);
+        timeout(Duration::from_secs(10), ended).await
+    });
+
+    assert!(matches!(ended, Ok(Ended::Lost(_))), "still running, or replaced");
+    let items: Vec<_> = std::iter::from_fn(|| client.stream_receiver().try_receive()).collect();
+    let [StreamItem::Event(event)] = &items[..] else { panic!("{items:?}") };
+    let lost = ConnectionEvent::Disconnected {
+        code: None,
+        reason: "Connection closed".to_string(),
+        intent: DisconnectIntent::Network,
+        will_reconnect: true,
+    };
+    assert_eq!(event, &lost);
 }

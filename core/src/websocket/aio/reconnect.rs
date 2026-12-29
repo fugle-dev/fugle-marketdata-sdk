@@ -7,19 +7,18 @@ use crate::websocket::aio::writer::{
 };
 use crate::websocket::aio::socket::{connect, split, Socket, WriteHalf, Ws};
 use crate::websocket::aio::{SharedState, WsSink, WsStream};
-use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::credentials::CredentialsSlot;
 use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::tunnel::Tunnel;
-use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
+use crate::websocket::stream_queue::StreamSender;
+use crate::websocket::retry::{Cause, Failed, GivenUp, Next, Retry};
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, AuthHandshake, AuthOutcome,
     AUTH_FAILED_CLOSE_TIMEOUT,
 };
 use crate::models::WebSocketMessage;
 use crate::websocket::{
-    ConnectionConfig, ConnectionEvent, ConnectionState, DisconnectIntent, ReconnectionManager,
-    SubscriptionManager,
+    ConnectionConfig, ConnectionEvent, ConnectionState, ReconnectionManager, SubscriptionManager,
 };
 use crate::{AuthRequest, MarketDataError};
 use futures_util::{SinkExt, StreamExt};
@@ -159,10 +158,8 @@ pub(crate) async fn await_auth_response(
 /// (cloned from the spawned task) because `mpsc::Sender` is `!Sync` and
 /// holding `&mpsc::Sender` across await points would make the future `!Send`.
 /// Returns the new read half and the receiver of its writer's failed write
-/// on successful reconnect, `None` if the policy does not retry `close`
-/// (see [`ReconnectionManager::should_reconnect`]), all attempts are
-/// exhausted, an attempt's credentials were rejected (#201), or
-/// `stop` was set.
+/// on successful reconnect, `None` if all attempts are exhausted, an attempt's
+/// credentials were rejected (#201), or `stop` was set.
 ///
 /// Once `disconnect()` or `reconnect()` sets `stop` this emits nothing further
 /// (`disconnect()` queues the final `Disconnected` itself, #98):
@@ -177,7 +174,7 @@ pub(crate) async fn await_auth_response(
 /// (#230).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn try_reconnect(
-    close: ConnectionClose,
+    retry: Retry,
     reconnection: Arc<Mutex<ReconnectionManager>>,
     config: ConnectionConfig,
     state: SharedState,
@@ -199,20 +196,6 @@ pub(crate) async fn try_reconnect(
     tokio::pin!(shutdown);
     shutdown.as_mut().enable();
 
-    // Check if we should attempt reconnection
-    let should_reconnect = {
-        let reconnection = reconnection.lock().await;
-        reconnection.should_reconnect(close.code, close.last_error_code)
-    };
-
-    if !should_reconnect {
-        // Not retriable. The close was already reported as
-        // `Disconnected { will_reconnect: false }`, which recorded the
-        // matching `Closed` state (#86); no attempt was made, so there is no
-        // `ReconnectFailed` to report.
-        return None;
-    }
-
     // Attempt reconnection with exponential backoff. Liveness detection
     // is owned by each dispatch-task instance via the read-site timeout;
     // a successful reconnect spawns a fresh dispatch task that picks up
@@ -221,188 +204,147 @@ pub(crate) async fn try_reconnect(
         if stopping() {
             return None;
         }
-        let delay = {
+        let next = {
             let mut reconnection = reconnection.lock().await;
-            reconnection.next_delay()
+            retry.next(&mut reconnection)
         };
-
-        match delay {
-            Some(d) => {
-                let attempt = {
-                    let reconnection = reconnection.lock().await;
-                    reconnection.current_attempt()
-                };
-
-                // A close reported since the check above ends the loop
-                // here, so nothing follows the final event (#145).
-                if !stream.connect_step(
-                    &state,
-                    ConnectionState::Reconnecting { attempt },
-                    Some(ConnectionEvent::Reconnecting { attempt }),
-                ) {
-                    return None;
-                }
-                crate::tracing_compat::warn!(
-                    target: "fugle_marketdata::ws",
-                    attempt,
-                    delay_ms = d.as_millis() as u64,
-                    "ws reconnect attempt"
-                );
-
-                // Wait before reconnecting
-                tokio::select! {
-                    () = sleep(d) => {}
-                    () = shutdown.as_mut() => return None,
-                }
-                if stopping() {
-                    return None;
-                }
-
-                // Try to connect and authenticate. A shutdown drops the
-                // attempt where it stands; `disconnect()` reports the
-                // stopped reconnect itself (#98).
-                #[cfg(test)]
-                waiters.reconnect_attempts.fetch_add(1, Ordering::SeqCst);
-                let connected = tokio::select! {
-                    // Read per attempt: a credential set during the
-                    // backoff is the one sent (#322).
-                    result = try_connect(
-                        config.clone(),
-                        credentials.current(),
-                        Arc::clone(&state),
-                        stream.clone(),
-                        &stop,
-                    ) => result,
-                    () = shutdown.as_mut() => return None,
-                };
-                match connected {
-                    Ok((write_half, ws_read, data, frames)) => {
-                        // Reset reconnection manager on success
-                        {
-                            let mut reconnection = reconnection.lock().await;
-                            reconnection.reset();
-                        }
-
-                        #[cfg(test)]
-                        waiters.replay_hold.reached().await;
-
-                        // Replace the old writer, then install the new sink,
-                        // unless shutdown was requested meanwhile. The stored
-                        // subscriptions are handed over as in a first
-                        // `connect()` (#409): under `handoff`, with the write
-                        // slot held, and written only once `Authenticated`
-                        // has been queued (#174).
-                        let (write_failed_rx, failures) = {
-                            let (_, write_failed_rx, failures) = start_writer_with(
-                                write_half,
-                                &ws_sink,
-                                &write_tx_slot,
-                                &writer_handle,
-                                &writers,
-                                stream.clone(),
-                                stopping,
-                                || {
-                                    let (write_tx, write_rx, failures) = {
-                                        let _handoff = handoff
-                                            .lock()
-                                            .unwrap_or_else(PoisonError::into_inner);
-                                        let ((write_tx, write_rx), failures) = queue_frames(
-                                            stored_frames(&subscriptions),
-                                            write_queue,
-                                            |(write_tx, _), json| queue_frame(write_tx, json),
-                                        );
-                                        // A close reported meanwhile keeps it
-                                        // from reopening (#145).
-                                        let open = stream.connect_step(
-                                            &state,
-                                            ConnectionState::Connected,
-                                            None,
-                                        );
-                                        (write_tx, write_rx, open.then_some(failures))
-                                    };
-                                    // Outside `handoff`: queuing the event
-                                    // wakes the consumer.
-                                    let failures = failures.filter(|_| {
-                                        stream.reconnect_authenticated(&state, data, frames)
-                                    });
-                                    match failures {
-                                        Some(failures) => (write_tx, write_rx, Some(failures)),
-                                        // Closed: nothing is to be written.
-                                        None => {
-                                            let (write_tx, write_rx) = write_queue(0);
-                                            (write_tx, write_rx, None)
-                                        }
-                                    }
-                                },
-                            )
-                            .await?;
-                            (write_failed_rx, failures?)
-                        };
-                        crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
-                        let _ = report_resubscribe_failures(&stream, failures);
-
-                        // Liveness detection auto-restarts: the caller of
-                        // try_reconnect re-enters the dispatch loop with this
-                        // new ws_read, and dispatch_messages's read-site
-                        // timeout is a fresh `tokio::time::timeout` per loop
-                        // iteration.
-                        return Some((ws_read, write_failed_rx));
-                    }
-                    // The close was reported meanwhile (#145).
-                    Err(MarketDataError::ClientClosed) => return None,
-                    // Stopped mid-attempt; the shutdown path owns the close.
-                    Err(_) if stopping() => return None,
-                    // The server rejected the credentials (reported as
-                    // `Unauthenticated` by `try_connect`): the same ones
-                    // would be rejected again, so the loop stops here with
-                    // `ReconnectFailed`, the state `Closed` (#201).
-                    Err(MarketDataError::AuthError { msg, .. }) => {
-                        let attempts = {
-                            let reconnection = reconnection.lock().await;
-                            reconnection.current_attempt()
-                        };
-                        waiters.set_end(Some(ReconnectEnd::Rejected { message: msg.clone() }));
-                        // Unless a racing `disconnect()` reported the close first.
-                        stream.reconnect_failed(
-                            &state,
-                            close.code,
-                            attempts,
-                            rejected_reason(&msg),
-                            DisconnectIntent::Server,
-                        );
-                        return None;
-                    }
-                    Err(e) => {
-                        // Report why this attempt failed before the next
-                        // `Reconnecting` (#200), as the sync client does.
-                        if !stream.emit_unless_closed(ConnectionEvent::error(&e)) {
-                            return None;
-                        }
-                        continue;
-                    }
-                }
-            }
-            None => {
-                // Max attempts reached
-                let attempts = {
-                    let reconnection = reconnection.lock().await;
-                    reconnection.current_attempt()
-                };
-                waiters.set_end(Some(ReconnectEnd::MaxAttempts { attempts }));
-
-                // Unless a racing `disconnect()` reported the close first.
-                stream.reconnect_failed(
-                    &state,
-                    close.code,
-                    attempts,
-                    MAX_ATTEMPTS_REASON.to_string(),
-                    DisconnectIntent::Network,
-                );
-
+        let (attempt, delay) = match next {
+            Next::Attempt { attempt, delay } => (attempt, delay),
+            Next::GiveUp(given_up) => {
+                give_up(given_up, &waiters, &stream, &state);
                 return None;
             }
+        };
+        // A close reported since the check above ends the loop here, so
+        // nothing follows the final event (#145).
+        if !Retry::begin(&stream, &state, attempt, delay) {
+            return None;
+        }
+
+        // Wait before reconnecting
+        tokio::select! {
+            () = sleep(delay) => {}
+            () = shutdown.as_mut() => return None,
+        }
+        if stopping() {
+            return None;
+        }
+
+        // Try to connect and authenticate. A shutdown drops the attempt where
+        // it stands; `disconnect()` reports the stopped reconnect itself
+        // (#98).
+        #[cfg(test)]
+        waiters.reconnect_attempts.fetch_add(1, Ordering::SeqCst);
+        let connected = tokio::select! {
+            // Read per attempt: a credential set during the backoff is the
+            // one sent (#322).
+            result = try_connect(
+                config.clone(),
+                credentials.current(),
+                Arc::clone(&state),
+                stream.clone(),
+                &stop,
+            ) => result,
+            () = shutdown.as_mut() => return None,
+        };
+        match connected {
+            Ok((write_half, ws_read, data, frames)) => {
+                // Reset reconnection manager on success
+                {
+                    let mut reconnection = reconnection.lock().await;
+                    reconnection.reset();
+                }
+
+                #[cfg(test)]
+                waiters.replay_hold.reached().await;
+
+                // Replace the old writer, then install the new sink,
+                // unless shutdown was requested meanwhile. The stored
+                // subscriptions are handed over as in a first
+                // `connect()` (#409): under `handoff`, with the write
+                // slot held, and written only once `Authenticated`
+                // has been queued (#174).
+                let (write_failed_rx, failures) = {
+                    let (_, write_failed_rx, failures) = start_writer_with(
+                        write_half,
+                        &ws_sink,
+                        &write_tx_slot,
+                        &writer_handle,
+                        &writers,
+                        stream.clone(),
+                        stopping,
+                        || {
+                            let (write_tx, write_rx, failures) = {
+                                let _handoff = handoff
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner);
+                                let ((write_tx, write_rx), failures) = queue_frames(
+                                    stored_frames(&subscriptions),
+                                    write_queue,
+                                    |(write_tx, _), json| queue_frame(write_tx, json),
+                                );
+                                // A close reported meanwhile keeps it
+                                // from reopening (#145).
+                                let open = stream.connect_step(
+                                    &state,
+                                    ConnectionState::Connected,
+                                    None,
+                                );
+                                (write_tx, write_rx, open.then_some(failures))
+                            };
+                            // Outside `handoff`: queuing the event
+                            // wakes the consumer.
+                            let failures = failures.filter(|_| {
+                                stream.reconnect_authenticated(&state, data, frames)
+                            });
+                            match failures {
+                                Some(failures) => (write_tx, write_rx, Some(failures)),
+                                // Closed: nothing is to be written.
+                                None => {
+                                    let (write_tx, write_rx) = write_queue(0);
+                                    (write_tx, write_rx, None)
+                                }
+                            }
+                        },
+                    )
+                    .await?;
+                    (write_failed_rx, failures?)
+                };
+                crate::tracing_compat::info!(target: "fugle_marketdata::ws", "ws authenticated");
+                let _ = report_resubscribe_failures(&stream, failures);
+
+                // Liveness detection auto-restarts: the caller of
+                // try_reconnect re-enters the dispatch loop with this
+                // new ws_read, and dispatch_messages's read-site
+                // timeout is a fresh `tokio::time::timeout` per loop
+                // iteration.
+                return Some((ws_read, write_failed_rx));
+            }
+            Err(error) => match retry.failed(&stream, attempt, error, stopping) {
+                Failed::Stop => return None,
+                Failed::Again => {}
+                Failed::GiveUp(given_up) => {
+                    give_up(given_up, &waiters, &stream, &state);
+                    return None;
+                }
+            },
         }
     }
+}
+
+/// Report that the reconnect gave up. The waiters are told why first: one that
+/// reads the state `Closed` looks for it (#230).
+fn give_up(
+    given_up: GivenUp,
+    waiters: &ConnectWaiters,
+    stream: &StreamSender,
+    state: &SharedState,
+) {
+    waiters.set_end(Some(match &given_up.cause {
+        Cause::MaxAttempts => ReconnectEnd::MaxAttempts { attempts: given_up.attempts },
+        Cause::Rejected { message } => ReconnectEnd::Rejected { message: message.clone() },
+    }));
+    given_up.report(stream, state);
 }
 
 /// What [`try_connect`] hands over: the two halves of the socket, and the

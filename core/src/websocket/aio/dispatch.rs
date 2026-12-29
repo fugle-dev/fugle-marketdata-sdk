@@ -5,9 +5,8 @@ use crate::tracing_compat::debug;
 use crate::websocket::aio::closing::Stop;
 use crate::websocket::aio::writer::WriteFailure;
 use crate::websocket::aio::{SharedState, WsStream};
-use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::inbound::{
-    Data, End, Inbound, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
+    After, Data, End, Inbound, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
 };
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
@@ -26,7 +25,7 @@ use tokio_tungstenite::tungstenite::Message;
 /// How [`dispatch_messages`] ended.
 pub(crate) enum Ended {
     /// The connection is over.
-    Lost(ConnectionClose),
+    Lost(After),
     /// `reconnect()` replaces the connection, which is still up. Nothing was
     /// reported.
     Replaced,
@@ -111,9 +110,9 @@ async fn send_probe(
 ///
 /// This task runs in the background after connect() succeeds.
 /// It will terminate when:
-/// 1. WebSocket connection closes (returns no close code)
-/// 2. Server sends Close frame (returns the close code from the frame)
-/// 3. WebSocket error occurs, reading or writing (returns no close code)
+/// 1. WebSocket connection closes
+/// 2. Server sends Close frame
+/// 3. WebSocket error occurs, reading or writing
 /// 4. Task is aborted by disconnect() (task cancelled at .await point)
 /// 5. `reconnect()` replaces the connection (returns [`Ended::Replaced`])
 ///
@@ -137,8 +136,8 @@ async fn send_probe(
 /// * `write_tx` - The client's outbound queue, for unsubscribing what was
 ///   unsubscribed before its `subscribed` ack arrived (#136)
 /// * `stop` - Whether this task is to stop. Nothing is reported from then on
-/// * `reconnection` - Reconnect policy, consulted for each `Disconnected`'s
-///   `will_reconnect` so it matches the decision the caller makes next
+/// * `reconnection` - Reconnect policy, consulted once when the connection
+///   ends: for its `Disconnected`'s `will_reconnect` and for what is returned
 /// * `state` - The client's connection state, updated to match each
 ///   `Disconnected` before it is queued (#86)
 /// * `write_failed` - Receives this connection's failed write from its
@@ -148,11 +147,8 @@ async fn send_probe(
 ///
 /// # Returns
 ///
-/// How the connection ended: the close code from the WebSocket close frame
-/// (`None` if the connection was dropped without a proper close, due to an
-/// error, or due to the liveness check declaring the connection dead) and
-/// the code of the last `error` frame it delivered, which the caller's
-/// reconnect decision takes into account (#201).
+/// [`Ended::Lost`] with what follows, as it was reported, or
+/// [`Ended::Replaced`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dispatch_messages(
     ws_read: &mut WsStream,

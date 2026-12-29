@@ -5,16 +5,16 @@
 //! On disconnect, optionally runs the reconnect loop and rebuilds the
 //! WebSocket+queue+state in place.
 
-use crate::websocket::connection_event::ConnectionClose;
 use crate::websocket::handoff::{queue_frames, report_resubscribe_failures, stored_frames};
 use crate::websocket::inbound::{
-    Data, End, Inbound, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
+    After, Data, End, Inbound, WRITE_FAILURE_DRAIN_LIMIT, WRITE_FAILURE_DRAIN_TIME,
 };
 use crate::websocket::liveness::{
     probe_frame, FailWaitersOnDrop, LatencyWaiters, Liveness, LivenessAction,
 };
+use crate::websocket::retry::{Failed, Next, Retry};
 use crate::websocket::tunnel::{Deadline, Tunnel};
-use crate::websocket::stream_queue::{rejected_reason, StreamSender, MAX_ATTEMPTS_REASON};
+use crate::websocket::stream_queue::StreamSender;
 use crate::websocket::protocol::{
     classify_auth_response, closed_during_auth, frame_auth, parse_text_frame, AuthHandshake,
     AuthOutcome, ResubscribeFrame, AUTH_FAILED_CLOSE_TIMEOUT,
@@ -751,7 +751,7 @@ fn read_auth_response(ws: &mut SyncWs, deadline: Option<Instant>) -> AuthHandsha
 }
 
 /// [`Inbound::end`] for a connection of this client.
-fn report_end(shared: &OwnerShared, inbound: &Inbound<'_>, end: End) -> ConnectionClose {
+fn report_end(shared: &OwnerShared, inbound: &Inbound<'_>, end: End) -> After {
     let policy = shared.reconnection.lock().expect("reconnection lock poisoned");
     let stopping = || shared.should_stop.load(Ordering::SeqCst);
     inbound.end(end, policy, stopping, || stopping() && !shared.replacing())
@@ -771,31 +771,26 @@ fn stop_connection(
     ws: &mut SyncWs,
     write_rx: mpsc::Receiver<String>,
     shared: &OwnerShared,
-    inbound: &Inbound<'_>,
-) -> ConnectionClose {
+) {
     // `force_close()`: dropping `ws` closes the TCP socket as is.
     if shared.abort.load(Ordering::SeqCst) {
-        return inbound.close_with(None);
+        return;
     }
     drain_write_queue(ws, write_rx, shared);
     let _ = ws.close(None);
     let _ = ws.flush();
     await_close_ack(ws, CLOSE_ACK_DEADLINE);
-    inbound.close_with(Some(1000))
 }
 
 /// The owner loop. Reads frames + drains outbound queue + emits events.
-/// Returns how the connection ended: the close code observed (`Some` on a
-/// clean close, `None` on error/heartbeat-timeout/stream-end) and the code
-/// of the last `error` frame it delivered, which the supervisor's reconnect
-/// decision takes into account (#201). On `should_stop` returns code
-/// `Some(1000)` after sending a close frame, or `None` without one when
-/// `abort` is also set or a write has failed.
+/// Returns what follows the connection, as it was reported. On `should_stop`
+/// nothing is reported, and a Close frame is sent first unless `abort` is also
+/// set or a write has failed.
 fn owner_loop(
     mut ws: SyncWs,
     write_rx: mpsc::Receiver<String>,
     shared: &OwnerShared,
-) -> ConnectionClose {
+) -> After {
     set_read_timeout(&mut ws, Some(READ_POLL_INTERVAL));
     let _fail_waiters = FailWaitersOnDrop(&shared.latency);
     // Before `should_stop` and `abort` are first read: whoever sets them and
@@ -820,9 +815,10 @@ fn owner_loop(
     loop {
         if shared.should_stop.load(Ordering::SeqCst) {
             if failed_write.is_some() {
-                return inbound.close_with(None);
+                return After::Stopped;
             }
-            return stop_connection(&mut ws, write_rx, shared, &inbound);
+            stop_connection(&mut ws, write_rx, shared);
+            return After::Stopped;
         }
 
         // 1. Try a bounded read. After a failed write, only of what has
@@ -848,7 +844,7 @@ fn owner_loop(
                             FailedWrite::ProbeTimedOut(_)
                                 if shared.should_stop.load(Ordering::SeqCst) =>
                             {
-                                return inbound.close_with(None);
+                                return After::Stopped;
                             }
                             FailedWrite::ProbeTimedOut(window) => {
                                 return report_end(shared, &inbound, End::HeartbeatTimeout(window));
@@ -898,14 +894,14 @@ fn owner_loop(
                     code: frame.as_ref().map(|cf| cf.code.into()),
                     reason: frame.as_ref().map(|cf| cf.reason.to_string()),
                 };
-                let close = report_end(shared, &inbound, end);
+                let after = report_end(shared, &inbound, end);
                 // Unlike the graceful path at the loop top, there is no
                 // write-queue drain here even when `should_stop` is set: the
                 // peer closed first, so tungstenite is in `ClosedByPeer` and
                 // rejects further data frames with `SendAfterClosing`.
                 // `close` only flushes the Close reply it already queued.
                 let _ = ws.close(None);
-                return close;
+                return after;
             }
             Ok(Message::Frame(_)) => {
                 on_inbound(&mut liveness);
@@ -942,7 +938,7 @@ fn owner_loop(
                     LivenessAction::Wait(_) => break,
                     LivenessAction::SendProbe => {
                         if shared.abort.load(Ordering::SeqCst) {
-                            return inbound.close_with(None);
+                            return After::Stopped;
                         }
                         let deadline =
                             liveness.probe_deadline().expect("a probe was just sent");
@@ -983,7 +979,7 @@ fn owner_loop(
         // landed during the read sends nothing further, not even the Close
         // of the `Disconnected` arm below.
         if shared.abort.load(Ordering::SeqCst) {
-            return inbound.close_with(None);
+            return After::Stopped;
         }
         loop {
             let json = match cancel_frames.pop_front() {
@@ -994,7 +990,8 @@ fn owner_loop(
                     Err(mpsc::TryRecvError::Disconnected) => {
                         // The client dropped its sender: `should_stop` was
                         // set during the read above.
-                        return stop_connection(&mut ws, write_rx, shared, &inbound);
+                        stop_connection(&mut ws, write_rx, shared);
+                        return After::Stopped;
                     }
                 },
             };
@@ -1209,7 +1206,7 @@ pub(crate) fn run_supervisor(
             None => return,
         };
 
-        let close = owner_loop(ws, write_rx, &shared);
+        let after = owner_loop(ws, write_rx, &shared);
 
         if shared.should_stop.load(Ordering::SeqCst) {
             // A `Closed` recorded with this connection's `Disconnected` (a
@@ -1230,16 +1227,14 @@ pub(crate) fn run_supervisor(
             return;
         }
 
-        let should_reconnect = {
-            let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-            mgr.should_reconnect(close.code, close.last_error_code)
-        };
-        if !should_reconnect {
+        let After::Reconnect(retry) = after else {
             // Already reported as `Disconnected { will_reconnect: false }`,
             // which recorded the matching `Closed` state (#86); no attempt
-            // was made, so there is no `ReconnectFailed`.
+            // was made, so there is no `ReconnectFailed`. Or stopped by a
+            // `force_close()` between setting `abort` and `should_stop`: it
+            // reports the close.
             return;
-        }
+        };
 
         // Backoff + reconnect inner loop
         let new_conn = loop {
@@ -1247,86 +1242,41 @@ pub(crate) fn run_supervisor(
                 return;
             }
 
-            let delay = {
+            let next = {
                 let mut mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                mgr.next_delay()
+                retry.next(&mut mgr)
             };
-            let Some(d) = delay else {
-                let attempts = {
-                    let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                    mgr.current_attempt()
-                };
-                // Unless a racing `disconnect()` reported the close first.
-                shared.stream.reconnect_failed(
-                    &shared.state,
-                    close.code,
-                    attempts,
-                    MAX_ATTEMPTS_REASON.to_string(),
-                    DisconnectIntent::Network,
-                );
-                return;
-            };
-
-            let attempt = {
-                let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                mgr.current_attempt()
+            let (attempt, delay) = match next {
+                Next::Attempt { attempt, delay } => (attempt, delay),
+                Next::GiveUp(given_up) => {
+                    given_up.report(&shared.stream, &shared.state);
+                    return;
+                }
             };
             // A close reported since the check above ends the loop here,
             // so nothing follows the final event (#145).
-            if !shared.stream.connect_step(
-                &shared.state,
-                ConnectionState::Reconnecting { attempt },
-                Some(ConnectionEvent::Reconnecting { attempt }),
-            ) {
+            if !Retry::begin(&shared.stream, &shared.state, attempt, delay) {
                 return;
             }
-            warn!(
-                target: "fugle_marketdata::ws",
-                attempt,
-                delay_ms = d.as_millis() as u64,
-                "ws reconnect attempt"
-            );
 
-            backoff(&shared, d);
+            backoff(&shared, delay);
             // `disconnect()` during the backoff: it reports the final
             // `Disconnected` itself (#98); nothing further from here.
             if shared.should_stop.load(Ordering::SeqCst) {
                 return;
             }
 
+            let stopping = || shared.should_stop.load(Ordering::SeqCst);
             match reconnect_and_authenticate(&shared) {
                 Ok(pair) => break Some(pair),
-                // Stopped mid-attempt, or the close was reported meanwhile
-                // (#145); the shutdown path owns the close.
-                Err(MarketDataError::ClientClosed) => return,
-                Err(_) if shared.should_stop.load(Ordering::SeqCst) => return,
-                // The server rejected the credentials (reported as
-                // `Unauthenticated` by `reconnect_and_authenticate`): the
-                // same ones would be rejected again, so the loop stops here
-                // with `ReconnectFailed`, the state `Closed` (#201).
-                Err(MarketDataError::AuthError { msg, .. }) => {
-                    let attempts = {
-                        let mgr = shared.reconnection.lock().expect("reconnection lock poisoned");
-                        mgr.current_attempt()
-                    };
-                    // Unless a racing `disconnect()` reported the close first.
-                    shared.stream.reconnect_failed(
-                        &shared.state,
-                        close.code,
-                        attempts,
-                        rejected_reason(&msg),
-                        DisconnectIntent::Server,
-                    );
-                    return;
-                }
-                Err(e) => {
-                    // Report why this attempt failed before the next
-                    // `Reconnecting` (#200).
-                    if !shared.stream.emit_unless_closed(ConnectionEvent::error(&e)) {
+                Err(error) => match retry.failed(&shared.stream, attempt, error, stopping) {
+                    Failed::Stop => return,
+                    Failed::Again => {}
+                    Failed::GiveUp(given_up) => {
+                        given_up.report(&shared.stream, &shared.state);
                         return;
                     }
-                    continue;
-                }
+                },
             }
         };
         connection = new_conn;
@@ -1376,8 +1326,10 @@ mod tests {
             let mut ws = WebSocket::from_raw_socket(peer, tungstenite::protocol::Role::Server, None);
             let mut frames = Vec::new();
             while let Ok(message) = ws.read() {
-                if let Message::Text(text) = message {
-                    frames.push(text.to_string());
+                match message {
+                    Message::Text(text) => frames.push(text.to_string()),
+                    Message::Close(_) => frames.push("(close)".to_string()),
+                    _ => {}
                 }
             }
             frames
@@ -1400,15 +1352,12 @@ mod tests {
             (sent, write_tx.send("too late".to_string()))
         });
 
-        let shared = &client.shared;
-        let inbound = Inbound::new(&shared.stream, &shared.state, &shared.latency, &shared.subscriptions);
-        let close = stop_connection(&mut ws, write_rx, shared, &inbound);
-        assert_eq!(close.code, Some(1000));
+        stop_connection(&mut ws, write_rx, &client.shared);
         drop(ws);
         let (late, too_late) = caller.join().expect("caller");
         late.expect("the queue is still there");
         too_late.expect_err("nobody would send it");
-        assert_eq!(server.join().expect("server"), ["queued", "late"]);
+        assert_eq!(server.join().expect("server"), ["queued", "late", "(close)"]);
     }
 
     #[test]
@@ -1705,6 +1654,76 @@ mod tests {
         assert_eq!(events[3], "m:error");
     }
 
+    /// Tells the supervisor to stop when it reports `on`, on its own thread:
+    /// before it does anything else.
+    struct StopOn {
+        queue: crate::websocket::stream_queue::QueueReceiver,
+        on: &'static str,
+        stop: Arc<AtomicBool>,
+        after: Mutex<Vec<String>>,
+    }
+
+    impl std::task::Wake for StopOn {
+        fn wake(self: Arc<Self>) {
+            let waker = std::task::Waker::from(Arc::clone(&self));
+            let mut context = std::task::Context::from_waker(&waker);
+            while let std::task::Poll::Ready(Some(item)) = self.queue.poll_recv(&mut context) {
+                let StreamItem::Event(event) = item else { continue };
+                let event = format!("{event:?}");
+                if self.stop.load(Ordering::SeqCst) {
+                    self.after.lock().unwrap().push(event);
+                } else if event.starts_with(self.on) {
+                    self.stop.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+    }
+
+    /// Looked at once the connection is lost, after the wait, after a failed
+    /// attempt and before the next one: whoever stops the client reports its
+    /// end, as `a_reconnect_told_to_stop_reports_nothing_more` has it for the
+    /// async client (#570).
+    #[test]
+    fn a_supervisor_told_to_stop_reports_nothing_more() {
+        let rejects = r#"{"event":"error","code":1000,"data":{"message":"Invalid token"}}"#;
+        for (on, url) in [
+            ("Disconnected", refusing_url()),
+            ("Reconnecting", refusing_url()),
+            ("Unauthenticated", answering_url(rejects)),
+            ("Error", refusing_url()),
+        ] {
+            let (stream, queue) = event_stream();
+            let mut shared = owner_shared(stream, HealthCheckConfig::disabled());
+            shared.config = ConnectionConfig::new(url, AuthRequest::with_api_key("k"));
+            let delay = Duration::from_millis(100);
+            let policy = crate::websocket::ReconnectionConfig::new(5, delay, delay).expect("valid");
+            shared.reconnection = Mutex::new(ReconnectionManager::new(policy));
+            let stop = Arc::clone(&shared.should_stop);
+            let reader = Arc::new(StopOn { queue, on, stop, after: Mutex::default() });
+            std::task::Wake::wake(Arc::clone(&reader));
+            let ws = socket_to(|mut peer| {
+                peer.close(None).expect("close");
+                while peer.read().is_ok() {}
+            });
+            let (_write_tx, write_rx) = mpsc::sync_channel(1);
+            let shared = Arc::new(shared);
+
+            run_supervisor(ws, write_rx, Arc::clone(&shared));
+
+            assert!(shared.should_stop.load(Ordering::SeqCst), "{on} was not reported");
+            let after = reader.after.lock().unwrap();
+            assert!(after.is_empty(), "{on}: {after:?}");
+            if on == "Disconnected" {
+                // Not left as it is for a reconnect.
+                let state = shared.state.read().unwrap().clone();
+                assert!(
+                    matches!(state, ConnectionState::Closed { code: Some(1000), intent: DisconnectIntent::Client, .. }),
+                    "{state:?}"
+                );
+            }
+        }
+    }
+
     /// A plain WebSocket to a peer that completes the handshake and then
     /// runs `peer` with its end of the connection.
     fn socket_to(peer: impl FnOnce(WebSocket<TcpStream>) + Send + 'static) -> SyncWs {
@@ -1758,9 +1777,9 @@ mod tests {
         let (write_tx, write_rx) = mpsc::sync_channel(1);
         write_tx.send("frame".to_string()).expect("queue");
 
-        let close = owner_loop(ws, write_rx, &shared);
+        let next = owner_loop(ws, write_rx, &shared);
 
-        assert_eq!(close, ConnectionClose::default());
+        assert_eq!(next, After::Final);
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let [StreamItem::Event(ConnectionEvent::Error(error)), StreamItem::Event(ConnectionEvent::Disconnected {
             code: None,
@@ -1782,6 +1801,41 @@ mod tests {
                 intent: DisconnectIntent::Network,
             }
         );
+    }
+
+    /// As `a_connection_that_ends_without_a_close_is_a_network_loss` has it
+    /// for the async client (#570).
+    #[test]
+    fn a_connection_that_ends_without_a_close_is_a_network_loss() {
+        let (stream, rx) = event_stream();
+        let shared = owner_shared(stream, HealthCheckConfig::disabled());
+        let (gone, server_gone) = mpsc::channel::<()>();
+        let mut ws = socket_to(move |mut peer| {
+            close_1000(&mut peer);
+            // The answer is read: left unread it resets the connection, which
+            // on Windows fails the next read instead of ending it.
+            while peer.read().is_ok() {}
+            drop(peer);
+            drop(gone);
+        });
+        let close = ws.read();
+        assert!(matches!(close, Ok(Message::Close(_))), "{close:?}");
+        ws.flush().expect("answer");
+        let ended = server_gone.recv_timeout(Duration::from_secs(5));
+        assert_eq!(ended, Err(mpsc::RecvTimeoutError::Disconnected), "the server is still there");
+        let (_write_tx, write_rx) = mpsc::sync_channel(1);
+
+        owner_loop(ws, write_rx, &shared);
+
+        let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let [StreamItem::Event(event)] = &events[..] else { panic!("{events:?}") };
+        let lost = ConnectionEvent::Disconnected {
+            code: None,
+            reason: "Connection closed".to_string(),
+            intent: DisconnectIntent::Network,
+            will_reconnect: false,
+        };
+        assert_eq!(event, &lost);
     }
 
     /// A plain WebSocket to a peer that completes the handshake and then
@@ -1821,7 +1875,7 @@ mod tests {
 
     /// How the owner loop ended, what it put on the stream, and when.
     struct Ended {
-        close: ConnectionClose,
+        next: After,
         items: Vec<StreamItem>,
         after: Duration,
     }
@@ -1836,9 +1890,9 @@ mod tests {
         let (write_tx, write_rx) = mpsc::sync_channel(1);
         write_tx.send("frame".to_string()).expect("queue");
         let started = Instant::now();
-        let close = owner_loop(ws, write_rx, &shared);
+        let next = owner_loop(ws, write_rx, &shared);
         let after = started.elapsed();
-        Ended { close, items: std::iter::from_fn(|| rx.try_recv().ok()).collect(), after }
+        Ended { next, items: std::iter::from_fn(|| rx.try_recv().ok()).collect(), after }
     }
 
     const DATA: &str = r#"{"event":"data"}"#;
@@ -1907,7 +1961,7 @@ mod tests {
             ),
             "{events:?}"
         );
-        assert_eq!(ended.close, ConnectionClose { code: Some(1000), last_error_code: None });
+        assert_eq!(ended.next, After::Final);
     }
 
     /// After `messages` messages, exactly what a failed write is reported as.
@@ -1925,7 +1979,7 @@ mod tests {
         assert_eq!(error.code, error_code::WEBSOCKET);
         assert!(error.message.starts_with("WebSocket write error: "), "{error:?}");
         assert_eq!(&error.message, reason);
-        assert_eq!(ended.close, ConnectionClose::default());
+        assert_eq!(ended.next, After::Final);
     }
 
     /// Without waiting for more to arrive.
@@ -2072,9 +2126,9 @@ mod tests {
         let shared = owner_shared(stream, HealthCheckConfig::disabled());
         let (_write_tx, write_rx) = mpsc::sync_channel(1);
         let started = Instant::now();
-        let close = owner_loop(ws, write_rx, &shared);
+        let next = owner_loop(ws, write_rx, &shared);
         let after = started.elapsed();
-        Ended { close, items: std::iter::from_fn(|| rx.try_recv().ok()).collect(), after }
+        Ended { next, items: std::iter::from_fn(|| rx.try_recv().ok()).collect(), after }
     }
 
     /// The Pong is the first write to fail (#584). Over TLS the next read tried
@@ -2204,7 +2258,7 @@ mod tests {
             ),
             "{events:?}"
         );
-        assert_eq!(ended.close, ConnectionClose::default());
+        assert_eq!(ended.next, After::Final);
     }
 
     #[test]
@@ -2251,21 +2305,42 @@ mod tests {
         );
     }
 
+    /// The frames a client sent after what [`fill`] did, which is zeros. The
+    /// last may have been cut off.
+    fn frames_after_fill(bytes: &[u8]) -> Vec<(u8, String)> {
+        let start = bytes.iter().position(|byte| *byte != 0).unwrap_or(bytes.len());
+        let mut rest = &bytes[start..];
+        let mut frames = Vec::new();
+        while let [first, second, after @ ..] = rest {
+            let len = usize::from(second & 0x7f);
+            assert!(second & 0x80 != 0 && len < 126, "not a short frame of a client: {rest:?}");
+            let (mask, payload) = after.split_at(after.len().min(4));
+            let (payload, next) = payload.split_at(payload.len().min(len));
+            let payload = payload.iter().zip(mask.iter().cycle()).map(|(byte, mask)| byte ^ mask);
+            frames.push((first & 0x0f, String::from_utf8(payload.collect()).expect("UTF-8")));
+            rest = next;
+        }
+        frames
+    }
+
     /// Told to stop once a write has failed, the loop ends without a report
     /// and without the closing handshake: with a frame it has already
     /// received, and with none; for a write and for a probe.
     #[test]
     fn told_to_stop_after_a_failed_write_nothing_is_reported() {
         for frame_behind in [true, false] {
-            for (health, break_writes) in [
-                (HealthCheckConfig::disabled(), shut_writes as fn(&mut SyncWs)),
-                (probe_at_once(), fill),
+            for (health, break_writes, probes) in [
+                (HealthCheckConfig::disabled(), shut_writes as fn(&mut SyncWs), false),
+                (probe_at_once(), fill, true),
             ] {
+                let (peer_tx, peer) = mpsc::channel();
                 let mut ws = socket_with(move |peer| {
                     if frame_behind {
                         peer.write(Message::Text(DATA.into())).expect("data");
                     }
+                    peer_tx.send(peer.get_ref().try_clone().expect("clone")).expect("test");
                 });
+                let mut peer = peer.recv().expect("peer");
                 break_writes(&mut ws);
                 let (stream, rx) = event_stream();
                 let shared = owner_shared(stream, health);
@@ -2273,20 +2348,49 @@ mod tests {
                 write_tx.send("frame".to_string()).expect("queue");
                 let (reached, resume) = shared.write_failed.arm();
 
-                let (close, after) = std::thread::scope(|scope| {
+                let (next, after) = std::thread::scope(|scope| {
                     let running = scope.spawn(|| owner_loop(ws, write_rx, &shared));
                     reached.recv_timeout(Duration::from_secs(10)).expect("the write failed");
                     shared.should_stop.store(true, Ordering::SeqCst);
+                    // The server makes room, so that whatever the client still
+                    // writes gets through.
+                    let mut received = Vec::new();
+                    peer.set_read_timeout(Some(Duration::from_millis(200))).expect("timeout");
+                    let _ = peer.read_to_end(&mut received);
+                    peer.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
                     let resumed = Instant::now();
                     resume.send(()).expect("resume");
+                    let _ = peer.read_to_end(&mut received);
+                    // On Windows the probe that timed out may arrive all the
+                    // same. Nothing else may, a second one included; elsewhere
+                    // nothing at all.
+                    let sent = frames_after_fill(&received);
+                    let late_probe = |(opcode, text): &(u8, String)| {
+                        cfg!(windows) && probes && *opcode == 1 && probe_frame().starts_with(text.as_str())
+                    };
+                    assert!(
+                        sent.len() <= 1 && sent.iter().all(late_probe),
+                        "{frame_behind}: sent {sent:?}"
+                    );
                     (running.join().expect("owner loop"), resumed.elapsed())
                 });
 
-                assert_eq!(close, ConnectionClose::default(), "{frame_behind}");
+                assert_eq!(next, After::Stopped, "{frame_behind}");
                 assert!(rx.try_recv().is_err(), "{frame_behind}");
                 assert!(after < Duration::from_secs(1), "{after:?}");
             }
         }
+    }
+
+    #[test]
+    fn frames_are_found_after_fill() {
+        // `a` masked with 1, 0, 0, 0: a mask may contain zeros.
+        let text = [0x81, 0x81, 1, 0, 0, 0, b'a' ^ 1];
+        let close = [0x88, 0x80, 0, 0, 0, 0];
+        let a = || (1, "a".to_string());
+        assert_eq!(frames_after_fill(&[0; 9]), []);
+        assert_eq!(frames_after_fill(&[&[0; 9][..], &text].concat()), [a()]);
+        assert_eq!(frames_after_fill(&[&text[..], &close].concat()), [a(), (8, String::new())]);
     }
 
     /// A `wss` connection whose server sends a data frame and the first
@@ -2364,10 +2468,10 @@ mod tests {
         let (_write_tx, write_rx) = mpsc::sync_channel(1);
 
         let started = Instant::now();
-        let close = owner_loop(ws, write_rx, &shared);
+        let next = owner_loop(ws, write_rx, &shared);
         let elapsed = started.elapsed();
 
-        assert_eq!(close, ConnectionClose::default());
+        assert_eq!(next, After::Final);
         // Well short of the fixed write timeout of probe mode (5s).
         assert!(
             elapsed < IDLE + PROBE_TIMEOUT + Duration::from_secs(1),
@@ -2426,7 +2530,7 @@ mod tests {
                 shared.should_stop.store(true, Ordering::SeqCst);
                 drop(write_tx);
             });
-            assert_eq!(owner_loop(ws, write_rx, &shared).code, Some(1000));
+            assert_eq!(owner_loop(ws, write_rx, &shared), After::Stopped);
         });
         let received: Vec<_> = received.iter().collect();
         assert!(
@@ -2452,9 +2556,9 @@ mod tests {
         shared.stream.client_closed(&shared.state, 1006, "Force closed".into());
         let closed = shared.state.read().unwrap().clone();
 
-        let close = owner_loop(ws, write_rx, &shared);
+        let next = owner_loop(ws, write_rx, &shared);
 
-        assert_eq!(close, ConnectionClose::default());
+        assert_eq!(next, After::Final);
         let events: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
             .map(|item| format!("{item:?}"))
             .collect();

@@ -268,6 +268,7 @@ async fn dropping_the_client_while_a_lost_connection_closes_closes_the_socket() 
 #[tokio::test(flavor = "multi_thread")]
 async fn connect_while_a_lost_connection_closes_waits_for_the_reconnect() {
     let (server, client, resume) = held_closing().await;
+    assert!(client.waiters.reconnecting(), "before anything is waited for");
     let connecting = Arc::clone(&client);
     let connect = tokio::spawn(async move { connecting.connect().await });
     tokio::time::sleep(Duration::from_millis(200)).await;

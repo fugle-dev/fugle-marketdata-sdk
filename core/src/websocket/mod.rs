@@ -26,6 +26,7 @@ pub(crate) mod protocol;
 pub(crate) mod queue_reader;
 pub mod reconnection;
 pub mod report_throttle;
+pub(crate) mod retry;
 #[doc(hidden)]
 pub mod subscribe_keys;
 pub mod subscription;

@@ -6,6 +6,7 @@ use crate::websocket::aio::closing::{
 };
 use crate::websocket::aio::connect_wait::{ConnectWaiters, Opening};
 use crate::websocket::aio::dispatch::{dispatch_messages, Ended};
+use crate::websocket::inbound::After;
 use crate::websocket::aio::reconnect::{queue_frame, tls_connector_for, try_reconnect};
 use crate::websocket::aio::writer::{
     holding, retire_writer, start_writer_with, write_queue, WriteFailure, Writers,
@@ -1695,8 +1696,8 @@ impl WebSocketClient {
                 // the receiver is still alive, so a write failing from here
                 // on is never reported as `Error` (#105).
                 retire_writer(&writers);
-                let close = match ended {
-                    Ended::Lost(close) => close,
+                let after = match ended {
+                    Ended::Lost(after) => after,
                     Ended::Replaced => {
                         close_replaced(current_ws_read, &write_side).await;
                         break;
@@ -1722,9 +1723,14 @@ impl WebSocketClient {
                 // Also when no reconnect follows: the socket would otherwise
                 // stay open until the client is closed or dropped (#573).
                 close_lost(&write_side, &stop).await;
+                // Reported as final: no attempt is made, so there is no
+                // `ReconnectFailed` either (#86).
+                let After::Reconnect(retry) = after else {
+                    break;
+                };
                 // Attempt auto-reconnect; returns new streams on success.
                 match try_reconnect(
-                    close,
+                    retry,
                     Arc::clone(&reconnection),
                     config.clone(),
                     Arc::clone(&state),
@@ -1754,7 +1760,7 @@ impl WebSocketClient {
                         // Loop back to dispatch with the new connection
                     }
                     None => {
-                        // Reconnection failed or not configured — exit task
+                        // Reconnection failed — exit task
                         break;
                     }
                 }
@@ -4099,6 +4105,7 @@ mod connect_abort_tests {
 mod connect_during_reconnect_tests {
     use super::*;
     use crate::errors::error_code;
+    use crate::websocket::aio::connect_wait::ReconnectEnd;
     use crate::websocket::channels::StockSubscription;
     use crate::websocket::StreamItem;
     use crate::AuthRequest;
@@ -4112,7 +4119,7 @@ mod connect_during_reconnect_tests {
     const SETTLE: Duration = Duration::from_millis(200);
 
     /// What the server does with connections after the first.
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug)]
     enum Later {
         /// Authenticate, then record the frames received.
         Serve,
@@ -4342,6 +4349,166 @@ mod connect_during_reconnect_tests {
         let err = outcome(spawn_connect(&client)).await.expect_err("rejected");
         assert!(matches!(&err, MarketDataError::AuthError { msg, .. } if msg == "Invalid token"), "{err:?}");
         assert_eq!(err.to_error_code(), error_code::AUTH);
+    }
+
+    /// Reads the stream on the thread that queues to it, as soon as it does,
+    /// and passes on what waiters are told once `ReconnectFailed` is there.
+    struct Reader {
+        queue: QueueReceiver,
+        waiters: Arc<ConnectWaiters>,
+        told: std::sync::mpsc::Sender<Option<ReconnectEnd>>,
+    }
+
+    impl std::task::Wake for Reader {
+        fn wake(self: Arc<Self>) {
+            let waker = std::task::Waker::from(Arc::clone(&self));
+            let mut context = std::task::Context::from_waker(&waker);
+            while let std::task::Poll::Ready(Some(item)) = self.queue.poll_recv(&mut context) {
+                if matches!(item, StreamItem::Event(ConnectionEvent::ReconnectFailed { .. })) {
+                    let _ = self.told.send(self.waiters.end());
+                }
+            }
+        }
+    }
+
+    /// Why the reconnect gave up is there for waiters before the client reads
+    /// `Closed`: one that looks in between would get `ClientClosed` (#570).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn waiters_are_told_why_before_the_reconnect_is_reported_as_failed() {
+        for (later, expected) in [
+            (Later::Refuse, ReconnectEnd::MaxAttempts { attempts: 1 }),
+            (Later::Reject, ReconnectEnd::Rejected { message: "Invalid token".into() }),
+        ] {
+            let mut server = server(later).await;
+            let client = connected(&server, reconnection(1, Duration::from_millis(100))).await;
+            let queue = client.stream_rx.lock().unwrap().take().expect("not taken");
+            let (told, end) = std::sync::mpsc::channel();
+            let reader = Arc::new(Reader { queue, waiters: Arc::clone(&client.waiters), told });
+            std::task::Wake::wake(Arc::clone(&reader));
+
+            server.drop_first();
+
+            let end = tokio::task::spawn_blocking(move || end.recv_timeout(WAIT)).await.unwrap();
+            assert_eq!(end.expect("ReconnectFailed"), Some(expected));
+        }
+    }
+
+    /// Tells the task to stop when it reports `on`, from the loss itself
+    /// onwards, on its own thread: before it does anything else. It is not
+    /// notified, so that it has to look.
+    struct StopOn {
+        queue: QueueReceiver,
+        on: &'static str,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        /// The `Disconnected` was read; an `Error` may come before it.
+        lost: std::sync::atomic::AtomicBool,
+        after: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl std::task::Wake for StopOn {
+        fn wake(self: Arc<Self>) {
+            let waker = std::task::Waker::from(Arc::clone(&self));
+            let mut context = std::task::Context::from_waker(&waker);
+            while let std::task::Poll::Ready(Some(item)) = self.queue.poll_recv(&mut context) {
+                let StreamItem::Event(event) = item else { continue };
+                let event = format!("{event:?}");
+                self.lost.fetch_or(event.starts_with("Disconnected"), Ordering::SeqCst);
+                if self.stop.load(Ordering::SeqCst) {
+                    self.after.lock().unwrap().push(event);
+                } else if self.lost.load(Ordering::SeqCst) && event.starts_with(self.on) {
+                    self.stop.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+    }
+
+    /// Lose the connection of a client that is told to stop once it has
+    /// reported `on`. Returns what it reported from then on.
+    async fn stopped_on(on: &'static str, later: Later, client: &WebSocketClient, server: &mut Server) -> Vec<String> {
+        let queue = client.stream_rx.lock().unwrap().take().expect("not taken");
+        let stop = Arc::clone(&client.shutdown_requested);
+        let reader = Arc::new(StopOn { queue, on, stop, lost: Default::default(), after: Default::default() });
+        std::task::Wake::wake(Arc::clone(&reader));
+        server.drop_first();
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while client.dispatch_task_running().await {
+            assert!(tokio::time::Instant::now() < deadline, "{on}, {later:?}: goes on");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(client.shutdown_requested.load(Ordering::SeqCst), "{on} was not reported");
+        let after = std::mem::take(&mut *reader.after.lock().unwrap());
+        after
+    }
+
+    /// Looked at after the wait, after a failed attempt and before the next
+    /// one: whoever stops the client reports its end (#570).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reconnect_told_to_stop_reports_nothing_more() {
+        for (on, later) in [
+            ("Reconnecting", Later::Serve),
+            ("Unauthenticated", Later::Reject),
+            ("Error", Later::Refuse),
+        ] {
+            let mut server = server(later).await;
+            let client = connected(&server, reconnection(5, Duration::from_millis(100))).await;
+            let after = stopped_on(on, later, &client, &mut server).await;
+            assert!(after.is_empty(), "{on}: {after:?}");
+        }
+    }
+
+    /// What is left of the connection is then for whoever stops the client:
+    /// its writer has not been taken (#570).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_loss_leaves_the_connection_alone_once_told_to_stop() {
+        let mut server = server(Later::Serve).await;
+        let client = connected(&server, reconnection(5, Duration::from_millis(100))).await;
+        let after = stopped_on("Disconnected", Later::Serve, &client, &mut server).await;
+        assert!(after.is_empty(), "{after:?}");
+        assert!(client.writer_handle.lock().await.is_some(), "stopped by the task");
+    }
+
+    /// Locks the reconnect policy as soon as the loss has been reported.
+    struct LockPolicy {
+        queue: QueueReceiver,
+        policy: Arc<Mutex<ReconnectionManager>>,
+        locked: std::sync::mpsc::Sender<tokio::sync::OwnedMutexGuard<ReconnectionManager>>,
+    }
+
+    impl std::task::Wake for LockPolicy {
+        fn wake(self: Arc<Self>) {
+            let policy = Arc::clone(&self.policy).try_lock_owned().expect("not locked to report");
+            let _ = self.locked.send(policy);
+        }
+    }
+
+    /// The reconnect waits for its policy when it is told to stop: after it
+    /// looked at the flag, and before the wait that this is to end (#570).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reconnect_told_to_stop_before_it_waits_does_not_wait() {
+        let mut server = server(Later::Serve).await;
+        let client = connected(&server, reconnection(5, Duration::from_secs(60))).await;
+        let queue = client.stream_rx.lock().unwrap().take().expect("not taken");
+        while queue.try_recv().is_ok() {}
+        let (locked, policy) = std::sync::mpsc::channel();
+        let reconnection = Arc::clone(&client.reconnection);
+        let reader = Arc::new(LockPolicy { queue, policy: reconnection, locked });
+        let waker = std::task::Waker::from(Arc::clone(&reader));
+        assert!(reader.queue.poll_recv(&mut std::task::Context::from_waker(&waker)).is_pending());
+
+        server.drop_first();
+        let policy = tokio::task::spawn_blocking(move || policy.recv_timeout(WAIT)).await.unwrap();
+        // Time to get to the lock. Were it too short, this would still pass.
+        tokio::time::sleep(SETTLE).await;
+        assert!(client.waiters.reconnecting(), "a reconnect has begun");
+        client.shutdown_requested.store(true, Ordering::SeqCst);
+        client.shutdown_notify.notify_waiters();
+        drop(policy.expect("the loss was reported"));
+
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while client.dispatch_task_running().await {
+            assert!(tokio::time::Instant::now() < deadline, "waits before the attempt");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
