@@ -26,15 +26,39 @@ pub(crate) struct Stop {
     replaced: AtomicBool,
     /// The client's `shutdown_notify`, notified after either flag is set.
     pub(crate) notify: Arc<Notify>,
+    /// Test hook: [`stopping`](Self::stopping) has read the flags, and is
+    /// about to return. [`stopped`](Self::stopped) does not pass it.
+    #[cfg(test)]
+    pub(crate) flags_read: crate::websocket::sync::owner_thread::TestPause,
 }
 
 impl Stop {
     pub(crate) fn new(shutdown_requested: Arc<AtomicBool>, notify: Arc<Notify>) -> Self {
-        Self { shutdown_requested, replaced: AtomicBool::new(false), notify }
+        Self {
+            shutdown_requested,
+            replaced: AtomicBool::new(false),
+            notify,
+            #[cfg(test)]
+            flags_read: Default::default(),
+        }
     }
 
     pub(crate) fn stopping(&self) -> bool {
-        self.shutdown_requested.load(Ordering::SeqCst) || self.replaced()
+        let stopping = self.flagged();
+        #[cfg(test)]
+        self.flags_read.reached();
+        stopping
+    }
+
+    fn flagged(&self) -> bool {
+        self.closing() || self.replaced()
+    }
+
+    /// Whether the client is being closed, so that no connection follows. Not
+    /// so for a connection that is only [`replaced`](Self::replaced):
+    /// `reconnect()` is about to open another.
+    pub(crate) fn closing(&self) -> bool {
+        self.shutdown_requested.load(Ordering::SeqCst)
     }
 
     pub(crate) fn replaced(&self) -> bool {
@@ -48,7 +72,7 @@ impl Stop {
 
     /// Wait until [`stopping`](Self::stopping).
     pub(crate) async fn stopped(&self) {
-        notified_when(&self.notify, || self.stopping()).await;
+        notified_when(&self.notify, || self.flagged()).await;
     }
 }
 

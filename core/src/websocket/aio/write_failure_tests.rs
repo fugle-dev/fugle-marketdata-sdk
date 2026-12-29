@@ -122,19 +122,20 @@ async fn dispatch_after_failed_write(client: &WebSocketClient, stop: &Stop, ws_r
             message: WRITE_ERROR.to_string(),
         })
         .unwrap();
-    dispatch(client, stop, ws_read, &mut write_failed).await
+    dispatch(client, stop, ws_read, &HealthCheckConfig::disabled(), &mut write_failed).await
 }
 
 async fn dispatch(
     client: &WebSocketClient,
     stop: &Stop,
     ws_read: &mut WsStream,
+    health: &HealthCheckConfig,
     write_failed: &mut oneshot::Receiver<WriteFailure>,
 ) -> Ended {
     dispatch_messages(
         ws_read,
         client.stream.clone(),
-        &HealthCheckConfig::disabled(),
+        health,
         &client.latency,
         Arc::clone(&client.subscriptions),
         Arc::clone(&client.write_tx),
@@ -514,7 +515,7 @@ fn unwritable(
         let ended = async {
             match first {
                 First::Frame => dispatch_after_failed_write(&client, &stop, &mut ws_read).await,
-                First::Pong => dispatch(&client, &stop, &mut ws_read, &mut write_failed).await,
+                First::Pong => dispatch(&client, &stop, &mut ws_read, &HealthCheckConfig::disabled(), &mut write_failed).await,
             }
         };
         (timeout(Duration::from_secs(10), ended).await, started.elapsed())
@@ -619,5 +620,56 @@ fn a_failed_pong_on_a_connection_that_is_gone_is_reported_at_once() {
         let outcome = unwritable(tls, First::Pong, ping, drop);
         outcome.assert_lost();
         assert!(outcome.after < WRITE_FAILURE_DRAIN_TIME, "tls: {tls}, {:?}", outcome.after);
+    }
+}
+
+/// A failed write or a heartbeat timeout seen just as `reconnect()` replaces
+/// the connection is followed by another one; once the client is being closed,
+/// it is not (#607). The other ways to lose a connection are in
+/// `closing_tests`.
+#[test]
+fn a_failed_write_or_heartbeat_timeout_racing_reconnect_is_not_final() {
+    for heartbeat in [false, true] {
+        for closing in [false, true] {
+            let runtime = current_thread();
+            let Connection { client, stop, mut ws_read, _sink, socket: _socket, server: _server } =
+                Connection::open(&runtime);
+            let (reached, resume) = stop.flags_read.arm();
+            let (racing, shutdown) = (Arc::clone(&stop), Arc::clone(&client.shutdown_requested));
+            let race = std::thread::spawn(move || {
+                reached.recv_timeout(Duration::from_secs(10)).expect("the loss is seen");
+                racing.replace();
+                shutdown.store(closing, std::sync::atomic::Ordering::SeqCst);
+                resume.send(()).expect("held");
+            });
+            let ended = runtime.block_on(async {
+                let limit = Duration::from_secs(10);
+                if heartbeat {
+                    let health = HealthCheckConfig {
+                        enabled: true,
+                        heartbeat_timeout: Duration::from_millis(100),
+                        ..HealthCheckConfig::default()
+                    };
+                    let (_running, mut write_failed) = oneshot::channel();
+                    let ended = dispatch(&client, &stop, &mut ws_read, &health, &mut write_failed);
+                    timeout(limit, ended).await
+                } else {
+                    timeout(limit, dispatch_after_failed_write(&client, &stop, &mut ws_read)).await
+                }
+            });
+            race.join().unwrap();
+
+            let case = format!("heartbeat: {heartbeat}, closing: {closing}");
+            assert!(matches!(ended, Ok(Ended::Lost(_))), "{case}: still running, or replaced");
+            let items: Vec<_> =
+                std::iter::from_fn(|| client.stream_receiver().try_receive()).collect();
+            let [StreamItem::Event(first), StreamItem::Event(ConnectionEvent::Disconnected { will_reconnect, .. })] =
+                &items[..]
+            else {
+                panic!("{case}: {items:?}");
+            };
+            assert_eq!(matches!(first, ConnectionEvent::HeartbeatTimeout { .. }), heartbeat, "{case}");
+            assert_eq!(*will_reconnect, !closing, "{case}");
+        }
     }
 }

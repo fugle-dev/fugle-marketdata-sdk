@@ -75,7 +75,9 @@
 //!    `will_reconnect == true` implies at least one
 //!    [`Reconnecting { attempt }`](ConnectionEvent::Reconnecting) follows,
 //!    then either sequence 2 or
-//!    [`ReconnectFailed { attempts >= 1 }`](ConnectionEvent::ReconnectFailed).
+//!    [`ReconnectFailed { attempts >= 1 }`](ConnectionEvent::ReconnectFailed),
+//!    unless the caller's own `reconnect()` takes over: neither of the two is
+//!    reported then, and that call returns how it went.
 //!    Whether a lost connection is retried is decided by
 //!    [`ReconnectionManager::should_reconnect`]: not reconnecting is the
 //!    enumerated case — reconnect disabled, `disconnect()`, a close with
