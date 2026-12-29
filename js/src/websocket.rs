@@ -3448,8 +3448,8 @@ impl FutOptWebSocketClient {
 /// settles it only once the server's `authenticated` frame has been queued
 /// for `message` as well (#381), as 1.x had delivered that frame to `message`
 /// by the time `connect()` resolved: core queues the frames the handshake
-/// read, that one last, together with `Authenticated`. It settles before the
-/// next event, and once nothing more is queued if the frame was dropped.
+/// read, that one last, together with `Authenticated`. Core's `DeliveryReader`
+/// marks that frame, or tells that it is not to be waited for (#569).
 ///
 /// A `connect()` that joined an automatic reconnect (#230) is settled the same
 /// way by the reconnect's `Authenticated` or `Unauthenticated`, but not by an
@@ -3463,7 +3463,9 @@ impl FutOptWebSocketClient {
 /// A message is forwarded only between an `Authenticated` this reader
 /// reported and the next `Disconnected`: frames of a rejected or abandoned
 /// connection never reach `message`, and frames still arriving while
-/// `disconnect()` closes the connection do, before its `disconnect`.
+/// `disconnect()` closes the connection do, before its `disconnect`. The
+/// `DeliveryReader` leaves out those of a rejected one; those of an abandoned
+/// one, whose `Authenticated` is not reported, are left out here.
 fn spawn_stream_reader(
     stream: Arc<marketdata_core::StreamReceiver>,
     sink: EventSink,
@@ -3476,7 +3478,8 @@ fn spawn_stream_reader(
     panic_reported: Arc<AtomicBool>,
     not_started: Arc<std::sync::OnceLock<ErrorInfo>>,
 ) {
-    use marketdata_core::websocket::{ConnectionEvent, StreamItem};
+    use marketdata_core::websocket::delivery::{Delivery, DeliveryReader};
+    use marketdata_core::websocket::ConnectionEvent;
 
     let delay_after_auth = test_delay_after_auth();
     std::thread::spawn(move || {
@@ -3486,43 +3489,30 @@ fn spawn_stream_reader(
         // Whether core reported the failed `connect()` itself.
         let mut failure_reported = false;
         // An `Authenticated` whose settlement waits for its `authenticated`
-        // frame to be queued for `message` (#381): the frame, and the outcome.
-        let pending: RefCell<Option<(String, AuthOutcome)>> = RefCell::new(None);
+        // frame to be queued for `message` (#381).
+        let pending: RefCell<Option<AuthOutcome>> = RefCell::new(None);
         let settle_pending = || {
             let taken = pending.borrow_mut().take();
-            if let Some((_, outcome)) = taken {
+            if let Some(outcome) = taken {
                 let auth = Arc::clone(&auth);
                 sink.after_queued(move || settle(&auth, outcome));
             }
         };
+        // Outside `run`, so a panic is reported before the stream is let go.
+        let mut deliveries = DeliveryReader::new(stream);
         let run = || {
+            // Whether the last `Authenticated` was reported. Not the same as
+            // core's: one given up by `disconnect()` is not (#44).
             let mut reported = false;
             loop {
                 // A slow `message` listener holds the reader here, leaving the
                 // backlog to core's queue (#46).
                 sink.wait_for_room();
-                let next = if pending.borrow().is_some() {
-                    // Whatever core queued with `Authenticated` is here
-                    // already; nothing queued means the frame was dropped.
-                    match stream.try_receive() {
-                        Some(item) => Ok(item),
-                        None => {
-                            settle_pending();
-                            stream.receive()
-                        }
-                    }
-                } else {
-                    stream.receive()
-                };
-                let Ok(item) = next else { break };
-                let event = match item {
-                    StreamItem::Event(event) => event,
-                    StreamItem::Message(message) => {
+                let Some(delivery) = deliveries.next() else { break };
+                let event = match delivery {
+                    Delivery::Event(event) => event,
+                    Delivery::Message { message, auth_frame } => {
                         if reported {
-                            let auth_frame = pending
-                                .borrow()
-                                .as_ref()
-                                .is_some_and(|(frame, _)| *frame == message.raw);
                             // The frame verbatim: re-serializing the routing
                             // struct would drop unknown fields and emit nulls
                             // for the ones the server omitted.
@@ -3533,10 +3523,12 @@ fn spawn_stream_reader(
                         }
                         continue;
                     }
-                    _ => continue,
+                    // The frame may still come, as any other message.
+                    Delivery::AuthFrameDropped => {
+                        settle_pending();
+                        continue;
+                    }
                 };
-                // Settled ahead of any event that follows (#381).
-                settle_pending();
                 match event {
                     ConnectionEvent::Connected => {
                         sink.emit("connect", EventArgs::None);
@@ -3565,9 +3557,9 @@ fn spawn_stream_reader(
                         // As `fire_and_settle`, but settled once the frame is
                         // queued for `message` too (#381).
                         sink.emit("authenticated", EventArgs::Json(data.clone()));
-                        let no_frame = frame.is_empty();
-                        *pending.borrow_mut() = Some((frame, AuthOutcome::Authenticated(data)));
-                        if no_frame {
+                        *pending.borrow_mut() = Some(AuthOutcome::Authenticated(data));
+                        // Nothing follows for an empty frame.
+                        if frame.is_empty() {
                             settle_pending();
                         }
                         if let Some(delay) = delay_after_auth {
