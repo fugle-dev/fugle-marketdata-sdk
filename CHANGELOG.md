@@ -204,6 +204,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Node.js:** `ws.stock` and `ws.futopt` share one WebSocket worker
   implementation instead of a copy each (#567). No behavior change.
+- **C#, Go, Java and C++:** which messages of the stream reach the listener is
+  decided in core, in `websocket::delivery`, which also tells the server's
+  `authenticated` frame from the others for the bindings that wait for it
+  ([#569](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/569)). No
+  behavior change. `core::testing::FakeStream` queues events and messages
+  without a server, for tests of what reads them.
 
 ## [3.0.0] - Unreleased
 
