@@ -9,6 +9,7 @@ use marketdata_core::websocket::{ConnectionEvent, ConnectionState, DisconnectInt
 use marketdata_core::{AuthRequest, Channel, ConnectionConfig, MarketDataError, ReconnectionConfig};
 use std::net::TcpListener;
 use std::sync::{mpsc, Arc};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use tungstenite::Message;
@@ -26,7 +27,8 @@ const SLACK: Duration = Duration::from_secs(2);
 /// More than the socket buffers of both ends hold.
 const BIG: usize = 32 * 1024 * 1024;
 
-/// More than the outbound queue holds.
+/// What the outbound queue holds, and more than that.
+const QUEUE: usize = 64;
 const CALLERS: usize = 80;
 
 #[derive(Debug, Clone, Copy)]
@@ -97,16 +99,30 @@ type Call = JoinHandle<Result<(), MarketDataError>>;
 /// subscribes made behind it that wait for room in the outbound queue.
 async fn stall(client: &Arc<WebSocketClient>, callers: usize) -> Vec<Call> {
     client.subscribe(trades("x".repeat(BIG))).await.expect("queued");
-    let mut calls: Vec<Call> = (0..callers)
-        .map(|i| {
-            let client = Arc::clone(client);
-            tokio::spawn(async move { client.subscribe(trades(format!("s{i}"))).await })
-        })
-        .collect();
+    let mut calls: Vec<Call> = Vec::new();
+    for i in 0..callers {
+        let client = Arc::clone(client);
+        let mut call = Box::pin(async move { client.subscribe(trades(format!("s{i}"))).await });
+        // Begun here: a task may get to it only once the client is closed.
+        match futures_util::poll!(call.as_mut()) {
+            Poll::Ready(result) => result.expect("queued"),
+            Poll::Pending => calls.push(tokio::spawn(call)),
+        }
+        tokio::task::yield_now().await;
+    }
     // The big frame leaves the queue and fills the socket buffers.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    calls.retain(|call| !call.is_finished());
-    assert_eq!(calls.is_empty(), callers == 0, "the queue is not full");
+    if callers > 0 {
+        // Its room in the queue goes to one of those waiting. It may take the
+        // writer longer to get to it, and nobody else gets any after that.
+        let deadline = Instant::now() + WAIT;
+        while callers - calls.len() < QUEUE {
+            assert!(Instant::now() < deadline, "{} calls wait for room", calls.len());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            calls.retain(|call| !call.is_finished());
+        }
+        assert_eq!(callers - calls.len(), QUEUE, "queued");
+    }
     calls
 }
 
@@ -341,18 +357,35 @@ fn a_shutdown_waits_for_the_tasks_a_force_close_aborts() {
 
 // ---- calls made while a close waits for the server ----
 
+/// Wait until a close of the connected `client` made in another task has
+/// begun: `connect()` is then aborted, and no longer refused.
+async fn close_begun(client: &WebSocketClient) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match client.connect().await {
+            Err(MarketDataError::ConnectionAborted) => return,
+            Err(MarketDataError::AlreadyConnected) => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(Instant::now() < deadline, "the close has not begun");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn connecting_during_a_close_is_aborted() {
     for _ in 0..10 {
         let (client, _) = connected().await;
         let closing = {
             let client = Arc::clone(&client);
-            tokio::spawn(async move { shutdown(300).run(&client).await })
+            tokio::spawn(async move { Close::Shutdown(WAIT).run(&client).await })
         };
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        close_begun(&client).await;
         for result in [client.connect().await, client.reconnect().await] {
             assert!(matches!(result, Err(MarketDataError::ConnectionAborted)), "{result:?}");
         }
+        // It waits for the server until then, however late the calls above are.
+        client.force_close().await.expect("close");
         closing.await.expect("close").expect("close");
         assert_closed(&client).await;
     }
