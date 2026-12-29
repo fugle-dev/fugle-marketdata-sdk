@@ -1,9 +1,14 @@
 //! `subscribe()` / `unsubscribe()` while an automatic reconnect hands the
-//! stored subscriptions over to its new connection (#409).
+//! stored subscriptions over to its new connection (#409), and the events of
+//! a handoff, on a first connection too (#570).
 
 use super::*;
 use crate::models::futopt::FutOptChannel;
 use crate::websocket::channels::{FutOptSubscription, StockSubscription};
+use crate::websocket::queue_reader::{
+    assert_authenticated_with_its_frame, assert_closed_last, assert_failed_replay, authentications,
+    Batch, QueueReader,
+};
 use crate::websocket::StreamItem;
 use crate::AuthRequest;
 use std::collections::HashMap;
@@ -105,6 +110,17 @@ impl Server {
         })
         .await
         .unwrap_or_else(|_| panic!("{symbol} not subscribed on connection {index}"));
+    }
+
+    /// Wait until connection `index` has sent `count` frames.
+    async fn wait_frames(&self, index: usize, count: usize) {
+        tokio::time::timeout(WAIT, async {
+            while self.frames(index).len() < count {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{:?}", self.frames(index)));
     }
 }
 
@@ -444,4 +460,146 @@ async fn concurrent_subscribes_across_reconnects_are_each_sent_once() {
         worker.await.expect("no subscribe failed");
     }
     client.force_close().await.expect("force_close");
+}
+
+/// A client that has not connected yet, and the reader of its queue.
+fn read_queue(server: &Server) -> (Arc<WebSocketClient>, Arc<QueueReader>) {
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let delay = Duration::from_millis(100);
+    let reconnection = ReconnectionConfig::new(100, delay, delay).expect("valid");
+    let client = Arc::new(WebSocketClient::with_reconnection_config(config, reconnection));
+    let rx = client.stream_rx.lock().unwrap().take().expect("not taken");
+    let reader = QueueReader::start(rx, Arc::clone(&client.state));
+    (client, reader)
+}
+
+/// [`QueueReader::since_authenticated`], which blocks.
+fn since_authenticated(reader: &QueueReader, connections: usize, more: usize) -> Vec<Batch> {
+    tokio::task::block_in_place(|| reader.since_authenticated(connections, more))
+}
+
+async fn subscribe_books(client: &WebSocketClient, symbol: &str) {
+    client.subscribe(StockSubscription::new(Channel::Books, symbol)).await.expect("subscribe");
+}
+
+/// On a first connection and on an automatic reconnect (#570).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn authenticated_and_its_frame_are_queued_together() {
+    let server = Server::start().await;
+    let (client, reader) = read_queue(&server);
+    client.connect().await.expect("connect");
+    assert_authenticated_with_its_frame(&since_authenticated(&reader, 1, 0)[0]);
+
+    server.drop_connection(0);
+    assert_authenticated_with_its_frame(&since_authenticated(&reader, 2, 0)[0]);
+    client.force_close().await.expect("force_close");
+}
+
+/// The other subscriptions are sent, on a first connection and on an
+/// automatic reconnect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subscription_that_cannot_be_sent_again_is_an_error_after_authenticated() {
+    let server = Server::start().await;
+    let (client, reader) = read_queue(&server);
+    client.subscriptions.fail_resubscribe("books:2317");
+    // First, so that the other one is still to be sent.
+    subscribe_books(&client, "2317").await;
+    subscribe(&client, "2330").await;
+    client.connect().await.expect("connect");
+
+    for index in 0..2 {
+        assert_failed_replay(&since_authenticated(&reader, index + 1, 1), "books:2317");
+        // Sent last: whatever was replayed has arrived before it.
+        client.send(WebSocketRequest::ping(Some("last".into()))).await.expect("send");
+        server.wait_frames(index, 2).await;
+        assert_eq!(server.subscribed(index), once(&["2330"]), "{:?}", server.frames(index));
+        if index == 0 {
+            server.drop_connection(0);
+        }
+    }
+    client.force_close().await.expect("force_close");
+}
+
+/// What `force_close()` does last. The whole of it cannot run inside a
+/// handoff: it waits for the write slot, which the handoff holds.
+fn report_close(client: &WebSocketClient) -> impl FnOnce() + Send + 'static {
+    let (stream, state) = (client.stream.clone(), Arc::clone(&client.state));
+    move || stream.client_closed(&state, 1006, "Force closed".to_string())
+}
+
+/// Closed between `Authenticated` and the `Error` of a first connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_close_during_the_first_handoff_is_the_last_event() {
+    let server = Server::start().await;
+    let (client, reader) = read_queue(&server);
+    client.subscriptions.fail_resubscribe("books:2317");
+    subscribe_books(&client, "2317").await;
+    reader.at_authenticated(report_close(&client));
+
+    // The close is only reported, not requested, so what `connect()` returns
+    // says nothing.
+    let _ = client.connect().await;
+    client.force_close().await.expect("force_close");
+    tokio::time::timeout(WAIT, client.dispatching.closed()).await.expect("ends");
+    let batches = reader.batches();
+    assert_closed_last(&batches);
+    assert_eq!(authentications(&batches), 1, "{batches:#?}");
+}
+
+/// When the close of [`a_close_during_the_reconnect_handoff_is_the_last_event`]
+/// comes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Close {
+    /// Before the new connection is reported, by `force_close()`.
+    Forced,
+    /// Likewise, but it has been reported only: `force_close()` cannot stop
+    /// the task while it runs.
+    Reported,
+    /// Between `Authenticated` and the `Error`.
+    AfterAuthenticated,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_close_during_the_reconnect_handoff_is_the_last_event() {
+    for close in [Close::Forced, Close::Reported, Close::AfterAuthenticated] {
+        let server = Server::start().await;
+        let (client, reader) = read_queue(&server);
+        subscribe_books(&client, "2317").await;
+        client.connect().await.expect("connect");
+        since_authenticated(&reader, 1, 0);
+        client.subscriptions.fail_resubscribe("books:2317");
+
+        let report = report_close(&client);
+        if close == Close::AfterAuthenticated {
+            let (closed_tx, closed) = oneshot::channel();
+            reader.at_authenticated(move || {
+                report();
+                closed_tx.send(()).expect("send");
+            });
+            server.drop_connection(0);
+            tokio::time::timeout(WAIT, closed).await.expect("in time").expect("authenticated");
+        } else {
+            let (reached, resume) = client.waiters.replay_hold.arm();
+            server.drop_connection(0);
+            tokio::time::timeout(WAIT, reached).await.expect("in time").expect("held");
+            if close == Close::Forced {
+                client.force_close().await.expect("force_close");
+                // The task may be gone.
+                let _ = resume.send(());
+            } else {
+                report();
+                resume.send(()).expect("resume");
+                // It gives up by itself.
+                tokio::time::timeout(WAIT, client.dispatching.closed()).await.expect("ends");
+            }
+        }
+
+        client.force_close().await.expect("force_close");
+        tokio::time::timeout(WAIT, client.dispatching.closed()).await.expect("ends");
+        let batches = reader.batches();
+        assert_closed_last(&batches);
+        let expected = if close == Close::AfterAuthenticated { 2 } else { 1 };
+        assert_eq!(authentications(&batches), expected, "{close:?}: {batches:#?}");
+        assert!(matches!(client.state(), ConnectionState::Closed { .. }), "{:?}", client.state());
+    }
 }

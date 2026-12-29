@@ -21,6 +21,10 @@ pub struct SubscriptionManager {
     /// Server ids and cancels awaiting an ack, under one lock so an
     /// unsubscribe and the ack it waits for cannot miss each other (#136).
     ids: RwLock<ServerIds>,
+
+    /// Test hook: the label of the resubscribe frame that cannot be built.
+    #[cfg(test)]
+    unbuildable: std::sync::Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -44,7 +48,31 @@ impl SubscriptionManager {
         Self {
             subscriptions: RwLock::new(IndexMap::new()),
             ids: RwLock::new(ServerIds::default()),
+            #[cfg(test)]
+            unbuildable: Default::default(),
         }
+    }
+
+    /// Test hook: the resubscribe frame labelled `label` cannot be built from
+    /// now on. No subscription a caller can make has that effect.
+    #[cfg(test)]
+    pub(crate) fn fail_resubscribe(&self, label: &str) {
+        *self.unbuildable.lock().unwrap() = Some(label.to_string());
+    }
+
+    /// Test hook: `frames`, with the one named by
+    /// [`fail_resubscribe`](Self::fail_resubscribe) failed.
+    #[cfg(test)]
+    pub(crate) fn with_unbuildable(
+        &self,
+        mut frames: Vec<crate::websocket::protocol::ResubscribeFrame>,
+    ) -> Vec<crate::websocket::protocol::ResubscribeFrame> {
+        let unbuildable = self.unbuildable.lock().unwrap();
+        for frame in frames.iter_mut().filter(|frame| Some(&frame.label) == unbuildable.as_ref()) {
+            frame.frame =
+                Err(crate::MarketDataError::ConnectionError { msg: "injected".to_string() });
+        }
+        frames
     }
 
     /// Add a subscription to state

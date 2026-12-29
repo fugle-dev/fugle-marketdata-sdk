@@ -1,9 +1,14 @@
 //! `subscribe()` / `unsubscribe()` while a reconnect hands the stored
-//! subscriptions over to its new connection (#409).
+//! subscriptions over to its new connection (#409), and the events of a
+//! handoff, on a first connection too (#570).
 
 use super::*;
 use crate::models::futopt::FutOptChannel;
 use crate::websocket::channels::{FutOptSubscription, StockSubscription};
+use crate::websocket::queue_reader::{
+    assert_authenticated_with_its_frame, assert_closed_last, assert_failed_replay, authentications,
+    QueueReader,
+};
 use crate::websocket::StreamItem;
 use crate::AuthRequest;
 use std::collections::HashMap;
@@ -111,6 +116,15 @@ impl Server {
         let deadline = Instant::now() + WAIT;
         while !self.subscribed(index).contains_key(symbol) {
             assert!(Instant::now() < deadline, "{symbol} not subscribed on connection {index}");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Wait until connection `index` has sent `count` frames.
+    fn wait_frames(&self, index: usize, count: usize) {
+        let deadline = Instant::now() + WAIT;
+        while self.frames(index).len() < count {
+            assert!(Instant::now() < deadline, "{:?}", self.frames(index));
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -670,4 +684,117 @@ fn a_supervisor_started_after_disconnect_is_not_left_stuck() {
 
     assert!(client.shared.wait_ended(WAIT), "the supervisor is still writing");
     drop(resume_read);
+}
+
+/// A client that has not connected yet, and the reader of its queue.
+fn read_queue(server: &Server) -> (Arc<WebSocketClient>, Arc<QueueReader>) {
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let delay = Duration::from_millis(100);
+    let reconnection = ReconnectionConfig::new(100, delay, delay).expect("valid");
+    let client = Arc::new(WebSocketClient::with_reconnection_config(config, reconnection));
+    let rx = client.stream_rx_slot.lock().unwrap().take().expect("not taken");
+    let reader = QueueReader::start(rx, Arc::clone(&client.shared.state));
+    (client, reader)
+}
+
+fn subscribe_books(client: &WebSocketClient, symbol: &str) {
+    client.subscribe(StockSubscription::new(Channel::Books, symbol)).expect("subscribe");
+}
+
+/// On a first connection and on an automatic reconnect (#570).
+#[test]
+fn authenticated_and_its_frame_are_queued_together() {
+    let server = Server::start();
+    let (client, reader) = read_queue(&server);
+    client.connect().expect("connect");
+    assert_authenticated_with_its_frame(&reader.since_authenticated(1, 0)[0]);
+
+    server.drop_connection(0);
+    assert_authenticated_with_its_frame(&reader.since_authenticated(2, 0)[0]);
+    client.force_close().expect("force_close");
+}
+
+/// The other subscriptions are sent, on a first connection and on an
+/// automatic reconnect.
+#[test]
+fn a_subscription_that_cannot_be_sent_again_is_an_error_after_authenticated() {
+    let server = Server::start();
+    let (client, reader) = read_queue(&server);
+    client.shared.subscriptions.fail_resubscribe("books:2317");
+    // First, so that the other one is still to be sent.
+    subscribe_books(&client, "2317");
+    subscribe(&client, "2330");
+    client.connect().expect("connect");
+
+    for index in 0..2 {
+        assert_failed_replay(&reader.since_authenticated(index + 1, 1), "books:2317");
+        // Sent last: whatever was replayed has arrived before it.
+        client.send(WebSocketRequest::ping(Some("last".into()))).expect("send");
+        server.wait_frames(index, 2);
+        assert_eq!(server.subscribed(index), once(&["2330"]), "{:?}", server.frames(index));
+        if index == 0 {
+            server.drop_connection(0);
+        }
+    }
+    client.force_close().expect("force_close");
+}
+
+/// Closed between `Authenticated` and the `Error` of a first connection.
+#[test]
+fn a_close_during_the_first_handoff_is_the_last_event() {
+    let server = Server::start();
+    let (client, reader) = read_queue(&server);
+    client.shared.subscriptions.fail_resubscribe("books:2317");
+    subscribe_books(&client, "2317");
+    let closing = Arc::downgrade(&client);
+    let (closed_tx, closed) = mpsc::channel();
+    reader.at_authenticated(move || {
+        let client = closing.upgrade().expect("alive");
+        closed_tx.send(client.force_close()).expect("send");
+    });
+
+    let result = client.connect();
+    assert!(matches!(result, Err(MarketDataError::ConnectionAborted)), "{result:?}");
+    closed.try_recv().expect("authenticated").expect("force_close");
+    assert!(client.shared.wait_ended(WAIT), "the supervisor ends");
+    let batches = reader.batches();
+    assert_closed_last(&batches);
+    assert_eq!(authentications(&batches), 1, "{batches:#?}");
+}
+
+/// Closed before the new connection is reported, or between `Authenticated`
+/// and the `Error`.
+#[test]
+fn a_close_during_the_reconnect_handoff_is_the_last_event() {
+    for reported in [false, true] {
+        let server = Server::start();
+        let (client, reader) = read_queue(&server);
+        subscribe_books(&client, "2317");
+        client.connect().expect("connect");
+        reader.since_authenticated(1, 0);
+        client.shared.subscriptions.fail_resubscribe("books:2317");
+
+        if reported {
+            let closing = Arc::downgrade(&client);
+            let (closed_tx, closed) = mpsc::channel();
+            reader.at_authenticated(move || {
+                let client = closing.upgrade().expect("alive");
+                closed_tx.send(client.force_close()).expect("send");
+            });
+            server.drop_connection(0);
+            closed.recv_timeout(WAIT).expect("authenticated").expect("force_close");
+        } else {
+            let (reached, resume) = client.shared.replay_hold.arm();
+            server.drop_connection(0);
+            reached.recv_timeout(WAIT).expect("held");
+            client.force_close().expect("force_close");
+            resume.send(()).expect("resume");
+        }
+
+        assert!(client.shared.wait_ended(WAIT), "the supervisor ends");
+        let batches = reader.batches();
+        assert_closed_last(&batches);
+        assert_eq!(authentications(&batches), if reported { 2 } else { 1 }, "{batches:#?}");
+        assert!(matches!(client.state(), ConnectionState::Closed { .. }), "{:?}", client.state());
+    }
 }

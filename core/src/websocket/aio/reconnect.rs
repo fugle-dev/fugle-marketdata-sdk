@@ -321,6 +321,8 @@ pub(crate) async fn try_reconnect(
                                         // Ids the lost connection issued are stale.
                                         subscriptions.clear_server_ids();
                                         let stored = frame_resubscribe(subscriptions.get_all());
+                                        #[cfg(test)]
+                                        let stored = subscriptions.with_unbuildable(stored);
                                         let (write_tx, write_rx) = write_queue(stored.len());
                                         let failures = queue_subscriptions(stored, &write_tx);
                                         // A close reported meanwhile keeps it

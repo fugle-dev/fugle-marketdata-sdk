@@ -748,6 +748,8 @@ impl WebSocketClient {
                             // Ids a previous connection issued are stale.
                             self.subscriptions.clear_server_ids();
                             let stored = frame_resubscribe(self.subscriptions.get_all());
+                            #[cfg(test)]
+                            let stored = self.subscriptions.with_unbuildable(stored);
                             let (write_tx, write_rx) = write_queue(stored.len());
                             let failures = queue_subscriptions(stored, &write_tx);
                             *write_state(&self.state) = ConnectionState::Connected;
