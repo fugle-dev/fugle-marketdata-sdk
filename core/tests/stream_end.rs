@@ -11,7 +11,7 @@ use marketdata_core::websocket::{ConnectionState, ConnectionStream, StreamItem, 
 use marketdata_core::{
     AuthRequest, ConnectionConfig, MarketDataError, ReconnectionConfig, WebSocketClient,
 };
-use std::net::{SocketAddr, TcpListener};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,7 @@ use tungstenite::Message;
 
 #[path = "common/socket.rs"]
 mod socket;
-use socket::socket_open;
+use socket::{socket_open, ClientSocket};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -49,8 +49,8 @@ enum Conn {
 
 struct Server {
     url: String,
-    /// The client's address of each connection, once its auth frame is read.
-    seen: Mutex<mpsc::Receiver<SocketAddr>>,
+    /// The client's socket of each connection, once its auth frame is read.
+    seen: Mutex<mpsc::Receiver<ClientSocket>>,
     accepted: Arc<AtomicUsize>,
     answer: mpsc::Sender<()>,
 }
@@ -72,7 +72,7 @@ impl Server {
                 let (seen, answers) = (seen_tx.clone(), Arc::clone(&answers));
                 thread::spawn(move || {
                     let tcp = tcp.expect("accept");
-                    let client = tcp.peer_addr().expect("peer");
+                    let client = ClientSocket::of(&tcp);
                     let Ok(mut ws) = tungstenite::accept(tcp) else { return };
                     let _ = ws.read(); // auth
                     let _ = seen.send(client);
@@ -110,7 +110,7 @@ impl Server {
         Self { url, seen: Mutex::new(seen), accepted, answer }
     }
 
-    fn next_client(&self) -> SocketAddr {
+    fn next_client(&self) -> ClientSocket {
         self.seen.lock().unwrap().recv_timeout(WAIT).expect("a connection")
     }
 
@@ -429,7 +429,7 @@ async fn the_stream_goes_on_while_the_client_can_connect() {
 
 /// The stream ends with what was queued, no `Disconnected` added, the
 /// socket is closed and no connection follows.
-async fn assert_gone(server: &Server, mut stream: ConnectionStream, socket: Option<SocketAddr>) {
+async fn assert_gone(server: &Server, mut stream: ConnectionStream, socket: Option<ClientSocket>) {
     let items = read_to_end(&mut stream).await;
     assert_ne!(last(&items), "Disconnected", "{items:?}");
     if let Some(socket) = socket {
@@ -596,4 +596,54 @@ fn sync_connect_fails_when_the_client_is_closed_meanwhile() {
         until("the client's socket is still open", || !socket_open(socket));
         assert_over_sync(&client);
     }
+}
+
+// ---- the check itself ----
+
+/// A connection from `from` to a server of its own: both ends.
+async fn connection(from: &str) -> (tokio::net::TcpStream, TcpStream) {
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+    socket.set_reuseaddr(true).expect("reuse");
+    #[cfg(unix)]
+    socket.set_reuseport(true).expect("reuse");
+    socket.bind(from.parse().expect("addr")).expect("bind");
+    let client = socket.connect(server.local_addr().expect("addr")).await.expect("connect");
+    (client, server.accept().expect("accept").0)
+}
+
+/// Another connection on the same local port, as Linux may choose for one to
+/// another server, is not taken for one that was closed.
+#[tokio::test]
+async fn the_check_tells_connections_on_one_port_apart() {
+    let (first, at_first) = connection("127.0.0.1:0").await;
+    let port = first.local_addr().expect("addr").to_string();
+    let (second, at_second) = connection(&port).await;
+    let (one, two) = (ClientSocket::of(&at_first), ClientSocket::of(&at_second));
+    assert!(socket_open(one) && socket_open(two));
+
+    drop(first);
+    assert!(!socket_open(one), "took the second for the first");
+    assert!(socket_open(two));
+
+    drop(second);
+    assert!(!socket_open(two));
+}
+
+/// A client's socket still has to be closed once the server has reset the
+/// connection.
+#[tokio::test]
+async fn the_check_sees_a_socket_whose_connection_was_reset() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut client, server) = connection("127.0.0.1:0").await;
+    let socket = ClientSocket::of(&server);
+    client.write_all(b"unread").await.expect("write");
+    // Closed with data unread, which resets the connection.
+    server.peek(&mut [0; 1]).expect("peek");
+    drop(server);
+    client.read(&mut [0; 1]).await.expect_err("reset");
+    assert!(socket_open(socket));
+
+    drop(client);
+    assert!(!socket_open(socket));
 }

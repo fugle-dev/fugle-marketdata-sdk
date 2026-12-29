@@ -104,7 +104,8 @@ jobs:
   # Ending a write blocked on a server that stopped reading differs by
   # platform: on Windows `shutdown` does not wake it (#426). So does how a lost
   # connection is reported, which both clients have to handle alike (#570), and
-  # what closing a socket with data unread does (#573).
+  # what closing a socket with data unread does (#573). So does how the tests
+  # find out whether a socket is still open.
   rust-windows:
     name: Rust sync WebSocket (Windows)
     runs-on: windows-latest
@@ -125,6 +126,7 @@ jobs:
           cargo test --locked -p fugle-marketdata-core --all-features --test sync_write_stall
           cargo test --locked -p fugle-marketdata-core --all-features --test client_parity --test client_differences
           cargo test --locked -p fugle-marketdata-core --all-features --test connection_end
+          cargo test --locked -p fugle-marketdata-core --all-features --test stream_end
           cargo test --locked -p fugle-marketdata-core --all-features --lib websocket::sync
 
   # A check only helps if it runs when it should. Four times one did not:
