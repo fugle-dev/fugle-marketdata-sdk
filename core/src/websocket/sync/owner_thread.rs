@@ -230,6 +230,9 @@ pub(crate) struct OwnerShared {
     /// hands the stored subscriptions over to its new connection.
     #[cfg(test)]
     pub replay_hold: TestPause,
+    /// Test hook: a new connection about to queue the stored subscriptions.
+    #[cfg(test)]
+    pub before_replay: TestPause,
     /// Test hook: a `reconnect()` whose old supervisor has ended.
     #[cfg(test)]
     pub supervisor_stopped: TestPause,
@@ -1205,12 +1208,13 @@ fn reconnect_and_authenticate(
 /// full channel, and this thread — the only one draining it — does not start
 /// until this function returns. A consumer filling the channel between the
 /// event and the replay would block the replay's `send` here, forever.
-/// Queueing first keeps the existing guarantee that the channel holds every
-/// replay frame (`WRITE_QUEUE_CAPACITY` plus their number) before any
-/// consumer can see the connection. Installing the slot after the replay
-/// instead would make a `subscribe()` right after `Authenticated` fail with
-/// "Not connected" in the state `Connected`: a regression of what the event
-/// promises.
+///
+/// For the same reason the slot is installed only once every replay frame is
+/// on the channel: `send()` reads the slot alone, whatever the state, so it
+/// could otherwise fill the channel first (#587). Until then it finds the lost
+/// connection's sender and returns a `ConnectionError`, as between attempts.
+/// The slot is installed before the state becomes `Connected`, so `send()` and
+/// `subscribe()` work as soon as `Authenticated` is read.
 fn open_reconnected(
     shared: &OwnerShared,
     data: serde_json::Value,
@@ -1226,13 +1230,15 @@ fn open_reconnected(
     let (write_rx, failures, open) = {
         let _handoff = shared.handoff.lock().unwrap_or_else(PoisonError::into_inner);
         let resubscribe = resubscribe();
-        // Build fresh write channel + install into shared slot. The replay
-        // queues every resubscribe frame before this thread starts draining,
-        // so the channel must hold them all or `send` would block forever.
+        // The replay queues every resubscribe frame before this thread starts
+        // draining, so the channel must hold them all, and nothing else may
+        // get on it first, or `send` would block forever (#587).
         let (write_tx, write_rx) =
             mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + resubscribe.len());
-        *shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx.clone());
+        #[cfg(test)]
+        shared.before_replay.reached();
         let failures = queue_subscriptions(resubscribe, &write_tx);
+        *shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
         let open =
             shared.stream.connect_step(&shared.state, ConnectionState::Connected, None);
         (write_rx, failures, open)
@@ -1638,6 +1644,7 @@ mod tests {
             supervisor_stopped: TestPause::default(),
             leaving_connected: TestPause::default(),
             replay_hold: TestPause::default(),
+            before_replay: TestPause::default(),
             before_supervisor: TestPause::default(),
             sender_read: TestPause::default(),
         }

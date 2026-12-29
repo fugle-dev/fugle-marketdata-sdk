@@ -132,6 +132,8 @@ impl WebSocketClient {
             #[cfg(test)]
             replay_hold: Default::default(),
             #[cfg(test)]
+            before_replay: Default::default(),
+            #[cfg(test)]
             supervisor_stopped: Default::default(),
             #[cfg(test)]
             leaving_connected: Default::default(),
@@ -332,6 +334,8 @@ impl WebSocketClient {
             let frames = frame_resubscribe(self.shared.subscriptions.get_all());
             let (write_tx, write_rx) =
                 mpsc::sync_channel::<String>(WRITE_QUEUE_CAPACITY + frames.len());
+            #[cfg(test)]
+            self.shared.before_replay.reached();
             let failures = queue_subscriptions(frames, &write_tx);
             *self.shared.write_tx_slot.lock().expect("write_tx_slot lock poisoned") = Some(write_tx);
             // A client closed meanwhile is not reopened: its stream has
@@ -853,7 +857,14 @@ impl WebSocketClient {
     /// Send an arbitrary WebSocket request frame.
     ///
     /// # Errors
-    /// Returns [`MarketDataError`] on transport, protocol, deserialization,
+    /// Returns `ConnectionError` (2001) while there is no connection to send
+    /// on: before [`connect`](Self::connect), and during a reconnect until
+    /// the stored subscriptions have been queued on the new connection. The
+    /// frame is not sent later. Wait for
+    /// [`Authenticated`](ConnectionEvent::Authenticated) before trying again.
+    ///
+    /// Returns `ClientClosed` if the client has been closed, and
+    /// [`MarketDataError`] on transport, protocol, deserialization,
     /// validation, or peer-initiated failures.
     pub fn send(&self, request: WebSocketRequest) -> Result<(), MarketDataError> {
         if self.is_closed() {

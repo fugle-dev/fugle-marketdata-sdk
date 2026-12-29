@@ -170,6 +170,82 @@ fn subscribe_during_the_reconnect_handoff_is_sent_once() {
     client.force_close().expect("force_close");
 }
 
+/// Call `send()` until it is refused, or has filled a write queue that is to
+/// hold `replayed` frames as well. Returns how many calls succeeded.
+fn send_until_refused(client: &WebSocketClient, replayed: usize) -> usize {
+    for sent in 0..WRITE_QUEUE_CAPACITY + replayed {
+        match client.send(WebSocketRequest::ping(Some("early".into()))) {
+            Ok(()) => {}
+            Err(MarketDataError::ConnectionError { .. }) => return sent,
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+    WRITE_QUEUE_CAPACITY + replayed
+}
+
+/// The stored subscriptions come first on connection `index`, and `send()` and
+/// `subscribe()` work as soon as `Authenticated` has been read.
+fn assert_handed_over(server: &Server, client: &WebSocketClient, index: usize) {
+    wait_for(client, authenticated);
+    client.send(WebSocketRequest::ping(Some("late".into()))).expect("send");
+    subscribe(client, "2454");
+    server.wait_subscribed(index, "2454");
+    let frames = server.frames(index);
+    assert_eq!(frames.len(), 3, "{frames:?}");
+    assert!(frames[0].contains("2330"), "{frames:?}");
+    assert!(frames[1].contains("late"), "{frames:?}");
+    assert!(frames[2].contains("2454"), "{frames:?}");
+}
+
+/// `send()` finds no queue until the stored subscriptions are on it. It could
+/// fill the queue first, and the reconnect then waited for room forever: its
+/// own thread is the one that empties the queue (#587).
+#[test]
+fn send_cannot_fill_the_queue_before_a_reconnect_has_replayed() {
+    let server = Server::start();
+    let client = connected(&server);
+    wait_for(&client, authenticated);
+    subscribe(&client, "2330");
+    server.wait_subscribed(0, "2330");
+
+    // Dropping a client whose thread is stuck would hang the test instead of
+    // failing it.
+    std::mem::forget(Arc::clone(&client));
+    let (reached, resume) = client.shared.before_replay.arm();
+    server.drop_connection(0);
+    reached.recv_timeout(WAIT).expect("held");
+    let sent = send_until_refused(&client, 1);
+    resume.send(()).expect("resume");
+
+    assert_handed_over(&server, &client, 1);
+    assert_eq!(sent, 0);
+    client.force_close().expect("force_close");
+}
+
+/// As above, for the subscriptions stored before `connect()`.
+#[test]
+fn send_cannot_fill_the_queue_before_a_first_connection_has_replayed() {
+    let server = Server::start();
+    let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
+    let client = Arc::new(WebSocketClient::new(config));
+    subscribe(&client, "2330");
+
+    let (reached, resume) = client.shared.before_replay.arm();
+    let connecting = {
+        let client = Arc::clone(&client);
+        thread::spawn(move || client.connect())
+    };
+    reached.recv_timeout(WAIT).expect("held");
+    let sent = send_until_refused(&client, 1);
+    resume.send(()).expect("resume");
+
+    // Before the join, which would wait for a stuck `connect()` forever.
+    assert_handed_over(&server, &client, 0);
+    connecting.join().expect("thread").expect("connect");
+    assert_eq!(sent, 0);
+    client.force_close().expect("force_close");
+}
+
 /// The key is not replayed, or is cancelled once its ack arrives.
 #[test]
 fn unsubscribe_during_the_reconnect_handoff_leaves_nothing_subscribed() {
