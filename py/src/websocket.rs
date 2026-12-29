@@ -46,7 +46,7 @@ use crate::client_runtime::{
     current_thread_runtime, IdleRuntime, RuntimeCell, RuntimeHold, RuntimeLease, RuntimeSlot,
     SharedRuntime, Stored,
 };
-use crate::exit_gate::{self, coroutine, coroutine_from, future_into_py};
+use crate::exit_gate::{self, coroutine, coroutine_from, future_into_py, Held};
 use crate::handoff::Handoff;
 use crate::interruptible;
 
@@ -1408,7 +1408,7 @@ impl Latch {
 }
 
 /// The product client a keepalive thread holds, until its connection ends.
-type HeldClient = Mutex<Option<Py<PyAny>>>;
+type HeldClient = Mutex<Option<Held<Py<PyAny>>>>;
 
 /// Let go of the client in `held`, if a keepalive thread still holds it.
 fn release_client(_attached: Python<'_>, held: &std::sync::Weak<HeldClient>) {
@@ -2583,9 +2583,10 @@ fn aenter_awaitable<'py>(
     connect: AsyncConnect,
     client: Py<PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    let client = Held::new(client);
     future_into_py(py, async move {
         connect.run().await?;
-        Ok(client)
+        Ok(client.into_inner())
     })
 }
 
@@ -2608,12 +2609,15 @@ fn disconnect_async_awaitable<'py>(
     // reader until it completes (#280). It may be run in another callback than
     // the one, if any, that created it.
     let from_callback = from_callback || on_stream_reader();
-    let (done, finished) = tokio::sync::oneshot::channel::<PyResult<()>>();
+    let (done, finished) = tokio::sync::oneshot::channel::<Result<(), Held<PyErr>>>();
     // First, as it fails without an event loop.
     let awaitable = future_into_py(py, async move {
-        finished.await.unwrap_or_else(|_| {
-            Err(pyo3::exceptions::PyRuntimeError::new_err("disconnect_async() did not finish"))
-        })?;
+        finished
+            .await
+            .map_err(|_| {
+                pyo3::exceptions::PyRuntimeError::new_err("disconnect_async() did not finish")
+            })?
+            .map_err(Held::into_inner)?;
         Ok(exit_gate::NONE)
     })?;
     // Before this returns, so a `disconnect()` that follows waits for it.
@@ -2623,7 +2627,8 @@ fn disconnect_async_awaitable<'py>(
     let target = CloseTarget::take(&slot, from_callback, None);
     let close = close_connection(target, parked_readers, from_callback);
     exit_gate::spawn(&awaitable, async move {
-        let result = close.await;
+        // Nobody may be waiting for it any more.
+        let result = close.await.map_err(Held::new);
         // A connection made by `connect()` runs on the client's runtime, which
         // a connect that fails meanwhile is not to free.
         drop(hold);
@@ -3242,7 +3247,7 @@ impl ProductClient {
         };
 
         // Handed to the keepalive thread once connected.
-        let held: Arc<HeldClient> = Arc::new(Mutex::new(Some(owner)));
+        let held: Arc<HeldClient> = Arc::new(Mutex::new(Some(Held::new(owner))));
 
         // Connect with the GIL released: the handshake and auth ack may come
         // from a server that needs this interpreter to run (#39).

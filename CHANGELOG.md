@@ -118,6 +118,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exiting (#563). The same could happen when the thread let go of a client
   whose connection was still open, because of the `ResourceWarning`; a daemon
   thread no longer issues it at that point.
+- **Python:** a process forked while another thread was using the SDK could hang
+  inside `os.fork()`, even if the child never used the SDK. It happened mostly
+  while `*_async()` calls were in progress
+  ([#583](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/583)).
+  `*_async()` calls and `async for` over `messages()` still do not work in a
+  forked child once the parent has used either; the
+  [README](py/README.md#child-processes) says what to use instead.
+  Two more things change with this fix:
+  - An object that one of the SDK's threads is the last to hold, such as a
+    WebSocket callback, is freed at once, and its `__del__` runs on that thread.
+    It used to wait until some thread next called the SDK, and ran there. A
+    `__del__` that must run on a particular thread, the event loop's for one,
+    has to hand its work over to it.
+  - On Linux before Python 3.14, a program could also end with SIGABRT if a
+    daemon thread let go of a client while the program was exiting and one of
+    its callbacks had a `__del__` written in Python (#577).
 
 ### Internal
 

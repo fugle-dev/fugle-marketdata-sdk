@@ -106,19 +106,80 @@ else:
     print(f"{front['symbol']} Price: {futopt_quote['closePrice']}")
 ```
 
-A `RestClient` may be used in a forked child process (the `fork` start method
-of `multiprocessing`, a pre-forking server): the child opens its own
-connections. That covers the blocking methods, not the `*_async` ones — once
-the parent has used one of those, their awaitables never complete in a forked
-child. Use the `spawn` start method for that.
-
-Fork before the parent starts connecting or sending a request, or after that has
-finished: a child forked in the middle may still hang in the operating system's
-host name lookup, or crash on macOS. Completing one request before the first
-fork avoids it, as long as no other thread is sending one at the time.
-
 Both `RestClient` and `WebSocketClient` load the system root certificates when
 they are constructed, so set `SSL_CERT_FILE`, if you use it, before that.
+
+### Child Processes
+
+If you use the `*_async` methods or `async for`, start child processes with
+`spawn` or `forkserver`, not `fork`, and create a client in each.
+`multiprocessing` and `ProcessPoolExecutor` fork by default on Linux up to
+Python 3.13, so choose the start method yourself:
+
+```python
+import asyncio
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+
+from fugle_marketdata import RestClient
+
+
+async def close_price(symbol):
+    client = RestClient(api_key="your-api-key")
+    quote = await client.stock.intraday.quote_async(symbol)
+    return quote["closePrice"]
+
+
+def in_child(symbol):  # runs in a child process, with a client of its own
+    return asyncio.run(close_price(symbol))
+
+
+async def main():
+    # "forkserver" works too, where there is one (not on Windows)
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=2, mp_context=context) as pool:
+        loop = asyncio.get_running_loop()
+        prices = await asyncio.gather(
+            close_price("2330"),
+            loop.run_in_executor(pool, in_child, "2317"),
+            loop.run_in_executor(pool, in_child, "2454"),
+        )
+    print(prices)
+
+
+if __name__ == "__main__":  # "spawn" and "forkserver" import this file again
+    asyncio.run(main())
+```
+
+A forked child process (the `fork` start method, `os.fork()`, a pre-forking
+server) can use a client made before the fork, or one of its own:
+
+| The parent, before the fork | Blocking methods in the child | `*_async` methods in the child |
+| --- | --- | --- |
+| Has used no `*_async` method | Work | Work |
+| Has used one, on any client | Work | Never complete |
+
+`async with` on a WebSocket client and `async for` over `messages()` count as
+`*_async` methods. An `async for` may happen to work where the table says it
+never completes, as when messages are queued already; do not rely on it.
+
+The parent may fork while its calls are in progress, except as follows. The SDK
+cannot prevent these:
+
+- **A fork while the parent is connecting.** The child may hang in the operating
+  system's host name lookup, or crash on macOS. Fork before the parent starts
+  connecting or sending a request, or after that has finished. Completing one
+  blocking request before the first fork avoids it too, as long as no other
+  thread is sending one at the time.
+- **Other packages.** A lock that another thread holds during the fork stays
+  locked in the child, which can hang on it. Other extension modules written in
+  Rust with PyO3 have such a lock each.
+- **A fork from native code that does not hold the GIL.** `os.fork()` and
+  `multiprocessing` do hold it.
+
+A child started with `spawn` or `forkserver` has none of these problems.
+
+A `RestClient` opens connections of its own in the child.
 
 A `WebSocketClient` connected before the fork stays the parent's. In the child
 `is_connected()` is `False`, `subscribe()` and the other calls report that
@@ -128,11 +189,10 @@ client reports about its connections starts over (`is_closed()` is `False`,
 `local_subscriptions()` is empty), and
 `disconnect()` returns without closing anything. To stream in the child, call
 `connect()` there: it opens a connection of the child's own, with the callbacks
-registered before the fork. The same limit on `*_async` applies: once the
-parent has used one of them, connect and close with `connect()` and
-`disconnect()`, not `connect_async()` and `disconnect_async()`
-(`disconnect_async()` still returns when the child has no connection of its
-own).
+registered before the fork. Once the parent has used any `*_async` method, or
+`async for`, use `connect()` and `disconnect()` for it, not `connect_async()`
+and `disconnect_async()`, and read its messages with callbacks or a plain `for`
+over `messages()`, not `async for`.
 
 ### WebSocket Streaming
 
