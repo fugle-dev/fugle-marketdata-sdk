@@ -368,7 +368,7 @@ mod sync_client {
 
     /// Callers waiting for room when `disconnect()` is called: each one that
     /// returns `Ok` was sent, and none is refused, as the server reads on. As
-    /// above, `disconnect()` waits for their subscriptions to be recorded.
+    /// above, `disconnect()` comes once their subscriptions are recorded.
     #[test]
     fn calls_waiting_for_room_are_sent_once_the_server_reads() {
         const CALLERS: usize = 120;
@@ -387,6 +387,10 @@ mod sync_client {
             assert!(Instant::now() < deadline, "{} calls begun", client.subscription_count());
             thread::sleep(Duration::from_millis(5));
         }
+        // Recorded is not yet queued, and nothing tells when the calls are: one
+        // that gets there more than a moment after the queue has run empty is
+        // refused, as it should be. This gives them time to.
+        thread::sleep(Duration::from_millis(800));
         assert!(calls.iter().any(|call| !call.is_finished()), "the queue is not full");
         let closing = Arc::clone(&client);
         let closed = thread::spawn(move || closing.disconnect());

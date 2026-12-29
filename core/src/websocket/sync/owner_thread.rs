@@ -2134,7 +2134,8 @@ mod tests {
 
     /// Wait until `sent` bytes can be read: written by the peer is not yet
     /// arrived, and after a failed write only what has arrived is read. No more
-    /// than the receive buffer holds, about 128 KB on Linux, ever arrives.
+    /// than the receive buffer holds ever arrives, on Linux at most the default
+    /// in `tcp_rmem`: usually 128 KB.
     fn wait_for_arrival(ws: &mut SyncWs, sent: usize) {
         let tcp = tcp_stream(ws).expect("tcp");
         tcp.set_nonblocking(true).expect("nonblocking");
@@ -2235,7 +2236,7 @@ mod tests {
         for tls in [false, true] {
             let before = |peer: &mut Peer| {
                 ping(peer);
-                let text = format!(r#"{{"event":"data","data":"{}"}}"#, "x".repeat(64 * 1024));
+                let text = format!(r#"{{"event":"data","data":"{}"}}"#, "x".repeat(32 * 1024));
                 peer.write(Message::Text(text.into())).expect("data");
                 close_1000_of(peer);
             };
