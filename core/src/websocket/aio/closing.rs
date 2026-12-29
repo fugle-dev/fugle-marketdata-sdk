@@ -47,7 +47,7 @@ impl Stop {
     }
 
     /// Wait until [`stopping`](Self::stopping).
-    async fn stopped(&self) {
+    pub(crate) async fn stopped(&self) {
         notified_when(&self.notify, || self.stopping()).await;
     }
 }

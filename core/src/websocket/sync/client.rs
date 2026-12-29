@@ -141,6 +141,8 @@ impl WebSocketClient {
             before_supervisor: Default::default(),
             #[cfg(test)]
             sender_read: Default::default(),
+            #[cfg(test)]
+            write_failed: Default::default(),
         });
 
         Self {
@@ -1022,6 +1024,10 @@ fn send_on(
 #[cfg(test)]
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
+
+#[cfg(test)]
+#[path = "write_failure_tests.rs"]
+mod write_failure_tests;
 
 #[cfg(test)]
 mod tests {

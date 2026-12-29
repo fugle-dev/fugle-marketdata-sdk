@@ -29,7 +29,12 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// Most frames read after a failed write before it is reported. Bounds how
 /// long a socket that keeps delivering data can postpone the report.
-const WRITE_FAILURE_DRAIN_LIMIT: usize = 256;
+pub(crate) const WRITE_FAILURE_DRAIN_LIMIT: usize = 256;
+
+/// Longest these frames are read and waited for, all together: also the most a
+/// failed write can delay its report, and with it the reconnect. A connection
+/// that is gone does not use it up.
+pub(crate) const WRITE_FAILURE_DRAIN_TIME: Duration = Duration::from_millis(500);
 
 /// How [`dispatch_messages`] ended.
 pub(crate) enum Ended {
@@ -38,6 +43,18 @@ pub(crate) enum Ended {
     /// `reconnect()` replaces the connection, which is still up. Nothing was
     /// reported.
     Replaced,
+}
+
+/// A failed write, held back while the frames received before it are read.
+struct PendingWriteFailure {
+    failure: WriteFailure,
+    /// Frames read so far.
+    read: usize,
+    /// When reading them ends.
+    until: Instant,
+    /// Whether a frame had to be waited for. A read that fails from then on
+    /// was not known of when the write failed, and is not reported instead.
+    waited: bool,
 }
 
 /// What ended one wait of the dispatch loop.
@@ -51,7 +68,7 @@ enum Next {
     ProbeQueued,
     /// The writer failed; frames already received are read first.
     WriteFailed(WriteFailure),
-    /// No frame is waiting behind a failed write: report it.
+    /// No more frames are read after a failed write: report it.
     ReportWriteFailure(WriteFailure),
     WriterGone,
 }
@@ -167,9 +184,7 @@ pub(crate) async fn dispatch_messages(
     // A probe waiting for room in a full write queue.
     let mut probe_send: Option<BoxFuture<'static, ()>> = None;
     let mut write_failed = Some(write_failed);
-    // A failed write waiting for the frames received before it, with the
-    // number read so far.
-    let mut pending_write_failure: Option<(WriteFailure, usize)> = None;
+    let mut pending_write_failure: Option<PendingWriteFailure> = None;
     // The code of the last `error` frame this connection delivered: `1000`
     // is the server rejecting the credentials before it closes (#201).
     let mut last_error_code: Option<i32> = None;
@@ -239,23 +254,35 @@ pub(crate) async fn dispatch_messages(
         // A failed write on this connection ends it as well (#97); every
         // branch is cancel-safe, so the losing one drops nothing. Reads are
         // polled first, so a frame that is ready wins over a write failure.
-        let next = if let Some((failure, drained)) = pending_write_failure.take() {
+        let next = if let Some(mut pending) = pending_write_failure.take() {
             // Frames that arrived before the write failed come first: a
             // peer's Close among them decides the report and the reconnect,
             // not the write failure. The write failure can wake this task
             // before the I/O driver has seen them, so yield to it first.
             tokio::task::yield_now().await;
-            let ready = if drained < WRITE_FAILURE_DRAIN_LIMIT {
-                ws_read.next().now_or_never()
-            } else {
-                None
-            };
+            let mut ready = None;
+            if pending.read < WRITE_FAILURE_DRAIN_LIMIT && Instant::now() < pending.until {
+                ready = ws_read.next().now_or_never();
+                if ready.is_none() {
+                    // Another worker may be running the driver, and yielding
+                    // then does not wait for it: what is in the socket can
+                    // still be unknown here (#574). A connection that is gone
+                    // ends the wait as well.
+                    pending.waited = true;
+                    ready = tokio::select! {
+                        biased;
+                        () = stop.stopped() => None,
+                        read = tokio::time::timeout_at(pending.until, ws_read.next()) => read.ok(),
+                    };
+                }
+            }
             match ready {
-                Some(frame) => {
-                    pending_write_failure = Some((failure, drained + 1));
+                Some(frame) if !pending.waited || matches!(frame, Some(Ok(_))) => {
+                    pending.read += 1;
+                    pending_write_failure = Some(pending);
                     Next::Frame(frame)
                 }
-                None => Next::ReportWriteFailure(failure),
+                _ => Next::ReportWriteFailure(pending.failure),
             }
         } else {
             tokio::select! {
@@ -307,7 +334,12 @@ pub(crate) async fn dispatch_messages(
             }
             Next::WriteFailed(failure) => {
                 write_failed = None;
-                pending_write_failure = Some((failure, 0));
+                pending_write_failure = Some(PendingWriteFailure {
+                    failure,
+                    read: 0,
+                    until: Instant::now() + WRITE_FAILURE_DRAIN_TIME,
+                    waited: false,
+                });
                 continue;
             }
             Next::ReportWriteFailure(WriteFailure { error, message }) => {
