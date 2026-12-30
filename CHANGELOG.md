@@ -20,8 +20,11 @@ straight to 3.0; from now on they all share the version number.
 **A change that arrives with the server, not with an upgrade.** When the server
 starts echoing the `requestId` that 3.0.0 puts on every `subscribe`, an
 installed 3.0.0 begins to remove a subscription that is refused at the account's
-limit and was never confirmed, and to report error 3007 to the `error` callback.
-Until then it keeps the subscription and asks for it again on every reconnect
+limit and was never confirmed, and to report error 3007 to the `error` callback
+(`ConnectionEvent::Error` in Rust). The message names what was removed and what
+was kept: a subscription that was confirmed before, or that may have taken
+effect, is kept. With a server that does not echo it, the SDK keeps every
+refused subscription and asks for it again on each reconnect
 ([guide](MIGRATION.md#refused-subscriptions-requestid-and-error-3007)).
 
 ### Python and Node.js 3.0.0, compared with `fugle-marketdata` 2.x and `@fugle/marketdata` 1.x
