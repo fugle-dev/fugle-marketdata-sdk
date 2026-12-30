@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Docs**: the Python samples in `docs/codesamples/codesamples.json` run on 2.x
   as well as 3.0. They used positional parameters and 3.0's own keywords, which
-  2.x refuses or sends under a name the server ignores.
+  2.x refuses or sends under a name the server ignores, and the `raw_message`
+  event, which 2.x does not have.
 
 ## [3.0.0] - Unreleased
 

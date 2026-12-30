@@ -142,12 +142,20 @@ class CheckTest(unittest.TestCase):
         self.edit_python("stock-historical-candles", "from_=", "from_date=")
         self.assertRejected("2.x sends from_date as it is spelled")
 
+    def test_python_request_through_another_name(self):
+        self.edit_python("stock-intraday-quote", "result = client.stock.", "stock = client.stock\nresult = stock.")
+        self.assertRejected(f"{QUOTE} (python): make the one request as client.")
+
+    def test_python_unpacked_parameters(self):
+        self.edit_python("stock-intraday-quote", "symbol='2330'", "**{'symbol': '2330'}")
+        self.assertRejected(f"{QUOTE} (python): write the parameters out")
+
     def test_python_positional_subscribe(self):
         self.edit_python("ws-stock-trades", "{'channel': 'trades', 'symbol': '2330'}", "'trades', '2330'")
         self.assertRejected(f"{TRADES} (python): subscribe must take one dict")
 
     def test_python_raw_message(self):
-        self.edit_python("ws-stock-trades", "'message'", "'raw_message'")
+        self.edit_python("ws-stock-trades", "'message', print", "event='raw_message', callback=print")
         self.assertRejected(f"{TRADES} (python): 2.x has no raw_message event")
 
     def test_real_looking_key(self):

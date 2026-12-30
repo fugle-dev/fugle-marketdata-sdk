@@ -195,19 +195,23 @@ def check_python(key, endpoint, source):
                 call.keywords or len(call.args) != 1 or not isinstance(call.args[0], ast.Dict)
             ):
                 yield "subscribe must take one dict, for 2.x"
-            if call.func.attr == "on" and ast.unparse(call.args[0]) == "'raw_message'":
+            arguments = call.args + [keyword.value for keyword in call.keywords]
+            if call.func.attr == "on" and any(ast.unparse(value) == "'raw_message'" for value in arguments):
                 yield "2.x has no raw_message event: use message"
         return
     names = {name for name in re.findall(r"\{(\w+)\}", key)}
     names |= {name for name, _ in parse_qsl(urlsplit(endpoint.get("request", "")).query)}
     names = {"from_" if name == "from" else name for name in names}
+    calls = [call for call in calls if ast.unparse(call.func).startswith("client.")]
+    if len(calls) != 1:
+        yield "make the one request as client.<product>.<group>.<endpoint>(...), so that it can be checked"
     for call in calls:
-        if not ast.unparse(call.func).startswith("client."):
-            continue
         if call.args:
             yield "pass every parameter by keyword, for 2.x"
         for keyword in call.keywords:
-            if keyword.arg not in names:
+            if keyword.arg is None:
+                yield "write the parameters out instead of **"
+            elif keyword.arg not in names:
                 yield f"2.x sends {keyword.arg} as it is spelled: use one of {', '.join(sorted(names))}"
 
 
