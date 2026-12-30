@@ -134,6 +134,19 @@ twice ([migration guide §5](../MIGRATION.md#5-auto-reconnect-is-on-by-default))
 A `subscribe` or `unsubscribe` of your own may be called at any point of a
 reconnect.
 
+The subscriptions may come back in several `subscribed` messages, not in the
+order you made them. One the server refused, for example because your account's
+subscription limit was reached (`error` 1001), does not affect the others. The
+SDK currently keeps it and asks for it again on every reconnect, with the same
+`error` each time. Do not rely on that: `unsubscribe` it if you no longer want
+it, and subscribe again once there is room.
+
+A futures alias such as `TXF1!` and the contract it stands for are one
+subscription, and so are an index and its alias (`IX0002` and `TW50`):
+unsubscribing either ends both. Before `subscribed` has arrived for both, after
+a reconnect too, unsubscribe both; otherwise the other one may stay listed and
+come back on the next reconnect.
+
 **The SDK does not fetch what you missed while disconnected**, and its
 dropped-message count does not include it. A `snapshot` may arrive when the SDK
 subscribes again, but that is not guaranteed. This matters most for `trades`,
@@ -142,8 +155,8 @@ which are not sent again. If you need every trade, read them from the REST
 
 - **Start from the last trade you received**, not from the `disconnect` event:
   a connection that dies silently is noticed only after 35 s by default. Wait
-  until `subscribed` has arrived again before you read, so that no trade falls
-  in between.
+  until the `subscribed` for that symbol has arrived again before you read, so
+  that no trade falls in between.
 - **Page back.** One call returns the newest 50 trades unless you pass `limit`
   (at most 500); raise `offset` until you reach that last trade. New trades
   shift the pages while the market is open, and the result overlaps what the

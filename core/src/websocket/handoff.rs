@@ -78,7 +78,7 @@ pub(crate) type ResubscribeFailure = (String, MarketDataError);
 /// dropped with them (#136).
 pub(crate) fn stored_frames(subscriptions: &SubscriptionManager) -> Vec<ResubscribeFrame> {
     subscriptions.clear_server_ids();
-    let frames = frame_resubscribe(subscriptions.get_all());
+    let frames = frame_resubscribe(subscriptions.replay_rows());
     #[cfg(test)]
     let frames = subscriptions.with_unbuildable(frames);
     frames

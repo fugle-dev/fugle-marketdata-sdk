@@ -244,9 +244,10 @@ impl WebSocketClient {
     /// with code 2011.
     ///
     /// Subscriptions made before the connection was up are sent on it, after
-    /// its `Authenticated`, one frame per channel and modifier. One that
-    /// cannot be sent is reported as an `Error` event, and `connect()` still
-    /// returns `Ok`.
+    /// its `Authenticated`: those the server acknowledged on the last
+    /// connection batched by channel and modifier, the others one frame per
+    /// `subscribe` call. One that cannot be sent is reported as an `Error`
+    /// event, and `connect()` still returns `Ok`.
     ///
     /// # Errors
     /// Returns [`MarketDataError`] on transport, protocol, deserialization,
@@ -603,9 +604,7 @@ impl WebSocketClient {
         json: String,
     ) -> Result<(), MarketDataError> {
         let (sender, ()) = self.change_subscriptions(|| {
-            for row in rows {
-                self.shared.subscriptions.subscribe(row);
-            }
+            self.shared.subscriptions.subscribe_call(rows);
         })?;
         // Sent outside `handoff`: a full queue blocks.
         match sender {
@@ -656,8 +655,9 @@ impl WebSocketClient {
     /// Unsubscribe by server id or local key.
     ///
     /// Same semantics as the async client's `unsubscribe`: both forms remove
-    /// the local subscription, and a key whose ACK has not arrived yet is
-    /// unsubscribed when the ACK brings its server id (#136).
+    /// the local subscription and any other with the same id, and a key whose
+    /// ACK has not arrived yet is unsubscribed when the ACK brings its server
+    /// id (#136).
     ///
     /// # Errors
     /// Returns `ClientClosed` if the client has been closed or is being closed,

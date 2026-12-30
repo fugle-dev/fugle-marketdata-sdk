@@ -1,11 +1,12 @@
 //! Subscription replay after a reconnect (#82, #111), and after the first
 //! `connect()` for what was subscribed before it (#407).
 //!
-//! A reconnect must re-send every stored subscription, one frame per channel
-//! and modifier, on all four paths: auto-reconnect and manual `reconnect()`
-//! of both clients. The acks for the batched frames must refresh the server
-//! ids, so unsubscribing one symbol afterwards sends the new id. Failures to
-//! re-send are covered by the unit tests next to each replay helper. The
+//! A reconnect must re-send every stored subscription on all four paths:
+//! auto-reconnect and manual `reconnect()` of both clients. Acknowledged ones
+//! are batched into one frame per channel and modifier; ones never
+//! acknowledged are sent as their `subscribe` calls were (#621). The acks for
+//! the batched frames must refresh the server ids, so unsubscribing one symbol
+//! afterwards sends the new id. Failures to re-send are covered by the unit tests next to each replay helper. The
 //! replayed frames reach the wire, and a failure to replay one is reported,
 //! only after the reconnect's `Authenticated` on both clients (#174).
 //!
@@ -58,7 +59,19 @@ fn stock_subscriptions() -> Vec<StockSubscription> {
     ]
 }
 
-/// The `data` of each resubscribe frame for [`stock_subscriptions`].
+/// The `data` of each resubscribe frame for [`stock_subscriptions`], none of
+/// them acknowledged: one per call.
+fn unacknowledged_resubscribe_data() -> Vec<serde_json::Value> {
+    vec![
+        json!({"channel": "trades", "symbols": ["2330", "2454"]}),
+        json!({"channel": "books", "symbols": ["2317", "0050"]}),
+        json!({"channel": "trades", "symbol": "2603", "intradayOddLot": true}),
+        json!({"channel": "trades", "symbol": "2881"}),
+    ]
+}
+
+/// The `data` of each resubscribe frame for [`stock_subscriptions`], all of
+/// them acknowledged.
 fn expected_resubscribe_data() -> Vec<serde_json::Value> {
     vec![
         json!({"channel": "trades", "symbols": ["2330", "2454", "2881"]}),
@@ -67,17 +80,19 @@ fn expected_resubscribe_data() -> Vec<serde_json::Value> {
     ]
 }
 
-/// Assert `frames` are exactly the resubscribe frames for [`stock_subscriptions`].
-async fn assert_batched_resubscribe(frames: &mut mpsc::UnboundedReceiver<String>) {
-    let expected = expected_resubscribe_data();
+/// Assert `frames` are exactly the resubscribe frames `expected`.
+async fn assert_resubscribe(
+    frames: &mut mpsc::UnboundedReceiver<String>,
+    expected: Vec<serde_json::Value>,
+) {
     let seen = subscribe_frames(frames, expected.len(), Duration::from_secs(5)).await;
     let data: Vec<serde_json::Value> = seen
         .iter()
         .map(|frame| serde_json::from_str::<serde_json::Value>(frame).unwrap()["data"].clone())
         .collect();
-    assert_eq!(data, expected, "one frame per channel and modifier, in order");
+    assert_eq!(data, expected, "these frames, in order");
     let extra = subscribe_frames(frames, 1, Duration::from_millis(300)).await;
-    assert!(extra.is_empty(), "no frames beyond the batches, got {extra:?}");
+    assert!(extra.is_empty(), "no frames beyond these, got {extra:?}");
 }
 
 /// Block until `count` `subscribed` acks have been read off `stream`.
@@ -149,7 +164,7 @@ async fn async_manual_reconnect_batches_and_unsubscribe_uses_new_id() {
     tokio::task::block_in_place(|| wait_for_acks(&stream, 4));
 
     client.reconnect().await.expect("reconnect");
-    assert_batched_resubscribe(&mut new_rx).await;
+    assert_resubscribe(&mut new_rx, expected_resubscribe_data()).await;
     tokio::task::block_in_place(|| wait_for_acks(&stream, 3));
 
     client.unsubscribe(["trades:2454"]).await.expect("unsubscribe");
@@ -180,7 +195,7 @@ async fn sync_manual_reconnect_batches_and_unsubscribe_uses_new_id() {
     })
     .await
     .expect("sync client thread");
-    assert_batched_resubscribe(&mut new_rx).await;
+    assert_resubscribe(&mut new_rx, expected_resubscribe_data()).await;
 
     let client = tokio::task::spawn_blocking(move || {
         client.unsubscribe(["trades:2454"]).expect("unsubscribe");
@@ -211,7 +226,7 @@ fn quick_reconnect() -> ReconnectionConfig {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn async_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
+async fn async_auto_reconnect_resends_unacknowledged_subscriptions_by_call() {
     let (server, mut frames_rx) = server_that_drops_then_records().await;
     let config = ConnectionConfig::new(server.url.clone(), AuthRequest::with_api_key("test-key"));
     let client = AsyncWebSocketClient::with_reconnection_config(config, quick_reconnect());
@@ -221,11 +236,11 @@ async fn async_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
     }
     client.connect().await.expect("connect");
 
-    assert_batched_resubscribe(&mut frames_rx).await;
+    assert_resubscribe(&mut frames_rx, unacknowledged_resubscribe_data()).await;
 }
 
 #[tokio::test]
-async fn sync_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
+async fn sync_auto_reconnect_resends_unacknowledged_subscriptions_by_call() {
     let (server, mut frames_rx) = server_that_drops_then_records().await;
     let url = server.url.clone();
     let client = tokio::task::spawn_blocking(move || {
@@ -243,7 +258,7 @@ async fn sync_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
 
     // A stuck owner thread would make dropping the client (which joins it)
     // hang the test instead of failing it.
-    let expected = expected_resubscribe_data().len();
+    let expected = unacknowledged_resubscribe_data().len();
     let seen = subscribe_frames(&mut frames_rx, expected, Duration::from_secs(10)).await;
     if seen.len() != expected {
         std::mem::forget(client);
@@ -253,7 +268,7 @@ async fn sync_auto_reconnect_resends_one_frame_per_channel_and_modifier() {
         .iter()
         .map(|frame| serde_json::from_str::<serde_json::Value>(frame).unwrap()["data"].clone())
         .collect();
-    assert_eq!(data, expected_resubscribe_data(), "one frame per channel and modifier, in order");
+    assert_eq!(data, unacknowledged_resubscribe_data(), "one frame per call, in order");
 
     tokio::task::spawn_blocking(move || drop(client)).await.expect("drop client");
 }

@@ -542,9 +542,10 @@ impl WebSocketClient {
     /// Use [`reconnect`](Self::reconnect) to replace a live connection.
     ///
     /// Subscriptions made before the connection was up are sent on it, after
-    /// its `Authenticated`, one frame per channel and modifier. One that
-    /// cannot be sent is reported as an `Error` event, and `connect()` still
-    /// returns `Ok`.
+    /// its `Authenticated`: those the server acknowledged on the last
+    /// connection batched by channel and modifier, the others one frame per
+    /// `subscribe` call. One that cannot be sent is reported as an `Error`
+    /// event, and `connect()` still returns `Ok`.
     ///
     /// # Errors
     ///
@@ -1323,8 +1324,8 @@ impl WebSocketClient {
 
         // Internal bookkeeping: store N per-symbol rows (1 for single,
         // len() for batch). Each row has its own local key for ACK
-        // recording. On reconnect the rows fold back into one frame per
-        // channel and modifier (see `frame_resubscribe`).
+        // recording. A reconnect batches them again (see
+        // `frame_resubscribe`).
         self.record_and_send(expanded, sub_json).await
     }
 
@@ -1369,9 +1370,7 @@ impl WebSocketClient {
             // it: the sender is the one of the connection the state is of.
             let slot = self.write_tx.lock().await;
             self.change_subscriptions(&slot, || {
-                for row in rows {
-                    self.subscriptions.subscribe(row);
-                }
+                self.subscriptions.subscribe_call(rows);
                 #[cfg(test)]
                 self.waiters.recorded.reached();
             })?
@@ -1422,7 +1421,8 @@ impl WebSocketClient {
     ///
     /// Each entry is either the server-assigned id returned in a `subscribed`
     /// ACK or a local key (`"{channel}:{symbol}[:modifier]"`); both remove
-    /// the local subscription, so it is not restored on reconnect. A key
+    /// the local subscription, so it is not restored on reconnect, and any
+    /// other key with the same id (a FutOpt alias and its contract). A key
     /// whose ACK has not arrived yet is unsubscribed when the ACK brings its
     /// server id (#136). An entry that is neither is sent as is.
     ///
