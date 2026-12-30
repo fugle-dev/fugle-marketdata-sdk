@@ -1319,8 +1319,9 @@ impl WebSocketClient {
     ///
     /// Dropping the returned future does not take the call back. Once the
     /// subscription is recorded, its frame is sent even if nothing waits for
-    /// it (on the tokio runtime that polled the future); dropped before that,
-    /// the call has done nothing. After a timeout, do not repeat the call:
+    /// it (on the tokio runtime that polled the future, which must keep
+    /// running: until then `disconnect()` waits for the frame, up to its
+    /// deadline); dropped before that, the call has done nothing. After a timeout, do not repeat the call:
     /// each repeat waits in the queue as well, and is sent too.
     #[cfg_attr(
         feature = "tracing",
