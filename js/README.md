@@ -16,13 +16,25 @@ On other platforms the package installs but fails to load; see
 
 ### Upgrading from 1.x
 
-Most 1.x code runs unchanged, but a few things behave differently: auto-reconnect
-is on by default, and REST methods reject on an HTTP error instead of resolving
-the error body. Read the
+Read the
 [migration guide](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#migrating-from-the-legacy-fugle-marketdata-sdks)
 before upgrading. Not ready yet, or did an upgrade break your code? Go back to
 1.x with `npm install "@fugle/marketdata@<3"`
 ([how long 1.x is maintained](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x)).
+
+Most 1.x code runs unchanged on Node.js 18+; 3.x does not run in a browser or a
+front-end bundle. The changes most 1.x code runs into:
+
+- Auto-reconnect is on by default; reconnect code of your own that calls
+  `disconnect()` then `connect()` loops with it — keep one or the other
+  ([§5](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#5-auto-reconnect-is-on-by-default)).
+- REST methods reject on an HTTP error instead of resolving the error body
+  ([§8](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#8-node-rest-rejects-on-http-errors-instead-of-resolving-the-error-body)).
+- The health check is on by default; `healthCheck.pingInterval` and
+  `maxMissedPongs` are ignored, with a warning
+  ([drop-in table](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#drop-in-compatible-no-changes-needed)).
+- A `message` listener that falls behind loses messages past about 8192 unread
+  ([defaults](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#defaults-that-changed)).
 
 ### From source
 
