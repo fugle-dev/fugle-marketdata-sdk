@@ -607,8 +607,8 @@ rejected, code 2002 (`AuthError` in Python). The
 re-sent, which is harmless: the SDK and the server both keep one entry per
 channel and symbol, so nothing is delivered twice and no extra subscription
 quota is used. The one visible effect is when the quota is exactly full: the
-server answers the repeated subscribe with an `error` message of code 1001,
-and the subscription stays active. (1.x code that subscribes in an
+server may answer the repeated subscribe with an `error` message of code 1001,
+depending on its version, and the subscription stays active. (1.x code that subscribes in an
 `authenticated` handler already repeats them the same way on every
 reconnect.)
 

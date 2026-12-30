@@ -136,9 +136,10 @@ reconnect.
 
 The subscriptions may come back in several `subscribed` messages, not in the
 order you made them. One the server refused, for example because your account's
-subscription limit was reached (`error` 1001), is kept and asked for again on
-every reconnect, with the same `error` each time, until you `unsubscribe` it or
-there is room for it. It does not affect the others.
+subscription limit was reached (`error` 1001), does not affect the others. The
+SDK currently keeps it and asks for it again on every reconnect, with the same
+`error` each time. Do not rely on that: `unsubscribe` it if you no longer want
+it, and subscribe again once there is room.
 
 A futures alias such as `TXF1!` and the contract it stands for are one
 subscription, and so are an index and its alias (`IX0002` and `TW50`):

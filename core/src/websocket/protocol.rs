@@ -1100,7 +1100,8 @@ mod tests {
 
     /// Every way up to five rows can share ids, at the limit: the server
     /// refuses a frame whole when what it streams and the frame's symbols
-    /// exceed the limit.
+    /// exceed the limit. One that counts only the ids it does not stream yet
+    /// has room for all of these, up to a frame of twice the limit.
     #[test]
     fn resubscribe_at_the_limit_restores_every_id() {
         for rows in 1..=5_u32 {
@@ -1115,8 +1116,10 @@ mod tests {
                     .map(|(i, id)| row(&i.to_string(), Some(&id.to_string()), 0))
                     .collect();
 
+                let frames = framed(stored);
+                assert!(frames.iter().all(|frame| frame.len() <= 2 * distinct.len()), "{ids:?}");
                 let (mut streamed, mut refused) = (HashSet::new(), 0);
-                for frame in framed(stored) {
+                for frame in frames {
                     if streamed.len() + frame.len() > distinct.len() {
                         refused += 1;
                     } else {
