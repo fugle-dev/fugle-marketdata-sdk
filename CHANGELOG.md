@@ -7,57 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **All languages**: every `subscribe` frame carries a `requestId` made by the
-  SDK (`fm:…`), which a server may echo in its `subscribed` or `error` answer.
-  New error code 3007 (`SUBSCRIPTION_REFUSED`), reported through the `error`
-  callback with the subscription keys removed and kept
-  ([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)).
-
-### Changed
-
-- **All languages**: when the server echoes `requestId` with `error` 1001, a
-  subscription it never confirmed is removed instead of being asked for again
-  on every reconnect. This depends on the server version and needs no SDK
-  upgrade from 3.0.0
-  ([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)).
-
-### Fixed
-
-- **All languages**: a subscription the server refused no longer stops the
-  others after a reconnect. The server refuses a `subscribe` frame whole (error
-  1001) when it would exceed the account's subscription limit, and the SDK
-  subscribed again with one frame per channel and modifier, the refused symbols
-  included, so that none of them was streamed, on this and every later
-  reconnect. The same could happen at the limit with a FutOpt alias (`TXF1!`)
-  and its contract, which take one place. Now only the symbols the server
-  acknowledged on the last connection are batched, except that symbols that
-  share one subscription are sent one by one, and the others follow, one frame
-  per `subscribe` call. This applies to `connect()` too: subscriptions made one
-  call at a time before it are sent one frame each, so pass an array to send
-  them in one
-  ([#621](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/621)).
-- **All languages**: unsubscribing a symbol by channel and symbol also removes
-  the other symbols of the same subscription from the local subscriptions, as
-  unsubscribing by server id did. A FutOpt alias (`TXF1!`) and the contract it
-  stands for, or an index and its alias (`IX0002` and `TW50`), are one
-  subscription on the server, so unsubscribing either ends both; the other one
-  was still listed as subscribed, and came back on the next reconnect
-  ([#622](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/622)).
-- **Node.js, Python, C#, Go, Java, C++, Rust** (async `WebSocketClient`):
-  subscribing again right after unsubscribing a symbol whose subscribe was not yet acknowledged no longer
-  lets the unsubscribe owed for the first one cancel the new one. With the
-  outbound queue full, sending that unsubscribe also no longer holds up
-  `disconnect()` or the health check
-  ([#623](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/623)).
-- **Rust** (async `WebSocketClient`), **Python** (`subscribe_async` /
-  `unsubscribe_async`), **Java** (cancelling the future of the generated
-  `WebSocketClient`): giving up a `subscribe` or `unsubscribe` while the
-  outbound queue was full changed the local subscriptions but never told the
-  server. The call now takes effect: its frame is sent once there is room
-  ([#628](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/628)).
-
 ## [3.0.0] - Unreleased
 
 > **Draft.** Nothing in this section is released yet: it is the summary the
@@ -229,7 +178,9 @@ Changed since the last 0.9.0 release candidate:
   while reconnecting instead of reporting success
   ([what to change](MIGRATION.md#websocket-ping-from-300-rc25-or-earlier-an-error-while-reconnecting)).
 
-## [3.0.0-rc.26] - 2026-12-30
+## [3.0.0-rc.27] - 2026-12-30
+
+3.0.0-rc.26 was not released; its changes are part of this version.
 
 ### Breaking
 
@@ -261,8 +212,21 @@ Changed since the last 0.9.0 release candidate:
   ([what to change](MIGRATION.md#websocket-source_kind-from-300-rc25-or-earlier-a-connection-that-ends-without-a-close-frame))
   ([#580](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/580)).
 
+### Added
+
+- **All languages**: every `subscribe` frame carries a `requestId` made by the
+  SDK (`fm:…`), which a server may echo in its `subscribed` or `error` answer.
+  New error code 3007 (`SUBSCRIPTION_REFUSED`), reported through the `error`
+  callback with the subscription keys removed and kept
+  ([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)).
+
 ### Changed
 
+- **All languages**: when the server echoes `requestId` with `error` 1001, a
+  subscription it never confirmed is removed instead of being asked for again
+  on every reconnect. This depends on the server version and needs no SDK
+  upgrade from 3.0.0
+  ([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)).
 - **`fugle-marketdata-core`: `aio::admission::admit()` is replaced by
   `aio::connect_slot`** (#568), along with `StoredConnection`, `ConnectGate`
   and `ConnectClaim`. Only code that manages connections itself, as the
@@ -288,6 +252,38 @@ Changed since the last 0.9.0 release candidate:
 
 ### Fixed
 
+- **All languages**: a subscription the server refused no longer stops the
+  others after a reconnect. The server refuses a `subscribe` frame whole (error
+  1001) when it would exceed the account's subscription limit, and the SDK
+  subscribed again with one frame per channel and modifier, the refused symbols
+  included, so that none of them was streamed, on this and every later
+  reconnect. The same could happen at the limit with a FutOpt alias (`TXF1!`)
+  and its contract, which take one place. Now only the symbols the server
+  acknowledged on the last connection are batched, except that symbols that
+  share one subscription are sent one by one, and the others follow, one frame
+  per `subscribe` call. This applies to `connect()` too: subscriptions made one
+  call at a time before it are sent one frame each, so pass an array to send
+  them in one
+  ([#621](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/621)).
+- **All languages**: unsubscribing a symbol by channel and symbol also removes
+  the other symbols of the same subscription from the local subscriptions, as
+  unsubscribing by server id did. A FutOpt alias (`TXF1!`) and the contract it
+  stands for, or an index and its alias (`IX0002` and `TW50`), are one
+  subscription on the server, so unsubscribing either ends both; the other one
+  was still listed as subscribed, and came back on the next reconnect
+  ([#622](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/622)).
+- **Node.js, Python, C#, Go, Java, C++, Rust** (async `WebSocketClient`):
+  subscribing again right after unsubscribing a symbol whose subscribe was not
+  yet acknowledged no longer lets the unsubscribe owed for the first one cancel
+  the new one. With the outbound queue full, sending that unsubscribe also no
+  longer holds up `disconnect()` or the health check
+  ([#623](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/623)).
+- **Rust** (async `WebSocketClient`), **Python** (`subscribe_async` /
+  `unsubscribe_async`), **Java** (cancelling the future of the generated
+  `WebSocketClient`): giving up a `subscribe` or `unsubscribe` while the
+  outbound queue was full changed the local subscriptions but never told the
+  server. The call now takes effect: its frame is sent once there is room
+  ([#628](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/628)).
 - **All languages** (in Rust, the async `WebSocketClient`): the socket of a
   WebSocket connection that ends is closed at once, before a reconnect. After a
   Close frame from the server, which was not answered, a heartbeat timeout or a
