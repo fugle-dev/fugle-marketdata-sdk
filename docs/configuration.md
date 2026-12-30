@@ -135,9 +135,10 @@ A `subscribe` or `unsubscribe` of your own may be called at any point of a
 reconnect.
 
 The subscriptions may come back in several `subscribed` messages, not in the
-order you made them. One the server refused, for example because your account's
-subscription limit was reached (`error` 1001), does not affect the others. What
-becomes of the refused one depends on the server:
+order you made them. One the server refused does not affect the others. One
+refused for any reason but the limit is kept, and asked for again on every
+reconnect. What becomes of one refused because your account's subscription limit
+was reached (`error` 1001) depends on the server:
 
 - **The server echoes `requestId`** with its `error`, as the Fugle server does
   (checked on 2026-12-30): a subscription it never confirmed with `subscribed`
@@ -152,8 +153,8 @@ becomes of the refused one depends on the server:
   want it.
 
 The SDK puts a `requestId` on every subscribe it sends, so the `subscribed` and
-`error` messages that answer one carry it at the top level when the server
-echoes it. Ids starting `fm:` are made by the SDK and reserved for it.
+`error` messages that answer one carry it at the top level when the server echoes
+it. Ids starting `fm:` are made by the SDK and reserved for it.
 
 A futures alias such as `TXF1!` and the contract it stands for are one
 subscription, and so are an index and its alias (`IX0002` and `TW50`):
