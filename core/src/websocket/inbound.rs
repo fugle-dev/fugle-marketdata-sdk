@@ -87,8 +87,7 @@ impl<'a> Inbound<'a> {
     /// the stream. `cancels` is set to the ids of subscriptions unsubscribed
     /// before this ack of theirs (#136): the caller queues an unsubscribe frame
     /// for these first, so that whoever reads the ack finds nothing left to
-    /// send. Returned along with the message, they made the async client
-    /// measurably slower.
+    /// send.
     ///
     /// `None` when there is nothing to deliver, for either of two reasons: the
     /// message is the answer to a ping of the SDK's own, or the frame could not
@@ -98,6 +97,15 @@ impl<'a> Inbound<'a> {
         data: Data<'_>,
         cancels: &mut Vec<String>,
     ) -> Option<WebSocketMessage> {
+        let message = self.parse(data)?;
+        *cancels = self.acks(&message);
+        Some(message)
+    }
+
+    /// The first half of [`data`](Self::data): everything but the ids of a
+    /// `subscribed` message, which [`acks`](Self::acks) records. The async
+    /// client runs the two apart, the second under its write slot (#623).
+    pub(crate) fn parse(&mut self, data: Data<'_>) -> Option<WebSocketMessage> {
         let parsed = match data {
             Data::Text(text) => {
                 debug!(
@@ -136,8 +144,13 @@ impl<'a> Inbound<'a> {
         if let Some(code) = message.error_code() {
             self.last_error_code = Some(code);
         }
-        *cancels = handle_subscribed_event(self.subscriptions, &message);
         Some(message)
+    }
+
+    /// Record the ids `message` carries, if it is `subscribed`. Returns those
+    /// to unsubscribe, as [`data`](Self::data) sets them.
+    pub(crate) fn acks(&self, message: &WebSocketMessage) -> Vec<String> {
+        handle_subscribed_event(self.subscriptions, message)
     }
 
     /// Report that the connection ended, unless the client was told to stop.

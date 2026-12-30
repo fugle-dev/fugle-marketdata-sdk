@@ -1012,8 +1012,8 @@ impl WebSocketClient {
     /// client. Do drop it, or poll it to its end: a future that was polled
     /// and then set aside may hold up every later close, `force_close()`
     /// included. The same goes for a `subscribe()`, `unsubscribe()` or
-    /// `send()` that waits for room in the outbound queue: set aside, it makes
-    /// this wait out its timeout. Dropped while it waits for the server, this
+    /// `send()` that has yet to complete: set aside, it makes this wait out its
+    /// timeout, and may hold up the delivery of messages too. Dropped while it waits for the server, this
     /// closes the socket, and what is still queued is not sent.
     ///
     /// # Errors
@@ -1902,6 +1902,10 @@ mod handoff_tests;
 #[cfg(test)]
 #[path = "closing_tests.rs"]
 mod closing_tests;
+
+#[cfg(test)]
+#[path = "unsubscribe_tests.rs"]
+mod unsubscribe_tests;
 
 #[cfg(test)]
 #[path = "write_failure_tests.rs"]

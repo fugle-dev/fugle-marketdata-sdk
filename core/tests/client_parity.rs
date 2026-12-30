@@ -88,6 +88,41 @@ fn subscribing_again_before_the_ack_takes_the_unsubscribe_back() {
     });
 }
 
+/// Subscribing again while the ack is on its way: whether the ack or the call
+/// gets there first, no unsubscribe follows the new subscribe. The order that
+/// went wrong in the async client is forced in its unit tests (#623).
+#[test]
+fn subscribing_again_as_the_ack_arrives_is_not_cancelled() {
+    both(|kind| {
+        let server = Server::start([]);
+        let client = kind.client(&server, ReconnectionConfig::disabled());
+        client.connect().unwrap();
+        let mut connection = server.accept();
+        let symbols = ["2330", "2317", "2454", "2303", "2881"];
+        for symbol in symbols {
+            client.subscribe(symbol);
+            client.unsubscribe([&format!("trades:{symbol}")]);
+            connection.read_subscribe();
+
+            connection.ack(symbol, symbol);
+            client.subscribe(symbol);
+            read_acks(&client, 1);
+
+            let again = subscribe(json!({"channel": "trades", "symbol": symbol}));
+            let cancel = unsubscribe(json!({"id": symbol}));
+            let sent = client.frames_sent(&mut connection);
+            assert!(
+                sent == [again.clone()] || sent == [cancel, again],
+                "{sent:#?}"
+            );
+            connection.ack(symbol, symbol);
+            read_acks(&client, 1);
+            assert_eq!(client.frames_sent(&mut connection), []);
+        }
+        assert_eq!(client.subscription_keys(), symbols.map(|s| format!("trades:{s}")));
+    });
+}
+
 #[test]
 fn an_ack_for_several_symbols_cancels_only_the_unsubscribed_one() {
     both(|kind| {
