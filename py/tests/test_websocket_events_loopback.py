@@ -740,6 +740,37 @@ def test_ping_while_reconnecting_is_a_connection_error(product):
 
 @hard_timeout
 @pytest.mark.parametrize("product", PRODUCTS)
+def test_a_command_after_a_loss_that_is_not_reconnected_is_client_closed(product):
+    """Neither 2001 nor the ``RuntimeError`` of a client that never connected."""
+    from fugle_marketdata import ReconnectConfig, WebSocketClient, WebSocketError
+
+    with InProcessLoopbackServer() as srv:
+        reconnect = ReconnectConfig(enabled=False)
+        ws = getattr(
+            WebSocketClient(api_key="test-key", base_url=srv.url, reconnect=reconnect), product
+        )
+        recorder = Recorder(ws)
+        try:
+            ws.connect()
+            recorder.wait_for("authenticated", TIMEOUT_S)
+            srv.drop_connections()
+            recorder.wait_for("disconnect", TIMEOUT_S)
+
+            for call in (
+                ws.ping,
+                ws.subscriptions,
+                lambda: ws.subscribe({"channel": "trades", "symbol": "2330"}),
+                lambda: ws.unsubscribe({"id": "sub-1"}),
+            ):
+                with pytest.raises(WebSocketError) as caught:
+                    call()
+                assert caught.value.code == 2010, caught.value
+        finally:
+            disconnect_quietly(ws)
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", PRODUCTS)
 def test_a_connection_that_ends_without_a_close_is_a_network_error(product):
     """The server drops it with no Close frame: 3002, ``network`` (#580)."""
     with InProcessLoopbackServer() as srv:

@@ -185,8 +185,8 @@ progress, as does `send()` in Rust. They reported success, but nothing was sent
 
 - Code that calls `ping()` on a timer has to handle 2001: skip that ping, the
   client is already reconnecting.
-- `subscribe()` and `unsubscribe()` do not change: they succeed, and are sent on
-  the next connection.
+- `subscribe()` and `unsubscribe()` do not change: they succeed, and the next
+  connection asks for the subscriptions as they stand then.
 
 ## TLS certificate errors: from 3.0.0-rc.20 or earlier
 
@@ -1387,6 +1387,18 @@ Each of these breaks only code that relied on it:
   Call connect() first.`) — `subscribe()`, `unsubscribe()`, `ping()`,
   `subscriptions()` before `connect()` or after `disconnect()`. 2.x raised
   websocket-client's `WebSocketConnectionClosedException`.
+- **`ping()` and `subscriptions()` raise `ConnectionError` 2001 while an
+  automatic reconnect is in progress**: the SDK's `ConnectionError`, not
+  Python's built-in one and not the `RuntimeError` above. Code that calls
+  `ping()` on a timer has to catch it and skip that ping. `subscribe()` and
+  `unsubscribe()` succeed meanwhile: the next connection asks for the
+  subscriptions as they stand then.
+- **Once the connection is over without your `disconnect()`, `subscribe()`,
+  `unsubscribe()`, `ping()` and `subscriptions()` raise `WebSocketError`
+  2010**: the last reconnect attempt failed, a reconnect was refused for its
+  credentials, the server closed with code 1000, or the connection was lost
+  with auto-reconnect off. Stop the timer, or call `connect()` and subscribe
+  again: the new connection starts with no subscriptions.
 - **`connect()` on a connected client raises `WebSocketError` 2011**, as
   in Node (§11). 2.x returned at once without an error, keeping the one
   connection.
