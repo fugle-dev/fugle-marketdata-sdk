@@ -514,7 +514,10 @@ These, and the WebSocket `*_async` methods, behave like any `async def`:
   `asyncio.gather()` and `asyncio.wait_for()` take them. For `asyncio.wait()`,
   `add_done_callback()` or to await one twice, make a task first.
 - Cancelled before it has started, a call does nothing. Cancelled later, a REST
-  request that was sent still counts towards your API usage.
+  request that was sent still counts towards your API usage, and a
+  `subscribe_async()` or `unsubscribe_async()` still takes effect. Do not repeat
+  one that timed out in `asyncio.wait_for()`: it is sent as soon as the
+  connection takes it, and so is every repeat.
 - Wrong arguments raise from the call itself (`TypeError`, for example); every
   other error, an unknown WebSocket channel included, when it is awaited.
 

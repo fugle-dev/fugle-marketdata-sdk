@@ -4010,7 +4010,9 @@ impl StockWebSocketClient {
     ///
     /// Returns:
     ///     Coroutine that completes when the request is queued, without
-    ///     waiting for the server's answer, a "subscribed" or "error" message
+    ///     waiting for the server's answer, a "subscribed" or "error" message.
+    ///     Once it has started, cancelling it (`asyncio.wait_for()`, say) does
+    ///     not take it back; do not repeat it after a timeout
     ///
     /// Example:
     ///     ```python
@@ -4050,7 +4052,9 @@ impl StockWebSocketClient {
     /// `odd_lot=`, or a dict of either.
     ///
     /// Returns:
-    ///     Coroutine that completes when the request is queued
+    ///     Coroutine that completes when the request is queued.
+    ///     Once it has started, cancelling it (`asyncio.wait_for()`, say) does
+    ///     not take it back; do not repeat it after a timeout
     ///
     /// Example:
     ///     ```python
@@ -4620,7 +4624,9 @@ impl FutOptWebSocketClient {
     ///
     /// Returns:
     ///     Coroutine that completes when the request is queued, without
-    ///     waiting for the server's answer, a "subscribed" or "error" message
+    ///     waiting for the server's answer, a "subscribed" or "error" message.
+    ///     Once it has started, cancelling it (`asyncio.wait_for()`, say) does
+    ///     not take it back; do not repeat it after a timeout
     ///
     /// Example:
     ///     ```python
@@ -4661,7 +4667,9 @@ impl FutOptWebSocketClient {
     /// `after_hours=`, or a dict of either.
     ///
     /// Returns:
-    ///     Coroutine that completes when the request is queued
+    ///     Coroutine that completes when the request is queued.
+    ///     Once it has started, cancelling it (`asyncio.wait_for()`, say) does
+    ///     not take it back; do not repeat it after a timeout
     ///
     /// Example:
     ///     ```python
