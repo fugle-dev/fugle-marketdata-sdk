@@ -3,9 +3,9 @@ import time
 
 client = WebSocketClient(api_key='YOUR_API_KEY')
 futopt = client.futopt
-futopt.on('raw_message', print)
+futopt.on('message', print)
 futopt.connect()
-futopt.subscribe('trades', 'TXF1!')
+futopt.subscribe({'channel': 'trades', 'symbol': 'TXF1!'})
 
 # Runs until you stop it (Ctrl+C).
 while True:

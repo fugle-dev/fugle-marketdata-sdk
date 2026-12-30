@@ -128,6 +128,36 @@ class CheckTest(unittest.TestCase):
         self.set_missing(QUOTE, "cpp")
         self.assertRejected(f"MISSING ({QUOTE}, cpp): lang must be one of")
 
+    def edit_python(self, slug, old, new):
+        path = self.dir / "python" / f"{slug}.py"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def test_python_positional_parameter(self):
+        self.edit_python("stock-intraday-quote", "symbol='2330'", "'2330'")
+        self.assertRejected(f"{QUOTE} (python): pass every parameter by keyword")
+
+    def test_python_parameter_2x_sends_under_another_name(self):
+        self.edit_python("stock-historical-candles", "from_=", "from_date=")
+        self.assertRejected("2.x sends from_date as it is spelled")
+
+    def test_python_request_through_another_name(self):
+        self.edit_python("stock-intraday-quote", "result = client.stock.", "stock = client.stock\nresult = stock.")
+        self.assertRejected(f"{QUOTE} (python): make the one request as client.")
+
+    def test_python_unpacked_parameters(self):
+        self.edit_python("stock-intraday-quote", "symbol='2330'", "**{'symbol': '2330'}")
+        self.assertRejected(f"{QUOTE} (python): write the parameters out")
+
+    def test_python_positional_subscribe(self):
+        self.edit_python("ws-stock-trades", "{'channel': 'trades', 'symbol': '2330'}", "'trades', '2330'")
+        self.assertRejected(f"{TRADES} (python): subscribe must take one dict")
+
+    def test_python_raw_message(self):
+        self.edit_python("ws-stock-trades", "'message', print", "event='raw_message', callback=print")
+        self.assertRejected(f"{TRADES} (python): 2.x has no raw_message event")
+
     def test_real_looking_key(self):
         path = self.dir / "python" / "stock-intraday-quote.py"
         path.write_text(path.read_text().replace("YOUR_API_KEY", "abc123"), encoding="utf-8")

@@ -5,10 +5,12 @@
     scripts/build-codesamples.py --check   fail if it is stale or a sample is invalid
 """
 
+import ast
 import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 DIR = Path(__file__).resolve().parent.parent / "docs" / "codesamples"
 OUTPUT = DIR / "codesamples.json"
@@ -177,6 +179,42 @@ def check_missing(samples):
             yield f"MISSING ({key}, {lang}): there is a sample, remove the entry"
 
 
+def check_python(key, endpoint, source):
+    """The Python samples also run on 2.x, which is installed by default until
+    3.0.0 is out. Its REST methods take keywords only and send each one as it is
+    spelled, so another spelling is ignored by the server, not refused. Its
+    WebSocket subscribe takes a dict, and it has no raw_message event."""
+    calls = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    ]
+    if key.startswith("WS "):
+        for call in calls:
+            if call.func.attr == "subscribe" and (
+                call.keywords or len(call.args) != 1 or not isinstance(call.args[0], ast.Dict)
+            ):
+                yield "subscribe must take one dict, for 2.x"
+            arguments = call.args + [keyword.value for keyword in call.keywords]
+            if call.func.attr == "on" and any(ast.unparse(value) == "'raw_message'" for value in arguments):
+                yield "2.x has no raw_message event: use message"
+        return
+    names = {name for name in re.findall(r"\{(\w+)\}", key)}
+    names |= {name for name, _ in parse_qsl(urlsplit(endpoint.get("request", "")).query)}
+    names = {"from_" if name == "from" else name for name in names}
+    calls = [call for call in calls if ast.unparse(call.func).startswith("client.")]
+    if len(calls) != 1:
+        yield "make the one request as client.<product>.<group>.<endpoint>(...), so that it can be checked"
+    for call in calls:
+        if call.args:
+            yield "pass every parameter by keyword, for 2.x"
+        for keyword in call.keywords:
+            if keyword.arg is None:
+                yield "write the parameters out instead of **"
+            elif keyword.arg not in names:
+                yield f"2.x sends {keyword.arg} as it is spelled: use one of {', '.join(sorted(names))}"
+
+
 def validate(samples, endpoints):
     for key, entries in samples.items():
         if key not in endpoints:
@@ -193,6 +231,12 @@ def validate(samples, endpoints):
                 or KEY_LIKE.search(source)
             ):
                 yield f"{where}: the only API key allowed is {PLACEHOLDER}"
+            if entry.get("lang") == "python" and key in endpoints:
+                try:
+                    for problem in check_python(key, endpoints[key], source):
+                        yield f"{where}: {problem}"
+                except SyntaxError as error:
+                    yield f"{where}: {error}"
 
 
 def main():
