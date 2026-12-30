@@ -17,6 +17,13 @@ Every package is version 3.0.0, from one `v3.0.0` tag. C#, Go and C++ are
 offered from 3.0 (there is no 1.x or 2.x), and the Rust crates go from 0.9
 straight to 3.0; from now on they all share the version number.
 
+**A change that arrives with the server, not with an upgrade.** When the server
+starts echoing the `requestId` that 3.0.0 puts on every `subscribe`, an
+installed 3.0.0 begins to remove a subscription that is refused at the account's
+limit and was never confirmed, and to report error 3007 to the `error` callback.
+Until then it keeps the subscription and asks for it again on every reconnect
+([guide](MIGRATION.md#refused-subscriptions-requestid-and-error-3007)).
+
 ### Python and Node.js 3.0.0, compared with `fugle-marketdata` 2.x and `@fugle/marketdata` 1.x
 
 The full guide, with a before/after for each difference, is
