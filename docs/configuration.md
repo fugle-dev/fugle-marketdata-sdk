@@ -159,7 +159,13 @@ A futures alias such as `TXF1!` and the contract it stands for are one
 subscription, and so are an index and its alias (`IX0002` and `TW50`):
 unsubscribing either ends both. Before `subscribed` has arrived for both, after
 a reconnect too, unsubscribe both; otherwise the other one may stay listed and
-come back on the next reconnect.
+come back on the next reconnect. For the same reason, do not unsubscribe one
+and subscribe the other before the `subscribed` of the first has arrived: that
+unsubscribe may end the new subscription too
+([#630](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/630)).
+
+Subscriptions made before `connect()` are sent one frame per call. To send many
+symbols in one, pass them as an array.
 
 **The SDK does not fetch what you missed while disconnected**, and its
 dropped-message count does not include it. A `snapshot` may arrive when the SDK

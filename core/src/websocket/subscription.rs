@@ -105,7 +105,8 @@ struct ServerIds {
     unanswered: HashMap<String, usize>,
     /// Keys of a frame whose outcome is not known: answered with an error that
     /// does not say it was refused (the server may have subscribed it anyway),
-    /// or no longer tracked. They are not removed on this connection.
+    /// not named by the `subscribed` that answers it, or no longer tracked.
+    /// They are not removed on this connection.
     unsure: HashSet<String>,
     /// The number of the next `requestId`.
     next_request: u64,
@@ -246,9 +247,22 @@ impl SubscriptionManager {
         stored
     }
 
-    /// The `subscribed` answer to the frame with this `requestId` arrived.
+    /// The `subscribed` answer to the frame with this `requestId` arrived, and
+    /// its acks are recorded. A key it did not confirm, in the form the SDK
+    /// asked for it, may be subscribed all the same: as in
+    /// [`Self::request_failed`], no later refusal removes it.
     pub(crate) fn request_answered(&self, id: &str) {
-        self.ids.write().unwrap().answered(id);
+        // Lock order: `ids`, then `subscriptions`.
+        let mut ids = self.ids.write().unwrap();
+        let Some(rows) = ids.answered(id) else { return };
+        let subs = self.subscriptions.read().unwrap();
+        for (key, _) in rows {
+            // Not one unsubscribed meanwhile, whose cancel this ack settled.
+            let wanted = subs.contains_key(&key) || ids.pending_cancels.contains_key(&key);
+            if wanted && !ids.by_key.contains_key(&key) {
+                ids.unsure.insert(key);
+            }
+        }
     }
 
     /// The frame with this `requestId` was answered with an error other than
@@ -1126,6 +1140,44 @@ mod tests {
         assert_eq!(manager.request_refused(&again), refused(&[], &["2330"]));
 
         assert_eq!(manager.keys(), ["trades:2330"]);
+    }
+
+    /// Answered `subscribed`, but for another key: it may be streamed.
+    #[test]
+    fn a_key_its_answer_does_not_name_is_not_removed_by_a_later_refusal() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330", "2317"]);
+        ack(&manager, "2330", "a");
+        manager.request_answered(&first);
+        let again = call(&manager, &["2317"]);
+
+        assert_eq!(manager.request_refused(&again), refused(&[], &["2317"]));
+        assert_eq!(manager.keys(), ["trades:2330", "trades:2317"]);
+    }
+
+    /// The same, unsubscribed before that answer and subscribed again after.
+    #[test]
+    fn a_cancelled_key_its_answer_does_not_name_is_not_removed_either() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330"]);
+        assert_eq!(manager.resolve_unsubscribe("trades:2330"), None);
+        manager.request_answered(&first);
+        let again = call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&again), refused(&[], &["2330"]));
+    }
+
+    /// Its cancel was sent on the ack, so the refused repeat is not streamed.
+    #[test]
+    fn a_key_cancelled_on_its_ack_is_removed_when_its_repeat_is_refused() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330"]);
+        assert_eq!(manager.resolve_unsubscribe("trades:2330"), None);
+        ack(&manager, "2330", "a");
+        manager.request_answered(&first);
+        let again = call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&again), refused(&["2330"], &[]));
     }
 
     /// The `subscribed` of the first may have been dropped.

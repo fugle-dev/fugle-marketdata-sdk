@@ -2435,7 +2435,9 @@ class StockWebSocketClient:
         """Subscribe to a channel for one or more symbols (async).
 
         Accepts the same dual-shape input as :meth:`subscribe`. See its
-        docstring for details. Without an await nothing is sent.
+        docstring for details. Without an await nothing is sent. Once
+        started, cancelling it does not take it back; do not repeat it after a
+        timeout.
 
         Raises:
             ValueError: As :meth:`subscribe`, by the call itself, before any await.
@@ -2501,7 +2503,9 @@ class StockWebSocketClient:
             await ws.stock.unsubscribe_async("abc123")
 
         Accepts the same shapes as :meth:`unsubscribe`, without the 2.x name
-        ``params``. Without an await nothing is sent.
+        ``params``. Without an await nothing is sent. Once
+        started, cancelling it does not take it back; do not repeat it after a
+        timeout.
 
         Raises:
             ValueError: As :meth:`unsubscribe`, by the call itself, before any await.
@@ -2921,7 +2925,9 @@ class FutOptWebSocketClient:
         """Subscribe to a channel for one or more FutOpt symbols (async).
 
         Accepts the same dual-shape input as :meth:`subscribe`. See its
-        docstring for details. Without an await nothing is sent.
+        docstring for details. Without an await nothing is sent. Once
+        started, cancelling it does not take it back; do not repeat it after a
+        timeout.
 
         Raises:
             ValueError: As :meth:`subscribe`, by the call itself, before any await.
@@ -2979,7 +2985,9 @@ class FutOptWebSocketClient:
             await ws.futopt.unsubscribe_async("abc123")
 
         Accepts the same shapes as :meth:`unsubscribe`, without the 2.x name
-        ``params``. Without an await nothing is sent.
+        ``params``. Without an await nothing is sent. Once
+        started, cancelling it does not take it back; do not repeat it after a
+        timeout.
 
         Raises:
             ValueError: As :meth:`unsubscribe`, by the call itself, before any await.
