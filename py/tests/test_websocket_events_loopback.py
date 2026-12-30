@@ -19,6 +19,7 @@ from tests.ws_loopback import (
     LIMIT_ERROR_API_KEY,
     LIMITED_1013_API_KEY,
     LIMITED_API_KEY,
+    REFUSING_API_KEY,
     REJECTED_API_KEY,
     RESTART_CLOSE_REASON,
     RESTARTING_API_KEY,
@@ -850,5 +851,34 @@ def test_disconnect_info_is_read_only(server, product):
             info.intent = "server"
         with pytest.raises(AttributeError):
             ws.last_disconnect = None
+    finally:
+        disconnect_quietly(ws)
+
+
+@hard_timeout
+@pytest.mark.parametrize("product", ["stock", "futopt"])
+def test_refused_subscription_reaches_error_and_message(server, product):
+    """A refused subscribe reaches ``error`` as code 3007, and the server's
+    1001 still reaches ``message`` (#624)."""
+    ws = product_ws(server.url, product, api_key=REFUSING_API_KEY)
+    recorder = Recorder(ws, messages=True)
+    ws.connect()
+    try:
+        ws.subscribe({"channel": "trades", "symbol": "2330"})
+
+        recorder.wait_until(
+            lambda calls: any(
+                name == "message" and args[0].get("event") == "error" for name, args in calls
+            ),
+            TIMEOUT_S,
+            "refusal message",
+        )
+        (refusal,) = [a[0] for a in recorder.args_of("message") if a[0].get("event") == "error"]
+        assert refusal["code"] == 1001
+        assert refusal["requestId"].startswith("fm:")
+        recorder.wait_for("error", TIMEOUT_S)
+        (error,) = recorder.args_of("error")
+        assert error[0].code == 3007, error
+        assert "trades:2330" in str(error[0])
     finally:
         disconnect_quietly(ws)

@@ -100,6 +100,30 @@ retry at the same time.
 
 ---
 
+## Refused subscriptions: `requestId` and error 3007
+
+Every `subscribe` the SDK sends now carries a `requestId`
+([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)). What
+follows from it depends on the server version, not on the SDK you run: **when
+the server starts echoing `requestId`, an installed 3.0.0 begins to remove
+refused subscriptions and to report error 3007, without upgrading the SDK.**
+
+- The `subscribed` and `error` messages that answer a subscribe may carry
+  `requestId` at the top level. Code that compares whole messages, or parses
+  them with a schema that rejects unknown fields, must accept it. Ids starting
+  `fm:` are reserved for the SDK.
+- A subscription refused at the account's limit (`error` 1001) that the server
+  never confirmed is removed: it is no longer listed, and is not asked for
+  again after a reconnect. Subscribe again once there is room. This includes
+  subscriptions made before `connect()` or while disconnected.
+- The `error` callback receives a new code, 3007, along with the server's 1001
+  message. Its message names the subscriptions removed and kept; do not rely on
+  its wording.
+
+See [configuration](docs/configuration.md#subscriptions-after-a-reconnect).
+
+---
+
 ## Rust sync `WebSocketClient`, from 3.0.0-rc.25 or earlier: a connection lost while authenticating
 
 A connection that fails while the sync client waits to be authenticated now has

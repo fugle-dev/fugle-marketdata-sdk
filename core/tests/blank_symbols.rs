@@ -44,6 +44,7 @@ fn assert_no_symbol(result: Result<(), MarketDataError>) {
 async fn server() -> (common::MockServerHandle, mpsc::UnboundedReceiver<String>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let server = common::spawn(common::AfterAuth::AckSubscribes {
+        echo: false,
         frames: tx,
         id_prefix: "srv".into(),
     })

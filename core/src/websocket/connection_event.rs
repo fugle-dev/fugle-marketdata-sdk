@@ -155,6 +155,8 @@
 //!    `Disconnected` for that. A `connect()` or `reconnect()` that failed,
 //!    a `reconnect()` in progress and an automatic reconnect do not end it.
 
+use crate::websocket::protocol::SUBSCRIPTION_REFUSED_CODE;
+use crate::websocket::subscription::Refused;
 use std::time::Duration;
 
 use crate::errors::{ErrorInfo, MarketDataError};
@@ -453,6 +455,9 @@ pub enum ConnectionEvent {
     Error(ErrorInfo),
 }
 
+/// Most keys of a kind that a refused subscription's message names.
+const MAX_NAMED_KEYS: usize = 20;
+
 impl ConnectionEvent {
     /// `Error` for `err`, with `message` in place of the error's own text.
     pub(crate) fn error_with_message(err: &MarketDataError, message: String) -> Self {
@@ -482,6 +487,43 @@ impl ConnectionEvent {
                  Node: reconnect: {{ enabled: false }}). See MIGRATION.md, section 5.",
                 elapsed.as_secs_f64()
             ),
+        ))
+    }
+
+    /// `Error` (code
+    /// [`SUBSCRIPTION_REFUSED`](crate::error_code::SUBSCRIPTION_REFUSED)) for
+    /// a subscribe the server refused with `reason` (#624). The message names
+    /// the keys, at most [`MAX_NAMED_KEYS`] of each kind.
+    pub(crate) fn subscription_refused(reason: &str, refused: &Refused) -> Self {
+        fn named(keys: &[String]) -> String {
+            let shown = keys[..keys.len().min(MAX_NAMED_KEYS)].join(", ");
+            match keys.len().saturating_sub(MAX_NAMED_KEYS) {
+                0 => shown,
+                more => format!("{shown} and {more} more"),
+            }
+        }
+        // The server's text, kept from starting a line of its own in a log.
+        let reason: String =
+            reason.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let mut message = format!(
+            "The server refused a subscription (server error {SUBSCRIPTION_REFUSED_CODE}: {reason})."
+        );
+        if !refused.removed.is_empty() {
+            message.push_str(&format!(
+                " Removed, subscribe again to get them: {}.",
+                named(&refused.removed)
+            ));
+        }
+        if !refused.kept.is_empty() {
+            message.push_str(&format!(
+                " Kept and sent again on the next reconnect, they may or may not be streaming: {}.",
+                named(&refused.kept)
+            ));
+        }
+        Self::Error(ErrorInfo::new(
+            crate::error_code::SUBSCRIPTION_REFUSED,
+            crate::ErrorKind::Client,
+            message,
         ))
     }
 

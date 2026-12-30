@@ -79,6 +79,8 @@ pub enum AfterAuth {
     AckSubscribes {
         frames: mpsc::UnboundedSender<String>,
         id_prefix: String,
+        /// Echo the `requestId` of each subscribe in its ack.
+        echo: bool,
     },
     /// Like [`AfterAuth::AckSubscribes`], with each ack held until `notify`
     /// is signalled, so a test can unsubscribe before the ack arrives. Use
@@ -254,7 +256,7 @@ where
 /// The `subscribed` ack for a `subscribe` frame, or `None` for any other
 /// frame. Panics on a `subscribe` frame it cannot read, so a malformed frame
 /// fails the test instead of silently going unacked.
-fn subscribed_ack(frame: &str, id_prefix: &str) -> Option<String> {
+fn subscribed_ack(frame: &str, id_prefix: &str, echo: bool) -> Option<String> {
     let frame: serde_json::Value = serde_json::from_str(frame).ok()?;
     if frame["event"] != "subscribe" {
         return None;
@@ -274,7 +276,11 @@ fn subscribed_ack(frame: &str, id_prefix: &str) -> Option<String> {
         Some(symbols) => serde_json::Value::Array(symbols.iter().map(entry).collect()),
         None => entry(&data["symbol"]),
     };
-    Some(serde_json::json!({"event": "subscribed", "data": data}).to_string())
+    let mut ack = serde_json::json!({"event": "subscribed", "data": data});
+    if echo {
+        ack["requestId"] = frame["requestId"].clone();
+    }
+    Some(ack.to_string())
 }
 
 /// Read until the client goes: `true` on its Close, `false` on the end of the
@@ -503,11 +509,11 @@ async fn serve(
                 }
             }
         }
-        AfterAuth::AckSubscribes { frames, id_prefix } => loop {
+        AfterAuth::AckSubscribes { frames, id_prefix, echo } => loop {
             match stream.next().await {
                 Some(Ok(Message::Text(text))) => {
                     let _ = frames.send(text.to_string());
-                    if let Some(ack) = subscribed_ack(&text, &id_prefix) {
+                    if let Some(ack) = subscribed_ack(&text, &id_prefix, echo) {
                         let _ = sink.send(Message::Text(ack.into())).await;
                     }
                 }
@@ -523,7 +529,7 @@ async fn serve(
             match stream.next().await {
                 Some(Ok(Message::Text(text))) => {
                     let _ = frames.send(text.to_string());
-                    if let Some(ack) = subscribed_ack(&text, &id_prefix) {
+                    if let Some(ack) = subscribed_ack(&text, &id_prefix, false) {
                         notify.notified().await;
                         let _ = sink.send(Message::Text(ack.into())).await;
                     }

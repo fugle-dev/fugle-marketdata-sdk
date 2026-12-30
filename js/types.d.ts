@@ -771,6 +771,11 @@ export interface WebSocketMessage {
   id?: string;
   /** Server error code, on `error` events */
   code?: number;
+  /**
+   * On the `subscribed` or `error` answer to a subscribe, when the server
+   * echoes it. Ids starting `fm:` are made by the SDK.
+   */
+  requestId?: string | number;
 }
 
 /** Stock WebSocket channel types */

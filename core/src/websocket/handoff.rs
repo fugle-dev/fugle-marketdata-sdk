@@ -9,7 +9,7 @@
 //! event queue in one step with the frames read during the handshake (see
 //! `StreamSender::authenticated`), and the failures reported here follow it.
 
-use crate::websocket::protocol::{frame_resubscribe, ResubscribeFrame};
+use crate::websocket::protocol::ResubscribeFrame;
 use crate::websocket::stream_queue::StreamSender;
 use crate::websocket::{ConnectionEvent, ConnectionState, SubscriptionManager};
 use crate::MarketDataError;
@@ -78,7 +78,7 @@ pub(crate) type ResubscribeFailure = (String, MarketDataError);
 /// dropped with them (#136).
 pub(crate) fn stored_frames(subscriptions: &SubscriptionManager) -> Vec<ResubscribeFrame> {
     subscriptions.clear_server_ids();
-    let frames = frame_resubscribe(subscriptions.replay_rows());
+    let frames = subscriptions.replay_frames();
     #[cfg(test)]
     let frames = subscriptions.with_unbuildable(frames);
     frames

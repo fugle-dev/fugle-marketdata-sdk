@@ -417,6 +417,7 @@ fn error_code_values_are_fixed() {
     assert_eq!(code::CALLBACK_FAILED, 3004);
     assert_eq!(code::RECONNECT_FAILED, 3005);
     assert_eq!(code::RECONNECT_CONFLICT, 3006);
+    assert_eq!(code::SUBSCRIPTION_REFUSED, 3007);
     assert_eq!(code::OTHER, 9999);
     assert_eq!(code::THREAD_PANIC, -1);
 }

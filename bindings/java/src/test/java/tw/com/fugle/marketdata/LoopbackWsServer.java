@@ -23,8 +23,9 @@ import java.util.regex.Pattern;
 /**
  * Loopback WebSocket server on the JDK alone, for tests that connect a real
  * client. Each text frame from the client goes to {@code replies}, whose
- * result is sent back as text frames in order; pings are answered and a
- * Close is echoed. {@link #dropConnections()} cuts the open connections
+ * result is sent back as text frames in order; the {@code requestId} of a
+ * {@code subscribe} is checked and taken out first (see
+ * {@link #lastRequestId()}). Pings are answered and a Close is echoed. {@link #dropConnections()} cuts the open connections
  * without a Close frame; {@link #closeConnections(int, String)} closes them
  * with one. {@link #awaitClientsGone} tells whether the clients closed their
  * sockets.
@@ -38,6 +39,9 @@ final class LoopbackWsServer implements AutoCloseable {
     private final AtomicInteger accepted = new AtomicInteger();
     private final AtomicInteger gone = new AtomicInteger();
     private volatile boolean answerClose = true;
+    private volatile String lastRequestId;
+    /** The last member of a {@code subscribe} frame (#624). */
+    private static final Pattern REQUEST_ID = Pattern.compile(",\"requestId\":\"(fm:\\d+:\\d+)\"}$");
 
     LoopbackWsServer(Function<String, List<String>> replies) throws IOException {
         this.replies = replies;
@@ -48,6 +52,24 @@ final class LoopbackWsServer implements AutoCloseable {
 
     String url() {
         return "ws://127.0.0.1:" + socket.getLocalPort();
+    }
+
+    /** The {@code requestId} of the last {@code subscribe} frame received. */
+    String lastRequestId() {
+        return lastRequestId;
+    }
+
+    /** A {@code subscribe} without a well-formed {@code requestId} is marked, and matches nothing. */
+    private String takeRequestId(String frame) {
+        if (!frame.startsWith("{\"event\":\"subscribe\"")) {
+            return frame;
+        }
+        Matcher m = REQUEST_ID.matcher(frame);
+        if (!m.find()) {
+            return "no requestId: " + frame;
+        }
+        lastRequestId = m.group(1);
+        return frame.substring(0, m.start()) + "}";
     }
 
     /** Leave the clients' Close frames unanswered. */
@@ -127,7 +149,7 @@ final class LoopbackWsServer implements AutoCloseable {
                 if (opcode != 0x1) {
                     continue;
                 }
-                for (String reply : replies.apply(new String(payload, StandardCharsets.UTF_8))) {
+                for (String reply : replies.apply(takeRequestId(new String(payload, StandardCharsets.UTF_8)))) {
                     writeFrame(out, 0x1, reply.getBytes(StandardCharsets.UTF_8));
                 }
             }
