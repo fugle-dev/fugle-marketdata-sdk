@@ -301,6 +301,19 @@ the numbered sections what does not, and
 [Defaults that changed](#defaults-that-changed) what behaves differently
 without any code change.
 
+### Not ready to upgrade: keep 2.x / 1.x
+
+An unpinned install takes 3.0. If your code stops working after one, go back to
+the version you had, and pin it until you have made the changes above:
+
+```bash
+pip install "fugle-marketdata<3"        # requirements.txt: fugle-marketdata<3
+npm install "@fugle/marketdata@<3"      # writes ^1.8.0 to package.json
+```
+
+Both stay available, and get security and critical fixes for 6 months after
+3.0.0 ([support policy](docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x)).
+
 ### Supported platforms
 
 The legacy SDKs are pure Python / pure JS and install anywhere; this SDK ships

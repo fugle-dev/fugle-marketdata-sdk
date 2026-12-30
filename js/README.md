@@ -14,6 +14,16 @@ musl (x64, arm64) and Windows x64. npm installs the matching one automatically.
 On other platforms the package installs but fails to load; see
 [Unsupported platforms](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/INSTALL.md#unsupported-platforms).
 
+### Upgrading from 1.x
+
+Most 1.x code runs unchanged, but a few things behave differently: auto-reconnect
+is on by default, and REST methods reject on an HTTP error instead of resolving
+the error body. Read the
+[migration guide](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#migrating-from-the-legacy-fugle-marketdata-sdks)
+before upgrading. Not ready yet, or did an upgrade break your code? Go back to
+1.x with `npm install "@fugle/marketdata@<3"`
+([how long 1.x is maintained](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x)).
+
 ### From source
 
 ```bash

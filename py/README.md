@@ -19,7 +19,11 @@ to pin `fugle-marketdata<3` or build 3.x from source.
 
 Most 2.x code runs unchanged, but a few things behave differently. Read the
 [migration guide](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#migrating-from-the-legacy-fugle-marketdata-sdks)
-before upgrading; the changes most 2.x code runs into:
+before upgrading. Not ready yet, or did an upgrade break your code? Go back to
+2.x with `pip install "fugle-marketdata<3"`, and pin it in your requirements
+([how long 2.x is maintained](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/docs/support-policy.md#legacy-sdks-python-2x-nodejs-1x)).
+
+The changes most 2.x code runs into:
 
 - The WebSocket `message` callback receives a parsed `dict`, not a JSON
   string ([§3](https://github.com/fugle-dev/fugle-marketdata-sdk/blob/main/MIGRATION.md#3-python-websocket-message-event-delivers-a-parsed-dict)).
