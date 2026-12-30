@@ -43,6 +43,12 @@ PR number and listing the new/changed/removed symbols.
 
 ## Acknowledged changes
 
+### Unreleased — refused subscriptions (#624)
+
+- `+` `error_code::SUBSCRIPTION_REFUSED` (3007) — reported as
+  `ConnectionEvent::Error` (kind `Client`) when the server refuses a subscribe
+  at the subscription limit and says which one. Additive.
+
 ### Unreleased — a connection that ends without a Close frame is `Network` (#580, breaking)
 
 No symbol changes. The break is in behaviour: when the server ends a WebSocket

@@ -14,7 +14,7 @@ use crate::websocket::liveness::{
 };
 use crate::websocket::stream_queue::QueueReceiver;
 use crate::websocket::protocol::{
-    frame_request, AuthHandshake, frame_subscribe, frame_subscribe_futopt,
+    frame_request, AuthHandshake, frame_subscribe, frame_subscribe_futopt, frame_subscribe_request,
     frame_unsubscribe, unsubscribe_wire_ids,
 };
 use crate::websocket::sync::owner_thread::{
@@ -566,8 +566,8 @@ impl WebSocketClient {
             return Err(MarketDataError::ClientClosed);
         }
 
-        let (json, expanded) = frame_subscribe(sub)?;
-        self.record_and_send(expanded, json)
+        let (request, expanded) = frame_subscribe(sub)?;
+        self.record_and_send(expanded, request)
     }
 
     /// Subscribe to a FutOpt-domain stream.
@@ -591,24 +591,26 @@ impl WebSocketClient {
             return Err(MarketDataError::ClientClosed);
         }
 
-        let (json, expanded) = frame_subscribe_futopt(sub)?;
-        self.record_and_send(expanded, json)
+        let (request, expanded) = frame_subscribe_futopt(sub)?;
+        self.record_and_send(expanded, request)
     }
 
-    /// Record `rows`, and send `json`, their frame, if the client is
+    /// Record `rows`, and send `request`, their frame, if the client is
     /// connected; otherwise the handoff to the next connection sends them
     /// (#407, #409). Records nothing if the client is closed or closing.
     fn record_and_send(
         &self,
         rows: Vec<SubscribeRequest>,
-        json: String,
+        request: SubscribeRequest,
     ) -> Result<(), MarketDataError> {
-        let (sender, ()) = self.change_subscriptions(|| {
-            self.shared.subscriptions.subscribe_call(rows);
-        })?;
+        let (sender, request_id) = self
+            .change_subscriptions(|| self.shared.subscriptions.subscribe_call(rows))?;
         // Sent outside `handoff`: a full queue blocks.
         match sender {
-            Some(sender) => self.send_recorded(sender, json),
+            Some(sender) => {
+                let json = frame_subscribe_request(request, request_id)?;
+                self.send_recorded(sender, json)
+            }
             None => Ok(()),
         }
     }

@@ -10,7 +10,9 @@ use crate::models::WebSocketMessage;
 use crate::tracing_compat::{debug, warn};
 use crate::websocket::connection_event::{will_reconnect_after, ConnectionClose};
 use crate::websocket::liveness::LatencyWaiters;
-use crate::websocket::protocol::{handle_subscribed_event, parse_binary_frame, parse_text_frame};
+use crate::websocket::protocol::{
+    handle_subscribed_event, parse_binary_frame, parse_text_frame, SUBSCRIPTION_REFUSED_CODE,
+};
 use crate::websocket::retry::Retry;
 use crate::websocket::stream_queue::StreamSender;
 use crate::websocket::{
@@ -144,13 +146,37 @@ impl<'a> Inbound<'a> {
         if let Some(code) = message.error_code() {
             self.last_error_code = Some(code);
         }
+        self.refusal(&message);
         Some(message)
+    }
+
+    /// Act on an `error` that answers a subscribe of the SDK's (#624). What a
+    /// refusal removed is reported here, ahead of the message.
+    fn refusal(&self, message: &WebSocketMessage) {
+        let Some(id) = message.request_id.as_deref().filter(|_| message.is_error()) else {
+            return;
+        };
+        if message.code != Some(SUBSCRIPTION_REFUSED_CODE) {
+            self.subscriptions.request_failed(id);
+        } else if let Some(refused) = self.subscriptions.request_refused(id) {
+            if refused.removed.is_empty() && refused.kept.is_empty() {
+                // All of it unsubscribed meanwhile.
+                return;
+            }
+            let reason = message.error_message().unwrap_or_default();
+            self.stream
+                .emit_unless_closed(ConnectionEvent::subscription_refused(&reason, &refused));
+        }
     }
 
     /// Record the ids `message` carries, if it is `subscribed`. Returns those
     /// to unsubscribe, as [`data`](Self::data) sets them.
     pub(crate) fn acks(&self, message: &WebSocketMessage) -> Vec<String> {
-        handle_subscribed_event(self.subscriptions, message)
+        let cancels = handle_subscribed_event(self.subscriptions, message);
+        if let Some(id) = message.request_id.as_deref().filter(|_| message.is_subscribed()) {
+            self.subscriptions.request_answered(id);
+        }
+        cancels
     }
 
     /// Report that the connection ended, unless the client was told to stop.
@@ -282,6 +308,49 @@ mod tests {
     }
 
     const KINDS: [fn(&str) -> Data<'_>; 2] = [|text| Data::Text(text), |text| Data::Binary(text.as_bytes())];
+
+    /// Only a `requestId` the SDK is waiting on has any effect (#624).
+    #[test]
+    fn an_error_without_a_tracked_request_id_changes_nothing() {
+        let client = Client::new();
+        let id = client
+            .subscriptions
+            .subscribe_call(vec![SubscribeRequest::new(Channel::Trades, "2330")]);
+        let mut inbound = client.inbound();
+        for request_id in ["", r#","requestId":"r-17""#, r#","requestId":17"#, r#","requestId":{}"#] {
+            let frame = format!(r#"{{"event":"error","code":1001{request_id}}}"#);
+            let (_, message) = data(&mut inbound, Data::Text(&frame)).expect("delivered");
+            assert_eq!(message.raw, frame);
+        }
+        assert_eq!(client.events(), []);
+        assert_eq!(client.subscriptions.keys(), ["trades:2330"]);
+
+        let frame = format!(r#"{{"event":"error","code":1001,"requestId":"{id}"}}"#);
+        data(&mut inbound, Data::Text(&frame)).expect("delivered");
+
+        let events = client.events();
+        assert!(
+            matches!(&events[..], [ConnectionEvent::Error(info)]
+                if info.code == crate::error_code::SUBSCRIPTION_REFUSED),
+            "{events:?}"
+        );
+        assert_eq!(client.subscriptions.count(), 0);
+    }
+
+    /// Unsubscribed before the refusal: there is nothing to tell of.
+    #[test]
+    fn a_refusal_of_what_is_no_longer_stored_is_not_reported() {
+        let client = Client::new();
+        let id = client
+            .subscriptions
+            .subscribe_call(vec![SubscribeRequest::new(Channel::Trades, "2330")]);
+        assert_eq!(client.subscriptions.resolve_unsubscribe("trades:2330"), None);
+
+        let frame = format!(r#"{{"event":"error","code":1001,"requestId":"{id}"}}"#);
+        data(&mut client.inbound(), Data::Text(&frame)).expect("delivered");
+
+        assert_eq!(client.events(), []);
+    }
 
     #[test]
     fn a_message_is_returned_for_the_caller_to_deliver() {

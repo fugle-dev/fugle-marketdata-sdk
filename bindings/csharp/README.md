@@ -1022,6 +1022,7 @@ The exceptions are nested classes of `MarketDataException`, for example
 | 3004 | — | A listener method threw (`OnError` only) |
 | 3005 | `WebSocketException` | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `ConnectAsync` that was waiting for that reconnect (2002 after a rejection); the listener gets `OnReconnectFailed` |
 | 3006 | — | A warning, not a failure: `ConnectAsync` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`OnError` only) |
+| 3007 | — | The server refused a subscribe at the subscription limit; the message names the subscriptions removed and kept (`OnError` only). See [configuration](../../docs/configuration.md#subscriptions-after-a-reconnect) |
 | 9999 | `Other` | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples

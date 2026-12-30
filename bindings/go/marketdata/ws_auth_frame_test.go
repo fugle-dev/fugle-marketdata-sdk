@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -59,7 +60,8 @@ func TestWebSocketAuthFrame_CredentialInItsField(t *testing.T) {
 
 // authFrameServer is a loopback WebSocket server on the standard library
 // alone: it records the `data` of every auth frame and acks it, and records
-// every other text frame as is. dropConnections cuts the open connections
+// every other text frame as is, save that the `requestId` of a subscribe is
+// checked and taken out (see takeRequestID). dropConnections cuts the open connections
 // without a Close frame; closeConnections closes them with one.
 type authFrameServer struct {
 	srv    *httptest.Server
@@ -73,6 +75,9 @@ type authFrameServer struct {
 	// ackSubscribes answers each single-symbol subscribe with a subscribed
 	// ack whose id is "id-<channel>-<symbol>[-ah]".
 	ackSubscribes bool
+	// refuseSubscribes answers each subscribe with error 1001, echoing its
+	// requestId, as at the account's subscription limit.
+	refuseSubscribes bool
 	// requiredCredential, when set, rejects every auth frame whose apikey,
 	// token or sdkToken is not it, as the server does (error 1000).
 	requiredCredential string
@@ -195,11 +200,18 @@ func (s *authFrameServer) serve(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if frame.Event != "auth" {
+				text, requestID := string(payload), ""
+				if frame.Event == "subscribe" {
+					text, requestID = takeRequestID(text)
+				}
 				s.mu.Lock()
-				s.others = append(s.others, string(payload))
+				s.others = append(s.others, text)
 				ack := s.ackSubscribes && frame.Event == "subscribe"
+				refuse := s.refuseSubscribes && frame.Event == "subscribe"
 				s.mu.Unlock()
-				if ack {
+				if refuse {
+					_ = writeFrame(conn, 0x1, []byte(`{"event":"error","code":1001,"data":{"message":"Subscription limit exceeded"},"requestId":"`+requestID+`"}`))
+				} else if ack {
 					_ = writeFrame(conn, 0x1, subscribedAck(frame.Data))
 				}
 				continue
@@ -215,6 +227,20 @@ func (s *authFrameServer) serve(w http.ResponseWriter, r *http.Request) {
 			_ = writeFrame(conn, 0x1, []byte(`{"event":"authenticated","data":{"message":"Authenticated successfully"}}`))
 		}
 	}
+}
+
+// requestIDMember is the last member of a subscribe frame (#624).
+var requestIDMember = regexp.MustCompile(`,"requestId":"(fm:\d+:\d+)"}$`)
+
+// takeRequestID takes the requestId out of a subscribe frame, so that frames
+// compare by what they ask for. A frame without a well-formed one is marked,
+// and matches nothing.
+func takeRequestID(frame string) (string, string) {
+	match := requestIDMember.FindStringSubmatch(frame)
+	if match == nil {
+		return "no requestId: " + frame, ""
+	}
+	return strings.TrimSuffix(frame, match[0]) + "}", match[1]
 }
 
 func subscribedAck(data map[string]any) []byte {

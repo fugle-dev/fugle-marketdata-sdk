@@ -299,6 +299,10 @@ pub struct WebSocketMessage {
     /// and this field catches it.
     pub message: Option<String>,
 
+    /// The top-level `requestId` the server echoes from a subscribe, when it
+    /// is a string (#624).
+    pub(crate) request_id: Option<String>,
+
     /// The frame exactly as the server sent it.
     ///
     /// The fields above are the subset this SDK routes on, so re-serializing
@@ -348,6 +352,9 @@ struct Fields<D> {
     code: Option<i32>,
     #[serde(default)]
     message: Option<String>,
+    /// Whatever its type, so that no `requestId` fails the frame.
+    #[serde(default = "none", rename = "requestId")]
+    request_id: Option<D>,
 }
 
 // `#[serde(default)]` on a generic field would require `D: Default`.
@@ -361,7 +368,12 @@ impl<D> Fields<D> {
         self.symbol.is_none() && matches!(self.event.as_str(), "data" | "snapshot")
     }
 
-    fn into_message(self, data: DataSlot, raw: String) -> WebSocketMessage {
+    fn into_message(
+        self,
+        data: DataSlot,
+        raw: String,
+        request_id: Option<String>,
+    ) -> WebSocketMessage {
         WebSocketMessage {
             event: self.event,
             data,
@@ -370,6 +382,7 @@ impl<D> Fields<D> {
             id: self.id,
             code: self.code,
             message: self.message,
+            request_id,
             raw,
         }
     }
@@ -450,7 +463,12 @@ impl WebSocketMessage {
                 }
             }
         };
-        Ok(frame.into_message(data, text.to_string()))
+        let request_id = frame
+            .request_id
+            .take()
+            .filter(|id| id.get().starts_with('"'))
+            .and_then(|id| serde_json::from_str(id.get()).ok());
+        Ok(frame.into_message(data, text.to_string(), request_id))
     }
 
     /// The `data` payload, parsed on the first call; later calls return the
@@ -607,7 +625,11 @@ impl<'de> Deserialize<'de> for WebSocketMessage {
                 data.as_ref().and_then(|data| data.get("symbol")?.as_str()).map(String::from);
         }
         let data = DataSlot::parsed(data);
-        Ok(fields.into_message(data, String::new()))
+        let request_id = match fields.request_id.take() {
+            Some(Value::String(id)) => Some(id),
+            _ => None,
+        };
+        Ok(fields.into_message(data, String::new(), request_id))
     }
 }
 
@@ -788,6 +810,37 @@ impl WebSocketRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever the server puts in `requestId`, the frame parses and is kept
+    /// as it was (#624).
+    #[test]
+    fn a_request_id_is_read_only_when_it_is_a_string() {
+        let long = "x".repeat(100_000);
+        for (request_id, read) in [
+            (r#""fm:1:2""#.to_string(), Some("fm:1:2")),
+            (r#""a\"b""#.to_string(), Some("a\"b")),
+            (format!(r#""{long}""#), Some(long.as_str())),
+            ("17".to_string(), None),
+            ("1e400".to_string(), None),
+            (r#"{"a":[1]}"#.to_string(), None),
+            ("null".to_string(), None),
+            ("true".to_string(), None),
+        ] {
+            let frame = format!(r#"{{"event":"error","code":1001,"requestId":{request_id}}}"#);
+
+            let message = WebSocketMessage::parse(&frame).expect("parses");
+
+            assert_eq!(message.request_id.as_deref(), read, "{request_id:.40}");
+            assert_eq!(message.raw, frame);
+            assert_eq!(message.code, Some(1001));
+        }
+        let message: WebSocketMessage =
+            serde_json::from_str(r#"{"event":"error","requestId":"fm:1:2"}"#).unwrap();
+        assert_eq!(message.request_id.as_deref(), Some("fm:1:2"));
+        let message: WebSocketMessage =
+            serde_json::from_str(r#"{"event":"error","requestId":2}"#).unwrap();
+        assert_eq!(message.request_id, None);
+    }
 
     #[test]
     fn test_channel_serialization() {

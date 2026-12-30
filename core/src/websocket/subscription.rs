@@ -1,10 +1,10 @@
 //! WebSocket subscription state management with ordered preservation
 
 use crate::models::SubscribeRequest;
-use crate::websocket::protocol::{Ack, ReplayRow};
+use crate::websocket::protocol::{frame_resubscribe, Ack, ReplayRow, ResubscribeFrame};
 use indexmap::map::Entry;
 use indexmap::IndexMap;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::RwLock;
 
 /// Manages WebSocket subscription state with insertion order preservation
@@ -49,6 +49,28 @@ struct Row {
     call: u64,
 }
 
+/// Most rows of unanswered subscribe frames kept track of. A server that does
+/// not echo `requestId` never answers one as far as this is concerned.
+const MAX_TRACKED_ROWS: usize = 16_384;
+
+/// A subscribe frame not answered yet.
+struct Request {
+    /// Its `requestId`.
+    id: String,
+    /// The key of each row, with the row's `call` when the frame was made.
+    rows: Vec<(String, u64)>,
+}
+
+/// What a refused subscribe frame left of its keys.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Refused {
+    /// Removed: the server never acknowledged them.
+    pub(crate) removed: Vec<String>,
+    /// Still stored, and sent again on the next reconnect. They may or may not
+    /// be streamed.
+    pub(crate) kept: Vec<String>,
+}
+
 #[derive(Default)]
 struct ServerIds {
     /// Local subscription key to the server-assigned id from the
@@ -75,6 +97,67 @@ struct ServerIds {
     next_call: u64,
     /// Which connection acks are now of, counted by `clear_server_ids`.
     connection: u64,
+    /// The subscribe frames of this connection not answered yet, oldest first.
+    requests: BTreeMap<u64, Request>,
+    /// The number of rows in `requests`.
+    request_rows: usize,
+    /// How many rows of `requests` have each key. No entry for none.
+    unanswered: HashMap<String, usize>,
+    /// Keys of a frame whose outcome is not known: answered with an error that
+    /// does not say it was refused (the server may have subscribed it anyway),
+    /// or no longer tracked. They are not removed on this connection.
+    unsure: HashSet<String>,
+    /// The number of the next `requestId`.
+    next_request: u64,
+}
+
+/// The number in a `requestId` of the SDK's, `fm:<connection>:<number>`.
+fn request_number(id: &str) -> Option<u64> {
+    id.strip_prefix("fm:")?.rsplit_once(':')?.1.parse().ok()
+}
+
+impl ServerIds {
+    /// Keep track of a subscribe frame of `rows`, and return its `requestId`.
+    fn track(&mut self, rows: Vec<(String, u64)>) -> String {
+        let number = self.next_request;
+        self.next_request += 1;
+        let id = format!("fm:{}:{number}", self.connection);
+        for (key, _) in &rows {
+            *self.unanswered.entry(key.clone()).or_default() += 1;
+        }
+        self.request_rows += rows.len();
+        self.requests.insert(number, Request { id: id.clone(), rows });
+        while self.request_rows > MAX_TRACKED_ROWS {
+            let Some((_, oldest)) = self.requests.pop_first() else { break };
+            self.forget(&oldest.rows);
+            self.unsure.extend(oldest.rows.into_iter().map(|(key, _)| key));
+        }
+        id
+    }
+
+    /// Take the frame whose `requestId` is exactly `id`, and return its rows.
+    fn answered(&mut self, id: &str) -> Option<Vec<(String, u64)>> {
+        let number = request_number(id)?;
+        if self.requests.get(&number)?.id != id {
+            return None;
+        }
+        let rows = self.requests.remove(&number)?.rows;
+        self.forget(&rows);
+        Some(rows)
+    }
+
+    /// Uncount `rows`, those of a frame just taken out of `requests`.
+    fn forget(&mut self, rows: &[(String, u64)]) {
+        self.request_rows -= rows.len();
+        for (key, _) in rows {
+            if let Some(count) = self.unanswered.get_mut(key) {
+                *count -= 1;
+                if *count == 0 {
+                    self.unanswered.remove(key);
+                }
+            }
+        }
+    }
 }
 
 impl SubscriptionManager {
@@ -104,8 +187,8 @@ impl SubscriptionManager {
     #[cfg(test)]
     pub(crate) fn with_unbuildable(
         &self,
-        mut frames: Vec<crate::websocket::protocol::ResubscribeFrame>,
-    ) -> Vec<crate::websocket::protocol::ResubscribeFrame> {
+        mut frames: Vec<ResubscribeFrame>,
+    ) -> Vec<ResubscribeFrame> {
         let unbuildable = self.unbuildable.lock().unwrap();
         for frame in frames.iter_mut().filter(|frame| Some(&frame.label) == unbuildable.as_ref()) {
             frame.frame =
@@ -120,24 +203,35 @@ impl SubscriptionManager {
     /// Subscriptions are stored even when disconnected, allowing restoration on reconnect.
     /// Subscribing again drops a cancel still waiting for this key's ack.
     pub fn subscribe(&self, req: SubscribeRequest) {
-        self.subscribe_call(vec![req]);
+        self.store_call(&mut self.ids.write().unwrap(), vec![req]);
     }
 
     /// [`Self::subscribe`] the rows of one call, which a reconnect keeps in
     /// one frame until they are acknowledged (#621). A key subscribed already
-    /// keeps its place and its ack.
-    pub(crate) fn subscribe_call(&self, rows: Vec<SubscribeRequest>) {
+    /// keeps its place and its ack. Returns the `requestId` of the frame the
+    /// call is to send, which is tracked until answered (#624).
+    pub(crate) fn subscribe_call(&self, rows: Vec<SubscribeRequest>) -> String {
+        // Both in one critical section, so that a refusal in between cannot
+        // remove a row before the frame that asks for it again is tracked.
+        let mut ids = self.ids.write().unwrap();
+        let rows = self.store_call(&mut ids, rows);
+        ids.track(rows)
+    }
+
+    /// Store `rows` as one call, and return the key and `call` of each.
+    fn store_call(&self, ids: &mut ServerIds, rows: Vec<SubscribeRequest>) -> Vec<(String, u64)> {
         // Lock order: `ids`, then `subscriptions`, and both in one critical
         // section so a `subscribed` ack in flight cannot see the cancel this
         // call drops and unsubscribe the subscription it just added (#136).
-        let mut ids = self.ids.write().unwrap();
         let call = ids.next_call;
         ids.next_call += 1;
         let mut subs = self.subscriptions.write().unwrap();
+        let mut stored = Vec::with_capacity(rows.len());
         for req in rows {
             let key = req.key();
             ids.pending_cancels.remove(&key);
             ids.cancelled_along.remove(&key);
+            stored.push((key.clone(), call));
             match subs.entry(key) {
                 Entry::Occupied(mut row) => {
                     let row = row.get_mut();
@@ -149,6 +243,80 @@ impl SubscriptionManager {
                 }
             }
         }
+        stored
+    }
+
+    /// The `subscribed` answer to the frame with this `requestId` arrived.
+    pub(crate) fn request_answered(&self, id: &str) {
+        self.ids.write().unwrap().answered(id);
+    }
+
+    /// The frame with this `requestId` was answered with an error other than
+    /// a refusal. The server may have subscribed it, so nothing of it is
+    /// removed, now or by a later refusal on this connection.
+    pub(crate) fn request_failed(&self, id: &str) {
+        let mut ids = self.ids.write().unwrap();
+        if let Some(rows) = ids.answered(id) {
+            ids.unsure.extend(rows.into_iter().map(|(key, _)| key));
+        }
+    }
+
+    /// The server refused the frame with this `requestId`, whole. Removes the
+    /// rows that nothing suggests are streamed: not subscribed again since,
+    /// never acknowledged, without a server id on this connection, and in no
+    /// other frame that is unanswered or of unknown outcome (#624). `None`
+    /// when the frame is not tracked.
+    pub(crate) fn request_refused(&self, id: &str) -> Option<Refused> {
+        // Lock order: `ids`, then `subscriptions`.
+        let mut ids = self.ids.write().unwrap();
+        let rows = ids.answered(id)?;
+        let mut subs = self.subscriptions.write().unwrap();
+        let mut refused = Refused::default();
+        let mut seen = HashSet::with_capacity(rows.len());
+        for (key, call) in rows {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let alone = !ids.unanswered.contains_key(&key) && !ids.unsure.contains(&key);
+            match subs.get(&key) {
+                Some(row)
+                    if alone
+                        && row.call == call
+                        && row.acked.is_none()
+                        && !ids.by_key.contains_key(&key) =>
+                {
+                    refused.removed.push(key);
+                }
+                Some(_) => refused.kept.push(key),
+                // Unsubscribed since: no ack is coming to send the cancel on.
+                None if alone => {
+                    ids.pending_cancels.remove(&key);
+                }
+                None => {}
+            }
+        }
+        // Once for all of them: each `shift_remove` moves what follows.
+        match refused.removed.as_slice() {
+            [] => {}
+            [key] => {
+                subs.shift_remove(key);
+            }
+            keys => {
+                let keys: HashSet<&String> = keys.iter().collect();
+                subs.retain(|key, _| !keys.contains(key));
+            }
+        }
+        // So that unsubscribing one sends nothing.
+        ids.cancelled_along.extend(refused.removed.iter().cloned());
+        Some(refused)
+    }
+
+    /// The frames a new connection is to be sent, each tracked like that of a
+    /// `subscribe` call. Call [`Self::clear_server_ids`] first.
+    pub(crate) fn replay_frames(&self) -> Vec<ResubscribeFrame> {
+        // Lock order: `ids`, then `subscriptions`.
+        let mut ids = self.ids.write().unwrap();
+        frame_resubscribe(self.replay_rows(), |rows| ids.track(rows))
     }
 
     /// Remove a subscription from state (also drops any recorded server id)
@@ -325,6 +493,10 @@ impl SubscriptionManager {
         ids.by_key.clear();
         ids.cancelled.clear();
         ids.cancelled_along.clear();
+        ids.requests.clear();
+        ids.request_rows = 0;
+        ids.unanswered.clear();
+        ids.unsure.clear();
         ids.connection += 1;
         let subs = self.subscriptions.read().unwrap();
         ids.pending_cancels.retain(|key, _| subs.contains_key(key));
@@ -375,7 +547,12 @@ impl SubscriptionManager {
         let mut ids = self.ids.write().unwrap();
         // The counters go on, so that no later call or connection is taken for
         // an earlier one.
-        *ids = ServerIds { next_call: ids.next_call, connection: ids.connection, ..Default::default() };
+        *ids = ServerIds {
+            next_call: ids.next_call,
+            connection: ids.connection,
+            next_request: ids.next_request,
+            ..Default::default()
+        };
     }
 
     /// Get all subscription keys
@@ -892,5 +1069,308 @@ mod tests {
     fn resolve_unknown_target_is_sent_as_is() {
         let manager = SubscriptionManager::new();
         assert_eq!(manager.resolve_unsubscribe("sub-x"), Some("sub-x".into()));
+    }
+
+    // Refused subscribes (#624).
+
+    fn refused(removed: &[&str], kept: &[&str]) -> Option<Refused> {
+        let keys = |symbols: &[&str]| symbols.iter().map(|s| format!("trades:{s}")).collect();
+        Some(Refused { removed: keys(removed), kept: keys(kept) })
+    }
+
+    /// Subscribe `symbols` as one call, and return its `requestId`.
+    fn call(manager: &SubscriptionManager, symbols: &[&str]) -> String {
+        manager.subscribe_call(symbols.iter().map(|symbol| trades(symbol)).collect())
+    }
+
+    fn ack(manager: &SubscriptionManager, symbol: &str, id: &str) {
+        manager.record_ack(format!("trades:{symbol}"), id.into());
+    }
+
+    #[test]
+    fn a_refused_subscription_never_acknowledged_is_removed() {
+        let manager = SubscriptionManager::new();
+        call(&manager, &["2317"]);
+        let id = call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&id), refused(&["2330"], &[]));
+
+        assert_eq!(manager.keys(), ["trades:2317"]);
+        // Nothing to send: not the key as though it were a server id.
+        assert_eq!(manager.resolve_unsubscribe("trades:2330"), None);
+        // Once only.
+        assert_eq!(manager.request_refused(&id), None);
+    }
+
+    #[test]
+    fn every_row_of_a_refused_frame_is_removed_and_the_others_keep_their_order() {
+        let manager = SubscriptionManager::new();
+        call(&manager, &["1101"]);
+        let id = call(&manager, &["2330", "2317", "2330"]);
+        call(&manager, &["2454"]);
+
+        assert_eq!(manager.request_refused(&id), refused(&["2330", "2317"], &[]));
+
+        assert_eq!(manager.keys(), ["trades:1101", "trades:2454"]);
+    }
+
+    /// Asked for again while streamed, and refused at the limit.
+    #[test]
+    fn a_refused_repeat_of_an_acknowledged_subscription_is_kept() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330"]);
+        ack(&manager, "2330", "a");
+        manager.request_answered(&first);
+        let again = call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&again), refused(&[], &["2330"]));
+
+        assert_eq!(manager.keys(), ["trades:2330"]);
+    }
+
+    /// The `subscribed` of the first may have been dropped.
+    #[test]
+    fn a_refusal_keeps_a_key_another_frame_still_asks_for() {
+        let manager = SubscriptionManager::new();
+        call(&manager, &["2330"]);
+        let second = call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&second), refused(&[], &["2330"]));
+
+        assert_eq!(manager.keys(), ["trades:2330"]);
+    }
+
+    #[test]
+    fn a_refusal_keeps_a_key_subscribed_again_since() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330"]);
+        call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&first), refused(&[], &["2330"]));
+        assert_eq!(manager.keys(), ["trades:2330"]);
+    }
+
+    /// Also when the later frame has been answered, leaving no other: here by
+    /// the refusal that keeps the key.
+    #[test]
+    fn a_refusal_of_an_earlier_call_keeps_the_row_of_a_later_one() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330"]);
+        let second = call(&manager, &["2330"]);
+        manager.request_answered(&second);
+
+        assert_eq!(manager.request_refused(&first), refused(&[], &["2330"]));
+        assert_eq!(manager.keys(), ["trades:2330"]);
+    }
+
+    /// The order of a cancel and a subscribe is unknown: the row is stored
+    /// without an ack, yet its id was recorded on this connection.
+    #[test]
+    fn a_refusal_keeps_a_key_with_a_server_id() {
+        let manager = SubscriptionManager::new();
+        manager.subscribe(trades("TXF1!"));
+        assert_eq!(manager.resolve_unsubscribe("trades:TXF1!"), None);
+        let id = call(&manager, &["TXFA7"]);
+        ack(&manager, "TXF1!", "a");
+        ack(&manager, "TXFA7", "a");
+        assert_eq!(acked_and_call(&manager), [("trades:TXFA7".into(), None, 1)]);
+
+        assert_eq!(manager.request_refused(&id), refused(&[], &["TXFA7"]));
+        assert_eq!(manager.keys(), ["trades:TXFA7"]);
+    }
+
+    /// The batch of a reconnect refused since the limit was lowered.
+    #[test]
+    fn a_refused_reconnect_frame_removes_nothing_acknowledged_earlier() {
+        let manager = SubscriptionManager::new();
+        for symbol in ["2330", "2317"] {
+            manager.subscribe(trades(symbol));
+            ack(&manager, symbol, symbol);
+        }
+        manager.clear_server_ids();
+        let frames = manager.replay_frames();
+        assert_eq!(frames.len(), 1);
+        let frame: serde_json::Value =
+            serde_json::from_str(frames[0].frame.as_ref().unwrap()).unwrap();
+
+        let got = manager.request_refused(frame["requestId"].as_str().unwrap());
+
+        assert_eq!(got, refused(&[], &["2330", "2317"]));
+        assert_eq!(manager.keys(), ["trades:2330", "trades:2317"]);
+    }
+
+    #[test]
+    fn an_error_other_than_a_refusal_removes_nothing() {
+        let manager = SubscriptionManager::new();
+        let id = call(&manager, &["2330"]);
+
+        manager.request_failed(&id);
+
+        assert_eq!(manager.keys(), ["trades:2330"]);
+        assert_eq!(manager.request_refused(&id), None);
+    }
+
+    /// Answered `1003`, and subscribed all the same: a server that counts every
+    /// symbol refuses the repeat at the limit.
+    #[test]
+    fn a_key_of_unknown_outcome_is_not_removed_by_a_later_refusal() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330"]);
+        manager.request_failed(&first);
+        let again = call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&again), refused(&[], &["2330"]));
+        assert_eq!(manager.keys(), ["trades:2330"]);
+    }
+
+    #[test]
+    fn a_new_connection_forgets_the_unknown_outcomes() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330"]);
+        manager.request_failed(&first);
+        manager.clear_server_ids();
+        let again = call(&manager, &["2330"]);
+
+        assert_eq!(manager.request_refused(&again), refused(&["2330"], &[]));
+    }
+
+    #[test]
+    fn a_refusal_drops_the_cancel_of_a_key_nothing_else_asks_for() {
+        let manager = SubscriptionManager::new();
+        let id = call(&manager, &["2330"]);
+        assert_eq!(manager.resolve_unsubscribe("trades:2330"), None);
+
+        assert_eq!(manager.request_refused(&id), refused(&[], &[]));
+
+        assert!(manager.ids.read().unwrap().pending_cancels.is_empty());
+    }
+
+    /// Another frame, or one of unknown outcome, may still bring the ack the
+    /// cancel waits for.
+    #[test]
+    fn a_refusal_keeps_the_cancel_of_a_key_that_may_be_acknowledged() {
+        for failed in [false, true] {
+            let manager = SubscriptionManager::new();
+            let first = call(&manager, &["2330"]);
+            let second = call(&manager, &["2330"]);
+            if failed {
+                manager.request_failed(&first);
+            }
+            assert_eq!(manager.resolve_unsubscribe("trades:2330"), None);
+
+            assert_eq!(manager.request_refused(&second), refused(&[], &[]));
+
+            assert_eq!(manager.record_ack("trades:2330".into(), "a".into()), Some("a".into()));
+        }
+    }
+
+    /// Kept after a refusal, the cancel does no harm: subscribing again takes
+    /// it back, and a new connection drops it.
+    #[test]
+    fn a_cancel_left_after_a_refusal_ends_with_a_new_subscribe_or_connection() {
+        for reconnect in [false, true] {
+            let manager = SubscriptionManager::new();
+            let first = call(&manager, &["2330"]);
+            manager.request_failed(&first);
+            let second = call(&manager, &["2330"]);
+            assert_eq!(manager.resolve_unsubscribe("trades:2330"), None);
+            manager.request_refused(&second);
+
+            if reconnect {
+                manager.clear_server_ids();
+                assert!(manager.ids.read().unwrap().pending_cancels.is_empty());
+            }
+            call(&manager, &["2330"]);
+
+            assert_eq!(manager.record_ack("trades:2330".into(), "a".into()), None);
+            assert_eq!(manager.keys(), ["trades:2330"]);
+        }
+    }
+
+    #[test]
+    fn a_new_connection_forgets_the_frames_of_the_one_before() {
+        let manager = SubscriptionManager::new();
+        let id = call(&manager, &["2330"]);
+
+        manager.clear_server_ids();
+
+        assert_eq!(manager.request_refused(&id), None);
+        assert_eq!(manager.keys(), ["trades:2330"]);
+    }
+
+    #[test]
+    fn a_request_id_is_never_reused() {
+        let manager = SubscriptionManager::new();
+        assert_eq!(call(&manager, &["2330"]), "fm:0:0");
+        manager.clear_server_ids();
+        assert_eq!(call(&manager, &["2330"]), "fm:1:1");
+        manager.clear();
+        assert_eq!(call(&manager, &["2330"]), "fm:1:2");
+    }
+
+    #[test]
+    fn only_the_exact_request_id_is_taken_for_one() {
+        let manager = SubscriptionManager::new();
+        manager.clear_server_ids();
+        assert_eq!(call(&manager, &["2330"]), "fm:1:0");
+
+        for other in [
+            "fm:1:00", "fm:01:0", "fm:1:+0", "fm:+1:0", "fm:1:-0", "fm:2:0", "fm:1:0 ", " fm:1:0",
+            "FM:1:0", "fm:0", "fm::0", "fm:1:", "fm:1:0:0", "1:0", "0", "", "r-17",
+        ] {
+            assert_eq!(manager.request_refused(other), None, "{other:?}");
+        }
+
+        assert_eq!(manager.request_refused("fm:1:0"), refused(&["2330"], &[]));
+    }
+
+    /// Unanswered counts go with the frames, a key twice in one included.
+    #[test]
+    fn nothing_is_left_of_the_frames_answered() {
+        let manager = SubscriptionManager::new();
+        let first = call(&manager, &["2330", "2330", "2317"]);
+        let second = call(&manager, &["2330"]);
+        manager.request_answered(&first);
+        manager.request_answered(&first);
+        assert_eq!(manager.ids.read().unwrap().unanswered.get("trades:2330"), Some(&1));
+        manager.request_answered(&second);
+
+        let ids = manager.ids.read().unwrap();
+        assert!(ids.unanswered.is_empty(), "{:?}", ids.unanswered);
+        assert!(ids.requests.is_empty());
+        assert_eq!(ids.request_rows, 0);
+    }
+
+    /// The oldest frames go first, and their keys are of unknown outcome from
+    /// then on.
+    #[test]
+    fn frames_past_the_limit_are_forgotten_oldest_first() {
+        let manager = SubscriptionManager::new();
+        let oldest = call(&manager, &["2330"]);
+        let next = call(&manager, &["2317"]);
+        for i in 0..MAX_TRACKED_ROWS - 1 {
+            call(&manager, &[&format!("s{i}")]);
+        }
+        assert_eq!(manager.ids.read().unwrap().request_rows, MAX_TRACKED_ROWS);
+
+        assert_eq!(manager.request_refused(&oldest), None);
+        assert!(manager.contains("trades:2330"));
+        assert_eq!(manager.request_refused(&next), refused(&["2317"], &[]));
+
+        // The forgotten one may have been subscribed: asked for again and
+        // refused, it stays.
+        let again = call(&manager, &["2330"]);
+        assert_eq!(manager.request_refused(&again), refused(&[], &["2330"]));
+    }
+
+    #[test]
+    fn a_frame_larger_than_the_limit_is_not_tracked() {
+        let manager = SubscriptionManager::new();
+        let rows = (0..=MAX_TRACKED_ROWS).map(|i| trades(&format!("s{i}"))).collect();
+        let id = manager.subscribe_call(rows);
+
+        assert_eq!(manager.request_refused(&id), None);
+        assert_eq!(manager.count(), MAX_TRACKED_ROWS + 1);
+        assert_eq!(manager.ids.read().unwrap().request_rows, 0);
     }
 }

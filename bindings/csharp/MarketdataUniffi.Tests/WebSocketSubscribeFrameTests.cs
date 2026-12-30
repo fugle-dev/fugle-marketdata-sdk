@@ -63,6 +63,48 @@ public class WebSocketSubscribeFrameTests
         await client.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    /// <summary>
+    /// A refused subscribe reaches <c>OnError</c> as code 3007, and the
+    /// server's 1001 still reaches <c>OnMessage</c> (#624).
+    /// </summary>
+    [TestMethod]
+    public async Task RefusedSubscription_ReportsAndStillDeliversTheMessage()
+    {
+        using var server = new WebSocketLoopbackServer { RefuseSubscribes = true };
+        var options = new FugleMarketData.WebSocketClientOptions { ApiKey = "the-key", BaseUrl = server.Url };
+        var listener = new RefusalListener();
+        using var client = new FugleMarketData.WebSocketClient(options, listener);
+        await client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await client.SubscribeAsync("trades", "2330").WaitAsync(TimeSpan.FromSeconds(10));
+
+        var error = await listener.Error.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(3007, error.Code);
+        StringAssert.Contains(error.Message, "trades:2330");
+        var message = await listener.Refusal.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(1001, message.ErrorCode);
+        await client.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    private sealed class RefusalListener : FugleMarketData.IWebSocketListener
+    {
+        public TaskCompletionSource<ErrorInfo> Error { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<StreamMessage> Refusal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void OnConnected() { }
+        public void OnAuthenticated(string? dataJson) { }
+        public void OnUnauthenticated(string? dataJson) { }
+        public void OnDisconnected(bool willReconnect) { }
+        public void OnMessage(StreamMessage message)
+        {
+            if (message.Event == "error") Refusal.TrySetResult(message);
+        }
+        public void OnError(ErrorInfo error) => Error.TrySetResult(error);
+        public void OnReconnecting(uint attempt) { }
+        public void OnReconnectFailed(uint attempts) { }
+        public void OnMessagesDropped(ulong count) { }
+    }
+
     private static async Task AssertFrames(WebSocketLoopbackServer server, string[] expected)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);

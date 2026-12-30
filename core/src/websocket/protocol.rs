@@ -14,6 +14,7 @@ use crate::websocket::channels::{FutOptSubscription, StockSubscription};
 use crate::websocket::SubscriptionManager;
 use crate::MarketDataError;
 use indexmap::IndexMap;
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 use tungstenite::protocol::CloseFrame;
@@ -23,6 +24,10 @@ use tungstenite::protocol::CloseFrame;
 /// ends the handshake as a rejection; every other code is a failure the
 /// reconnect loop retries (#201).
 pub(crate) const AUTH_REJECTED_CODE: i32 = 1000;
+
+/// The server's `error` code for a subscribe over the account's subscription
+/// limit, refused whole.
+pub(crate) const SUBSCRIPTION_REFUSED_CODE: i32 = 1001;
 
 /// The server's auth-phase `error` code an account at its connection limit
 /// is refused with, before the Close [`CONNECTION_LIMIT_CLOSE_CODE`]. The
@@ -164,13 +169,33 @@ fn require_symbol(symbols: &Symbols) -> Result<(), MarketDataError> {
     }
 }
 
+/// A subscribe frame on the wire: a [`WebSocketRequest`] with the `requestId`
+/// the server echoes in its answer (#624).
+#[derive(Serialize)]
+struct SubscribeFrame {
+    event: String,
+    data: Option<serde_json::Value>,
+    #[serde(rename = "requestId")]
+    request_id: String,
+}
+
+/// The frame that subscribes `req`, sent as `request_id`.
+pub(crate) fn frame_subscribe_request(
+    req: SubscribeRequest,
+    request_id: String,
+) -> Result<String, MarketDataError> {
+    let WebSocketRequest { event, data } = WebSocketRequest::subscribe(req);
+    serde_json::to_string(&SubscribeFrame { event, data, request_id })
+        .map_err(|e| MarketDataError::DeserializationError { source: e })
+}
+
 /// Build the wire `SubscribeRequest` and the per-symbol expansion rows from a
-/// `StockSubscription`. The wire request is sent as one frame; the expansion
-/// list is what `SubscriptionManager` stores so each symbol gets its own
-/// local key.
+/// `StockSubscription`. The wire request is sent as one frame (see
+/// [`frame_subscribe_request`]); the expansion list is what
+/// `SubscriptionManager` stores so each symbol gets its own local key.
 pub(crate) fn frame_subscribe(
     sub: StockSubscription,
-) -> Result<(String, Vec<SubscribeRequest>), MarketDataError> {
+) -> Result<(SubscribeRequest, Vec<SubscribeRequest>), MarketDataError> {
     require_symbol(&sub.symbols)?;
     let mut wire_req = SubscribeRequest {
         channel: sub.channel.as_str().to_string(),
@@ -185,17 +210,14 @@ pub(crate) fn frame_subscribe(
     }
 
     let expanded = wire_req.clone().expand();
-    let msg = WebSocketRequest::subscribe(wire_req);
-    let json = serde_json::to_string(&msg)
-        .map_err(|e| MarketDataError::DeserializationError { source: e })?;
-    Ok((json, expanded))
+    Ok((wire_req, expanded))
 }
 
 /// FutOpt counterpart of [`frame_subscribe`]. Same single/batch semantics; the
 /// modifier is `after_hours` instead of `intraday_odd_lot`.
 pub(crate) fn frame_subscribe_futopt(
     sub: FutOptSubscription,
-) -> Result<(String, Vec<SubscribeRequest>), MarketDataError> {
+) -> Result<(SubscribeRequest, Vec<SubscribeRequest>), MarketDataError> {
     require_symbol(&sub.symbols)?;
     let mut wire_req = SubscribeRequest {
         channel: sub.channel.as_str().to_string(),
@@ -210,10 +232,7 @@ pub(crate) fn frame_subscribe_futopt(
     }
 
     let expanded = wire_req.clone().expand();
-    let msg = WebSocketRequest::subscribe(wire_req);
-    let json = serde_json::to_string(&msg)
-        .map_err(|e| MarketDataError::DeserializationError { source: e })?;
-    Ok((json, expanded))
+    Ok((wire_req, expanded))
 }
 
 /// One subscribe frame to re-send after a reconnect.
@@ -274,7 +293,13 @@ pub(crate) struct ReplayRow {
 ///
 /// A frame of one row is sent with `symbol`, larger ones with `symbols`. A row
 /// without a symbol is sent on its own, unchanged.
-pub(crate) fn frame_resubscribe(rows: Vec<ReplayRow>) -> Vec<ResubscribeFrame> {
+///
+/// `request_id` is given the key and call of each row of a frame, and returns
+/// the frame's `requestId`.
+pub(crate) fn frame_resubscribe(
+    rows: Vec<ReplayRow>,
+    mut request_id: impl FnMut(Vec<(String, u64)>) -> String,
+) -> Vec<ResubscribeFrame> {
     let last = rows.iter().filter_map(|row| row.acked.as_ref()).map(|ack| ack.connection).max();
     let (current, unsure): (Vec<_>, Vec<_>) = rows
         .into_iter()
@@ -297,7 +322,7 @@ pub(crate) fn frame_resubscribe(rows: Vec<ReplayRow>) -> Vec<ResubscribeFrame> {
     if duplicates.is_empty() {
         frames.extend(batches(representatives));
     } else if representatives.len() == 1 {
-        frames.extend(representatives.into_iter().chain(duplicates).map(|row| vec![row.req]));
+        frames.extend(representatives.into_iter().chain(duplicates).map(|row| vec![row]));
     } else {
         let held = representatives
             .iter()
@@ -307,8 +332,8 @@ pub(crate) fn frame_resubscribe(rows: Vec<ReplayRow>) -> Vec<ResubscribeFrame> {
         // Stable: only the rows of the held id move, to the end.
         duplicates.sort_by_key(|row| row.acked == held.acked);
         frames.extend(batches(representatives));
-        frames.extend(duplicates.into_iter().map(|row| vec![row.req]));
-        frames.push(vec![held.req]);
+        frames.extend(duplicates.into_iter().map(|row| vec![row]));
+        frames.push(vec![held]);
     }
 
     // Keyed by whether without an ack, then by call.
@@ -321,16 +346,22 @@ pub(crate) fn frame_resubscribe(rows: Vec<ReplayRow>) -> Vec<ResubscribeFrame> {
             .into_iter()
             .partition(|row| row.acked.as_ref().is_some_and(|ack| !ids.insert(ack.id.clone())));
         frames.extend(batches(representatives));
-        frames.extend(duplicates.into_iter().map(|row| vec![row.req]));
+        frames.extend(duplicates.into_iter().map(|row| vec![row]));
     }
 
-    frames.into_iter().map(resubscribe_frame).collect()
+    frames
+        .into_iter()
+        .map(|rows| {
+            let id = request_id(rows.iter().map(|row| (row.req.key(), row.call)).collect());
+            resubscribe_frame(rows.into_iter().map(|row| row.req).collect(), id)
+        })
+        .collect()
 }
 
 /// `rows` grouped by channel and modifier. Groups keep the order in which
 /// their channel/modifier first appears, and rows their order within a group.
 /// A row without a symbol is a group of its own.
-fn batches(rows: impl IntoIterator<Item = ReplayRow>) -> impl Iterator<Item = Vec<SubscribeRequest>> {
+fn batches(rows: impl IntoIterator<Item = ReplayRow>) -> impl Iterator<Item = Vec<ReplayRow>> {
     #[derive(PartialEq, Eq, Hash)]
     enum Group {
         /// channel, after hours, intraday odd lot
@@ -339,23 +370,23 @@ fn batches(rows: impl IntoIterator<Item = ReplayRow>) -> impl Iterator<Item = Ve
         Alone(usize),
     }
 
-    let mut groups: IndexMap<Group, Vec<SubscribeRequest>> = IndexMap::new();
-    for (i, ReplayRow { req, .. }) in rows.into_iter().enumerate() {
-        let group = match req.symbol {
+    let mut groups: IndexMap<Group, Vec<ReplayRow>> = IndexMap::new();
+    for (i, row) in rows.into_iter().enumerate() {
+        let group = match row.req.symbol {
             Some(_) => Group::Batch(
-                req.channel.clone(),
-                req.after_hours == Some(true),
-                req.intraday_odd_lot == Some(true),
+                row.req.channel.clone(),
+                row.req.after_hours == Some(true),
+                row.req.intraday_odd_lot == Some(true),
             ),
             None => Group::Alone(i),
         };
-        groups.entry(group).or_default().push(req);
+        groups.entry(group).or_default().push(row);
     }
     groups.into_values()
 }
 
 /// One frame for `rows`: a group of [`batches`], or a single row.
-fn resubscribe_frame(mut rows: Vec<SubscribeRequest>) -> ResubscribeFrame {
+fn resubscribe_frame(mut rows: Vec<SubscribeRequest>, request_id: String) -> ResubscribeFrame {
     let (label, req) = if rows.len() == 1 {
         let row = rows.remove(0);
         (row.key(), row)
@@ -381,8 +412,7 @@ fn resubscribe_frame(mut rows: Vec<SubscribeRequest>) -> ResubscribeFrame {
         };
         (label, req)
     };
-    let frame = serde_json::to_string(&WebSocketRequest::subscribe(req))
-        .map_err(|e| MarketDataError::DeserializationError { source: e });
+    let frame = frame_subscribe_request(req, request_id);
     ResubscribeFrame { label, frame }
 }
 
@@ -939,10 +969,13 @@ mod tests {
     }
 
     fn resubscribe(rows: Vec<ReplayRow>) -> Vec<(String, serde_json::Value)> {
-        frame_resubscribe(rows)
+        frame_resubscribe(rows, |_| "fm:0:0".to_string())
             .into_iter()
             .map(|f| {
-                let frame = serde_json::from_str(&f.frame.expect("frame serializes")).unwrap();
+                let mut frame: serde_json::Value =
+                    serde_json::from_str(&f.frame.expect("frame serializes")).unwrap();
+                let id = frame.as_object_mut().and_then(|frame| frame.remove("requestId"));
+                assert_eq!(id, Some(json!("fm:0:0")));
                 (f.label, frame)
             })
             .collect()
@@ -953,6 +986,35 @@ mod tests {
             intraday_odd_lot: Some(true),
             ..SubscribeRequest::new(Channel::Trades, symbol)
         }
+    }
+
+    /// Each frame is given the key and call of each of its rows, and ends
+    /// with the `requestId` returned for them.
+    #[test]
+    fn resubscribe_frames_carry_the_request_id_of_their_rows() {
+        let rows = vec![row("2330", None, 3), row("2317", None, 3), row("2454", Some("a"), 1)];
+        let mut given = Vec::new();
+
+        let frames = frame_resubscribe(rows, |rows| {
+            given.push(rows);
+            format!("fm:1:{}", given.len())
+        });
+
+        let frames: Vec<String> = frames.into_iter().map(|f| f.frame.unwrap()).collect();
+        assert_eq!(
+            frames,
+            [
+                r#"{"event":"subscribe","data":{"channel":"trades","symbol":"2454"},"requestId":"fm:1:1"}"#,
+                r#"{"event":"subscribe","data":{"channel":"trades","symbols":["2330","2317"]},"requestId":"fm:1:2"}"#,
+            ]
+        );
+        assert_eq!(
+            given,
+            [
+                vec![("trades:2454".to_string(), 1)],
+                vec![("trades:2330".to_string(), 3), ("trades:2317".to_string(), 3)],
+            ]
+        );
     }
 
     #[test]
@@ -1137,6 +1199,6 @@ mod tests {
 
     #[test]
     fn resubscribe_nothing_stored_sends_nothing() {
-        assert!(frame_resubscribe(Vec::new()).is_empty());
+        assert!(frame_resubscribe(Vec::new(), |_| String::new()).is_empty());
     }
 }

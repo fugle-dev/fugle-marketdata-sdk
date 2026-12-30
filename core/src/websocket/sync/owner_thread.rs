@@ -1309,6 +1309,7 @@ mod tests {
             ]
             .map(|req| ReplayRow { req, acked: None, call: 0 })
             .into(),
+            |_| "fm:0:0".to_string(),
         )
     }
 

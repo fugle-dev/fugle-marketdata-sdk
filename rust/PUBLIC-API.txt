@@ -1049,6 +1049,7 @@ pub const fugle_marketdata::error_code::OTHER: i32
 pub const fugle_marketdata::error_code::RECONNECT_CONFLICT: i32
 pub const fugle_marketdata::error_code::RECONNECT_FAILED: i32
 pub const fugle_marketdata::error_code::RUNTIME: i32
+pub const fugle_marketdata::error_code::SUBSCRIPTION_REFUSED: i32
 pub const fugle_marketdata::error_code::THREAD_PANIC: i32
 pub const fugle_marketdata::error_code::TIMEOUT: i32
 pub const fugle_marketdata::error_code::TLS_CERTIFICATE: i32

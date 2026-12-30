@@ -65,8 +65,8 @@ async fn acking_servers() -> (
     let (old_tx, old_rx) = mpsc::unbounded_channel();
     let (new_tx, new_rx) = mpsc::unbounded_channel();
     let server = common::spawn_sequence(vec![
-        common::AfterAuth::AckSubscribes { frames: old_tx, id_prefix: "old".into() },
-        common::AfterAuth::AckSubscribes { frames: new_tx, id_prefix: "new".into() },
+        common::AfterAuth::AckSubscribes { frames: old_tx, id_prefix: "old".into(), echo: false },
+        common::AfterAuth::AckSubscribes { frames: new_tx, id_prefix: "new".into(), echo: false },
     ])
     .await;
     (server, old_rx, new_rx)

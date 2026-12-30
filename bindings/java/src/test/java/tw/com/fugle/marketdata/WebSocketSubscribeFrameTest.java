@@ -5,13 +5,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
+import tw.com.fugle.marketdata.generated.ErrorInfo;
+import tw.com.fugle.marketdata.generated.StreamMessage;
 import tw.com.fugle.marketdata.generated.SubscribeOptions;
+import tw.com.fugle.marketdata.generated.WebSocketListener;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -205,6 +209,61 @@ public class WebSocketSubscribeFrameTest {
         try (FugleWebSocketClient client = FugleWebSocketClient.builder().apiKey("the-key").stock().build()) {
             assertInvalidParameter(() -> client.subscribe("trades", List.of()));
             assertInvalidParameter(() -> client.unsubscribe("trades", List.of()));
+        }
+    }
+
+    /**
+     * A refused subscribe reaches {@code onError} as code 3007, and the
+     * server's 1001 still reaches {@code onMessage} (#624).
+     */
+    @Test
+    void refusedSubscriptionIsReportedAndItsMessageStillDelivered() throws Exception {
+        NativeLibrary.assumeAvailable();
+
+        CompletableFuture<ErrorInfo> error = new CompletableFuture<>();
+        CompletableFuture<StreamMessage> refusal = new CompletableFuture<>();
+        WebSocketListener listener = new WebSocketListener() {
+            public void onConnected() {}
+            public void onAuthenticated(String dataJson) {}
+            public void onUnauthenticated(String dataJson) {}
+            public void onDisconnected(Boolean willReconnect) {}
+            public void onMessage(StreamMessage message) {
+                if (message.event().equals("error")) {
+                    refusal.complete(message);
+                }
+            }
+            public void onError(ErrorInfo info) {
+                error.complete(info);
+            }
+            public void onReconnecting(Integer attempt) {}
+            public void onReconnectFailed(Integer attempts) {}
+            public void onMessagesDropped(Long count) {}
+        };
+        AtomicReference<LoopbackWsServer> refusing = new AtomicReference<>();
+        try (LoopbackWsServer server = new LoopbackWsServer(text -> {
+                 if (text.startsWith("{\"event\":\"auth\"")) {
+                     return List.of("{\"event\":\"authenticated\",\"data\":{}}");
+                 }
+                 return List.of("{\"event\":\"error\",\"code\":1001,"
+                         + "\"data\":{\"message\":\"Subscription limit exceeded\"},"
+                         + "\"requestId\":\"" + refusing.get().lastRequestId() + "\"}");
+             })) {
+            refusing.set(server);
+            try (FugleWebSocketClient client = FugleWebSocketClient.builder()
+                    .apiKey("the-key")
+                    .stock()
+                    .baseUrl(server.url())
+                    .listener(listener)
+                    .build()) {
+                client.connect().get(10, TimeUnit.SECONDS);
+                client.subscribe("trades", "2330").get(10, TimeUnit.SECONDS);
+
+                ErrorInfo info = error.get(10, TimeUnit.SECONDS);
+                assertEquals(3007, info.code());
+                assertTrue(info.message().contains("trades:2330"), info.message());
+                assertEquals(Integer.valueOf(1001), refusal.get(10, TimeUnit.SECONDS).errorCode());
+                client.disconnect().get(10, TimeUnit.SECONDS);
+            }
         }
     }
 

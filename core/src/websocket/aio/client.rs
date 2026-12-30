@@ -24,7 +24,7 @@ use crate::websocket::liveness::{
 };
 use crate::websocket::stream_queue::{QueueReceiver, ReconnectConflictHandle, StreamSender};
 use crate::websocket::protocol::{
-    frame_request, AuthHandshake, frame_subscribe, frame_subscribe_futopt,
+    frame_request, AuthHandshake, frame_subscribe, frame_subscribe_futopt, frame_subscribe_request,
     frame_unsubscribe, unsubscribe_wire_ids,
 };
 use crate::websocket::{
@@ -1320,13 +1320,13 @@ impl WebSocketClient {
             return Err(MarketDataError::ClientClosed);
         }
 
-        let (sub_json, expanded) = frame_subscribe(sub)?;
+        let (request, expanded) = frame_subscribe(sub)?;
 
         // Internal bookkeeping: store N per-symbol rows (1 for single,
         // len() for batch). Each row has its own local key for ACK
         // recording. A reconnect batches them again (see
         // `frame_resubscribe`).
-        self.record_and_send(expanded, sub_json).await
+        self.record_and_send(expanded, request).await
     }
 
     /// Subscribe to a FutOpt streaming channel.
@@ -1352,32 +1352,35 @@ impl WebSocketClient {
             return Err(MarketDataError::ClientClosed);
         }
 
-        let (sub_json, expanded) = frame_subscribe_futopt(sub)?;
+        let (request, expanded) = frame_subscribe_futopt(sub)?;
 
-        self.record_and_send(expanded, sub_json).await
+        self.record_and_send(expanded, request).await
     }
 
-    /// Record `rows`, and send `json`, their frame, if the client is
+    /// Record `rows`, and send `request`, their frame, if the client is
     /// connected; otherwise the handoff to the next connection sends them
     /// (#407, #409). Records nothing if the client is closed or closing.
     async fn record_and_send(
         &self,
         rows: Vec<SubscribeRequest>,
-        json: String,
+        request: SubscribeRequest,
     ) -> Result<(), MarketDataError> {
-        let sender = {
+        let (sender, request_id) = {
             // Held across `handoff`, as a connection being installed holds
             // it: the sender is the one of the connection the state is of.
             let slot = self.write_tx.lock().await;
             self.change_subscriptions(&slot, || {
-                self.subscriptions.subscribe_call(rows);
+                let request_id = self.subscriptions.subscribe_call(rows);
                 #[cfg(test)]
                 self.waiters.recorded.reached();
+                request_id
             })?
-            .0
         };
         match sender {
-            Some(sender) => self.send_recorded(sender, json).await,
+            Some(sender) => {
+                let json = frame_subscribe_request(request, request_id)?;
+                self.send_recorded(sender, json).await
+            }
             None => Ok(()),
         }
     }

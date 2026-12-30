@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,7 +14,8 @@ namespace MarketdataUniffi.Tests;
 /// <summary>
 /// A loopback WebSocket server that records the <c>data</c> of every
 /// <c>auth</c> frame (as compact JSON) and acks it, and records every other
-/// text frame as is. <see cref="SendToAll"/> pushes a frame to the clients;
+/// text frame as is, save that the <c>requestId</c> of a <c>subscribe</c> is
+/// checked and taken out. <see cref="SendToAll"/> pushes a frame to the clients;
 /// <see cref="DropConnections"/> cuts the open connections without a Close frame.
 /// </summary>
 internal sealed class WebSocketLoopbackServer : IDisposable
@@ -45,6 +47,12 @@ internal sealed class WebSocketLoopbackServer : IDisposable
     /// <c>id-&lt;channel&gt;-&lt;symbol1,symbol2,...&gt;</c> (multi-symbol frames).
     /// </summary>
     public bool AckSubscribes { get; init; }
+
+    /// <summary>
+    /// Answer each <c>subscribe</c> frame with <c>error</c> 1001, echoing its
+    /// <c>requestId</c>, as at the account's subscription limit.
+    /// </summary>
+    public bool RefuseSubscribes { get; init; }
 
     /// <summary>
     /// Answer the <c>auth</c> frame with the server's credentials-rejected
@@ -130,8 +138,27 @@ internal sealed class WebSocketLoopbackServer : IDisposable
                 var eventName = frame.RootElement.GetProperty("event").GetString();
                 if (eventName != "auth")
                 {
-                    OtherFrames.Enqueue(text);
-                    if (AckSubscribes && eventName == "subscribe")
+                    var requestId = "";
+                    if (eventName == "subscribe")
+                    {
+                        // Its last member (#624). A frame without a
+                        // well-formed one is marked, and matches nothing.
+                        var match = RequestIdMember.Match(text);
+                        requestId = match.Groups[1].Value;
+                        OtherFrames.Enqueue(match.Success ? text[..match.Index] + "}" : "no requestId: " + text);
+                    }
+                    else
+                    {
+                        OtherFrames.Enqueue(text);
+                    }
+                    if (RefuseSubscribes && eventName == "subscribe")
+                    {
+                        var refusal = Encoding.UTF8.GetBytes(
+                            "{\"event\":\"error\",\"code\":1001,\"data\":{\"message\":\"Subscription limit exceeded\"},"
+                            + $"\"requestId\":\"{requestId}\"}}");
+                        await socket.SendAsync(refusal, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else if (AckSubscribes && eventName == "subscribe")
                     {
                         var ack = Encoding.UTF8.GetBytes(SubscribedAck(frame.RootElement.GetProperty("data")));
                         await socket.SendAsync(ack, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
@@ -156,6 +183,8 @@ internal sealed class WebSocketLoopbackServer : IDisposable
             // The client hung up or the server is shutting down.
         }
     }
+
+    private static readonly Regex RequestIdMember = new(",\"requestId\":\"(fm:\\d+:\\d+)\"}$");
 
     private static string SubscribedAck(JsonElement data)
     {

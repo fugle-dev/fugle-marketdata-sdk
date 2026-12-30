@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **All languages**: every `subscribe` frame carries a `requestId` made by the
+  SDK (`fm:…`), which a server may echo in its `subscribed` or `error` answer.
+  New error code 3007 (`SUBSCRIPTION_REFUSED`), reported through the `error`
+  callback with the subscription keys removed and kept
+  ([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)).
+
+### Changed
+
+- **All languages**: when the server echoes `requestId` with `error` 1001, a
+  subscription it never confirmed is removed instead of being asked for again
+  on every reconnect. This depends on the server version and needs no SDK
+  upgrade from 3.0.0
+  ([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)).
+
 ### Fixed
 
 - **All languages**: a subscription the server refused no longer stops the

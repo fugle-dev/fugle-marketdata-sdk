@@ -757,6 +757,7 @@ not raised from an SDK error. `WebSocketListener.onError` receives the same
 | 3004 | CallbackFailed | A listener method threw (`onError` only) |
 | 3005 | ReconnectFailed | Automatic reconnect gave up after its last attempt, or because the credentials were rejected. Thrown by a `connect()` that was waiting for that reconnect (2002 after a rejection); the listener gets `onReconnectFailed` |
 | 3006 | ReconnectConflict | A warning, not a failure: `connect()` was called within 30 seconds of closing a connection that automatic reconnect had just restored, as code that also reconnects on its own does. The connect goes ahead (`onError`, or `pollError()` in pull mode, only) |
+| 3007 | SubscriptionRefused | The server refused a subscribe at the subscription limit; the message names the subscriptions removed and kept (`onError`, or `pollError()` in pull mode). See [configuration](../../docs/configuration.md#subscriptions-after-a-reconnect) |
 | 9999 | Other | Unexpected error, or a REST response body that cannot be parsed |
 
 ## Examples

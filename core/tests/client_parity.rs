@@ -12,8 +12,9 @@
 mod pair;
 
 use marketdata_core::{
-    error_code, ConnectionEvent, ConnectionState, DisconnectIntent, ErrorKind, HealthCheckConfig,
-    ReconnectionConfig, StreamItem, WebSocketRequest,
+    error_code, Channel, ConnectionEvent, ConnectionState, DisconnectIntent, ErrorKind,
+    FutOptChannel, FutOptSubscription, HealthCheckConfig, ReconnectionConfig, StockSubscription,
+    StreamItem, WebSocketRequest,
 };
 use pair::*;
 use serde_json::json;
@@ -38,6 +39,43 @@ fn read_acks(client: &Client, n: usize) {
 }
 
 // --- Subscriptions -------------------------------------------------------
+
+/// Each subscribe frame, the resent ones included, has a `requestId` not used
+/// before on its connection, and no other frame has one (#624): the server
+/// here checks both of every frame it reads.
+#[test]
+fn only_subscribe_frames_have_a_request_id() {
+    both(|kind| {
+        let server = Server::start([]);
+        let client = kind.client(&server, quick());
+        client.connect().unwrap();
+        let mut connection = server.accept();
+        client.subscribe("2330");
+        client.subscribe(["2317", "2454"]);
+        let odd_lot = StockSubscription::new(Channel::Trades, "2603").with_odd_lot(true);
+        let after_hours =
+            FutOptSubscription::new(FutOptChannel::Books, "TXFA7").with_after_hours(true);
+        match &client {
+            Client::Sync(client) => {
+                client.subscribe(odd_lot).unwrap();
+                client.subscribe_futopt(after_hours).unwrap();
+            }
+            Client::Async(client, runtime) => {
+                runtime.block_on(client.subscribe(odd_lot)).unwrap();
+                runtime.block_on(client.subscribe_futopt(after_hours)).unwrap();
+            }
+        }
+        client.unsubscribe(["unknown"]);
+        client.send(WebSocketRequest::subscriptions()).unwrap();
+        assert_eq!(client.frames_sent(&mut connection).len(), 6, "{kind:?}");
+
+        connection.close(Some(1001));
+        client.read_until_event(|event| matches!(event, ConnectionEvent::Authenticated { .. }));
+        client.read_until_event(|event| matches!(event, ConnectionEvent::Authenticated { .. }));
+        let mut second = server.accept();
+        assert_eq!(client.frames_sent(&mut second).len(), 4, "{kind:?}");
+    });
+}
 
 #[test]
 fn several_ids_are_unsubscribed_in_one_frame() {

@@ -48,6 +48,9 @@ _GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 # ``auth`` with this API key is rejected the way the Fugle server does it.
 REJECTED_API_KEY = "rejected-key"
+# Every ``subscribe`` of a connection with this API key is refused with
+# ``error`` 1001, echoing its ``requestId``, as at the subscription limit.
+REFUSING_API_KEY = "refusing-key"
 # ``auth`` with this API key is never answered, so a ``connect()`` stays in
 # the handshake until the client gives up.
 SILENT_API_KEY = "silent-key"
@@ -268,6 +271,7 @@ class _Server:
                     server_closed.set()
                 _send_frame(conn, opcode, payload)
 
+        refuses_subscribes = False
         try:
             _handshake(conn)
             with self._conns_lock:
@@ -279,6 +283,7 @@ class _Server:
                     if frame.get("event") == "auth":
                         self.auth_data.append(frame.get("data"))
                         apikey = (frame.get("data") or {}).get("apikey")
+                        refuses_subscribes = apikey == REFUSING_API_KEY
                         refused = apikey in AUTH_ERRORS or apikey in AUTH_CLOSES
                         if apikey in AUTH_ERRORS:
                             code, message, close_code = AUTH_ERRORS[apikey]
@@ -304,7 +309,17 @@ class _Server:
                         self.subscribe_data.append(frame.get("data"))
                         symbol = (frame.get("data") or {}).get("symbol")
                         self.subscribe_log.append((index, symbol))
-                    for reply in self._replies(frame):
+                    replies = self._replies(frame)
+                    if refuses_subscribes and frame.get("event") == "subscribe":
+                        replies = [
+                            {
+                                "event": "error",
+                                "code": 1001,
+                                "data": {"message": "Subscription limit exceeded"},
+                                "requestId": frame["requestId"],
+                            }
+                        ]
+                    for reply in replies:
                         send(OP_TEXT, json.dumps(reply).encode())
                     if self._flood and frame.get("event") == "subscribe":
                         threading.Thread(

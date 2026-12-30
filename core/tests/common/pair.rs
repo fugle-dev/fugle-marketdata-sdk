@@ -14,6 +14,7 @@ use marketdata_core::{
     StreamReceiver, Symbols, WebSocketMessage, WebSocketRequest,
 };
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -310,7 +311,23 @@ pub enum Sent {
 }
 
 /// The server's end of one connection.
-pub struct Connection(WebSocket<TcpStream>);
+pub struct Connection {
+    socket: WebSocket<TcpStream>,
+    /// The `requestId`s of the subscribes read so far.
+    request_ids: HashSet<String>,
+    /// Leave the `requestId` in the frames read, for a server that echoes it.
+    /// Without, it is checked and taken out, so that frames compare by what
+    /// they ask for.
+    pub keep_request_ids: bool,
+}
+
+/// Whether `id` is `fm:<connection>:<number>`.
+fn is_request_id(id: &str) -> bool {
+    let number = |s: &str| s.parse::<u64>().is_ok_and(|n| n.to_string() == s);
+    id.strip_prefix("fm:")
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(connection, n)| number(connection) && number(n))
+}
 
 impl Connection {
     /// The connection of a client that knows `path`, its auth frame read.
@@ -326,8 +343,9 @@ impl Connection {
             }
         };
         let mut ws = tungstenite::accept_hdr(tcp, check).ok()?;
-        ws.read().ok()?;
-        Some(Self(ws))
+        let auth = ws.read().ok()?;
+        assert!(!auth.to_text().is_ok_and(|text| text.contains("requestId")), "{auth:?}");
+        Some(Self { socket: ws, request_ids: HashSet::new(), keep_request_ids: false })
     }
 
     pub fn authenticate(&mut self) {
@@ -336,7 +354,7 @@ impl Connection {
 
     /// [`authenticate`](Self::authenticate) a client that may be gone.
     pub fn try_authenticate(&mut self) -> bool {
-        self.0.send(Message::Text(r#"{"event":"authenticated"}"#.into())).is_ok()
+        self.socket.send(Message::Text(r#"{"event":"authenticated"}"#.into())).is_ok()
     }
 
     pub fn send(&mut self, frame: Value) {
@@ -344,29 +362,29 @@ impl Connection {
     }
 
     pub fn send_message(&mut self, message: Message) {
-        self.0.send(message).expect("send to the client");
+        self.socket.send(message).expect("send to the client");
     }
 
     /// Bytes as they are, for what is not a WebSocket frame.
     pub fn send_raw(&mut self, bytes: &[u8]) {
-        self.0.get_mut().write_all(bytes).expect("write to the client");
+        self.socket.get_mut().write_all(bytes).expect("write to the client");
     }
 
     /// Send a Close, `code` with the reason `bye`.
     pub fn close(&mut self, code: Option<u16>) {
         let frame = code.map(|code| CloseFrame { code: code.into(), reason: "bye".into() });
-        self.0.close(frame).expect("close");
-        self.0.flush().expect("flush the close");
+        self.socket.close(frame).expect("close");
+        self.socket.flush().expect("flush the close");
     }
 
     /// End the server's half of the connection, without a Close.
     pub fn half_close(&self) {
-        self.0.get_ref().shutdown(std::net::Shutdown::Write).expect("shutdown");
+        self.socket.get_ref().shutdown(std::net::Shutdown::Write).expect("shutdown");
     }
 
     /// Another handle on the socket, to write to it while this one reads.
     pub fn socket(&self) -> TcpStream {
-        self.0.get_ref().try_clone().expect("second handle")
+        self.socket.get_ref().try_clone().expect("second handle")
     }
 
     /// Wait for what the client does next.
@@ -378,10 +396,12 @@ impl Connection {
     pub fn read_within(&mut self, limit: Duration) -> Option<Sent> {
         // macOS refuses this on a connection the client has reset; the read
         // then returns at once.
-        let _ = self.0.get_ref().set_read_timeout(Some(limit));
-        Some(match self.0.read() {
+        let _ = self.socket.get_ref().set_read_timeout(Some(limit));
+        Some(match self.socket.read() {
             Ok(Message::Text(text)) => {
-                Sent::Text(serde_json::from_str(&text).expect("a JSON frame"))
+                let mut frame: Value = serde_json::from_str(&text).expect("a JSON frame");
+                self.check_request_id(&mut frame);
+                Sent::Text(frame)
             }
             Ok(Message::Pong(payload)) => Sent::Pong(payload.to_vec()),
             Ok(Message::Close(_)) => Sent::Close,
@@ -395,12 +415,27 @@ impl Connection {
         })
     }
 
+    /// A subscribe has a `requestId` of the SDK's, not used before on this
+    /// connection; no other frame has one.
+    fn check_request_id(&mut self, frame: &mut Value) {
+        if frame["event"] != "subscribe" {
+            assert!(frame.get("requestId").is_none(), "{frame}");
+            return;
+        }
+        let id = frame["requestId"].as_str().unwrap_or_else(|| panic!("no requestId: {frame}"));
+        assert!(is_request_id(id), "{frame}");
+        assert!(self.request_ids.insert(id.to_string()), "used before: {frame}");
+        if !self.keep_request_ids {
+            frame.as_object_mut().expect("object").remove("requestId");
+        }
+    }
+
     /// Whether the client closes the socket within `limit`. What it still
     /// sends is dropped, and not answered. [`Sent::Gone`] does not tell: a
     /// Close is enough for that.
     pub fn is_closed_within(&mut self, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
-        let socket = self.0.get_mut();
+        let socket = self.socket.get_mut();
         let mut buffer = vec![0; 64 * 1024];
         while let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
             let _ = socket.set_read_timeout(Some(left));

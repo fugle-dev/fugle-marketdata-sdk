@@ -203,6 +203,11 @@ pub mod error_code {
     /// warning instead of an `error` event. See
     /// [`ReconnectConflictHandle`](crate::ReconnectConflictHandle).
     pub const RECONNECT_CONFLICT: i32 = 3006;
+    /// The server refused a subscribe for the account's subscription limit,
+    /// reported as a connection `Error` event along with the server's own
+    /// `error` message. Its message names the subscription keys: those
+    /// removed, never having been acknowledged, and those kept.
+    pub const SUBSCRIPTION_REFUSED: i32 = 3007;
     /// [`MarketDataError::Other`](super::MarketDataError::Other).
     pub const OTHER: i32 = 9999;
     /// Node and Python: a binding's WebSocket worker thread panicked.
