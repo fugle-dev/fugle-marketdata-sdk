@@ -29,6 +29,11 @@ from `main`, so that the samples match a published SDK.
 3. Use the same parameter values in every language, taken from the endpoint's
    documentation page, so that the response example there matches. The
    WebSocket samples use the symbols of the REST ones and the regular session.
+4. A Python sample must also run on 2.x: pass every REST parameter by keyword
+   under the API's own name (`from_` for `from`), `subscribe` a dict, and listen
+   to `message`. 2.x sends an unknown keyword as it is and the server ignores
+   it, so `from_date` would return the wrong dates without an error. `--check`
+   refuses the other forms.
 
 ## Rebuild and check
 

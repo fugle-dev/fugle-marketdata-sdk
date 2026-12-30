@@ -3,7 +3,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.tickers(type='EQUITY', exchange='TWSE', is_normal=True)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.tickers(type='EQUITY', exchange='TWSE', isNormal=True)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -30,7 +30,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.ticker('2330')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.ticker(symbol='2330')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -57,7 +57,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.quote('2330')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.quote(symbol='2330')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -84,7 +84,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.candles('2330')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.candles(symbol='2330')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -111,7 +111,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.trades('2330')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.trades(symbol='2330')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -138,7 +138,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.volumes('2330')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.intraday.volumes(symbol='2330')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -165,7 +165,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.quotes('TSE')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.quotes(market='TSE')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -192,7 +192,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.movers('TSE', 'up', 'percent')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.movers(market='TSE', direction='up', change='percent')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -219,7 +219,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.actives('TSE', 'value')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.snapshot.actives(market='TSE', trade='value')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -246,7 +246,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.historical.candles(\n    '0050',\n    from_date='2023-02-06',\n    to_date='2023-02-08',\n    fields='open,high,low,close,volume,change',\n)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.historical.candles(\n    symbol='0050',\n    from_='2023-02-06',\n    to='2023-02-08',\n    fields='open,high,low,close,volume,change',\n)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -273,7 +273,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.historical.stats('0050')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.historical.stats(symbol='0050')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -300,7 +300,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.sma(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    period=5,\n)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.sma(\n    symbol='2330',\n    from_='2024-08-01',\n    to='2024-08-10',\n    timeframe='D',\n    period=5,\n)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -327,7 +327,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.rsi(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    period=6,\n)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.rsi(\n    symbol='2330',\n    from_='2024-08-01',\n    to='2024-08-10',\n    timeframe='D',\n    period=6,\n)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -354,7 +354,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.kdj(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    r_period=9,\n    k_period=3,\n    d_period=3,\n)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.kdj(\n    symbol='2330',\n    from_='2024-08-01',\n    to='2024-08-10',\n    timeframe='D',\n    rPeriod=9,\n    kPeriod=3,\n    dPeriod=3,\n)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -381,7 +381,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.macd(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    fast=12,\n    slow=26,\n    signal=9,\n)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.macd(\n    symbol='2330',\n    from_='2024-08-01',\n    to='2024-08-10',\n    timeframe='D',\n    fast=12,\n    slow=26,\n    signal=9,\n)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -408,7 +408,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.bb(\n    '2330',\n    from_date='2024-08-01',\n    to_date='2024-08-10',\n    timeframe='D',\n    period=20,\n)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.technical.bb(\n    symbol='2330',\n    from_='2024-08-01',\n    to='2024-08-10',\n    timeframe='D',\n    period=20,\n)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -516,7 +516,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.etf_holdings('0050', from_date='2026-05-21', to_date='2026-05-21')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.etf_holdings(symbol='0050', from_='2026-05-21', to='2026-05-21')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -543,7 +543,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.institutional_trades('2330', from_date='2026-08-13', to_date='2026-08-13')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.institutional_trades(symbol='2330', from_='2026-08-13', to='2026-08-13')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -570,7 +570,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.tdcc_distribution('2330', from_date='2026-08-07', to_date='2026-08-07')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.tdcc_distribution(symbol='2330', from_='2026-08-07', to='2026-08-07')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -597,7 +597,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.director_holdings('2330', from_date='2026-07', to_date='2026-08')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.stock.ownership.director_holdings(symbol='2330', from_='2026-07', to='2026-08')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -624,7 +624,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.products('FUTURE', exchange='TAIFEX', contract_type='S')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.products(type='FUTURE', exchange='TAIFEX', contractType='S')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -651,7 +651,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.tickers('FUTURE', exchange='TAIFEX', product='TXF')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.tickers(type='FUTURE', exchange='TAIFEX', product='TXF')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -678,7 +678,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.ticker('TXF1!')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.ticker(symbol='TXF1!')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -705,7 +705,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.quote('TXF1!')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.quote(symbol='TXF1!')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -732,7 +732,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.candles('TXF1!', timeframe='30')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.candles(symbol='TXF1!', timeframe='30')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -759,7 +759,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.trades('TXF1!')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.trades(symbol='TXF1!')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -786,7 +786,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.volumes('CDF1!')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.intraday.volumes(symbol='CDF1!')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -813,7 +813,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.historical.candles(\n    'TXF',\n    contract_month='1!',\n    from_date='2026-08-17',\n    to_date='2026-08-21',\n    fields='open,high,low,close,volume,change',\n)\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.historical.candles(\n    product='TXF',\n    contractMonth='1!',\n    from_='2026-08-17',\n    to='2026-08-21',\n    fields='open,high,low,close,volume,change',\n)\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -840,7 +840,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.historical.daily('TXF', date='2026-10-02')\nprint(result)\n"
+      "source": "from fugle_marketdata import RestClient\n\nclient = RestClient(api_key='YOUR_API_KEY')\nresult = client.futopt.historical.daily(product='TXF', date='2026-10-02')\nprint(result)\n"
     },
     {
       "lang": "node",
@@ -867,7 +867,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('trades', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('message', print)\nstock.connect()\nstock.subscribe({'channel': 'trades', 'symbol': '2330'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -894,7 +894,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('candles', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('message', print)\nstock.connect()\nstock.subscribe({'channel': 'candles', 'symbol': '2330'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -921,7 +921,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('books', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('message', print)\nstock.connect()\nstock.subscribe({'channel': 'books', 'symbol': '2330'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -948,7 +948,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('aggregates', '2330')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('message', print)\nstock.connect()\nstock.subscribe({'channel': 'aggregates', 'symbol': '2330'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -975,7 +975,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('raw_message', print)\nstock.connect()\nstock.subscribe('indices', 'IX0001')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nstock = client.stock\nstock.on('message', print)\nstock.connect()\nstock.subscribe({'channel': 'indices', 'symbol': 'IX0001'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -1002,7 +1002,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('trades', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('message', print)\nfutopt.connect()\nfutopt.subscribe({'channel': 'trades', 'symbol': 'TXF1!'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -1029,7 +1029,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('candles', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('message', print)\nfutopt.connect()\nfutopt.subscribe({'channel': 'candles', 'symbol': 'TXF1!'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -1056,7 +1056,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('books', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('message', print)\nfutopt.connect()\nfutopt.subscribe({'channel': 'books', 'symbol': 'TXF1!'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",
@@ -1083,7 +1083,7 @@
     {
       "lang": "python",
       "label": "Python SDK",
-      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('raw_message', print)\nfutopt.connect()\nfutopt.subscribe('aggregates', 'TXF1!')\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
+      "source": "from fugle_marketdata import WebSocketClient\nimport time\n\nclient = WebSocketClient(api_key='YOUR_API_KEY')\nfutopt = client.futopt\nfutopt.on('message', print)\nfutopt.connect()\nfutopt.subscribe({'channel': 'aggregates', 'symbol': 'TXF1!'})\n\n# Runs until you stop it (Ctrl+C).\nwhile True:\n    time.sleep(1)\n"
     },
     {
       "lang": "node",

@@ -1,5 +1,5 @@
 from fugle_marketdata import RestClient
 
 client = RestClient(api_key='YOUR_API_KEY')
-result = client.stock.snapshot.quotes('TSE')
+result = client.stock.snapshot.quotes(market='TSE')
 print(result)

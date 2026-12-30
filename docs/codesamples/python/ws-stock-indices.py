@@ -3,9 +3,9 @@ import time
 
 client = WebSocketClient(api_key='YOUR_API_KEY')
 stock = client.stock
-stock.on('raw_message', print)
+stock.on('message', print)
 stock.connect()
-stock.subscribe('indices', 'IX0001')
+stock.subscribe({'channel': 'indices', 'symbol': 'IX0001'})
 
 # Runs until you stop it (Ctrl+C).
 while True:

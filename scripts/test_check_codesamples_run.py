@@ -54,7 +54,7 @@ from urllib.request import urlopen
 
 def RestClient(api_key, base_url):
     def sma(symbol, **query):
-        names = {"from_date": "from", "to_date": "to"}
+        names = {"from_": "from"}
         query = urlencode({names.get(k, k): v for k, v in query.items()})
         return urlopen(f"{base_url}/v1.0/stock/technical/sma/{symbol}?{query}").read()
 
@@ -292,8 +292,8 @@ class Stream:
             length = int.from_bytes(self.file.read(2), "big")
         self.callback(self.file.read(length).decode())
 
-    def subscribe(self, channel, symbol):
-        self.send("subscribe", {"channel": channel, "symbol": symbol})
+    def subscribe(self, params):
+        self.send("subscribe", params)
         threading.Thread(target=lambda: [self.receive(), self.receive()], daemon=True).start()
 
 
@@ -343,7 +343,7 @@ class WebSocketRunTest(unittest.TestCase):
         self.assertFound("expected the apikey", "'YOUR_API_KEY'", "'abc'")
 
     def test_two_subscriptions(self):
-        line = "stock.subscribe('trades', '2330')\n"
+        line = "stock.subscribe({'channel': 'trades', 'symbol': '2330'})\n"
         self.assertFound("subscribed [", line, line + line)
 
     def test_marker_not_printed(self):
