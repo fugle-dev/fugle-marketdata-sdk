@@ -1393,10 +1393,12 @@ Each of these breaks only code that relied on it:
   `ping()` on a timer has to catch it and skip that ping. `subscribe()` and
   `unsubscribe()` succeed meanwhile: the next connection asks for the
   subscriptions as they stand then.
-- **Once the connection is over without your `disconnect()`, all four raise
-  `WebSocketError` 2010**: the last reconnect attempt failed, the server
-  closed with code 1000, or auto-reconnect is off. Stop the timer, or call
-  `connect()` again.
+- **Once the connection is over without your `disconnect()`, `subscribe()`,
+  `unsubscribe()`, `ping()` and `subscriptions()` raise `WebSocketError`
+  2010**: the last reconnect attempt failed, a reconnect was refused for its
+  credentials, the server closed with code 1000, or the connection was lost
+  with auto-reconnect off. Stop the timer, or call `connect()` and subscribe
+  again: the new connection starts with no subscriptions.
 - **`connect()` on a connected client raises `WebSocketError` 2011**, as
   in Node (§11). 2.x returned at once without an error, keeping the one
   connection.
