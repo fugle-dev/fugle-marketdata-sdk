@@ -103,15 +103,18 @@ retry at the same time.
 ## Refused subscriptions: `requestId` and error 3007
 
 Every `subscribe` the SDK sends now carries a `requestId`
-([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)). What
-follows from it depends on the server version, not on the SDK you run: **when
-the server starts echoing `requestId`, an installed 3.0.0 begins to remove
-refused subscriptions and to report error 3007, without upgrading the SDK.**
+([#624](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/624)), and the
+Fugle server echoes it (checked on 2026-12-30). **3.0.0 therefore removes a
+subscription that is refused at the account's limit and was never confirmed, and
+reports error 3007**; so does an installed 3.0.0-rc.27, without an upgrade. One
+that was confirmed before, or that may have taken effect, is kept. With a server
+that does not echo it, the SDK keeps every refused subscription and asks for it
+again on every reconnect.
 
-- The `subscribed` and `error` messages that answer a subscribe may carry
-  `requestId` at the top level. Code that compares whole messages, or parses
-  them with a schema that rejects unknown fields, must accept it. Ids starting
-  `fm:` are reserved for the SDK.
+- The `subscribed` and `error` messages that answer a subscribe carry
+  `requestId` at the top level when the server echoes it. Code that compares
+  whole messages, or parses them with a schema that rejects unknown fields, must
+  accept it. Ids starting `fm:` are reserved for the SDK.
 - A subscription refused at the account's limit (`error` 1001) that the server
   never confirmed is removed: it is no longer listed, and is not asked for
   again after a reconnect. Subscribe again once there is room. This includes

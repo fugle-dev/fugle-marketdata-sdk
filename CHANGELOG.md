@@ -17,10 +17,10 @@ Every package is version 3.0.0, from one `v3.0.0` tag. C#, Go and C++ are
 offered from 3.0 (there is no 1.x or 2.x), and the Rust crates go from 0.9
 straight to 3.0; from now on they all share the version number.
 
-**A change that arrives with the server, not with an upgrade.** When the server
-starts echoing the `requestId` that 3.0.0 puts on every `subscribe`, an
-installed 3.0.0 begins to remove a subscription that is refused at the account's
-limit and was never confirmed, and to report error 3007 to the `error` callback
+**Refused subscriptions are removed and reported.** The Fugle server echoes the
+`requestId` that 3.0.0 puts on every `subscribe` (checked on 2026-12-30), so 3.0.0
+removes a subscription that is refused at the account's limit and was never
+confirmed, and reports error 3007 to the `error` callback
 (`ConnectionEvent::Error` in Rust). The message names what was removed and what
 was kept: a subscription that was confirmed before, or that may have taken
 effect, is kept. With a server that does not echo it, the SDK keeps every
