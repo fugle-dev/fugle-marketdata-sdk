@@ -33,8 +33,14 @@ use crate::websocket::{
     SubscriptionManager,
 };
 use crate::MarketDataError;
-use futures_util::SinkExt;
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, SinkExt};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, PoisonError};
+use std::task::{ready, Context, Poll};
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::error::{SendError, TrySendError};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::{oneshot, watch, Mutex, Notify};
 use tokio::task::JoinHandle;
@@ -1308,6 +1314,14 @@ impl WebSocketClient {
     /// `InvalidParameter` (1005) if `sub` names no symbol: every entry blank,
     /// or an empty list. Nothing is sent or recorded then. Blank entries next
     /// to a symbol are dropped.
+    ///
+    /// # Cancel safety
+    ///
+    /// Dropping the returned future does not take the call back. Once the
+    /// subscription is recorded, its frame is sent even if nothing waits for
+    /// it (on the tokio runtime that polled the future); dropped before that,
+    /// the call has done nothing. After a timeout, do not repeat the call:
+    /// each repeat waits in the queue as well, and is sent too.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.subscribe", skip(self, sub))
@@ -1344,6 +1358,10 @@ impl WebSocketClient {
     /// `InvalidParameter` (1005) if `sub` names no symbol: every entry blank,
     /// or an empty list. Nothing is sent or recorded then. Blank entries next
     /// to a symbol are dropped.
+    ///
+    /// # Cancel safety
+    ///
+    /// As for [`subscribe`](Self::subscribe).
     pub async fn subscribe_futopt(
         &self,
         sub: crate::websocket::channels::FutOptSubscription,
@@ -1394,7 +1412,7 @@ impl WebSocketClient {
         sender: WriteSlot,
         json: String,
     ) -> Result<(), MarketDataError> {
-        let Err(e) = send_on(sender, json).await else { return Ok(()) };
+        let Err(e) = send_kept(sender, json).await else { return Ok(()) };
         // `disconnect()` or `force_close()`: nothing follows.
         if self.stopping() {
             return Err(e);
@@ -1436,6 +1454,14 @@ impl WebSocketClient {
     /// # Errors
     ///
     /// Returns `ClientClosed` if the client has been closed or is being closed.
+    ///
+    /// # Cancel safety
+    ///
+    /// Dropping the returned future does not take the call back. Once the
+    /// subscriptions are removed, the frame is sent even if nothing waits for
+    /// it, as for [`subscribe`](Self::subscribe). Do not repeat it after a
+    /// timeout: the server may answer the repeat with an error, as the
+    /// subscription is gone.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(target = "fugle_marketdata::ws", name = "ws.unsubscribe", skip(self, ids))
@@ -1889,12 +1915,67 @@ async fn send_on(
     json: String,
 ) -> Result<(), MarketDataError> {
     match sender {
-        Some(s) => s.send(json).await.map_err(|_| MarketDataError::ConnectionError {
-            msg: "Writer task is not running".to_string(),
-        }),
+        Some(s) => s.send(json).await.map_err(|_| writer_gone()),
         None => Err(MarketDataError::ConnectionError {
             msg: "Not connected".to_string(),
         }),
+    }
+}
+
+fn writer_gone() -> MarketDataError {
+    MarketDataError::ConnectionError { msg: "Writer task is not running".to_string() }
+}
+
+/// [`send_on`] for the frame of a change already made to the stored
+/// subscriptions: it is queued also if the caller stops waiting for room
+/// (#628).
+async fn send_kept(
+    sender: Option<tokio_mpsc::Sender<String>>,
+    json: String,
+) -> Result<(), MarketDataError> {
+    let Some(sender) = sender else { return send_on(None, json).await };
+    let json = match sender.try_send(json) {
+        Ok(()) => return Ok(()),
+        Err(TrySendError::Full(json)) => json,
+        Err(TrySendError::Closed(_)) => return Err(writer_gone()),
+    };
+    // Unconstrained, so that the first poll takes a place in line even with
+    // the task's budget used up: the place is what keeps the frames in order.
+    let send = tokio::task::unconstrained(async move {
+        sender.reserve_owned().await.map(|room| {
+            room.send(json);
+        })
+    });
+    let kept = KeptSend { send: Some(send.boxed()), runtime: Handle::try_current().ok() };
+    kept.await.map_err(|_| writer_gone())
+}
+
+/// A send waiting for room in the outbound queue. Dropped before it is done,
+/// it goes on in a task of its own, in the same place in line. It holds only
+/// the queue and the frame, and ends when the queue takes nothing more.
+struct KeptSend {
+    send: Option<BoxFuture<'static, Result<(), SendError<()>>>>,
+    /// Taken while polled: the drop may run outside any runtime.
+    runtime: Option<Handle>,
+}
+
+impl Future for KeptSend {
+    type Output = Result<(), SendError<()>>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Some(send) = self.send.as_mut() else { return Poll::Ready(Ok(())) };
+        let sent = ready!(send.poll_unpin(cx));
+        self.send = None;
+        Poll::Ready(sent)
+    }
+}
+
+impl Drop for KeptSend {
+    fn drop(&mut self) {
+        if let (Some(send), Some(runtime)) = (self.send.take(), &self.runtime) {
+            // A runtime that is shutting down drops it at once.
+            drop(runtime.spawn(send));
+        }
     }
 }
 

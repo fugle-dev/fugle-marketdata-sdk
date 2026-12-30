@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outbound queue full, sending that unsubscribe also no longer holds up
   `disconnect()` or the health check
   ([#623](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/623)).
+- **Rust** (async `WebSocketClient`), **Python** (`subscribe_async` /
+  `unsubscribe_async`), **Java** (cancelling the future of the generated
+  `WebSocketClient`): giving up a `subscribe` or `unsubscribe` while the
+  outbound queue was full changed the local subscriptions but never told the
+  server. The call now takes effect: its frame is sent once there is room
+  ([#628](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/628)).
 
 ## [3.0.0] - Unreleased
 

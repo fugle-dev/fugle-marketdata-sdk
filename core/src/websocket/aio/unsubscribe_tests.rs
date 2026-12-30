@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::sync::Mutex as StdMutex;
 use std::task::Poll;
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -39,6 +39,8 @@ struct Server {
     url: String,
     log: Arc<StdMutex<Log>>,
     ack: Arc<Notify>,
+    /// While true, nothing more is read from a connection.
+    paused: watch::Sender<bool>,
 }
 
 impl Server {
@@ -48,16 +50,24 @@ impl Server {
         let log: Arc<StdMutex<Log>> = Arc::default();
         let ack = Arc::new(Notify::new());
         let (server_log, server_ack) = (Arc::clone(&log), Arc::clone(&ack));
+        let paused = watch::Sender::new(false);
+        let server_paused = paused.clone();
         tokio::spawn(async move {
             loop {
                 let (tcp, _) = listener.accept().await.expect("accept");
-                tokio::spawn(Self::serve(tcp, Arc::clone(&server_log), Arc::clone(&server_ack)));
+                let (log, ack) = (Arc::clone(&server_log), Arc::clone(&server_ack));
+                tokio::spawn(Self::serve(tcp, log, ack, server_paused.subscribe()));
             }
         });
-        Self { url, log, ack }
+        Self { url, log, ack, paused }
     }
 
-    async fn serve(tcp: tokio::net::TcpStream, server_log: Arc<StdMutex<Log>>, server_ack: Arc<Notify>) {
+    async fn serve(
+        tcp: tokio::net::TcpStream,
+        server_log: Arc<StdMutex<Log>>,
+        server_ack: Arc<Notify>,
+        mut paused: watch::Receiver<bool>,
+    ) {
         let ws = tokio_tungstenite::accept_async(tcp).await.expect("handshake");
         let (mut sink, mut stream) = ws.split();
         stream.next().await; // auth
@@ -78,7 +88,17 @@ impl Server {
                 let _ = sink.send(Message::Text(data.into())).await;
             }
         });
-        while let Some(Ok(message)) = stream.next().await {
+        loop {
+            let message = tokio::select! {
+                biased;
+                _ = paused.wait_for(|paused| *paused) => None,
+                message = stream.next() => Some(message),
+            };
+            let Some(message) = message else {
+                let _ = paused.wait_for(|paused| !*paused).await;
+                continue;
+            };
+            let Some(Ok(message)) = message else { break };
             let Message::Text(text) = message else { continue };
             let frame: serde_json::Value = serde_json::from_str(&text).expect("json");
             let data = &frame["data"];
@@ -393,4 +413,255 @@ async fn an_ack_waiting_for_room_as_reconnect_replaces_the_connection_is_not_rec
     let _queue = ack_with_full_queue(&server, &client).await;
 
     assert_replaced_ack_is_dropped(&server, client, || {}).await;
+}
+
+/// A full queue in the write slot, holding `filler`: only the test takes from
+/// it. `writer` is the sender of the connection's writer.
+struct FullQueue {
+    queue: tokio_mpsc::Receiver<String>,
+    writer: tokio_mpsc::Sender<String>,
+}
+
+impl FullQueue {
+    async fn install(client: &WebSocketClient) -> Self {
+        let (stuck_tx, queue) = tokio_mpsc::channel(1);
+        stuck_tx.try_send("filler".to_string()).expect("fill");
+        let writer = client.write_tx.lock().await.replace(stuck_tx).expect("connected");
+        Self { queue, writer }
+    }
+
+    /// Take `filler`, and send the next `frames` on to the server.
+    async fn forward(&mut self, frames: usize) -> Vec<String> {
+        assert_eq!(frame_of(&mut self.queue).await, "filler");
+        let mut taken = Vec::new();
+        for _ in 0..frames {
+            let frame = frame_of(&mut self.queue).await;
+            self.writer.send(frame.clone()).await.expect("writer");
+            taken.push(frame);
+        }
+        taken
+    }
+}
+
+fn trades(symbol: &str) -> StockSubscription {
+    StockSubscription::new(Channel::Trades, symbol)
+}
+
+/// Poll `call` until it waits for room in the queue.
+fn assert_waits<F: std::future::Future + Unpin>(call: &mut F) {
+    assert!(futures_util::FutureExt::now_or_never(call).is_none(), "the queue is full");
+}
+
+/// Subscribed to `2330` and acknowledged.
+async fn acknowledged(server: &Server, symbol: &str) -> WebSocketClient {
+    let client = server.connect().await;
+    server.ack.notify_one();
+    client.subscribe(trades(symbol)).await.expect("subscribe");
+    read_subscribed(&client);
+    client
+}
+
+/// Dropped while it waits for room, `unsubscribe()` has taken effect: the
+/// frame still goes out (#628).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unsubscribe_dropped_while_waiting_for_room_is_still_sent() {
+    let server = Server::start().await;
+    let client = acknowledged(&server, "2330").await;
+    let mut full = FullQueue::install(&client).await;
+
+    let mut call = Box::pin(client.unsubscribe(["trades:2330"]));
+    assert_waits(&mut call);
+    drop(call);
+
+    assert!(!client.is_subscribed(&Channel::Trades, "2330"));
+    let sent = full.forward(1).await;
+    assert_eq!(sent, [frame_unsubscribe(vec![id_of("2330")]).expect("frame")]);
+    wait_until("the server ends it", || !server.log.lock().unwrap().active.contains(&id_of("2330")))
+        .await;
+    client.force_close().await.expect("force_close");
+}
+
+/// The same for `subscribe()`, given up by a timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscribe_timed_out_while_waiting_for_room_is_still_sent() {
+    let server = Server::start().await;
+    let client = server.connect().await;
+    let mut full = FullQueue::install(&client).await;
+
+    tokio::time::timeout(Duration::from_millis(20), client.subscribe(trades("2330")))
+        .await
+        .expect_err("the queue is full");
+
+    assert!(client.is_subscribed(&Channel::Trades, "2330"));
+    full.forward(1).await;
+    server.assert_in_step(&client, "2330").await;
+    client.force_close().await.expect("force_close");
+}
+
+/// A call given up keeps its place in line: what was called after it is sent
+/// after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_call_is_sent_before_the_calls_behind_it() {
+    let server = Server::start().await;
+    let client = acknowledged(&server, "2330").await;
+    let mut full = FullQueue::install(&client).await;
+
+    let mut first = Box::pin(client.unsubscribe(["trades:2330"]));
+    assert_waits(&mut first);
+    let mut second = Box::pin(client.subscribe(trades("2330")));
+    assert_waits(&mut second);
+    drop(first);
+
+    let (sent, frames) = tokio::join!(second, full.forward(2));
+    sent.expect("subscribe");
+    assert!(frames[0].contains("unsubscribe"), "{frames:?}");
+    assert!(frames[1].contains(r#""event":"subscribe""#), "{frames:?}");
+    server.assert_in_step(&client, "2330").await;
+    client.force_close().await.expect("force_close");
+}
+
+/// The writer stuck in a frame the server is not reading, and its queue full.
+/// Returns a handle counting the queue's senders.
+async fn stall(server: &Server, client: &WebSocketClient) -> tokio_mpsc::WeakSender<String> {
+    server.paused.send_replace(true);
+    let queue = client.write_tx.lock().await.clone().expect("connected");
+    let ping = |state: String| client.send(crate::WebSocketRequest::ping(Some(state)));
+    for _ in 0..2 {
+        ping("x".repeat(12 << 20)).await.expect("queued");
+    }
+    // The writer is in the first, which does not fit the sockets' buffers.
+    wait_until("the writer takes a frame", || queue.capacity() == queue.max_capacity() - 1).await;
+    for _ in 0..queue.capacity() {
+        ping("filler".to_string()).await.expect("queued");
+    }
+    assert_eq!(queue.capacity(), 0);
+    queue.downgrade()
+}
+
+/// The slot's sender and, while it waits, a dropped call's.
+async fn drop_a_waiting_subscribe(client: &WebSocketClient, queue: &tokio_mpsc::WeakSender<String>) {
+    let mut call = Box::pin(client.subscribe(trades("2330")));
+    assert_waits(&mut call);
+    drop(call);
+    assert!(queue.strong_count() > 1, "nothing left to send it");
+}
+
+fn sent_2330(server: &Server, connection: usize) -> usize {
+    let log = server.log.lock().unwrap();
+    log.frames[connection].iter().filter(|frame| frame.contains(r#""2330""#)).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnect_sends_a_dropped_call_once_the_server_reads() {
+    let server = Server::start().await;
+    let client = Arc::new(server.connect().await);
+    let queue = stall(&server, &client).await;
+    drop_a_waiting_subscribe(&client, &queue).await;
+
+    let closing = Arc::clone(&client);
+    let close = tokio::spawn(async move { closing.shutdown_with_timeout(WAIT * 3).await });
+    wait_until("the close has begun", || client.stopping()).await;
+    server.paused.send_replace(false);
+
+    tokio::time::timeout(WAIT, close).await.expect("in time").expect("join").expect("disconnect");
+    wait_until("the server reads it all", || sent_2330(&server, 0) == 1).await;
+    assert_eq!(queue.strong_count(), 0, "still waiting");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_ends_a_dropped_call_the_server_has_no_room_for() {
+    for force in [false, true] {
+        let server = Server::start().await;
+        let client = server.connect().await;
+        let queue = stall(&server, &client).await;
+        drop_a_waiting_subscribe(&client, &queue).await;
+
+        let close = async {
+            if force {
+                client.force_close().await
+            } else {
+                client.shutdown_with_timeout(Duration::from_millis(500)).await
+            }
+        };
+        tokio::time::timeout(WAIT, close).await.expect("in time").expect("close");
+        wait_until("the call ends", || queue.strong_count() == 0).await;
+        assert_eq!(sent_2330(&server, 0), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_call_is_left_to_the_connection_reconnect_opens() {
+    let server = Server::start().await;
+    let client = Arc::new(acknowledged(&server, "2317").await);
+    let queue = stall(&server, &client).await;
+    let mut unsubscribe = Box::pin(client.unsubscribe(["trades:2317"]));
+    assert_waits(&mut unsubscribe);
+    drop(unsubscribe);
+    drop_a_waiting_subscribe(&client, &queue).await;
+
+    let reconnecting = Arc::clone(&client);
+    let reconnect = tokio::spawn(async move { reconnecting.reconnect().await });
+    // While the server is still not reading: only the writer's sender is gone
+    // with its queue, so the waits ended at once.
+    wait_until("the waits end", || queue.strong_count() == 0).await;
+    server.paused.send_replace(false);
+    reconnect.await.expect("join").expect("reconnect");
+
+    server.read_subscribe_of("2330").await;
+    assert_eq!(server.events(1), ["subscribe"]);
+    assert_eq!(sent_2330(&server, 1), 1);
+    client.force_close().await.expect("force_close");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_may_be_dropped_outside_the_runtime() {
+    let server = Server::start().await;
+    let client = server.connect().await;
+    let mut full = FullQueue::install(&client).await;
+
+    let mut call = Box::pin(client.subscribe(trades("2330")));
+    assert_waits(&mut call);
+    std::thread::scope(|scope| {
+        scope.spawn(move || drop(call)).join().expect("no panic");
+    });
+
+    full.forward(1).await;
+    server.assert_in_step(&client, "2330").await;
+
+    // Never polled: nothing is done.
+    drop(client.subscribe(trades("2454")));
+    assert!(!client.is_subscribed(&Channel::Trades, "2454"));
+    client.force_close().await.expect("force_close");
+}
+
+#[test]
+fn a_call_may_be_dropped_once_its_runtime_is_gone() {
+    let runtime = || tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
+    // Dropped by hand after the runtime, then by the runtime as it shuts down.
+    for by_shutdown in [false, true] {
+        let running = runtime();
+        let (client, mut full) = running.block_on(async {
+            let server = Server::start().await;
+            let client = Arc::new(server.connect().await);
+            let full = FullQueue::install(&client).await;
+            (client, full)
+        });
+        let mut call = Box::pin({
+            let client = Arc::clone(&client);
+            async move { client.subscribe(trades("2330")).await }
+        });
+        running.block_on(async { assert_waits(&mut call) });
+        if by_shutdown {
+            running.spawn(call);
+            drop(running);
+        } else {
+            drop(running);
+            drop(call);
+        }
+
+        // The slot's sender is all that is left: nothing waits for room.
+        assert_eq!(full.queue.sender_strong_count(), 1);
+        assert_eq!(full.queue.try_recv().expect("filler"), "filler");
+        assert!(full.queue.try_recv().is_err());
+    }
 }
