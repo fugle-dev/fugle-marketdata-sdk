@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subscription on the server, so unsubscribing either ends both; the other one
   was still listed as subscribed, and came back on the next reconnect
   ([#622](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/622)).
+- **Node.js, Python, C#, Go, Java, C++, Rust** (async `WebSocketClient`):
+  subscribing again right after unsubscribing a symbol whose subscribe was not yet acknowledged no longer
+  lets the unsubscribe owed for the first one cancel the new one. With the
+  outbound queue full, sending that unsubscribe also no longer holds up
+  `disconnect()` or the health check
+  ([#623](https://github.com/fugle-dev/fugle-marketdata-sdk/issues/623)).
 
 ## [3.0.0] - Unreleased
 

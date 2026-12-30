@@ -27,6 +27,15 @@ pub struct SubscriptionManager {
     /// Test hook: the label of the resubscribe frame that cannot be built.
     #[cfg(test)]
     unbuildable: std::sync::Mutex<Option<String>>,
+
+    /// Test hook: the async client read a `subscribed` message, and has yet
+    /// to lock its write slot for it. Blocks the calling thread.
+    #[cfg(test)]
+    pub(crate) ack_read: crate::websocket::sync::owner_thread::TestPause,
+    /// Test hook: the async client recorded an ack that calls for a cancel,
+    /// and has yet to queue it. Blocks the calling thread.
+    #[cfg(test)]
+    pub(crate) cancel_due: crate::websocket::sync::owner_thread::TestPause,
 }
 
 struct Row {
@@ -76,6 +85,10 @@ impl SubscriptionManager {
             ids: RwLock::new(ServerIds::default()),
             #[cfg(test)]
             unbuildable: Default::default(),
+            #[cfg(test)]
+            ack_read: Default::default(),
+            #[cfg(test)]
+            cancel_due: Default::default(),
         }
     }
 
@@ -287,6 +300,12 @@ impl SubscriptionManager {
             return None;
         }
         Some(target.to_string())
+    }
+
+    /// Whether an unsubscribe is waiting for an ack to bring its id.
+    #[cfg(feature = "tokio-comp")]
+    pub(crate) fn has_pending_cancels(&self) -> bool {
+        !self.ids.read().unwrap().pending_cancels.is_empty()
     }
 
     /// Clear the server id map.
